@@ -1,0 +1,40 @@
+meta {
+  name: Login
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/auth/login
+  body: json
+  auth: none
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+body:json {
+  {
+    "username": "admin",
+    "password": "change-me-please"
+  }
+}
+
+script:post-response {
+  if (res.status === 200) {
+    bru.setEnvVar("token", res.body.token);
+    bru.setEnvVar("accountId", res.body.user.id);
+  }
+}
+
+docs {
+  Exchanges credentials for a bearer token. No authentication.
+
+  - Body: `{ "username", "password" }`. The username is trimmed and lowercased.
+  - `200 { "token", "expires_at", "user": User }`. The post-response script stores `token` and sets `accountId` to the caller's own account.
+  - `401 auth.invalid_credentials`: same message for an unknown user and a wrong password.
+  - `400 request.malformed_json`: the body is not valid JSON.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

@@ -1,0 +1,110 @@
+import type {
+	AccountAccess,
+	AppSettings,
+	Attachment,
+	Client,
+	Export,
+	Grant,
+	Invoice,
+	InvoiceFilter,
+	InvoiceStatus,
+	Locale,
+	NewUser,
+	Tax,
+	User
+} from '#lib/domain';
+
+export interface LoginResult {
+	token: string;
+	expiresAt: string;
+	user: User;
+}
+
+export interface ConnectionPort {
+	setToken(token: string | null): void;
+	setLocale(locale: Locale): void;
+}
+
+export interface AuthPort {
+	login(username: string, password: string): Promise<LoginResult>;
+	/** The signed-in user of the current token. */
+	me(): Promise<User>;
+}
+
+export interface UserPort {
+	listUsers(): Promise<User[]>;
+	createUser(user: NewUser): Promise<User>;
+}
+
+export interface AccountPort {
+	accounts(): Promise<AccountAccess[]>;
+	grants(): Promise<Grant[]>;
+	grant(username: string): Promise<Grant>;
+	revoke(readerId: number): Promise<void>;
+}
+
+export interface ClientPort {
+	listClients(accountId: number): Promise<Client[]>;
+	createClient(accountId: number, client: Client): Promise<Client>;
+	updateClient(accountId: number, client: Client): Promise<Client>;
+	deleteClient(accountId: number, clientId: number): Promise<void>;
+}
+
+export interface TaxPort {
+	listTaxes(accountId: number): Promise<Tax[]>;
+	createTax(accountId: number, tax: Tax): Promise<Tax>;
+	updateTax(accountId: number, tax: Tax): Promise<Tax>;
+	deleteTax(accountId: number, taxId: number): Promise<void>;
+}
+
+export interface InvoicePort {
+	searchInvoices(accountId: number, filter: InvoiceFilter): Promise<Invoice[]>;
+	getInvoice(accountId: number, invoiceId: number): Promise<Invoice>;
+	nextInvoiceNumber(accountId: number): Promise<string>;
+	lastExchangeRate(accountId: number, currencyCode: string, rateCurrencyCode: string): Promise<number | null>;
+	createInvoice(accountId: number, invoice: Invoice): Promise<Invoice>;
+	updateInvoice(accountId: number, invoice: Invoice): Promise<Invoice>;
+	deleteInvoice(accountId: number, invoiceId: number): Promise<void>;
+	/** The invoice rendered by the server as a PDF file. */
+	downloadInvoicePdf(accountId: number, invoiceId: number): Promise<Blob>;
+	updateInvoiceStatus(accountId: number, invoiceId: number, status: InvoiceStatus): Promise<Invoice>;
+}
+
+/** Queued ZIP exports; each one belongs to the user who asked for it. */
+export interface ExportPort {
+	requestExport(accountId: number, invoiceIds: number[], localTimestamp: string): Promise<Export>;
+	listExports(accountId: number): Promise<Export[]>;
+	getExport(accountId: number, exportId: number): Promise<Export>;
+	downloadExport(accountId: number, exportId: number): Promise<Blob>;
+	/** Removes the export and its file; a processing export is cancelled. */
+	deleteExport(accountId: number, exportId: number): Promise<void>;
+}
+
+export interface AttachmentPort {
+	listAttachments(accountId: number, invoiceId: number): Promise<Attachment[]>;
+	uploadAttachments(accountId: number, invoiceId: number, files: File[]): Promise<Attachment[]>;
+	downloadAttachment(accountId: number, invoiceId: number, attachmentId: number): Promise<Blob>;
+	deleteAttachment(accountId: number, invoiceId: number, attachmentId: number): Promise<void>;
+}
+
+export interface SettingsPort {
+	getSettings(accountId: number): Promise<AppSettings>;
+	putSettings(accountId: number, settings: AppSettings): Promise<AppSettings>;
+}
+
+/** Hands files to the user (browser downloads, new tabs). */
+export interface DocumentPort {
+	saveFile(fileName: string, data: Blob): void;
+	openFile(fileName: string, data: Blob): void;
+}
+
+export type Api = ConnectionPort &
+	AuthPort &
+	UserPort &
+	AccountPort &
+	ClientPort &
+	TaxPort &
+	InvoicePort &
+	ExportPort &
+	AttachmentPort &
+	SettingsPort;

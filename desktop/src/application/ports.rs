@@ -1,0 +1,137 @@
+use std::path::{Path, PathBuf};
+
+use super::AppError;
+use crate::domain::{
+    AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceFilter,
+    InvoiceStatus, Locale, NewUser, Tax, User,
+};
+
+pub type AppResult<T> = Result<T, AppError>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoginResult {
+    pub token: String,
+    pub expires_at: String,
+    pub user: User,
+}
+
+pub trait ConnectionPort {
+    fn set_server(&self, base_url: &str);
+    fn set_token(&self, token: Option<String>);
+    fn set_locale(&self, locale: Locale);
+}
+
+pub trait AuthPort {
+    fn login(&self, username: &str, password: &str) -> AppResult<LoginResult>;
+}
+
+pub trait UserPort {
+    fn list_users(&self) -> AppResult<Vec<User>>;
+    fn create_user(&self, user: &NewUser) -> AppResult<User>;
+}
+
+pub trait AccountPort {
+    fn accounts(&self) -> AppResult<Vec<AccountAccess>>;
+    fn grants(&self) -> AppResult<Vec<Grant>>;
+    fn grant(&self, username: &str) -> AppResult<Grant>;
+    fn revoke(&self, reader_id: i64) -> AppResult<()>;
+}
+
+pub trait ClientPort {
+    fn list_clients(&self, account_id: i64) -> AppResult<Vec<Client>>;
+    fn create_client(&self, account_id: i64, client: &Client) -> AppResult<Client>;
+    fn update_client(&self, account_id: i64, client: &Client) -> AppResult<Client>;
+    fn delete_client(&self, account_id: i64, client_id: i64) -> AppResult<()>;
+}
+
+pub trait TaxPort {
+    fn list_taxes(&self, account_id: i64) -> AppResult<Vec<Tax>>;
+    fn create_tax(&self, account_id: i64, tax: &Tax) -> AppResult<Tax>;
+    fn update_tax(&self, account_id: i64, tax: &Tax) -> AppResult<Tax>;
+    fn delete_tax(&self, account_id: i64, tax_id: i64) -> AppResult<()>;
+}
+
+pub trait InvoicePort {
+    fn search_invoices(&self, account_id: i64, filter: &InvoiceFilter) -> AppResult<Vec<Invoice>>;
+    fn get_invoice(&self, account_id: i64, invoice_id: i64) -> AppResult<Invoice>;
+    fn next_invoice_number(&self, account_id: i64) -> AppResult<String>;
+    fn last_exchange_rate(
+        &self,
+        account_id: i64,
+        currency_code: &str,
+        rate_currency_code: &str,
+    ) -> AppResult<Option<f64>>;
+    fn create_invoice(&self, account_id: i64, invoice: &Invoice) -> AppResult<Invoice>;
+    fn update_invoice(&self, account_id: i64, invoice: &Invoice) -> AppResult<Invoice>;
+    fn delete_invoice(&self, account_id: i64, invoice_id: i64) -> AppResult<()>;
+    /// The invoice rendered by the server as a PDF file.
+    fn download_invoice_pdf(&self, account_id: i64, invoice_id: i64) -> AppResult<Vec<u8>>;
+    /// Changes the payment status and returns the invoice as stored.
+    fn update_invoice_status(
+        &self,
+        account_id: i64,
+        invoice_id: i64,
+        status: InvoiceStatus,
+    ) -> AppResult<Invoice>;
+}
+
+/// Queued invoice ZIP exports. Each export belongs to the user who asked for
+/// it; the server answers 404 for anybody else's.
+pub trait ExportPort {
+    /// Queues a ZIP export of the invoices and returns it right away (still
+    /// processing). `local_timestamp` is the local wall clock
+    /// (`YYYY-MM-DDTHH:MM:SS`) used to name the files.
+    fn request_export(
+        &self,
+        account_id: i64,
+        invoice_ids: &[i64],
+        local_timestamp: &str,
+    ) -> AppResult<Export>;
+    /// The user's exports on the account, newest first.
+    fn list_exports(&self, account_id: i64) -> AppResult<Vec<Export>>;
+    fn get_export(&self, account_id: i64, export_id: i64) -> AppResult<Export>;
+    /// The ZIP file of a finished export.
+    fn download_export(&self, account_id: i64, export_id: i64) -> AppResult<Vec<u8>>;
+    /// Removes the export and its file; a processing export is cancelled.
+    fn delete_export(&self, account_id: i64, export_id: i64) -> AppResult<()>;
+}
+
+pub trait AttachmentPort {
+    fn list_attachments(&self, account_id: i64, invoice_id: i64) -> AppResult<Vec<Attachment>>;
+    fn upload_attachments(
+        &self,
+        account_id: i64,
+        invoice_id: i64,
+        files: &[PathBuf],
+    ) -> AppResult<Vec<Attachment>>;
+    fn download_attachment(
+        &self,
+        account_id: i64,
+        invoice_id: i64,
+        attachment_id: i64,
+    ) -> AppResult<Vec<u8>>;
+    fn delete_attachment(
+        &self,
+        account_id: i64,
+        invoice_id: i64,
+        attachment_id: i64,
+    ) -> AppResult<()>;
+}
+
+pub trait SettingsPort {
+    fn get_settings(&self, account_id: i64) -> AppResult<AppSettings>;
+    fn put_settings(&self, account_id: i64, settings: &AppSettings) -> AppResult<AppSettings>;
+}
+
+pub trait DocumentPort {
+    fn export_csv(
+        &self,
+        path: &Path,
+        invoices: &[Invoice],
+        clients: &[Client],
+        display_code: &str,
+    ) -> AppResult<usize>;
+    fn save_file(&self, path: &Path, bytes: &[u8]) -> AppResult<()>;
+    fn open_path(&self, path: &Path) -> AppResult<()>;
+    fn open_bytes(&self, attachment: &Attachment, bytes: &[u8]) -> AppResult<PathBuf>;
+}

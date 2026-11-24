@@ -1,0 +1,28 @@
+meta {
+  name: Get settings
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/settings
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Settings of the account. Readers allowed.
+
+  - `200 Settings`; defaults (`USD`, `$`, `dark`, `es`, empty issuer fields) when never saved.
+  - `403 access.denied` without access to the account.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

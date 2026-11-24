@@ -1,0 +1,33 @@
+meta {
+  name: Last exchange rate
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/last-rate?currency_code=VES&rate_currency_code=USD
+  body: none
+  auth: bearer
+}
+
+params:query {
+  currency_code: USD
+  rate_currency_code: VES
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Rate of the most recent invoice of the account for that currency pair (case-insensitive).
+
+  - `200 { "exchange_rate": 40.0 }` or `{ "exchange_rate": null }`.
+  - `400 request.invalid_query` when a parameter is missing.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

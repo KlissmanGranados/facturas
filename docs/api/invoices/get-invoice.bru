@@ -1,0 +1,27 @@
+meta {
+  name: Get invoice
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  One invoice with items, taxes and computed totals (every line rounded to cents before summing).
+
+  - `200 Invoice`; `404 invoice.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

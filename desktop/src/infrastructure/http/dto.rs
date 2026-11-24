@@ -1,0 +1,598 @@
+use serde::{Deserialize, Serialize};
+
+use crate::domain::{
+    AccountAccess, AppSettings, Attachment, Client, Export, ExportStatus, Grant, Invoice,
+    InvoiceItem, InvoiceStatus, InvoiceTax, Locale, NewUser, Permission, Role, Tax, ThemeMode,
+    User, UserSummary,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct ErrorEnvelope {
+    pub error: ErrorBody,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ErrorBody {
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub message: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LoginRequest<'a> {
+    pub username: &'a str,
+    pub password: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginResponse {
+    pub token: String,
+    #[serde(default)]
+    pub expires_at: String,
+    pub user: UserDto,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UserDto {
+    pub id: i64,
+    pub username: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+impl From<UserDto> for User {
+    fn from(dto: UserDto) -> Self {
+        User {
+            id: dto.id,
+            username: dto.username,
+            display_name: dto.display_name,
+            role: Role::parse(&dto.role),
+            created_at: dto.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct NewUserRequest<'a> {
+    pub username: &'a str,
+    pub display_name: &'a str,
+    pub password: &'a str,
+    pub role: &'a str,
+}
+
+impl<'a> From<&'a NewUser> for NewUserRequest<'a> {
+    fn from(user: &'a NewUser) -> Self {
+        NewUserRequest {
+            username: &user.username,
+            display_name: &user.display_name,
+            password: &user.password,
+            role: user.role.as_str(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UserSummaryDto {
+    pub id: i64,
+    pub username: String,
+    #[serde(default)]
+    pub display_name: String,
+}
+
+impl From<UserSummaryDto> for UserSummary {
+    fn from(dto: UserSummaryDto) -> Self {
+        UserSummary {
+            id: dto.id,
+            username: dto.username,
+            display_name: dto.display_name,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AccountDto {
+    pub owner: UserSummaryDto,
+    pub permission: String,
+}
+
+impl From<AccountDto> for AccountAccess {
+    fn from(dto: AccountDto) -> Self {
+        AccountAccess {
+            owner: dto.owner.into(),
+            permission: Permission::parse(&dto.permission),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct GrantRequest<'a> {
+    pub username: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GrantDto {
+    pub reader: UserSummaryDto,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+impl From<GrantDto> for Grant {
+    fn from(dto: GrantDto) -> Self {
+        Grant {
+            reader: dto.reader.into(),
+            created_at: dto.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SettingsDto {
+    pub currency_code: String,
+    pub currency_symbol: String,
+    pub theme: String,
+    pub locale: String,
+    #[serde(default)]
+    pub issuer_name: String,
+    #[serde(default)]
+    pub issuer_document: String,
+    #[serde(default)]
+    pub issuer_address: String,
+    #[serde(default)]
+    pub issuer_phone: String,
+    #[serde(default)]
+    pub issuer_email: String,
+}
+
+impl From<SettingsDto> for AppSettings {
+    fn from(dto: SettingsDto) -> Self {
+        AppSettings {
+            currency_code: dto.currency_code,
+            currency_symbol: dto.currency_symbol,
+            theme: ThemeMode::parse(&dto.theme),
+            locale: Locale::parse_or_default(&dto.locale),
+            issuer_name: dto.issuer_name,
+            issuer_document: dto.issuer_document,
+            issuer_address: dto.issuer_address,
+            issuer_phone: dto.issuer_phone,
+            issuer_email: dto.issuer_email,
+        }
+    }
+}
+
+impl From<&AppSettings> for SettingsDto {
+    fn from(settings: &AppSettings) -> Self {
+        SettingsDto {
+            currency_code: settings.currency_code.clone(),
+            currency_symbol: settings.currency_symbol.clone(),
+            theme: settings.theme.as_str().to_string(),
+            locale: settings.locale.code().to_string(),
+            issuer_name: settings.issuer_name.clone(),
+            issuer_document: settings.issuer_document.clone(),
+            issuer_address: settings.issuer_address.clone(),
+            issuer_phone: settings.issuer_phone.clone(),
+            issuer_email: settings.issuer_email.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClientDto {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub document_type: String,
+    #[serde(default)]
+    pub document_number: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub city: String,
+}
+
+impl From<ClientDto> for Client {
+    fn from(dto: ClientDto) -> Self {
+        Client {
+            id: Some(dto.id),
+            name: dto.name,
+            document_type: dto.document_type,
+            document_number: dto.document_number,
+            email: dto.email,
+            phone: dto.phone,
+            address: dto.address,
+            city: dto.city,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct ClientInput<'a> {
+    pub name: &'a str,
+    pub document_type: &'a str,
+    pub document_number: &'a str,
+    pub email: &'a str,
+    pub phone: &'a str,
+    pub address: &'a str,
+    pub city: &'a str,
+}
+
+impl<'a> From<&'a Client> for ClientInput<'a> {
+    fn from(client: &'a Client) -> Self {
+        ClientInput {
+            name: &client.name,
+            document_type: &client.document_type,
+            document_number: &client.document_number,
+            email: &client.email,
+            phone: &client.phone,
+            address: &client.address,
+            city: &client.city,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TaxDto {
+    pub id: i64,
+    pub name: String,
+    pub rate: f64,
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default)]
+    pub active: bool,
+}
+
+impl From<TaxDto> for Tax {
+    fn from(dto: TaxDto) -> Self {
+        Tax {
+            id: Some(dto.id),
+            name: dto.name,
+            rate: dto.rate,
+            is_default: dto.is_default,
+            active: dto.active,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct TaxInput<'a> {
+    pub name: &'a str,
+    pub rate: f64,
+    pub is_default: bool,
+    pub active: bool,
+}
+
+impl<'a> From<&'a Tax> for TaxInput<'a> {
+    fn from(tax: &'a Tax) -> Self {
+        TaxInput {
+            name: &tax.name,
+            rate: tax.rate,
+            is_default: tax.is_default,
+            active: tax.active,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InvoiceItemDto {
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub description: String,
+    pub quantity: f64,
+    pub unit_price: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InvoiceTaxDto {
+    #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
+    pub tax_id: Option<i64>,
+    pub name: String,
+    pub rate: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InvoiceDto {
+    pub id: i64,
+    pub invoice_number: String,
+    pub date: String,
+    pub client_id: i64,
+    #[serde(default)]
+    pub notes: String,
+    pub currency_code: String,
+    #[serde(default)]
+    pub currency_symbol: String,
+    pub exchange_rate: f64,
+    pub rate_currency_code: String,
+    #[serde(default)]
+    pub rate_currency_symbol: String,
+    #[serde(default)]
+    pub items: Vec<InvoiceItemDto>,
+    #[serde(default)]
+    pub taxes: Vec<InvoiceTaxDto>,
+    #[serde(default)]
+    pub status: String,
+}
+
+impl From<InvoiceDto> for Invoice {
+    fn from(dto: InvoiceDto) -> Self {
+        let invoice_id = Some(dto.id);
+        Invoice {
+            id: invoice_id,
+            invoice_number: dto.invoice_number,
+            date: dto.date,
+            client_id: dto.client_id,
+            notes: dto.notes,
+            currency_code: dto.currency_code,
+            currency_symbol: dto.currency_symbol,
+            exchange_rate: dto.exchange_rate,
+            rate_currency_code: dto.rate_currency_code,
+            rate_currency_symbol: dto.rate_currency_symbol,
+            items: dto
+                .items
+                .into_iter()
+                .map(|item| InvoiceItem {
+                    id: item.id,
+                    invoice_id,
+                    description: item.description,
+                    quantity: item.quantity,
+                    unit_price: item.unit_price,
+                })
+                .collect(),
+            taxes: dto
+                .taxes
+                .into_iter()
+                .map(|tax| InvoiceTax {
+                    id: tax.id,
+                    tax_id: tax.tax_id,
+                    name: tax.name,
+                    rate: tax.rate,
+                })
+                .collect(),
+            status: InvoiceStatus::parse(&dto.status),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct InvoiceStatusRequest {
+    pub status: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExportRequest<'a> {
+    pub invoice_ids: &'a [i64],
+    pub local_timestamp: &'a str,
+}
+
+/// Wire shape of a queued export; every field but `id` tolerates being
+/// missing or null, and an unknown status reads as failed.
+#[derive(Debug, Deserialize)]
+pub struct ExportDto {
+    pub id: i64,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub file_name: Option<String>,
+    #[serde(default)]
+    pub invoice_count: Option<i64>,
+    #[serde(default)]
+    pub size_bytes: Option<i64>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub finished_at: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub error_code: Option<String>,
+}
+
+impl From<ExportDto> for Export {
+    fn from(dto: ExportDto) -> Self {
+        Export {
+            id: dto.id,
+            status: ExportStatus::parse(dto.status.as_deref().unwrap_or_default()),
+            file_name: dto.file_name.unwrap_or_default(),
+            invoice_count: dto.invoice_count.unwrap_or_default(),
+            size_bytes: dto.size_bytes,
+            created_at: dto.created_at.unwrap_or_default(),
+            finished_at: dto.finished_at,
+            expires_at: dto.expires_at,
+            error_code: dto.error_code,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct InvoiceItemInput<'a> {
+    pub description: &'a str,
+    pub quantity: f64,
+    pub unit_price: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct InvoiceTaxInput<'a> {
+    pub tax_id: Option<i64>,
+    pub name: &'a str,
+    pub rate: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct InvoiceInput<'a> {
+    pub invoice_number: &'a str,
+    pub date: &'a str,
+    pub client_id: i64,
+    pub notes: &'a str,
+    pub currency_code: &'a str,
+    pub currency_symbol: &'a str,
+    pub exchange_rate: f64,
+    pub rate_currency_code: &'a str,
+    pub rate_currency_symbol: &'a str,
+    pub items: Vec<InvoiceItemInput<'a>>,
+    pub taxes: Vec<InvoiceTaxInput<'a>>,
+}
+
+impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
+    fn from(invoice: &'a Invoice) -> Self {
+        InvoiceInput {
+            invoice_number: &invoice.invoice_number,
+            date: &invoice.date,
+            client_id: invoice.client_id,
+            notes: &invoice.notes,
+            currency_code: &invoice.currency_code,
+            currency_symbol: &invoice.currency_symbol,
+            exchange_rate: invoice.exchange_rate,
+            rate_currency_code: &invoice.rate_currency_code,
+            rate_currency_symbol: &invoice.rate_currency_symbol,
+            items: invoice
+                .items
+                .iter()
+                .map(|item| InvoiceItemInput {
+                    description: &item.description,
+                    quantity: item.quantity,
+                    unit_price: item.unit_price,
+                })
+                .collect(),
+            taxes: invoice
+                .taxes
+                .iter()
+                .map(|tax| InvoiceTaxInput {
+                    tax_id: tax.tax_id,
+                    name: &tax.name,
+                    rate: tax.rate,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NextNumberDto {
+    pub invoice_number: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LastRateDto {
+    #[serde(default)]
+    pub exchange_rate: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AttachmentDto {
+    pub id: i64,
+    pub invoice_id: i64,
+    pub file_name: String,
+    #[serde(default)]
+    pub content_type: String,
+    #[serde(default)]
+    pub size_bytes: i64,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+impl From<AttachmentDto> for Attachment {
+    fn from(dto: AttachmentDto) -> Self {
+        Attachment {
+            id: dto.id,
+            invoice_id: dto.invoice_id,
+            file_name: dto.file_name,
+            content_type: dto.content_type,
+            size_bytes: dto.size_bytes,
+            created_at: dto.created_at,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(json: &str) -> Export {
+        serde_json::from_str::<ExportDto>(json).unwrap().into()
+    }
+
+    #[test]
+    fn export_json_maps_every_field() {
+        let finished = parse(
+            r#"{"id":7,"status":"finished","file_name":"facturador-20261121T153000.zip","invoice_count":2,"size_bytes":12345,"created_at":"2026-11-21T19:30:00Z","finished_at":"2026-11-21T19:30:04Z","expires_at":"2026-11-23T19:30:04Z","error_code":null,"extra":true}"#,
+        );
+        assert_eq!(
+            finished,
+            Export {
+                id: 7,
+                status: ExportStatus::Finished,
+                file_name: "facturador-20261121T153000.zip".into(),
+                invoice_count: 2,
+                size_bytes: Some(12345),
+                created_at: "2026-11-21T19:30:00Z".into(),
+                finished_at: Some("2026-11-21T19:30:04Z".into()),
+                expires_at: Some("2026-11-23T19:30:04Z".into()),
+                error_code: None,
+            }
+        );
+        let failed = parse(r#"{"id":8,"status":"failed","error_code":"export.archive_too_large"}"#);
+        assert_eq!(failed.status, ExportStatus::Failed);
+        assert_eq!(
+            failed.error_code.as_deref(),
+            Some("export.archive_too_large")
+        );
+    }
+
+    #[test]
+    fn export_json_tolerates_missing_null_and_unknown_values() {
+        let sparse = parse(r#"{"id":9,"status":null,"file_name":null,"size_bytes":null}"#);
+        assert_eq!(
+            sparse,
+            Export {
+                id: 9,
+                status: ExportStatus::Failed,
+                ..Export::default()
+            }
+        );
+        assert_eq!(
+            parse(r#"{"id":1,"status":"processing"}"#).status,
+            ExportStatus::Processing
+        );
+        assert_eq!(
+            parse(r#"{"id":1,"status":"queued"}"#).status,
+            ExportStatus::Failed
+        );
+        assert!(serde_json::from_str::<ExportDto>(r#"{"status":"finished"}"#).is_err());
+    }
+
+    #[test]
+    fn expired_export_keeps_its_expiry_and_expiry_tolerates_null_or_missing() {
+        let expired = parse(
+            r#"{"id":10,"status":"expired","finished_at":"2026-11-19T10:00:00Z","expires_at":"2026-11-21T10:00:00Z"}"#,
+        );
+        assert_eq!(expired.status, ExportStatus::Expired);
+        assert_eq!(expired.expires_at.as_deref(), Some("2026-11-21T10:00:00Z"));
+        assert_eq!(
+            parse(r#"{"id":11,"status":"processing","expires_at":null}"#).expires_at,
+            None
+        );
+        assert_eq!(parse(r#"{"id":12,"status":"failed"}"#).expires_at, None);
+    }
+
+    #[test]
+    fn export_request_sends_the_ids_and_the_local_timestamp() {
+        let body = serde_json::to_value(ExportRequest {
+            invoice_ids: &[3, 1],
+            local_timestamp: "2026-11-21T15:30:00",
+        })
+        .unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"invoice_ids": [3, 1], "local_timestamp": "2026-11-21T15:30:00"})
+        );
+    }
+}

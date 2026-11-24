@@ -1,0 +1,27 @@
+meta {
+  name: Delete tax
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/taxes/{{taxId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes a catalog tax. Owner only. Invoices keep their copied name and rate; their `tax_id` becomes `null`.
+
+  - `204`; `404 tax.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

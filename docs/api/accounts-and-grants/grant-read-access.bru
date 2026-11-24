@@ -1,0 +1,35 @@
+meta {
+  name: Grant read access
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/me/grants
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "username": "{{readerUsername}}"
+  }
+}
+
+docs {
+  Gives another user read access to the caller's account.
+
+  - Body: `{ "username" }`.
+  - `201 { "reader": UserSummary, "created_at" }`.
+  - `422 grant.self` when granting to yourself; `404 user.not_found` for an unknown username; `409 grant.duplicated` when already granted.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

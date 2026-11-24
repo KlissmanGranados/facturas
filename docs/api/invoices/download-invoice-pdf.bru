@@ -1,0 +1,28 @@
+meta {
+  name: Download invoice PDF
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}/pdf
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Renders the invoice as a PDF (US Letter) and serves it as a download. Readers allowed.
+
+  - `200 application/pdf` with `Content-Disposition: attachment; filename="factura-000001.pdf"` (`invoice-000001.pdf` when the account locale is `en`).
+  - `404 invoice.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

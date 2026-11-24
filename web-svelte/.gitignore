@@ -1,0 +1,46 @@
+# =============================================================================
+# WEB — SvelteKit + Vite + TypeScript + pnpm
+# =============================================================================
+
+# ---------- Dependencias ----------
+node_modules
+
+# ---------- Output de build ----------
+.output
+.vercel
+.netlify
+.wrangler
+/.svelte-kit
+/build
+
+# ---------- TypeScript ----------
+*.tsbuildinfo
+
+# ---------- pnpm ----------
+.pnpm-store/
+
+# ---------- Entorno y secretos ----------
+.env
+.env.*
+!.env.example
+!.env.test
+
+# ---------- Vite ----------
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# ---------- IDEs y editores ----------
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+
+# ---------- OS ----------
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ---------- Logs ----------
+*.log

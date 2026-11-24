@@ -1,0 +1,145 @@
+# Facturador multiusuario
+
+Sistema de facturación multiusuario con backend en Rust (PostgreSQL) y dos clientes — web y escritorio — que consumen el mismo API REST.
+
+## Componentes
+
+| Carpeta | Tecnología | Descripción |
+| --- | --- | --- |
+| [`backend/`](backend/) | Rust · axum · sqlx · PostgreSQL | API REST, arquitectura hexagonal |
+| [`web-svelte/`](web-svelte/) | SvelteKit 3 · Svelte 5 · TypeScript · Vite | Cliente web SPA |
+| [`desktop/`](desktop/) | Rust · egui/eframe | Cliente de escritorio |
+| [`docs/api/`](docs/api/) | Bruno | Colección de todos los endpoints del API |
+| [`docs/comments/`](docs/comments/) | Markdown | Documentación técnica detallada |
+
+El contrato del API está en [`docs/comments/api-contract.md`](docs/comments/api-contract.md).
+
+## Documentación técnica
+
+El código fuente no lleva comentarios. Toda la documentación de diseño, arquitectura y decisiones está en `docs/comments/`:
+
+| Documento | Contenido |
+| --- | --- |
+| [Backend](docs/comments/backend.md) | Arquitectura hexagonal, autorización, modelo de datos, reglas de negocio, i18n |
+| [Desktop](docs/comments/desktop.md) | Capas, dominio, sesión, estado de solo lectura, editor, exports, i18n, tema |
+| [Web](docs/comments/web.md) | Cliente web vanilla JS — estructura, puertos, rutas, decisiones, pruebas |
+| [Infraestructura](docs/comments/infrastructure.md) | Docker, volúmenes, redes, puertos |
+
+## Usuarios y permisos
+
+- Un usuario **admin** crea los demás usuarios (rol `admin` o `user`).
+- Cada usuario tiene su propia cuenta con clientes, impuestos, facturas, adjuntos y configuración.
+- El propietario de una cuenta puede otorgar **acceso de lectura** a otro usuario (por ejemplo, a su contador) y retirarlo en cualquier momento.
+- Un lector ve los datos de la cuenta compartida pero no puede crear, editar ni eliminar nada.
+
+## Idiomas
+
+Español e inglés. Los textos de las interfaces y los mensajes del API están centralizados en archivos de traducción:
+
+- **Backend:** `backend/locales/{es,en}.json`
+- **Desktop:** `desktop/locales/{es,en}.json`
+- **Web:** usa los mismos archivos de escritorio desde `web-svelte/src/lib/i18n/locales`
+
+El API responde en el idioma indicado en la cabecera `Accept-Language`.
+
+---
+
+## Levantar con Docker
+
+`docker-compose.yml` define tres servicios:
+
+| Servicio | Puerto | Descripción |
+| --- | --- | --- |
+| `db` | `127.0.0.1:55432` | PostgreSQL 17 con volumen `pgdata` |
+| `backend` | `8080` | API REST; espera a `db` y aplica migraciones al arrancar |
+| `web` | `8081` | Compila `web-svelte/` con `pnpm build` y sirve el estático con nginx; reenvía `/api/` al backend |
+
+### 1. Crear `.env`
+
+Copia estas variables en un archivo `.env` en la raíz del proyecto:
+
+```dotenv
+POSTGRES_USER=facturas
+POSTGRES_PASSWORD=una-clave-para-la-base
+POSTGRES_DB=facturas
+JWT_SECRET=un-secreto-aleatorio-de-al-menos-32-bytes
+JWT_TTL_MINUTES=720
+CORS_ALLOWED_ORIGINS=http://localhost:8081
+MAX_UPLOAD_BYTES=10485760
+DEFAULT_LOCALE=es
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=una-clave-segura
+ADMIN_DISPLAY_NAME=Administrador
+```
+
+Las variables `POSTGRES_*` son opcionales (por defecto `facturas`/`facturas`/`facturas`). El compose las usa para armar `DATABASE_URL` del backend, por lo que un `DATABASE_URL` en `.env` se ignora dentro de Docker. El usuario admin se crea solo si no existe ninguno.
+
+### 2. Arrancar
+
+```bash
+docker compose up -d --build
+```
+
+### 3. Acceder
+
+Abre `http://localhost:8081` e inicia sesión con las credenciales del admin.
+
+Para empezar con la base vacía: `docker compose down -v` (borra volúmenes incluidos los adjuntos) y vuelve a levantar.
+
+---
+
+## Desarrollo sin Docker
+
+Levanta solo la base de datos con Docker y ejecuta cada componente por separado:
+
+```bash
+# Base de datos
+docker compose up -d db
+
+# Backend
+cd backend
+DATABASE_URL=postgres://facturas:facturas@localhost:55432/facturas \
+JWT_SECRET=un-secreto-aleatorio-de-al-menos-32-bytes \
+ADMIN_USERNAME=admin \
+ADMIN_PASSWORD=una-clave-segura \
+cargo run
+
+# Cliente web (en otra terminal)
+cd web-svelte
+pnpm install
+pnpm dev
+
+# Cliente escritorio (en otra terminal)
+cd desktop
+FACTURAS_API_URL=http://localhost:8080 cargo run
+```
+
+### Cliente web — comandos
+
+Desde `web-svelte/` (requiere Node 24 y pnpm):
+
+| Comando | Descripción |
+| --- | --- |
+| `pnpm dev` | Vite dev server en `http://localhost:8081` con HMR; reenvía `/api` a `localhost:8080` |
+| `pnpm build` | Compila estático a `build/` con `200.html` para SPA fallback |
+| `pnpm preview` | Sirve `build/` en `localhost:8081` con reenvío de `/api` |
+| `pnpm test` | Ejecuta pruebas con Vitest |
+| `pnpm check` | Verifica tipos con svelte-check + TypeScript |
+
+Para apuntar a otro backend en desarrollo: `FACTURAS_API_URL=http://host:puerto pnpm dev`. Para compilar contra un servidor fijo: `VITE_API_URL=https://api.ejemplo.com pnpm build`.
+
+### Cliente web — notas
+
+- Por defecto llama al API en el mismo origen (`/api/v1`). Si se compila contra otro servidor, el backend debe incluir ese origen en `CORS_ALLOWED_ORIGINS`.
+- La sesión se guarda en `sessionStorage`: sobrevive a recargar pero se pierde al cerrar la pestaña.
+- PDF, ZIP de exportaciones y CSV usan la descarga del navegador; los adjuntos se abren en una pestaña nueva.
+
+---
+
+## Datos del sistema anterior
+
+La carpeta `data/` contiene la base SQLite de la versión monousuario. No se migra automáticamente a PostgreSQL.
+
+## Licencia
+
+MIT

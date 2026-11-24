@@ -1,0 +1,914 @@
+//! Invoice PDF layout: US Letter, issuer header, bill-to and currency blocks,
+//! items table that continues on new pages, totals, notes and page footers.
+
+use crate::application::invoices::InvoiceDocument;
+use crate::domain::invoice::{Invoice, InvoiceItem};
+
+use super::document::{Color, Page, PdfDocument};
+use super::fonts::Font;
+use super::labels::{Labels, fill};
+
+const PAGE_WIDTH: f32 = 612.0;
+const PAGE_HEIGHT: f32 = 792.0;
+const MARGIN: f32 = 48.0;
+const RIGHT: f32 = PAGE_WIDTH - MARGIN;
+const CONTENT_WIDTH: f32 = RIGHT - MARGIN;
+const CONTENT_TOP: f32 = 56.0;
+const CONTENT_BOTTOM: f32 = PAGE_HEIGHT - 72.0;
+const FOOTER_RULE: f32 = PAGE_HEIGHT - 52.0;
+const FOOTER_TEXT: f32 = PAGE_HEIGHT - 40.0;
+const ACCENT_BAR: f32 = 8.0;
+const BASELINE_RATIO: f32 = 0.78;
+
+const INK: Color = Color::rgb(15, 23, 42);
+const MUTED: Color = Color::rgb(100, 116, 139);
+const ACCENT: Color = Color::rgb(30, 58, 138);
+const RULE: Color = Color::rgb(226, 232, 240);
+const ZEBRA: Color = Color::rgb(248, 250, 252);
+const WHITE: Color = Color::rgb(255, 255, 255);
+
+const TITLE_SIZE: f32 = 26.0;
+const ISSUER_SIZE: f32 = 15.0;
+const BODY_SIZE: f32 = 9.5;
+const SMALL_SIZE: f32 = 8.0;
+const CAPTION_SIZE: f32 = 7.5;
+const LINE: f32 = 13.0;
+const SMALL_LINE: f32 = 11.0;
+
+const PARTY_WIDTH: f32 = 250.0;
+const CURRENCY_X: f32 = MARGIN + 290.0;
+const TABLE_HEADER_HEIGHT: f32 = 22.0;
+const ROW_PADDING: f32 = 6.0;
+const CELL_PADDING: f32 = 8.0;
+const INDEX_RIGHT: f32 = MARGIN + 22.0;
+const DESCRIPTION_X: f32 = MARGIN + 32.0;
+const AMOUNT_RIGHT: f32 = RIGHT - CELL_PADDING;
+const UNIT_PRICE_RIGHT: f32 = AMOUNT_RIGHT - 100.0;
+const QUANTITY_RIGHT: f32 = UNIT_PRICE_RIGHT - 95.0;
+const DESCRIPTION_WIDTH: f32 = QUANTITY_RIGHT - 52.0 - DESCRIPTION_X;
+const TOTALS_WIDTH: f32 = 240.0;
+const TOTALS_X: f32 = RIGHT - TOTALS_WIDTH;
+const TOTALS_ROW: f32 = 18.0;
+const TOTAL_BAND: f32 = 28.0;
+const SECTION_GAP: f32 = 22.0;
+const ELLIPSIS: &str = "…";
+/// Fewer description lines than this are not worth splitting a row for.
+const MIN_SPLIT_LINES: usize = 3;
+
+/// Splits `text` into lines no wider than `max_width`, keeping paragraph
+/// breaks and cutting words that do not fit on a line of their own.
+fn wrap(text: &str, font: Font, size: f32, max_width: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.lines() {
+        let mut current = String::new();
+        for word in paragraph.split_whitespace() {
+            let candidate = if current.is_empty() {
+                word.to_string()
+            } else {
+                format!("{current} {word}")
+            };
+            if font.width(&candidate, size) <= max_width {
+                current = candidate;
+                continue;
+            }
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
+            for c in word.chars() {
+                let mut next = current.clone();
+                next.push(c);
+                if font.width(&next, size) > max_width && !current.is_empty() {
+                    lines.push(std::mem::take(&mut current));
+                    current.push(c);
+                } else {
+                    current = next;
+                }
+            }
+        }
+        lines.push(current);
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines
+}
+
+/// Shortens `text` with an ellipsis so it fits in `max_width`.
+fn fit(text: &str, font: Font, size: f32, max_width: f32) -> String {
+    if font.width(text, size) <= max_width {
+        return text.to_string();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let candidate = format!("{}{ELLIPSIS}", chars.iter().collect::<String>().trim_end());
+        if font.width(&candidate, size) <= max_width {
+            return candidate;
+        }
+    }
+    ELLIPSIS.into()
+}
+
+fn non_blank(values: impl IntoIterator<Item = String>) -> Vec<String> {
+    values
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+/// Page cursor using top-down coordinates (points from the top edge).
+struct Writer {
+    document: PdfDocument,
+    top: f32,
+}
+
+impl Writer {
+    fn page(&mut self) -> &mut Page {
+        let pages = self.document.pages_mut();
+        let last = pages.len() - 1;
+        &mut pages[last]
+    }
+
+    fn new_page(&mut self) {
+        let page = self.document.add_page();
+        page.fill_rect(
+            0.0,
+            PAGE_HEIGHT - ACCENT_BAR,
+            PAGE_WIDTH,
+            ACCENT_BAR,
+            ACCENT,
+        );
+        self.top = CONTENT_TOP;
+    }
+
+    fn fits(&self, height: f32) -> bool {
+        self.top + height <= CONTENT_BOTTOM
+    }
+
+    /// Description lines of one table row that still fit on this page.
+    fn lines_that_fit(&self) -> usize {
+        ((CONTENT_BOTTOM - self.top - 2.0 * ROW_PADDING) / LINE)
+            .floor()
+            .max(0.0) as usize
+    }
+
+    /// Description lines that fit right below the table header of a new page.
+    fn lines_per_table_page() -> usize {
+        ((CONTENT_BOTTOM - CONTENT_TOP - TABLE_HEADER_HEIGHT - 2.0 * ROW_PADDING) / LINE).floor()
+            as usize
+    }
+
+    /// Draws `text` whose glyph box starts `top` points below the page top.
+    fn text(&mut self, x: f32, top: f32, font: Font, size: f32, color: Color, text: &str) {
+        let baseline = PAGE_HEIGHT - top - size * BASELINE_RATIO;
+        self.page().text(x, baseline, font, size, color, text);
+    }
+
+    fn text_right(
+        &mut self,
+        right: f32,
+        top: f32,
+        font: Font,
+        size: f32,
+        color: Color,
+        text: &str,
+    ) {
+        let x = right - font.width(text, size);
+        self.text(x, top, font, size, color, text);
+    }
+
+    fn rect(&mut self, x: f32, top: f32, width: f32, height: f32, color: Color) {
+        self.page()
+            .fill_rect(x, PAGE_HEIGHT - top - height, width, height, color);
+    }
+
+    fn rule(&mut self, from: f32, to: f32, top: f32, width: f32, color: Color) {
+        let y = PAGE_HEIGHT - top;
+        self.page().line((from, y), (to, y), width, color);
+    }
+}
+
+struct InvoiceLayout<'a> {
+    labels: &'static Labels,
+    document: &'a InvoiceDocument,
+    writer: Writer,
+}
+
+impl InvoiceLayout<'_> {
+    fn invoice(&self) -> &Invoice {
+        &self.document.view.invoice
+    }
+
+    fn currency_symbol(&self) -> String {
+        let invoice = self.invoice();
+        let symbol = invoice.currency_symbol.trim();
+        if symbol.is_empty() {
+            invoice.currency_code.clone()
+        } else {
+            symbol.to_string()
+        }
+    }
+
+    fn money(&self, value: f64) -> String {
+        self.labels.money(value, &self.currency_symbol())
+    }
+
+    fn rate_text(&self) -> String {
+        let invoice = self.invoice();
+        fill(
+            self.labels.rate_value,
+            &[
+                ("reference", &invoice.rate_currency_code),
+                ("rate", &self.labels.rate(invoice.exchange_rate)),
+                ("currency", &invoice.currency_code),
+            ],
+        )
+    }
+
+    fn header(&mut self) {
+        let labels = self.labels;
+        let settings = &self.document.settings;
+        let top = self.writer.top;
+
+        let mut left = top;
+        if settings.issuer_name.trim().is_empty() {
+            self.writer.text(
+                MARGIN,
+                left,
+                Font::Bold,
+                BODY_SIZE,
+                MUTED,
+                labels.issuer_missing,
+            );
+            left += LINE;
+        } else {
+            let name = fit(
+                settings.issuer_name.trim(),
+                Font::Bold,
+                ISSUER_SIZE,
+                PARTY_WIDTH + 40.0,
+            );
+            self.writer
+                .text(MARGIN, left, Font::Bold, ISSUER_SIZE, INK, &name);
+            left += ISSUER_SIZE + 6.0;
+            let details = non_blank([
+                settings.issuer_document.clone(),
+                settings.issuer_address.clone(),
+                settings.issuer_phone.clone(),
+                settings.issuer_email.clone(),
+            ]);
+            for detail in details {
+                for line in wrap(&detail, Font::Regular, BODY_SIZE, PARTY_WIDTH + 40.0) {
+                    self.writer
+                        .text(MARGIN, left, Font::Regular, BODY_SIZE, MUTED, &line);
+                    left += LINE;
+                }
+            }
+        }
+
+        let mut right = top;
+        self.writer
+            .text_right(RIGHT, right, Font::Bold, TITLE_SIZE, ACCENT, labels.title);
+        right += TITLE_SIZE + 6.0;
+        let number = self.invoice().invoice_number.trim().to_string();
+        let number = if number.is_empty() {
+            labels.no_number.to_string()
+        } else {
+            fill(labels.number, &[("number", &number)])
+        };
+        self.writer
+            .text_right(RIGHT, right, Font::Bold, 11.0, INK, &number);
+        right += 18.0;
+        let date = self.labels.date(self.invoice().date);
+        let date_width = Font::Bold.width(&date, BODY_SIZE);
+        self.writer.text_right(
+            RIGHT - date_width - 10.0,
+            right,
+            Font::Regular,
+            BODY_SIZE,
+            MUTED,
+            labels.issue_date,
+        );
+        self.writer
+            .text_right(RIGHT, right, Font::Bold, BODY_SIZE, INK, &date);
+        right += LINE;
+
+        self.writer.top = left.max(right) + 16.0;
+        let top = self.writer.top;
+        self.writer.rule(MARGIN, RIGHT, top, 1.0, RULE);
+        self.writer.top += SECTION_GAP;
+    }
+
+    fn client_lines(&self) -> (String, Vec<String>) {
+        let invoice = self.invoice();
+        let view = &self.document.view;
+        match &self.document.client {
+            Some(client) => {
+                let location = non_blank([client.address.clone(), client.city.clone()]).join(", ");
+                (
+                    client.name.clone(),
+                    non_blank([
+                        format!("{} {}", client.document_type, client.document_number),
+                        location,
+                        client.phone.clone(),
+                        client.email.clone(),
+                    ]),
+                )
+            }
+            None if !view.client_name.trim().is_empty() => (
+                view.client_name.clone(),
+                non_blank([format!(
+                    "{} {}",
+                    view.client_document_type, view.client_document_number
+                )]),
+            ),
+            None => (
+                fill(
+                    self.labels.unknown_client,
+                    &[("id", &invoice.client_id.to_string())],
+                ),
+                Vec::new(),
+            ),
+        }
+    }
+
+    fn parties(&mut self) {
+        let labels = self.labels;
+        let top = self.writer.top;
+
+        let mut left = top;
+        self.writer.text(
+            MARGIN,
+            left,
+            Font::Bold,
+            CAPTION_SIZE,
+            MUTED,
+            labels.bill_to,
+        );
+        left += CAPTION_SIZE + 8.0;
+        let (name, details) = self.client_lines();
+        for line in wrap(&name, Font::Bold, 11.0, PARTY_WIDTH) {
+            self.writer.text(MARGIN, left, Font::Bold, 11.0, INK, &line);
+            left += 15.0;
+        }
+        left += 2.0;
+        for detail in details {
+            for line in wrap(&detail, Font::Regular, BODY_SIZE, PARTY_WIDTH) {
+                self.writer
+                    .text(MARGIN, left, Font::Regular, BODY_SIZE, MUTED, &line);
+                left += LINE;
+            }
+        }
+
+        let mut right = top;
+        self.writer.text(
+            CURRENCY_X,
+            right,
+            Font::Bold,
+            CAPTION_SIZE,
+            MUTED,
+            labels.currency,
+        );
+        right += CAPTION_SIZE + 8.0;
+        let invoice = self.invoice().clone();
+        let symbol = self.currency_symbol();
+        let currency = if symbol == invoice.currency_code {
+            invoice.currency_code.clone()
+        } else {
+            format!("{} ({symbol})", invoice.currency_code)
+        };
+        self.writer
+            .text(CURRENCY_X, right, Font::Bold, 11.0, INK, &currency);
+        right += 15.0 + 2.0;
+        if invoice.needs_exchange_rate() {
+            let rate = format!("{}: {}", labels.exchange_rate, self.rate_text());
+            self.writer
+                .text(CURRENCY_X, right, Font::Regular, BODY_SIZE, MUTED, &rate);
+            right += LINE;
+        }
+
+        self.writer.top = left.max(right) + SECTION_GAP;
+    }
+
+    fn table_header(&mut self) {
+        let labels = self.labels;
+        let top = self.writer.top;
+        self.writer
+            .rect(MARGIN, top, CONTENT_WIDTH, TABLE_HEADER_HEIGHT, ACCENT);
+        let text_top = top + (TABLE_HEADER_HEIGHT - CAPTION_SIZE) / 2.0;
+        let caption = |writer: &mut Writer, text: &str, right: Option<f32>, x: f32| match right {
+            Some(right) => {
+                writer.text_right(right, text_top, Font::Bold, CAPTION_SIZE, WHITE, text)
+            }
+            None => writer.text(x, text_top, Font::Bold, CAPTION_SIZE, WHITE, text),
+        };
+        caption(&mut self.writer, labels.col_index, Some(INDEX_RIGHT), 0.0);
+        caption(
+            &mut self.writer,
+            labels.col_description,
+            None,
+            DESCRIPTION_X,
+        );
+        caption(
+            &mut self.writer,
+            labels.col_quantity,
+            Some(QUANTITY_RIGHT),
+            0.0,
+        );
+        caption(
+            &mut self.writer,
+            labels.col_unit_price,
+            Some(UNIT_PRICE_RIGHT),
+            0.0,
+        );
+        caption(&mut self.writer, labels.col_amount, Some(AMOUNT_RIGHT), 0.0);
+        self.writer.top += TABLE_HEADER_HEIGHT;
+    }
+
+    fn items(&mut self) {
+        self.table_header();
+        let items: Vec<_> = self
+            .invoice()
+            .items
+            .iter()
+            .filter(|item| !item.description.trim().is_empty())
+            .cloned()
+            .collect();
+        if items.is_empty() {
+            let top = self.writer.top + ROW_PADDING + 4.0;
+            self.writer.text(
+                DESCRIPTION_X,
+                top,
+                Font::Regular,
+                BODY_SIZE,
+                MUTED,
+                self.labels.no_items,
+            );
+            self.writer.top += LINE + 2.0 * ROW_PADDING + 8.0;
+            let top = self.writer.top;
+            self.writer.rule(MARGIN, RIGHT, top, 0.5, RULE);
+        }
+        for (index, item) in items.iter().enumerate() {
+            let mut lines = wrap(
+                &item.description,
+                Font::Regular,
+                BODY_SIZE,
+                DESCRIPTION_WIDTH,
+            );
+            if lines.is_empty() {
+                lines.push(String::new());
+            }
+            let mut first = 0;
+            while first < lines.len() {
+                let remaining = lines.len() - first;
+                let mut capacity = self.writer.lines_that_fit();
+                // Move to a new page when the rest does not fit here and either
+                // almost nothing fits, or the whole row would fit on a new page.
+                let row_fits_on_new_page =
+                    first == 0 && remaining <= Writer::lines_per_table_page();
+                if remaining > capacity && (capacity < MIN_SPLIT_LINES || row_fits_on_new_page) {
+                    self.writer.new_page();
+                    self.table_header();
+                    capacity = self.writer.lines_that_fit();
+                }
+                let count = remaining.min(capacity.max(1));
+                self.item_chunk(index, item, &lines[first..first + count], first == 0);
+                first += count;
+            }
+        }
+        self.writer.top += SECTION_GAP - 6.0;
+    }
+
+    /// Draws `lines` of one item as a table row; the first chunk of an item
+    /// also carries its number, quantity and amounts.
+    fn item_chunk(&mut self, index: usize, item: &InvoiceItem, lines: &[String], first: bool) {
+        let height = lines.len() as f32 * LINE + 2.0 * ROW_PADDING;
+        let top = self.writer.top;
+        if index % 2 == 1 {
+            self.writer.rect(MARGIN, top, CONTENT_WIDTH, height, ZEBRA);
+        }
+        let text_top = top + ROW_PADDING + 1.5;
+        for (line_index, line) in lines.iter().enumerate() {
+            self.writer.text(
+                DESCRIPTION_X,
+                text_top + line_index as f32 * LINE,
+                Font::Regular,
+                BODY_SIZE,
+                INK,
+                line,
+            );
+        }
+        if first {
+            let quantity = self.labels.quantity(item.quantity);
+            let unit_price = self.money(item.unit_price);
+            let amount = self.money(item.subtotal());
+            let number = (index + 1).to_string();
+            self.writer.text_right(
+                INDEX_RIGHT,
+                text_top,
+                Font::Regular,
+                BODY_SIZE,
+                MUTED,
+                &number,
+            );
+            self.writer.text_right(
+                QUANTITY_RIGHT,
+                text_top,
+                Font::Regular,
+                BODY_SIZE,
+                INK,
+                &quantity,
+            );
+            self.writer.text_right(
+                UNIT_PRICE_RIGHT,
+                text_top,
+                Font::Regular,
+                BODY_SIZE,
+                INK,
+                &unit_price,
+            );
+            self.writer
+                .text_right(AMOUNT_RIGHT, text_top, Font::Bold, BODY_SIZE, INK, &amount);
+        }
+        self.writer.top += height;
+        let bottom = self.writer.top;
+        self.writer.rule(MARGIN, RIGHT, bottom, 0.5, RULE);
+    }
+
+    fn totals(&mut self) {
+        let labels = self.labels;
+        let invoice = self.invoice().clone();
+        let totals = invoice.totals();
+        let mut rows = vec![(labels.subtotal.to_string(), self.money(totals.subtotal))];
+        for tax in &invoice.taxes {
+            rows.push((
+                format!("{} ({})", tax.name, labels.percent(tax.rate)),
+                self.money(tax.amount(totals.subtotal)),
+            ));
+        }
+        let converts = invoice.needs_exchange_rate();
+        let height = rows.len() as f32 * TOTALS_ROW
+            + TOTAL_BAND
+            + if converts {
+                TOTALS_ROW + SMALL_LINE + 6.0
+            } else {
+                0.0
+            };
+        if !self.writer.fits(height) {
+            self.writer.new_page();
+        }
+
+        let label_x = TOTALS_X + CELL_PADDING;
+        for (label, value) in rows {
+            let top = self.writer.top + 4.0;
+            let label = fit(&label, Font::Regular, BODY_SIZE, TOTALS_WIDTH - 110.0);
+            self.writer
+                .text(label_x, top, Font::Regular, BODY_SIZE, MUTED, &label);
+            self.writer
+                .text_right(AMOUNT_RIGHT, top, Font::Regular, BODY_SIZE, INK, &value);
+            self.writer.top += TOTALS_ROW;
+        }
+
+        let top = self.writer.top + 2.0;
+        self.writer
+            .rect(TOTALS_X, top, TOTALS_WIDTH, TOTAL_BAND - 4.0, ACCENT);
+        let text_top = top + (TOTAL_BAND - 4.0 - 11.0) / 2.0;
+        let total_label = fill(labels.total, &[("code", &invoice.currency_code)]);
+        self.writer
+            .text(label_x, text_top, Font::Bold, 10.0, WHITE, &total_label);
+        let total = self.money(totals.total);
+        self.writer.text_right(
+            AMOUNT_RIGHT,
+            text_top - 0.5,
+            Font::Bold,
+            12.0,
+            WHITE,
+            &total,
+        );
+        self.writer.top += TOTAL_BAND;
+
+        if converts {
+            let top = self.writer.top + 4.0;
+            let equivalent = fill(labels.equivalent, &[("code", &invoice.rate_currency_code)]);
+            let symbol = if invoice.rate_currency_symbol.trim().is_empty() {
+                &invoice.rate_currency_code
+            } else {
+                &invoice.rate_currency_symbol
+            };
+            let amount = labels.money(totals.total_in_rate_currency, symbol);
+            self.writer
+                .text(label_x, top, Font::Regular, BODY_SIZE, MUTED, &equivalent);
+            self.writer
+                .text_right(AMOUNT_RIGHT, top, Font::Bold, BODY_SIZE, INK, &amount);
+            self.writer.top += TOTALS_ROW;
+            let rate = format!("{}: {}", labels.exchange_rate, self.rate_text());
+            let top = self.writer.top;
+            self.writer
+                .text_right(AMOUNT_RIGHT, top, Font::Regular, SMALL_SIZE, MUTED, &rate);
+            self.writer.top += SMALL_LINE;
+        }
+        self.writer.top += SECTION_GAP;
+    }
+
+    fn notes(&mut self) {
+        let notes = self.invoice().notes.trim().to_string();
+        if notes.is_empty() {
+            return;
+        }
+        if !self.writer.fits(CAPTION_SIZE + 8.0 + LINE) {
+            self.writer.new_page();
+        }
+        let top = self.writer.top;
+        self.writer.text(
+            MARGIN,
+            top,
+            Font::Bold,
+            CAPTION_SIZE,
+            MUTED,
+            self.labels.notes,
+        );
+        self.writer.top += CAPTION_SIZE + 8.0;
+        for line in wrap(&notes, Font::Regular, BODY_SIZE, CONTENT_WIDTH) {
+            if !self.writer.fits(LINE) {
+                self.writer.new_page();
+            }
+            let top = self.writer.top;
+            self.writer
+                .text(MARGIN, top, Font::Regular, BODY_SIZE, INK, &line);
+            self.writer.top += LINE;
+        }
+    }
+
+    fn footers(&mut self) {
+        let number = self.invoice().invoice_number.trim().to_string();
+        let footer = if number.is_empty() {
+            self.labels.footer_unnumbered.to_string()
+        } else {
+            fill(self.labels.footer, &[("number", &number)])
+        };
+        let pages = self.writer.document.pages_mut().len();
+        for index in 0..pages {
+            let page_label = fill(
+                self.labels.page,
+                &[
+                    ("page", &(index + 1).to_string()),
+                    ("pages", &pages.to_string()),
+                ],
+            );
+            let page = &mut self.writer.document.pages_mut()[index];
+            let rule_y = PAGE_HEIGHT - FOOTER_RULE;
+            page.line((MARGIN, rule_y), (RIGHT, rule_y), 0.5, RULE);
+            let baseline = PAGE_HEIGHT - FOOTER_TEXT - SMALL_SIZE * BASELINE_RATIO;
+            page.text(MARGIN, baseline, Font::Regular, SMALL_SIZE, MUTED, &footer);
+            let x = RIGHT - Font::Regular.width(&page_label, SMALL_SIZE);
+            page.text(x, baseline, Font::Regular, SMALL_SIZE, MUTED, &page_label);
+        }
+    }
+}
+
+/// File name offered for the downloaded PDF, e.g. `factura-000001.pdf`.
+pub fn file_name(document: &InvoiceDocument) -> String {
+    let labels = Labels::of(document.settings.locale);
+    let number: String = document
+        .view
+        .invoice
+        .invoice_number
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let number = if number.is_empty() {
+        document.view.invoice.id.to_string()
+    } else {
+        number
+    };
+    fill(labels.file_name, &[("number", &number)])
+}
+
+pub fn render(document: &InvoiceDocument) -> Vec<u8> {
+    let labels = Labels::of(document.settings.locale);
+    let number = document.view.invoice.invoice_number.trim();
+    let title = format!("{} {number}", labels.title);
+    let mut layout = InvoiceLayout {
+        labels,
+        document,
+        writer: Writer {
+            document: PdfDocument::new(PAGE_WIDTH, PAGE_HEIGHT, title.trim()),
+            top: CONTENT_TOP,
+        },
+    };
+    layout.writer.new_page();
+    layout.header();
+    layout.parties();
+    layout.items();
+    layout.totals();
+    layout.notes();
+    layout.footers();
+    layout.writer.document.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+
+    use super::*;
+    use crate::application::ports::InvoiceView;
+    use crate::domain::client::Client;
+    use crate::domain::invoice::{InvoiceItem, InvoiceStatus, InvoiceTax};
+    use crate::domain::settings::{Language, Settings};
+
+    fn sample(items: usize, locale: Language) -> InvoiceDocument {
+        InvoiceDocument {
+            view: InvoiceView {
+                invoice: Invoice {
+                    id: 9,
+                    invoice_number: "000123".into(),
+                    date: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
+                    client_id: 4,
+                    notes: "Pago a 15 días.\nGracias por su compra.".into(),
+                    currency_code: "VES".into(),
+                    currency_symbol: "Bs".into(),
+                    exchange_rate: 36.5,
+                    rate_currency_code: "USD".into(),
+                    rate_currency_symbol: "$".into(),
+                    status: InvoiceStatus::Pending,
+                    items: (0..items)
+                        .map(|index| {
+                            InvoiceItem::new(
+                                format!("Servicio de consultoría técnica número {index} con una descripción larga que debe ocupar varias líneas"),
+                                2.0,
+                                1825.0,
+                            )
+                        })
+                        .collect(),
+                    taxes: vec![InvoiceTax::new(Some(1), "IVA", 16.0)],
+                },
+                client_name: "Acme".into(),
+                client_document_type: "RIF".into(),
+                client_document_number: "J-123".into(),
+                attachment_count: 0,
+            },
+            client: Some(Client {
+                id: 4,
+                name: "Acme, C.A.".into(),
+                document_type: "RIF".into(),
+                document_number: "J-12345678-9".into(),
+                email: "pagos@acme.test".into(),
+                phone: "+58 212 555 0000".into(),
+                address: "Av. Principal".into(),
+                city: "Caracas".into(),
+                invoice_count: 1,
+            }),
+            settings: Settings {
+                issuer_name: "Mi Empresa, C.A.".into(),
+                issuer_document: "J-98765432-1".into(),
+                locale,
+                ..Settings::default()
+            },
+        }
+    }
+
+    fn text(pdf: &[u8]) -> String {
+        pdf.iter().map(|byte| char::from(*byte)).collect()
+    }
+
+    #[test]
+    fn renders_every_section_with_the_rate_in_the_new_direction() {
+        let pdf = render(&sample(2, Language::Es));
+        let content = text(&pdf);
+        assert!(pdf.starts_with(b"%PDF-1.4"));
+        assert!(content.contains("/Count 1"));
+        for expected in [
+            "(Recibo de pago)",
+            "(N.º 000123)",
+            "(20/11/2026)",
+            "(Mi Empresa, C.A.)",
+            "(FACTURAR A)",
+            "(Acme, C.A.)",
+            "(RIF J-12345678-9)",
+            "(Av. Principal, Caracas)",
+            "(VES \\(Bs\\))",
+            "(Tasa de cambio: 1 USD = 36,50 VES)",
+            "(Bs 3.650,00)",
+            "(Subtotal)",
+            "(Bs 7.300,00)",
+            "(IVA \\(16\u{a0}%\\))",
+            "(TOTAL VES)",
+            "(Bs 8.468,00)",
+            "(Equivalente en USD)",
+            "($232,00)",
+            "(NOTAS)",
+            "(Gracias por su compra.)",
+            "(Página 1 de 1)",
+        ] {
+            assert!(content.contains(expected), "missing {expected}");
+        }
+        assert!(!content.contains("(FACTURA)"));
+        assert!(content.contains("(Recibo de pago 000123 · Generado con Facturador)"));
+    }
+
+    #[test]
+    fn long_invoices_continue_on_new_pages_with_footers() {
+        let pdf = render(&sample(40, Language::En));
+        let content = text(&pdf);
+        let pages = content.matches("/Type /Page ").count();
+        assert!(pages >= 3, "{pages} pages");
+        assert!(content.contains(&format!("(Page {pages} of {pages})")));
+        let headers = content.matches("(DESCRIPTION)").count();
+        assert!(
+            headers == pages || headers == pages - 1,
+            "{headers} table headers"
+        );
+        assert!(content.contains("(Exchange rate: 1 USD = 36.50 VES)"));
+        assert!(content.contains("(Payment receipt)"));
+        assert!(!content.contains("(INVOICE)"));
+    }
+
+    /// Baselines (PDF y) of every drawn string, in drawing order.
+    fn baselines(content: &str) -> Vec<f32> {
+        content
+            .split(" Td (")
+            .filter_map(|chunk| chunk.split_whitespace().last()?.parse::<f32>().ok())
+            .collect()
+    }
+
+    #[test]
+    fn an_item_taller_than_a_page_continues_on_the_next_pages() {
+        let mut document = sample(1, Language::Es);
+        document.view.invoice.items[0].description = "palabra ".repeat(1000);
+        let content = text(&render(&document));
+        let footer_baseline = PAGE_HEIGHT - FOOTER_TEXT - SMALL_SIZE * BASELINE_RATIO;
+        let lowest_body_baseline = PAGE_HEIGHT - CONTENT_BOTTOM;
+        for y in baselines(&content) {
+            let is_footer = (y - footer_baseline).abs() < 0.01;
+            assert!(
+                is_footer || y >= lowest_body_baseline,
+                "text drawn at y={y}"
+            );
+        }
+        assert_eq!(
+            content.matches("palabra").count(),
+            1000,
+            "description words lost"
+        );
+        let pages = content.matches("/Type /Page ").count();
+        assert!(pages >= 2, "{pages} pages");
+        let headers = content.matches("(DESCRIPCIÓN)").count();
+        assert!(
+            headers >= pages - 1,
+            "{headers} table headers on {pages} pages"
+        );
+    }
+
+    #[test]
+    fn wrapping_keeps_lines_within_the_width_and_cuts_long_words() {
+        let lines = wrap(
+            "uno dos tres\n\nsupercalifragilistico",
+            Font::Regular,
+            10.0,
+            40.0,
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|line| Font::Regular.width(line, 10.0) <= 40.0)
+        );
+        assert_eq!(
+            lines.concat().replace(' ', ""),
+            "unodostressupercalifragilistico"
+        );
+        assert!(lines.contains(&String::new()));
+        assert_eq!(
+            fit("Descripción larga", Font::Bold, 10.0, 40.0)
+                .chars()
+                .last(),
+            Some('…')
+        );
+    }
+
+    #[test]
+    fn invoices_without_number_get_a_clean_footer() {
+        let mut document = sample(1, Language::Es);
+        document.view.invoice.invoice_number = "  ".into();
+        let content = text(&render(&document));
+        assert!(content.contains("(Generado con Facturador)"));
+        assert!(content.contains("(Sin número)"));
+        assert!(!content.contains("pago  ·"));
+    }
+
+    #[test]
+    fn file_name_is_localized_and_safe() {
+        let mut document = sample(1, Language::Es);
+        assert_eq!(file_name(&document), "factura-000123.pdf");
+        document.settings.locale = Language::En;
+        document.view.invoice.invoice_number = "A/1 2".into();
+        assert_eq!(file_name(&document), "invoice-A_1_2.pdf");
+    }
+}

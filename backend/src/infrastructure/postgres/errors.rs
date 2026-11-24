@@ -1,0 +1,42 @@
+use crate::domain::error::{ErrorCode, Failure};
+
+pub const USERS_USERNAME_KEY: &str = "users_username_key";
+pub const ACCOUNT_GRANTS_PAIR_KEY: &str = "account_grants_pair_key";
+pub const CLIENTS_DOCUMENT_KEY: &str = "clients_document_key";
+pub const TAXES_NAME_KEY: &str = "taxes_name_key";
+pub const INVOICES_NUMBER_KEY: &str = "invoices_number_key";
+pub const INVOICES_CLIENT_FKEY: &str = "invoices_client_fkey";
+
+fn constraint_code(constraint: &str) -> Option<ErrorCode> {
+    match constraint {
+        USERS_USERNAME_KEY => Some(ErrorCode::UserUsernameTaken),
+        ACCOUNT_GRANTS_PAIR_KEY => Some(ErrorCode::GrantDuplicated),
+        CLIENTS_DOCUMENT_KEY => Some(ErrorCode::ClientDocumentDuplicated),
+        TAXES_NAME_KEY => Some(ErrorCode::TaxNameDuplicated),
+        INVOICES_NUMBER_KEY => Some(ErrorCode::InvoiceNumberDuplicated),
+        INVOICES_CLIENT_FKEY => Some(ErrorCode::ClientHasInvoices),
+        _ => None,
+    }
+}
+
+pub fn failure(error: sqlx::Error) -> Failure {
+    if let sqlx::Error::Database(database) = &error
+        && (database.is_unique_violation() || database.is_foreign_key_violation())
+        && let Some(code) = database.constraint().and_then(constraint_code)
+    {
+        return Failure::new(code);
+    }
+    Failure::internal(error)
+}
+
+pub fn with_conflict_detail(
+    error: sqlx::Error,
+    conflict: impl FnOnce(Failure) -> Failure,
+) -> Failure {
+    let mapped = failure(error);
+    if mapped.code == ErrorCode::InternalUnexpected {
+        mapped
+    } else {
+        conflict(mapped)
+    }
+}

@@ -1,0 +1,78 @@
+import { describe, expect, it, vi } from 'vitest';
+import { newClient, newInvoice, newInvoiceItem, type AccountAccess, type User } from '#lib/domain';
+import { AppError } from './errors';
+import type { AttachmentPort, DocumentPort, ExportPort, InvoicePort } from './ports';
+import { ClientService, ExportService, InvoiceService } from './services';
+import { Session } from './session';
+
+const owner: AccountAccess = { owner: { id: 1, username: 'ana', displayName: 'Ana' }, permission: 'owner' };
+const reader: AccountAccess = { owner: { id: 2, username: 'beto', displayName: 'Beto' }, permission: 'read' };
+const documents: DocumentPort = { saveFile: vi.fn(), openFile: vi.fn() };
+
+describe('application services', () => {
+	it('rejects writes on read-only accounts without calling the server', async () => {
+		const port = { createClient: vi.fn(), updateClient: vi.fn(), deleteClient: vi.fn(), listClients: vi.fn() };
+		const service = new ClientService(port);
+		expect(() => service.save(reader, newClient())).toThrow(AppError);
+		await expect(service.delete(reader, 3)).rejects.toSatisfy((e: AppError) => e.detail.kind === 'read_only');
+		expect(port.createClient).not.toHaveBeenCalled();
+		expect(port.deleteClient).not.toHaveBeenCalled();
+	});
+
+	it('does not call the server when exporting with nothing selected', async () => {
+		const port = { requestExport: vi.fn() } as unknown as ExportPort;
+		const service = new ExportService(port, documents);
+		await expect(service.request(reader, [], new Date())).rejects.toSatisfy(
+			(e: AppError) => e.messageKey()[0] === 'invoices.export_none_selected'
+		);
+		expect(port.requestExport).not.toHaveBeenCalled();
+	});
+
+	it('requests exports with the local wall clock, readers included', async () => {
+		const requestExport = vi.fn().mockResolvedValue({ id: 1 });
+		const service = new ExportService({ requestExport } as unknown as ExportPort, documents);
+		await service.request(reader, [4, 2], new Date(2026, 10, 21, 15, 30, 0));
+		expect(requestExport).toHaveBeenCalledWith(2, [4, 2], '2026-11-21T15:30:00');
+	});
+
+	it('saves billable lines, resets the rate in one currency and reports attachment problems', async () => {
+		const createInvoice = vi.fn(async (_id: number, invoice) => ({ ...invoice, id: 10 }));
+		const invoices = { createInvoice } as unknown as InvoicePort;
+		const attachments = {
+			uploadAttachments: vi.fn().mockRejectedValue(new AppError({ kind: 'transport', detail: 'down' })),
+			deleteAttachment: vi.fn().mockResolvedValue(undefined)
+		} as unknown as AttachmentPort;
+		const service = new InvoiceService(invoices, attachments, documents);
+		const items = [
+			{ ...newInvoiceItem(), description: ' x ' },
+			{ ...newInvoiceItem(), description: '' }
+		];
+		const removed = [{ id: 5, invoiceId: 10, fileName: 'a', contentType: '', sizeBytes: 0, createdAt: '' }];
+		const file = new File(['1'], 'a.txt');
+		const outcome = await service.save(owner, { ...newInvoice(), exchangeRate: 7 }, items, [file], removed);
+		const sent = createInvoice.mock.calls[0][1];
+		expect(sent.items.map((i: { description: string }) => i.description)).toEqual(['x']);
+		expect(sent.exchangeRate).toBe(1);
+		expect(outcome.invoice.id).toBe(10);
+		expect(outcome.problems).toHaveLength(1);
+		expect(attachments.deleteAttachment).toHaveBeenCalledWith(1, 10, 5);
+	});
+});
+
+describe('session', () => {
+	const me: User = { id: 1, username: 'ana', displayName: 'Ana', role: 'user', createdAt: '' };
+
+	it('always lists the own account first and keeps the active one on refresh', () => {
+		const session = new Session(me, '', [reader]);
+		expect(session.accounts.map((a) => a.owner.id)).toEqual([1, 2]);
+		expect(session.isOwnActive).toBe(true);
+		expect(session.select(2)).toBe(true);
+		expect(session.canWrite).toBe(false);
+		session.setAccounts([owner, reader]);
+		expect(session.active.owner.id).toBe(2);
+		session.setAccounts([owner]);
+		expect(session.active.owner.id).toBe(1);
+		expect(session.select(99)).toBe(false);
+		expect(session.sharedWithMe()).toEqual([]);
+	});
+});

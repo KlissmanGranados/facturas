@@ -1,0 +1,27 @@
+meta {
+  name: Delete invoice
+  type: http
+  seq: 7
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes an invoice with its items, taxes, attachments and stored files. Owner only.
+
+  - `204`; `404 invoice.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

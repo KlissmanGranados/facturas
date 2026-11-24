@@ -1,0 +1,212 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use crate::domain::client::Client;
+use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
+use crate::domain::invoice::{
+    InvoiceDraft, InvoiceFilterInput, InvoiceInput, InvoiceStatus, next_invoice_number,
+};
+use crate::domain::settings::Settings;
+use crate::domain::user::User;
+
+use super::access::AccessService;
+use super::ports::{
+    ClientRepository, FileStorage, InvoiceRepository, InvoiceView, SettingsRepository,
+    TaxRepository,
+};
+
+/// Everything needed to render an invoice as a standalone document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvoiceDocument {
+    pub view: InvoiceView,
+    pub client: Option<Client>,
+    pub settings: Settings,
+}
+
+pub struct InvoiceService {
+    access: Arc<AccessService>,
+    invoices: Arc<dyn InvoiceRepository>,
+    clients: Arc<dyn ClientRepository>,
+    taxes: Arc<dyn TaxRepository>,
+    settings: Arc<dyn SettingsRepository>,
+    storage: Arc<dyn FileStorage>,
+}
+
+impl InvoiceService {
+    pub fn new(
+        access: Arc<AccessService>,
+        invoices: Arc<dyn InvoiceRepository>,
+        clients: Arc<dyn ClientRepository>,
+        taxes: Arc<dyn TaxRepository>,
+        settings: Arc<dyn SettingsRepository>,
+        storage: Arc<dyn FileStorage>,
+    ) -> Self {
+        Self {
+            access,
+            invoices,
+            clients,
+            taxes,
+            settings,
+            storage,
+        }
+    }
+
+    pub async fn list(
+        &self,
+        actor: &User,
+        account_id: i64,
+        filter: &InvoiceFilterInput,
+    ) -> DomainResult<Vec<InvoiceView>> {
+        self.access.require_read(actor, account_id).await?;
+        let filter = filter.prepare()?;
+        self.invoices.list(account_id, &filter).await
+    }
+
+    pub async fn next_number(&self, actor: &User, account_id: i64) -> DomainResult<String> {
+        self.access.require_read(actor, account_id).await?;
+        let numbers = self.invoices.numbers(account_id).await?;
+        Ok(next_invoice_number(&numbers))
+    }
+
+    pub async fn last_exchange_rate(
+        &self,
+        actor: &User,
+        account_id: i64,
+        currency_code: &str,
+        rate_currency_code: &str,
+    ) -> DomainResult<Option<f64>> {
+        self.access.require_read(actor, account_id).await?;
+        self.invoices
+            .last_exchange_rate(account_id, currency_code.trim(), rate_currency_code.trim())
+            .await
+    }
+
+    pub async fn get(&self, actor: &User, account_id: i64, id: i64) -> DomainResult<InvoiceView> {
+        self.access.require_read(actor, account_id).await?;
+        self.find(account_id, id).await
+    }
+
+    /// Invoice with its client and the account settings (issuer, language),
+    /// readable by the owner and by read-only grantees.
+    pub async fn document(
+        &self,
+        actor: &User,
+        account_id: i64,
+        id: i64,
+    ) -> DomainResult<InvoiceDocument> {
+        self.access.require_read(actor, account_id).await?;
+        let view = self.find(account_id, id).await?;
+        let client = self
+            .clients
+            .find(account_id, view.invoice.client_id)
+            .await?;
+        let settings = self.settings.find(account_id).await?.unwrap_or_default();
+        Ok(InvoiceDocument {
+            view,
+            client,
+            settings,
+        })
+    }
+
+    pub async fn create(
+        &self,
+        actor: &User,
+        account_id: i64,
+        input: InvoiceInput,
+    ) -> DomainResult<InvoiceView> {
+        self.access.require_owner(actor, account_id).await?;
+        let draft = self.prepare(account_id, input, None).await?;
+        let id = self.invoices.create(account_id, &draft).await?;
+        self.find(account_id, id).await
+    }
+
+    pub async fn update(
+        &self,
+        actor: &User,
+        account_id: i64,
+        id: i64,
+        input: InvoiceInput,
+    ) -> DomainResult<InvoiceView> {
+        self.access.require_owner(actor, account_id).await?;
+        if !self.invoices.exists(account_id, id).await? {
+            return Err(ErrorCode::InvoiceNotFound.into());
+        }
+        let draft = self.prepare(account_id, input, Some(id)).await?;
+        if !self.invoices.update(account_id, id, &draft).await? {
+            return Err(ErrorCode::InvoiceNotFound.into());
+        }
+        self.find(account_id, id).await
+    }
+
+    /// Changes the payment status; any status may follow any other.
+    pub async fn set_status(
+        &self,
+        actor: &User,
+        account_id: i64,
+        id: i64,
+        status: &str,
+    ) -> DomainResult<InvoiceView> {
+        self.access.require_owner(actor, account_id).await?;
+        let status = InvoiceStatus::parse(status)?;
+        if !self.invoices.set_status(account_id, id, status).await? {
+            return Err(ErrorCode::InvoiceNotFound.into());
+        }
+        self.find(account_id, id).await
+    }
+
+    pub async fn delete(&self, actor: &User, account_id: i64, id: i64) -> DomainResult<()> {
+        self.access.require_owner(actor, account_id).await?;
+        let stored = self
+            .invoices
+            .delete(account_id, id)
+            .await?
+            .ok_or(Failure::new(ErrorCode::InvoiceNotFound))?;
+        for name in stored {
+            if let Err(failure) = self.storage.delete(&name).await {
+                tracing::warn!(code = %failure.code, detail = ?failure.detail, "attachment file left behind");
+            }
+        }
+        Ok(())
+    }
+
+    async fn find(&self, account_id: i64, id: i64) -> DomainResult<InvoiceView> {
+        self.invoices
+            .find(account_id, id)
+            .await?
+            .ok_or(ErrorCode::InvoiceNotFound.into())
+    }
+
+    async fn prepare(
+        &self,
+        account_id: i64,
+        input: InvoiceInput,
+        exclude_id: Option<i64>,
+    ) -> DomainResult<InvoiceDraft> {
+        let client_belongs = input.client_id > 0
+            && self
+                .clients
+                .find(account_id, input.client_id)
+                .await?
+                .is_some();
+        let mut draft = input.prepare(client_belongs)?;
+        let catalog: HashSet<i64> = self
+            .taxes
+            .list(account_id)
+            .await?
+            .into_iter()
+            .map(|tax| tax.id)
+            .collect();
+        for tax in &mut draft.taxes {
+            tax.tax_id = tax.tax_id.filter(|id| catalog.contains(id));
+        }
+        if self
+            .invoices
+            .number_exists(account_id, &draft.invoice_number, exclude_id)
+            .await?
+        {
+            return Err(Failure::new(ErrorCode::InvoiceNumberDuplicated)
+                .with(ErrorParam::Number, &draft.invoice_number));
+        }
+        Ok(draft)
+    }
+}

@@ -1,0 +1,558 @@
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+
+use super::*;
+
+#[derive(Debug)]
+struct Recorded {
+    method: String,
+    target: String,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+struct Canned {
+    status: u16,
+    content_type: &'static str,
+    body: Vec<u8>,
+}
+
+fn json(status: u16, body: &str) -> Canned {
+    Canned {
+        status,
+        content_type: "application/json",
+        body: body.as_bytes().to_vec(),
+    }
+}
+
+fn read_request(stream: &mut BufReader<std::net::TcpStream>) -> Recorded {
+    let mut line = String::new();
+    stream.read_line(&mut line).unwrap();
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_string();
+    let target = parts.next().unwrap_or_default().to_string();
+    let mut headers = HashMap::new();
+    loop {
+        let mut header = String::new();
+        stream.read_line(&mut header).unwrap();
+        let header = header.trim_end();
+        if header.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            headers.insert(name.trim().to_lowercase(), value.trim().to_string());
+        }
+    }
+    let mut body = Vec::new();
+    if let Some(length) = headers.get("content-length") {
+        body.resize(length.parse().unwrap(), 0);
+        stream.read_exact(&mut body).unwrap();
+    } else if headers
+        .get("transfer-encoding")
+        .is_some_and(|v| v == "chunked")
+    {
+        loop {
+            let mut size = String::new();
+            stream.read_line(&mut size).unwrap();
+            let size = usize::from_str_radix(size.trim(), 16).unwrap();
+            let mut chunk = vec![0; size + 2];
+            stream.read_exact(&mut chunk).unwrap();
+            if size == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..size]);
+        }
+    }
+    Recorded {
+        method,
+        target,
+        headers,
+        body,
+    }
+}
+
+fn serve(responses: Vec<Canned>) -> (String, Receiver<Recorded>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (sender, receiver) = channel();
+    thread::spawn(move || {
+        for canned in responses {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let recorded = read_request(&mut reader);
+            sender.send(recorded).unwrap();
+            let mut stream = reader.into_inner();
+            let head = format!(
+                "HTTP/1.1 {} X\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                canned.status,
+                canned.content_type,
+                canned.body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(&canned.body).unwrap();
+            stream.flush().unwrap();
+        }
+    });
+    (address, receiver)
+}
+
+fn api(address: &str, token: Option<&str>, locale: Locale) -> HttpApi {
+    let api = HttpApi::new().unwrap();
+    api.set_server(address);
+    api.set_token(token.map(str::to_string));
+    api.set_locale(locale);
+    api
+}
+
+#[test]
+fn login_posts_credentials_with_language_and_no_token() {
+    let (address, requests) = serve(vec![json(
+        200,
+        r#"{"token":"abc","expires_at":"2026-11-21T10:00:00Z","user":{"id":3,"username":"ana","display_name":"Ana","role":"admin","created_at":"2026-11-20T10:00:00Z"}}"#,
+    )]);
+    let api = api(&address, None, Locale::En);
+    let result = api.login("ana", "secret123").unwrap();
+    assert_eq!(result.token, "abc");
+    assert_eq!(result.user.id, 3);
+    assert!(result.user.is_admin());
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.target, "/api/v1/auth/login");
+    assert_eq!(
+        request.headers.get("accept-language").map(String::as_str),
+        Some("en")
+    );
+    assert!(!request.headers.contains_key("authorization"));
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(body["username"], "ana");
+    assert_eq!(body["password"], "secret123");
+}
+
+#[test]
+fn accounts_send_the_bearer_token_and_map_permissions() {
+    let (address, requests) = serve(vec![json(
+        200,
+        r#"[{"owner":{"id":1,"username":"ana","display_name":"Ana"},"permission":"owner"},{"owner":{"id":2,"username":"luis","display_name":"Luis"},"permission":"read"}]"#,
+    )]);
+    let accounts = api(&address, Some("tok"), Locale::Es).accounts().unwrap();
+    assert_eq!(accounts.len(), 2);
+    assert!(accounts[0].is_writable());
+    assert!(!accounts[1].is_writable());
+    assert_eq!(accounts[1].owner.display_name, "Luis");
+    let request = requests.recv().unwrap();
+    assert_eq!(request.target, "/api/v1/accounts");
+    assert_eq!(
+        request.headers.get("authorization").map(String::as_str),
+        Some("Bearer tok")
+    );
+    assert_eq!(
+        request.headers.get("accept-language").map(String::as_str),
+        Some("es")
+    );
+}
+
+#[test]
+fn invoice_search_sends_only_non_empty_filters_and_maps_the_invoice() {
+    let (address, requests) = serve(vec![json(
+        200,
+        r#"[{"id":1,"invoice_number":"000001","date":"2026-11-20","client_id":4,"client_name":"Acme","client_document_type":"RIF","client_document_number":"J-123","notes":"","currency_code":"USD","currency_symbol":"$","exchange_rate":0.025,"rate_currency_code":"VES","rate_currency_symbol":"Bs","items":[{"id":1,"description":"Service","quantity":2.0,"unit_price":50.0,"subtotal":100.0}],"taxes":[{"id":1,"tax_id":1,"name":"IVA","rate":16.0,"amount":16.0}],"subtotal":100.0,"taxes_total":16.0,"total":116.0,"total_in_rate_currency":4640.0,"attachment_count":0}]"#,
+    )]);
+    let filter = InvoiceFilter {
+        client_document: " J-1 ".into(),
+        date_from: "2026-11-01".into(),
+        ..InvoiceFilter::default()
+    };
+    let invoices = api(&address, Some("t"), Locale::Es)
+        .search_invoices(9, &filter)
+        .unwrap();
+    let invoice = &invoices[0];
+    assert_eq!(invoice.id, Some(1));
+    assert_eq!(invoice.total(), 116.0);
+    assert_eq!(invoice.total_in_rate_currency(), 4640.0);
+    assert_eq!(invoice.taxes[0].tax_id, Some(1));
+    assert_eq!(invoice.status, crate::domain::InvoiceStatus::Pending);
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "GET");
+    assert_eq!(
+        request.target,
+        "/api/v1/accounts/9/invoices?client_document=J-1&date_from=2026-11-01"
+    );
+}
+
+#[test]
+fn create_invoice_sends_the_contract_body() {
+    let (address, requests) = serve(vec![json(
+        201,
+        r#"{"id":5,"invoice_number":"F1","date":"2026-11-20","client_id":2,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD","items":[],"taxes":[]}"#,
+    )]);
+    let invoice = Invoice {
+        invoice_number: "F1".into(),
+        date: "2026-11-20".into(),
+        client_id: 2,
+        items: vec![crate::domain::InvoiceItem {
+            description: "x".into(),
+            quantity: 1.0,
+            unit_price: 3.0,
+            ..crate::domain::InvoiceItem::new()
+        }],
+        taxes: vec![crate::domain::InvoiceTax {
+            id: None,
+            tax_id: None,
+            name: "IVA".into(),
+            rate: 16.0,
+        }],
+        ..Invoice::new()
+    };
+    let saved = api(&address, Some("t"), Locale::Es)
+        .create_invoice(9, &invoice)
+        .unwrap();
+    assert_eq!(saved.id, Some(5));
+    let request = requests.recv().unwrap();
+    assert_eq!(request.target, "/api/v1/accounts/9/invoices");
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(body["invoice_number"], "F1");
+    assert_eq!(body["client_id"], 2);
+    assert_eq!(body["items"][0]["unit_price"], 3.0);
+    assert!(body["items"][0].get("id").is_none());
+    assert!(body["taxes"][0]["tax_id"].is_null());
+    assert!(body.get("id").is_none());
+    assert!(body.get("status").is_none());
+}
+
+#[test]
+fn error_envelope_message_is_returned_as_is() {
+    let (address, _requests) = serve(vec![json(
+        409,
+        r#"{"error":{"code":"client.has_invoices","message":"No se puede eliminar: el cliente tiene 2 factura(s)"}}"#,
+    )]);
+    let error = api(&address, Some("t"), Locale::Es)
+        .delete_client(1, 4)
+        .unwrap_err();
+    assert_eq!(
+        error,
+        AppError::Server {
+            status: 409,
+            code: "client.has_invoices".into(),
+            message: "No se puede eliminar: el cliente tiene 2 factura(s)".into(),
+        }
+    );
+}
+
+#[test]
+fn unauthorized_maps_to_session_expiry() {
+    let (address, _requests) = serve(vec![json(
+        401,
+        r#"{"error":{"code":"auth.invalid_token","message":"Session expired"}}"#,
+    )]);
+    let error = api(&address, Some("old"), Locale::En)
+        .list_taxes(1)
+        .unwrap_err();
+    assert_eq!(
+        error,
+        AppError::Unauthorized {
+            message: "Session expired".into()
+        }
+    );
+    assert_eq!(
+        map_error(401, b"not json"),
+        AppError::Unauthorized {
+            message: String::new()
+        }
+    );
+    assert_eq!(
+        map_error(500, b"<html>"),
+        AppError::UnexpectedResponse { status: 500 }
+    );
+}
+
+#[test]
+fn delete_accepts_no_content_and_revoke_uses_the_reader_path() {
+    let (address, requests) = serve(vec![Canned {
+        status: 204,
+        content_type: "text/plain",
+        body: Vec::new(),
+    }]);
+    api(&address, Some("t"), Locale::Es).revoke(8).unwrap();
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "DELETE");
+    assert_eq!(request.target, "/api/v1/me/grants/8");
+}
+
+#[test]
+fn settings_round_trip_maps_theme_and_locale() {
+    let body = r#"{"currency_code":"VES","currency_symbol":"Bs","theme":"light","locale":"en","issuer_name":"Mi Negocio","issuer_document":"","issuer_address":"","issuer_phone":"","issuer_email":""}"#;
+    let (address, requests) = serve(vec![json(200, body), json(200, body)]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let settings = api.get_settings(3).unwrap();
+    assert_eq!(settings.theme, crate::domain::ThemeMode::Light);
+    assert_eq!(settings.locale, Locale::En);
+    api.put_settings(3, &settings).unwrap();
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/accounts/3/settings"
+    );
+    let put = requests.recv().unwrap();
+    assert_eq!(put.method, "PUT");
+    let sent: serde_json::Value = serde_json::from_slice(&put.body).unwrap();
+    assert_eq!(sent["theme"], "light");
+    assert_eq!(sent["locale"], "en");
+    assert_eq!(sent["currency_code"], "VES");
+}
+
+#[test]
+fn upload_sends_multipart_file_parts_and_download_returns_bytes() {
+    let dir = std::env::temp_dir().join(format!("facturador-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("receipt.txt");
+    std::fs::write(&file, b"hello").unwrap();
+    let (address, requests) = serve(vec![
+        json(
+            201,
+            r#"[{"id":7,"invoice_id":5,"file_name":"receipt.txt","content_type":"text/plain","size_bytes":5,"created_at":"2026-11-20T10:00:00Z"}]"#,
+        ),
+        Canned {
+            status: 200,
+            content_type: "application/octet-stream",
+            body: b"hello".to_vec(),
+        },
+    ]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let stored = api
+        .upload_attachments(2, 5, std::slice::from_ref(&file))
+        .unwrap();
+    assert_eq!(stored[0].id, 7);
+    let upload = requests.recv().unwrap();
+    assert_eq!(upload.target, "/api/v1/accounts/2/invoices/5/attachments");
+    assert!(
+        upload
+            .headers
+            .get("content-type")
+            .is_some_and(|v| v.starts_with("multipart/form-data"))
+    );
+    let text = String::from_utf8_lossy(&upload.body);
+    assert!(text.contains("name=\"file\""), "{text}");
+    assert!(text.contains("filename=\"receipt.txt\""), "{text}");
+    assert!(text.contains("hello"));
+    let bytes = api.download_attachment(2, 5, 7).unwrap();
+    assert_eq!(bytes, b"hello");
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/accounts/2/invoices/5/attachments/7"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn requests_without_server_fail_locally() {
+    let api = HttpApi::new().unwrap();
+    assert_eq!(api.accounts().unwrap_err(), AppError::NoSession);
+}
+
+#[test]
+fn unreachable_server_is_a_transport_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let error = api(&address, None, Locale::Es).accounts().unwrap_err();
+    assert!(matches!(error, AppError::Transport { .. }), "{error:?}");
+}
+
+#[test]
+fn invoice_pdf_is_downloaded_from_the_pdf_route() {
+    let (address, requests) = serve(vec![Canned {
+        status: 200,
+        content_type: "application/pdf",
+        body: b"%PDF-1.4 x".to_vec(),
+    }]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let bytes = api.download_invoice_pdf(2, 5).unwrap();
+    assert_eq!(bytes, b"%PDF-1.4 x");
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.target, "/api/v1/accounts/2/invoices/5/pdf");
+}
+
+#[test]
+fn invoice_status_is_read_from_the_wire_and_unknown_values_are_pending() {
+    let (address, _requests) = serve(vec![json(
+        200,
+        r#"[{"id":1,"invoice_number":"1","date":"2026-11-20","client_id":4,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD","status":"PAGADA"},{"id":2,"invoice_number":"2","date":"2026-11-20","client_id":4,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD","status":"ANULADA"},{"id":3,"invoice_number":"3","date":"2026-11-20","client_id":4,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD","status":"ARCHIVADA"}]"#,
+    )]);
+    let invoices = api(&address, Some("t"), Locale::Es)
+        .search_invoices(9, &InvoiceFilter::default())
+        .unwrap();
+    let statuses: Vec<InvoiceStatus> = invoices.iter().map(|i| i.status).collect();
+    assert_eq!(
+        statuses,
+        vec![
+            InvoiceStatus::Paid,
+            InvoiceStatus::Void,
+            InvoiceStatus::Pending
+        ]
+    );
+}
+
+#[test]
+fn status_change_puts_the_wire_value_and_returns_the_updated_invoice() {
+    let (address, requests) = serve(vec![json(
+        200,
+        r#"{"id":5,"invoice_number":"000005","date":"2026-11-20","client_id":2,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD","status":"PAGADA"}"#,
+    )]);
+    let invoice = api(&address, Some("t"), Locale::Es)
+        .update_invoice_status(9, 5, InvoiceStatus::Paid)
+        .unwrap();
+    assert_eq!(invoice.id, Some(5));
+    assert_eq!(invoice.status, InvoiceStatus::Paid);
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "PUT");
+    assert_eq!(request.target, "/api/v1/accounts/9/invoices/5/status");
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(body, serde_json::json!({"status": "PAGADA"}));
+}
+
+const EXPORT_JSON: &str = r#"{"id":7,"status":"processing","file_name":"facturador-20261121T153000.zip","invoice_count":2,"size_bytes":null,"created_at":"2026-11-21T19:30:00Z","finished_at":null,"error_code":null}"#;
+
+#[test]
+fn export_request_posts_ids_and_local_time_and_parses_the_accepted_export() {
+    let (address, requests) = serve(vec![json(202, EXPORT_JSON)]);
+    let export = api(&address, Some("t"), Locale::En)
+        .request_export(2, &[3, 1], "2026-11-21T15:30:00")
+        .unwrap();
+    assert_eq!(export.id, 7);
+    assert_eq!(export.status, crate::domain::ExportStatus::Processing);
+    assert_eq!(export.file_name, "facturador-20261121T153000.zip");
+    assert_eq!(export.invoice_count, 2);
+    assert_eq!(export.size_bytes, None);
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.target, "/api/v1/accounts/2/invoices/export");
+    assert_eq!(
+        request.headers.get("authorization").map(String::as_str),
+        Some("Bearer t")
+    );
+    assert_eq!(
+        request.headers.get("accept-language").map(String::as_str),
+        Some("en")
+    );
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({"invoice_ids": [3, 1], "local_timestamp": "2026-11-21T15:30:00"})
+    );
+}
+
+#[test]
+fn export_errors_keep_the_server_message() {
+    let (address, _requests) = serve(vec![json(
+        422,
+        r#"{"error":{"code":"invoice.export_too_many","message":"Puedes exportar hasta 500 facturas a la vez."}}"#,
+    )]);
+    let error = api(&address, Some("t"), Locale::Es)
+        .request_export(2, &[1], "2026-11-21T15:30:00")
+        .unwrap_err();
+    assert_eq!(
+        error,
+        AppError::Server {
+            status: 422,
+            code: "invoice.export_too_many".into(),
+            message: "Puedes exportar hasta 500 facturas a la vez.".into(),
+        }
+    );
+}
+
+#[test]
+fn exports_are_listed_and_fetched_from_the_account() {
+    let list = format!(
+        r#"[{},{{"id":6,"status":"finished","file_name":"a.zip","invoice_count":1,"size_bytes":2048,"created_at":"2026-11-21T19:00:00Z","finished_at":"2026-11-21T19:00:02Z","error_code":null}}]"#,
+        EXPORT_JSON
+    );
+    let (address, requests) = serve(vec![json(200, &list), json(200, EXPORT_JSON)]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let exports = api.list_exports(2).unwrap();
+    let ids: Vec<i64> = exports.iter().map(|e| e.id).collect();
+    assert_eq!(ids, vec![7, 6]);
+    assert_eq!(exports[1].size_bytes, Some(2048));
+    assert_eq!(exports[1].status, crate::domain::ExportStatus::Finished);
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.target, "/api/v1/accounts/2/exports");
+    assert_eq!(api.get_export(2, 7).unwrap().id, 7);
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.target, "/api/v1/accounts/2/exports/7");
+}
+
+#[test]
+fn export_download_returns_the_zip_bytes() {
+    let (address, requests) = serve(vec![Canned {
+        status: 200,
+        content_type: "application/zip",
+        body: b"PK\x03\x04zip".to_vec(),
+    }]);
+    let bytes = api(&address, Some("t"), Locale::Es)
+        .download_export(2, 7)
+        .unwrap();
+    assert_eq!(bytes, b"PK\x03\x04zip");
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.target, "/api/v1/accounts/2/exports/7/download");
+}
+
+#[test]
+fn export_download_of_a_processing_export_keeps_the_server_message() {
+    let (address, _requests) = serve(vec![json(
+        409,
+        r#"{"error":{"code":"export.not_ready","message":"La exportación todavía se está procesando."}}"#,
+    )]);
+    let error = api(&address, Some("t"), Locale::Es)
+        .download_export(2, 7)
+        .unwrap_err();
+    assert_eq!(
+        error,
+        AppError::Server {
+            status: 409,
+            code: "export.not_ready".into(),
+            message: "La exportación todavía se está procesando.".into(),
+        }
+    );
+}
+
+#[test]
+fn export_download_of_an_expired_export_keeps_the_server_message() {
+    let (address, requests) = serve(vec![json(
+        410,
+        r#"{"error":{"code":"export.expired","message":"La exportación expiró y su archivo ya no está disponible."}}"#,
+    )]);
+    let error = api(&address, Some("t"), Locale::Es)
+        .download_export(2, 7)
+        .unwrap_err();
+    assert_eq!(
+        error,
+        AppError::Server {
+            status: 410,
+            code: "export.expired".into(),
+            message: "La exportación expiró y su archivo ya no está disponible.".into(),
+        }
+    );
+    assert!(error.has_code(crate::domain::export::ERROR_EXPIRED));
+    let request = requests.recv().unwrap();
+    assert_eq!(request.target, "/api/v1/accounts/2/exports/7/download");
+}
+
+#[test]
+fn export_delete_accepts_no_content() {
+    let (address, requests) = serve(vec![Canned {
+        status: 204,
+        content_type: "text/plain",
+        body: Vec::new(),
+    }]);
+    api(&address, Some("t"), Locale::Es)
+        .delete_export(2, 7)
+        .unwrap();
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "DELETE");
+    assert_eq!(request.target, "/api/v1/accounts/2/exports/7");
+}

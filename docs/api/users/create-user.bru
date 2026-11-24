@@ -1,0 +1,48 @@
+meta {
+  name: Create user
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/users
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "username": "accountant",
+    "display_name": "Accountant",
+    "password": "accountant-password",
+    "role": "user"
+  }
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setEnvVar("readerId", res.body.id);
+    bru.setEnvVar("readerUsername", res.body.username);
+  }
+}
+
+docs {
+  Creates a user. Admin only.
+
+  - Body: `{ "username", "display_name", "password", "role" }`.
+  - Username trimmed and lowercased, 3 to 32 characters from `a-z`, `0-9`, `.`, `_`, `-` (`422 user.username_invalid`).
+  - Display name trimmed and required (`422 user.display_name_required`).
+  - Password at least 8 characters (`422 user.password_too_short`), stored as an Argon2id hash.
+  - Role `admin` or `user` (`422 user.role_invalid`).
+  - `201 User`; `409 user.username_taken`; `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

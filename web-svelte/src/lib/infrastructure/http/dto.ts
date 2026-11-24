@@ -1,0 +1,275 @@
+import {
+	parseExportStatus,
+	parseInvoiceStatus,
+	parseLocaleOrDefault,
+	parsePermission,
+	parseRole,
+	parseTheme,
+	type AccountAccess,
+	type AppSettings,
+	type Attachment,
+	type Client,
+	type Export,
+	type Grant,
+	type Invoice,
+	type NewUser,
+	type Tax,
+	type User,
+	type UserSummary
+} from '#lib/domain';
+
+/* Wire shapes of the backend REST contract (snake_case JSON). */
+
+export interface ErrorEnvelope {
+	error?: { code?: string; message?: string };
+}
+
+export interface UserSummaryDto {
+	id: number;
+	username: string;
+	display_name?: string;
+}
+
+export interface UserDto extends UserSummaryDto {
+	role?: string;
+	created_at?: string;
+}
+
+export interface LoginResponse {
+	token: string;
+	expires_at?: string;
+	user: UserDto;
+}
+
+export interface AccountDto {
+	owner: UserSummaryDto;
+	permission: string;
+}
+
+export interface GrantDto {
+	reader: UserSummaryDto;
+	created_at?: string;
+}
+
+export interface SettingsDto {
+	currency_code: string;
+	currency_symbol: string;
+	theme: string;
+	locale: string;
+	issuer_name?: string;
+	issuer_document?: string;
+	issuer_address?: string;
+	issuer_phone?: string;
+	issuer_email?: string;
+}
+
+export interface ClientDto {
+	id: number;
+	name: string;
+	document_type?: string;
+	document_number?: string;
+	email?: string;
+	phone?: string;
+	address?: string;
+	city?: string;
+}
+
+export interface TaxDto {
+	id: number;
+	name: string;
+	rate: number;
+	is_default?: boolean;
+	active?: boolean;
+}
+
+export interface InvoiceDto {
+	id: number;
+	invoice_number: string;
+	date: string;
+	client_id: number;
+	notes?: string;
+	currency_code: string;
+	currency_symbol?: string;
+	exchange_rate: number;
+	rate_currency_code: string;
+	rate_currency_symbol?: string;
+	items?: { id?: number | null; description: string; quantity: number; unit_price: number }[];
+	taxes?: { id?: number | null; tax_id?: number | null; name: string; rate: number }[];
+	status?: string;
+}
+
+export interface ExportDto {
+	id: number;
+	status?: string | null;
+	file_name?: string | null;
+	invoice_count?: number | null;
+	size_bytes?: number | null;
+	created_at?: string | null;
+	finished_at?: string | null;
+	expires_at?: string | null;
+	error_code?: string | null;
+}
+
+export interface AttachmentDto {
+	id: number;
+	invoice_id: number;
+	file_name: string;
+	content_type?: string;
+	size_bytes?: number;
+	created_at?: string;
+}
+
+export const toUserSummary = (dto: UserSummaryDto): UserSummary => ({
+	id: dto.id,
+	username: dto.username,
+	displayName: dto.display_name ?? ''
+});
+
+export const toUser = (dto: UserDto): User => ({
+	...toUserSummary(dto),
+	role: parseRole(dto.role ?? ''),
+	createdAt: dto.created_at ?? ''
+});
+
+export const fromNewUser = (user: NewUser) => ({
+	username: user.username,
+	display_name: user.displayName,
+	password: user.password,
+	role: user.role
+});
+
+export const toAccount = (dto: AccountDto): AccountAccess => ({
+	owner: toUserSummary(dto.owner),
+	permission: parsePermission(dto.permission)
+});
+
+export const toGrant = (dto: GrantDto): Grant => ({
+	reader: toUserSummary(dto.reader),
+	createdAt: dto.created_at ?? ''
+});
+
+export const toSettings = (dto: SettingsDto): AppSettings => ({
+	currencyCode: dto.currency_code,
+	currencySymbol: dto.currency_symbol,
+	theme: parseTheme(dto.theme),
+	locale: parseLocaleOrDefault(dto.locale),
+	issuerName: dto.issuer_name ?? '',
+	issuerDocument: dto.issuer_document ?? '',
+	issuerAddress: dto.issuer_address ?? '',
+	issuerPhone: dto.issuer_phone ?? '',
+	issuerEmail: dto.issuer_email ?? ''
+});
+
+export const fromSettings = (settings: AppSettings): SettingsDto => ({
+	currency_code: settings.currencyCode,
+	currency_symbol: settings.currencySymbol,
+	theme: settings.theme,
+	locale: settings.locale,
+	issuer_name: settings.issuerName,
+	issuer_document: settings.issuerDocument,
+	issuer_address: settings.issuerAddress,
+	issuer_phone: settings.issuerPhone,
+	issuer_email: settings.issuerEmail
+});
+
+export const toClient = (dto: ClientDto): Client => ({
+	id: dto.id,
+	name: dto.name,
+	documentType: dto.document_type ?? '',
+	documentNumber: dto.document_number ?? '',
+	email: dto.email ?? '',
+	phone: dto.phone ?? '',
+	address: dto.address ?? '',
+	city: dto.city ?? ''
+});
+
+export const fromClient = (client: Client) => ({
+	name: client.name,
+	document_type: client.documentType,
+	document_number: client.documentNumber,
+	email: client.email,
+	phone: client.phone,
+	address: client.address,
+	city: client.city
+});
+
+export const toTax = (dto: TaxDto): Tax => ({
+	id: dto.id,
+	name: dto.name,
+	rate: dto.rate,
+	isDefault: dto.is_default ?? false,
+	active: dto.active ?? false
+});
+
+export const fromTax = (tax: Tax) => ({
+	name: tax.name,
+	rate: tax.rate,
+	is_default: tax.isDefault,
+	active: tax.active
+});
+
+export const toInvoice = (dto: InvoiceDto): Invoice => ({
+	id: dto.id,
+	invoiceNumber: dto.invoice_number,
+	date: dto.date,
+	clientId: dto.client_id,
+	notes: dto.notes ?? '',
+	currencyCode: dto.currency_code,
+	currencySymbol: dto.currency_symbol ?? '',
+	exchangeRate: dto.exchange_rate,
+	rateCurrencyCode: dto.rate_currency_code,
+	rateCurrencySymbol: dto.rate_currency_symbol ?? '',
+	items: (dto.items ?? []).map((item) => ({
+		id: item.id ?? null,
+		invoiceId: dto.id,
+		description: item.description,
+		quantity: item.quantity,
+		unitPrice: item.unit_price
+	})),
+	taxes: (dto.taxes ?? []).map((tax) => ({
+		id: tax.id ?? null,
+		taxId: tax.tax_id ?? null,
+		name: tax.name,
+		rate: tax.rate
+	})),
+	status: parseInvoiceStatus(dto.status ?? '')
+});
+
+export const fromInvoice = (invoice: Invoice) => ({
+	invoice_number: invoice.invoiceNumber,
+	date: invoice.date,
+	client_id: invoice.clientId,
+	notes: invoice.notes,
+	currency_code: invoice.currencyCode,
+	currency_symbol: invoice.currencySymbol,
+	exchange_rate: invoice.exchangeRate,
+	rate_currency_code: invoice.rateCurrencyCode,
+	rate_currency_symbol: invoice.rateCurrencySymbol,
+	items: invoice.items.map((item) => ({
+		description: item.description,
+		quantity: item.quantity,
+		unit_price: item.unitPrice
+	})),
+	taxes: invoice.taxes.map((tax) => ({ tax_id: tax.taxId, name: tax.name, rate: tax.rate }))
+});
+
+export const toExport = (dto: ExportDto): Export => ({
+	id: dto.id,
+	status: parseExportStatus(dto.status ?? ''),
+	fileName: dto.file_name ?? '',
+	invoiceCount: dto.invoice_count ?? 0,
+	sizeBytes: dto.size_bytes ?? null,
+	createdAt: dto.created_at ?? '',
+	finishedAt: dto.finished_at ?? null,
+	expiresAt: dto.expires_at ?? null,
+	errorCode: dto.error_code ?? null
+});
+
+export const toAttachment = (dto: AttachmentDto): Attachment => ({
+	id: dto.id,
+	invoiceId: dto.invoice_id,
+	fileName: dto.file_name,
+	contentType: dto.content_type ?? '',
+	sizeBytes: dto.size_bytes ?? 0,
+	createdAt: dto.created_at ?? ''
+});

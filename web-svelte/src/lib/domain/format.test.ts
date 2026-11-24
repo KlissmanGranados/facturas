@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import {
+	amount,
+	displayDate,
+	displayTimestampIn,
+	fileSize,
+	money,
+	parseDate,
+	percent,
+	rate
+} from './format';
+
+describe('format', () => {
+	it('groups thousands in amounts', () => {
+		expect(amount(0)).toBe('0,00');
+		expect(amount(12.5)).toBe('12,50');
+		expect(amount(1234.567)).toBe('1.234,57');
+		expect(amount(1234567)).toBe('1.234.567,00');
+		expect(amount(-1500)).toBe('-1.500,00');
+	});
+
+	it('spaces multi-character currency symbols', () => {
+		expect(money(10, '$')).toBe('$10,00');
+		expect(money(10, 'Bs')).toBe('Bs 10,00');
+		expect(money(10, 'Bs ')).toBe('Bs 10,00');
+	});
+
+	it('parses and displays dates', () => {
+		expect(displayDate('2026-11-19')).toBe('19/11/2026');
+		expect(displayDate('bad')).toBe('bad');
+		expect(parseDate('2026-02-30')).toBeNull();
+	});
+
+	it('trims decimals of percents and rates', () => {
+		expect(percent(16)).toBe('16 %');
+		expect(percent(1.5)).toBe('1,5 %');
+		expect(percent(0)).toBe('0 %');
+		expect(rate(36.5)).toBe('36,50');
+		expect(rate(1234.5678)).toBe('1.234,5678');
+		expect(rate(1)).toBe('1,00');
+	});
+
+	it('uses binary units and the locale decimal separator for file sizes', () => {
+		expect(fileSize(0, 'es')).toBe('0 B');
+		expect(fileSize(512, 'en')).toBe('512 B');
+		expect(fileSize(1024, 'es')).toBe('1 KB');
+		expect(fileSize(1536, 'es')).toBe('1,5 KB');
+		expect(fileSize(1536, 'en')).toBe('1.5 KB');
+		expect(fileSize(12_345_678, 'es')).toBe('11,8 MB');
+		expect(fileSize(12_345_678, 'en')).toBe('11.8 MB');
+		expect(fileSize(3 * 1024 ** 3, 'en')).toBe('3 GB');
+		expect(fileSize(5 * 1024 ** 4, 'es')).toBe('5.120 GB');
+		expect(fileSize(5 * 1024 ** 4, 'en')).toBe('5,120 GB');
+		expect(fileSize(-3, 'es')).toBe('0 B');
+	});
+
+	it('shows timestamps in the given UTC offset', () => {
+		const caracas = -4 * 60;
+		expect(displayTimestampIn('2026-11-21T19:30:00Z', caracas)).toBe('21/11/2026 15:30');
+		expect(displayTimestampIn('2026-11-22T02:05:09.123Z', caracas)).toBe('21/11/2026 22:05');
+		expect(displayTimestampIn('2026-11-21T19:30:00Z', 0)).toBe('21/11/2026 19:30');
+		expect(displayTimestampIn('bad', 0)).toBe('bad');
+	});
+});

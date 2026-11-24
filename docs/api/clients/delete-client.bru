@@ -1,0 +1,29 @@
+meta {
+  name: Delete client
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/clients/{{clientId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes a client. Owner only.
+
+  - `204` on success.
+  - `409 client.has_invoices` (message includes the invoice count) when the client has invoices.
+  - `404 client.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

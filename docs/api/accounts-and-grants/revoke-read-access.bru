@@ -1,0 +1,28 @@
+meta {
+  name: Revoke read access
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/me/grants/{{readerId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Removes a reader from the caller's account. Takes effect on the reader's next request.
+
+  - `204` on success.
+  - `404 grant.not_found` when that user has no grant.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

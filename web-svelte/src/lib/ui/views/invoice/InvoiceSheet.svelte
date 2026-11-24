@@ -1,0 +1,304 @@
+<script lang="ts">
+	import {
+		amount,
+		displayDate,
+		itemSubtotal,
+		money,
+		needsExchangeRate,
+		percent,
+		rate,
+		subtotal,
+		taxAmount,
+		total,
+		totalInRateCurrency,
+		type AppSettings,
+		type Client,
+		type Invoice
+	} from '#lib/domain';
+	import { t } from '#lib/i18n/index.svelte';
+	import { locationLine } from './rules';
+
+	interface Props {
+		invoice: Invoice;
+		client: Client | undefined;
+		settings: AppSettings;
+	}
+
+	/** The printable invoice document: the detail view and the editor's live preview. */
+	let { invoice, client, settings }: Props = $props();
+
+	const cash = (value: number) => money(value, invoice.currencySymbol);
+	const base = $derived(subtotal(invoice));
+	const number = $derived(invoice.invoiceNumber.trim());
+	const notes = $derived(invoice.notes.trim());
+	const withRate = $derived(needsExchangeRate(invoice));
+	const issuerLines = $derived(
+		[settings.issuerDocument, settings.issuerAddress, settings.issuerPhone, settings.issuerEmail].map((line) => line.trim()).filter(Boolean)
+	);
+	const clientLines = $derived(
+		client
+			? [`${client.documentType} ${client.documentNumber}`, locationLine(client), client.phone, client.email].map((line) => line.trim()).filter(Boolean)
+			: []
+	);
+</script>
+
+<article class="sheet">
+	<div class="columns">
+		<div>
+			{#if settings.issuerName.trim()}
+				<div class="issuer">{settings.issuerName.trim()}</div>
+				{#each issuerLines as line, i (i)}<div class="muted-line">{line}</div>{/each}
+			{:else}
+				<div class="issuer paper-muted">{t('sheet.issuer_missing')}</div>
+				<div class="hint">{t('sheet.issuer_hint')}</div>
+			{/if}
+		</div>
+		<div class="end">
+			<div class="title">{t('sheet.title')}</div>
+			{#if number}
+				<strong>{t('sheet.number', { number })}</strong>
+			{:else}
+				<em class="paper-muted">{t('sheet.no_number')}</em>
+			{/if}
+		</div>
+	</div>
+
+	<div class="columns">
+		<div>
+			<div class="caption">{t('sheet.bill_to').toUpperCase()}</div>
+			{#if client}
+				<strong>{client.name}</strong>
+				{#each clientLines as line, i (i)}<div class="muted-line">{line}</div>{/each}
+			{:else}
+				<em class="paper-muted">{t('sheet.select_client')}</em>
+			{/if}
+		</div>
+		<div>
+			<div class="caption">{t('sheet.details').toUpperCase()}</div>
+			<dl>
+				<dt>{t('sheet.issue_date')}</dt>
+				<dd>{displayDate(invoice.date)}</dd>
+				<dt>{t('sheet.currency')}</dt>
+				<dd>{invoice.currencyCode}</dd>
+				{#if withRate}
+					<dt>{t('sheet.exchange_rate')}</dt>
+					<dd>1 {invoice.rateCurrencyCode} = {rate(invoice.exchangeRate)} {invoice.currencyCode}</dd>
+				{/if}
+			</dl>
+		</div>
+	</div>
+
+	<table class="items">
+		<thead>
+			<tr>
+				<th>{t('col.description').toUpperCase()}</th>
+				<th class="num">{t('col.quantity').toUpperCase()}</th>
+				<th class="num">{t('col.price').toUpperCase()}</th>
+				<th class="num">{t('col.amount').toUpperCase()}</th>
+			</tr>
+		</thead>
+		<tbody>
+			{#each invoice.items as item, i (i)}
+				<tr>
+					<td class="description">{item.description}</td>
+					<td class="num">{amount(item.quantity)}</td>
+					<td class="num">{cash(item.unitPrice)}</td>
+					<td class="num">{cash(itemSubtotal(item))}</td>
+				</tr>
+			{:else}
+				<tr>
+					<td colspan="4" class="no-items"><em class="paper-muted">{t('sheet.no_items')}</em></td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+
+	<div class="totals">
+		<div class="total-row">
+			<span class="paper-muted">{t('totals.subtotal')}</span>
+			<span class="num">{cash(base)}</span>
+		</div>
+		{#each invoice.taxes as tax, i (i)}
+			<div class="total-row">
+				<span class="paper-muted">{tax.name} ({percent(tax.rate)})</span>
+				<span class="num">{cash(taxAmount(tax, base))}</span>
+			</div>
+		{/each}
+		<hr />
+		<div class="total-row grand">
+			<strong>{t('totals.total', { code: invoice.currencyCode })}</strong>
+			<strong class="num accent">{cash(total(invoice))}</strong>
+		</div>
+		{#if withRate && invoice.exchangeRate > 0}
+			<div class="total-row paper-muted">
+				<span>{t('sheet.equivalent_in', { code: invoice.rateCurrencyCode })}</span>
+				<span class="num">{money(totalInRateCurrency(invoice), invoice.rateCurrencySymbol)}</span>
+			</div>
+		{/if}
+	</div>
+
+	{#if notes}
+		<div class="notes">
+			<div class="caption">{t('sheet.notes').toUpperCase()}</div>
+			<p class="paper-muted">{notes}</p>
+		</div>
+	{/if}
+</article>
+
+<style>
+	.sheet {
+		max-width: 700px;
+		margin: 0 auto;
+		padding: 36px;
+		background: var(--paper);
+		color: var(--paper-text);
+		border: 1px solid var(--paper-border);
+		border-radius: 4px;
+		box-shadow: var(--shadow);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-lg);
+		font-size: 14px;
+	}
+
+	.columns {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: var(--space-md);
+	}
+
+	.end {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		text-align: right;
+	}
+
+	.issuer {
+		font-size: 16px;
+		font-weight: 700;
+	}
+
+	.title {
+		font-size: 24px;
+		font-weight: 700;
+		color: var(--paper-accent);
+	}
+
+	.paper-muted,
+	.muted-line,
+	.hint {
+		color: var(--paper-muted);
+	}
+
+	.muted-line {
+		font-size: 12.5px;
+		overflow-wrap: anywhere;
+	}
+
+	.hint {
+		font-size: 12px;
+		font-style: italic;
+	}
+
+	.caption {
+		font-size: 11px;
+		font-weight: 700;
+		color: var(--paper-muted);
+		margin-bottom: 2px;
+	}
+
+	dl {
+		display: grid;
+		grid-template-columns: 110px 1fr;
+		margin: 0;
+		font-size: 12.5px;
+		row-gap: 2px;
+	}
+
+	dt {
+		color: var(--paper-muted);
+	}
+
+	dd {
+		margin: 0;
+		font-weight: 700;
+	}
+
+	.items {
+		width: 100%;
+		border-collapse: collapse;
+		margin-bottom: calc(var(--space-md) - var(--space-lg));
+	}
+
+	.items th {
+		background: var(--paper-soft);
+		font-size: 11px;
+		font-weight: 700;
+		color: var(--paper-muted);
+		text-align: left;
+		padding: 6px 8px;
+	}
+
+	.items th.num {
+		text-align: right;
+	}
+
+	.items td {
+		padding: 8px;
+		border-bottom: 1px solid var(--paper-border);
+		vertical-align: top;
+	}
+
+	.description {
+		overflow-wrap: anywhere;
+		width: 100%;
+	}
+
+	.no-items {
+		text-align: center;
+		padding: var(--space-md) 8px;
+	}
+
+	.totals {
+		align-self: flex-end;
+		width: min(320px, 100%);
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.total-row {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-sm);
+	}
+
+	.grand strong:first-child {
+		font-size: 15px;
+	}
+
+	.accent {
+		font-size: 18px;
+		color: var(--paper-accent);
+	}
+
+	hr {
+		width: 100%;
+		border: 0;
+		border-top: 1px solid var(--paper-border);
+		margin: var(--space-sm) 0;
+	}
+
+	.notes p {
+		margin: 0;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	@media (max-width: 560px) {
+		.sheet {
+			padding: 20px;
+		}
+	}
+</style>

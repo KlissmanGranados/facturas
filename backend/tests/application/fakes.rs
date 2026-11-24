@@ -1,0 +1,1041 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+
+use facturas_backend::application::ports::{
+    AttachmentRepository, ClientRepository, ExportArchiver, ExportBundle, ExportQueue,
+    ExportRepository, FileStorage, GrantRepository, InvoiceRepository, InvoiceView, IssuedToken,
+    NewUserRecord, PasswordHasher, SettingsRepository, TaxRepository, TokenService, UploadSource,
+    UserCredentials, UserRepository,
+};
+use facturas_backend::application::{Ports, Services};
+use facturas_backend::domain::access::Grant;
+use facturas_backend::domain::attachment::{
+    Attachment, NewAttachment, StoredAttachment, UploadedFile,
+};
+use facturas_backend::domain::client::{Client, ClientDraft};
+use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
+use facturas_backend::domain::export::{Export, ExportState, MAX_EXPORT_ATTEMPTS, NewExport};
+use facturas_backend::domain::invoice::{Invoice, InvoiceDraft, InvoiceFilter, InvoiceStatus};
+use facturas_backend::domain::settings::Settings;
+use facturas_backend::domain::tax::{Tax, TaxDraft};
+use facturas_backend::domain::user::{Role, User, UserSummary};
+
+const HASH_PREFIX: &str = "hashed:";
+const TOKEN_PREFIX: &str = "token-";
+const STORED_PREFIX: &str = "stored-";
+
+#[derive(Default)]
+struct State {
+    next_id: i64,
+    users: Vec<(User, String)>,
+    grants: Vec<(i64, i64, DateTime<Utc>)>,
+    clients: Vec<(i64, Client)>,
+    taxes: Vec<(i64, Tax)>,
+    invoices: Vec<(i64, Invoice)>,
+    attachments: Vec<(i64, StoredAttachment)>,
+    settings: HashMap<i64, Settings>,
+    files: HashMap<String, Vec<u8>>,
+    exports: Vec<(Export, String)>,
+    /// Export id => bundle written by the archiver.
+    archives: HashMap<i64, ExportBundle>,
+    /// Pending failures for the next archiver writes.
+    archive_failures: Vec<Failure>,
+    wakes: usize,
+}
+
+impl State {
+    fn id(&mut self) -> i64 {
+        self.next_id += 1;
+        self.next_id
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Memory {
+    state: Arc<Mutex<State>>,
+}
+
+impl Memory {
+    pub fn services(&self) -> Services {
+        let shared = Arc::new(self.clone());
+        Services::new(Ports {
+            users: shared.clone(),
+            grants: shared.clone(),
+            clients: shared.clone(),
+            taxes: shared.clone(),
+            invoices: shared.clone(),
+            attachments: shared.clone(),
+            settings: shared.clone(),
+            storage: shared.clone(),
+            exports: shared.clone(),
+            archiver: shared.clone(),
+            queue: shared.clone(),
+            hasher: shared.clone(),
+            tokens: shared,
+        })
+    }
+
+    pub fn add_user(&self, username: &str, role: Role) -> User {
+        let mut state = self.state.lock().unwrap();
+        let user = User {
+            id: state.id(),
+            username: username.to_string(),
+            display_name: username.to_uppercase(),
+            role,
+            created_at: Utc::now(),
+        };
+        state
+            .users
+            .push((user.clone(), format!("{HASH_PREFIX}password-{username}")));
+        user
+    }
+
+    pub fn password_hash_of(&self, username: &str) -> Option<String> {
+        let state = self.state.lock().unwrap();
+        state
+            .users
+            .iter()
+            .find(|(user, _)| user.username == username)
+            .map(|(_, hash)| hash.clone())
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.state.lock().unwrap().files.len()
+    }
+
+    pub fn attachment_count(&self) -> usize {
+        self.state.lock().unwrap().attachments.len()
+    }
+
+    pub fn archive(&self, export_id: i64) -> Option<ExportBundle> {
+        self.state.lock().unwrap().archives.get(&export_id).cloned()
+    }
+
+    pub fn fail_next_archives(&self, failures: Vec<Failure>) {
+        self.state.lock().unwrap().archive_failures = failures;
+    }
+
+    /// Moves an export's `finished_at` back in time.
+    pub fn age_export(&self, export_id: i64, by: chrono::Duration) {
+        let mut state = self.state.lock().unwrap();
+        for (export, _) in &mut state.exports {
+            if export.id == export_id {
+                export.finished_at = export.finished_at.map(|at| at - by);
+            }
+        }
+    }
+
+    pub fn wakes(&self) -> usize {
+        self.state.lock().unwrap().wakes
+    }
+
+    pub fn export_count(&self) -> usize {
+        self.state.lock().unwrap().exports.len()
+    }
+
+    /// Simulates a worker that crashed mid-job: the lease is already over.
+    pub fn expire_leases(&self) {
+        let mut state = self.state.lock().unwrap();
+        for (export, lease) in &mut state.exports {
+            if export.state == ExportState::Running {
+                lease.clear();
+                lease.push_str("expired");
+            }
+        }
+    }
+}
+
+const LEASE_ACTIVE: &str = "active";
+const LEASE_EXPIRED: &str = "expired";
+
+#[async_trait]
+impl ExportRepository for Memory {
+    async fn enqueue(&self, request: &NewExport) -> DomainResult<Export> {
+        let mut state = self.state.lock().unwrap();
+        let key = request.dedupe_key.clone();
+        if let Some((existing, _)) = state.exports.iter().find(|(e, _)| {
+            e.owner_id == request.owner_id
+                && e.requested_by == request.requested_by
+                && e.status() == facturas_backend::domain::export::ExportStatus::Processing
+                && facturas_backend::domain::export::dedupe_key(&e.invoice_ids) == key
+        }) {
+            return Ok(existing.clone());
+        }
+        let export = Export {
+            id: state.id(),
+            owner_id: request.owner_id,
+            requested_by: request.requested_by,
+            state: ExportState::Queued,
+            invoice_ids: request.invoice_ids.clone(),
+            file_name: request.file_name.clone(),
+            stamp: request.stamp,
+            size_bytes: None,
+            error_code: None,
+            attempts: 0,
+            created_at: Utc::now(),
+            finished_at: None,
+        };
+        state.exports.push((export.clone(), String::new()));
+        Ok(export)
+    }
+
+    async fn list(&self, owner_id: i64, requested_by: i64) -> DomainResult<Vec<Export>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .exports
+            .iter()
+            .rev()
+            .filter(|(e, _)| e.owner_id == owner_id && e.requested_by == requested_by)
+            .map(|(e, _)| e.clone())
+            .collect())
+    }
+
+    async fn find(
+        &self,
+        owner_id: i64,
+        requested_by: i64,
+        id: i64,
+    ) -> DomainResult<Option<Export>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .exports
+            .iter()
+            .find(|(e, _)| e.owner_id == owner_id && e.requested_by == requested_by && e.id == id)
+            .map(|(e, _)| e.clone()))
+    }
+
+    async fn delete(&self, owner_id: i64, requested_by: i64, id: i64) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let before = state.exports.len();
+        state.exports.retain(|(e, _)| {
+            !(e.owner_id == owner_id && e.requested_by == requested_by && e.id == id)
+        });
+        Ok(state.exports.len() < before)
+    }
+
+    async fn claim(&self, _lease_seconds: i64) -> DomainResult<Option<Export>> {
+        let mut state = self.state.lock().unwrap();
+        for (export, lease) in &mut state.exports {
+            if export.state == ExportState::Running
+                && lease == LEASE_EXPIRED
+                && export.attempts >= MAX_EXPORT_ATTEMPTS
+            {
+                export.state = ExportState::Failed;
+                export.error_code = Some(ErrorCode::ExportAttemptsExhausted.as_str().into());
+            }
+        }
+        let next = state.exports.iter_mut().find(|(e, lease)| {
+            e.state == ExportState::Queued
+                || (e.state == ExportState::Running && lease == LEASE_EXPIRED)
+        });
+        Ok(next.map(|(export, lease)| {
+            export.state = ExportState::Running;
+            export.attempts += 1;
+            lease.clear();
+            lease.push_str(LEASE_ACTIVE);
+            export.clone()
+        }))
+    }
+
+    async fn complete(&self, id: i64, attempt: i32, size_bytes: i64) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        match state
+            .exports
+            .iter_mut()
+            .find(|(e, _)| e.id == id && e.state == ExportState::Running && e.attempts == attempt)
+        {
+            Some((export, _)) => {
+                export.state = ExportState::Finished;
+                export.size_bytes = Some(size_bytes);
+                export.error_code = None;
+                export.finished_at = Some(Utc::now());
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    async fn expire(&self, finished_before: DateTime<Utc>) -> DomainResult<Vec<i64>> {
+        let mut state = self.state.lock().unwrap();
+        let mut expired = Vec::new();
+        for (export, _) in &mut state.exports {
+            if export.state == ExportState::Finished
+                && export.finished_at.is_some_and(|at| at < finished_before)
+            {
+                export.state = ExportState::Expired;
+                expired.push(export.id);
+            }
+        }
+        Ok(expired)
+    }
+
+    async fn fail(
+        &self,
+        id: i64,
+        attempt: i32,
+        code: ErrorCode,
+        retry: bool,
+    ) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        match state
+            .exports
+            .iter_mut()
+            .find(|(e, _)| e.id == id && e.state == ExportState::Running && e.attempts == attempt)
+        {
+            Some((export, _)) => {
+                export.error_code = Some(code.as_str().into());
+                if retry && export.attempts < MAX_EXPORT_ATTEMPTS {
+                    export.state = ExportState::Queued;
+                } else {
+                    export.state = ExportState::Failed;
+                    export.finished_at = Some(Utc::now());
+                }
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+}
+
+#[async_trait]
+impl ExportArchiver for Memory {
+    async fn write(&self, bundle: ExportBundle) -> DomainResult<i64> {
+        let mut state = self.state.lock().unwrap();
+        if !state.archive_failures.is_empty() {
+            return Err(state.archive_failures.remove(0));
+        }
+        let size = i64::try_from(bundle.invoices.len()).unwrap() * 100;
+        state.archives.insert(bundle.export_id, bundle);
+        Ok(size)
+    }
+
+    async fn remove_attempt(&self, export_id: i64, attempt: i32) -> DomainResult<()> {
+        let mut state = self.state.lock().unwrap();
+        if state
+            .archives
+            .get(&export_id)
+            .is_some_and(|bundle| bundle.attempt == attempt)
+        {
+            state.archives.remove(&export_id);
+        }
+        Ok(())
+    }
+
+    async fn remove(&self, export_id: i64) -> DomainResult<()> {
+        self.state.lock().unwrap().archives.remove(&export_id);
+        Ok(())
+    }
+
+    async fn sweep_partials(&self) -> DomainResult<usize> {
+        Ok(0)
+    }
+}
+
+impl ExportQueue for Memory {
+    fn wake(&self) {
+        self.state.lock().unwrap().wakes += 1;
+    }
+}
+
+fn client_with_count(state: &State, owner: i64, client: &Client) -> Client {
+    let count = state
+        .invoices
+        .iter()
+        .filter(|(o, invoice)| *o == owner && invoice.client_id == client.id)
+        .count();
+    Client {
+        invoice_count: i64::try_from(count).unwrap(),
+        ..client.clone()
+    }
+}
+
+fn view(state: &State, owner: i64, invoice: &Invoice) -> InvoiceView {
+    let client = state
+        .clients
+        .iter()
+        .find(|(o, c)| *o == owner && c.id == invoice.client_id)
+        .map(|(_, c)| c.clone())
+        .expect("client of invoice");
+    let attachments = state
+        .attachments
+        .iter()
+        .filter(|(o, a)| *o == owner && a.attachment.invoice_id == invoice.id)
+        .count();
+    InvoiceView {
+        invoice: invoice.clone(),
+        client_name: client.name,
+        client_document_type: client.document_type,
+        client_document_number: client.document_number,
+        attachment_count: i64::try_from(attachments).unwrap(),
+    }
+}
+
+fn invoice_from(id: i64, draft: &InvoiceDraft) -> Invoice {
+    Invoice {
+        id,
+        invoice_number: draft.invoice_number.clone(),
+        date: draft.date,
+        client_id: draft.client_id,
+        notes: draft.notes.clone(),
+        currency_code: draft.currency_code.clone(),
+        currency_symbol: draft.currency_symbol.clone(),
+        exchange_rate: draft.exchange_rate,
+        rate_currency_code: draft.rate_currency_code.clone(),
+        rate_currency_symbol: draft.rate_currency_symbol.clone(),
+        status: InvoiceStatus::default(),
+        items: draft.items.clone(),
+        taxes: draft.taxes.clone(),
+    }
+}
+
+#[async_trait]
+impl UserRepository for Memory {
+    async fn find_by_id(&self, id: i64) -> DomainResult<Option<User>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .users
+            .iter()
+            .find(|(u, _)| u.id == id)
+            .map(|(u, _)| u.clone()))
+    }
+
+    async fn find_by_username(&self, username: &str) -> DomainResult<Option<User>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .users
+            .iter()
+            .find(|(u, _)| u.username == username)
+            .map(|(u, _)| u.clone()))
+    }
+
+    async fn find_credentials(&self, username: &str) -> DomainResult<Option<UserCredentials>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .users
+            .iter()
+            .find(|(u, _)| u.username == username)
+            .map(|(user, hash)| UserCredentials {
+                user: user.clone(),
+                password_hash: hash.clone(),
+            }))
+    }
+
+    async fn list(&self) -> DomainResult<Vec<User>> {
+        let state = self.state.lock().unwrap();
+        let mut users: Vec<User> = state.users.iter().map(|(u, _)| u.clone()).collect();
+        users.sort_by(|a, b| a.username.cmp(&b.username));
+        Ok(users)
+    }
+
+    async fn create(&self, record: NewUserRecord) -> DomainResult<User> {
+        let mut state = self.state.lock().unwrap();
+        if state
+            .users
+            .iter()
+            .any(|(u, _)| u.username == record.username)
+        {
+            return Err(ErrorCode::UserUsernameTaken.into());
+        }
+        let user = User {
+            id: state.id(),
+            username: record.username,
+            display_name: record.display_name,
+            role: record.role,
+            created_at: Utc::now(),
+        };
+        state.users.push((user.clone(), record.password_hash));
+        Ok(user)
+    }
+
+    async fn admin_exists(&self) -> DomainResult<bool> {
+        let state = self.state.lock().unwrap();
+        Ok(state.users.iter().any(|(u, _)| u.role == Role::Admin))
+    }
+}
+
+#[async_trait]
+impl GrantRepository for Memory {
+    async fn readers_of(&self, owner_id: i64) -> DomainResult<Vec<Grant>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .grants
+            .iter()
+            .filter(|(owner, _, _)| *owner == owner_id)
+            .filter_map(|(_, reader, created_at)| {
+                state
+                    .users
+                    .iter()
+                    .find(|(u, _)| u.id == *reader)
+                    .map(|(u, _)| Grant {
+                        reader: u.summary(),
+                        created_at: *created_at,
+                    })
+            })
+            .collect())
+    }
+
+    async fn owners_shared_with(&self, reader_id: i64) -> DomainResult<Vec<UserSummary>> {
+        let state = self.state.lock().unwrap();
+        let mut owners: Vec<UserSummary> = state
+            .grants
+            .iter()
+            .filter(|(_, reader, _)| *reader == reader_id)
+            .filter_map(|(owner, _, _)| {
+                state
+                    .users
+                    .iter()
+                    .find(|(u, _)| u.id == *owner)
+                    .map(|(u, _)| u.summary())
+            })
+            .collect();
+        owners.sort_by(|a, b| a.username.cmp(&b.username));
+        Ok(owners)
+    }
+
+    async fn exists(&self, owner_id: i64, reader_id: i64) -> DomainResult<bool> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .grants
+            .iter()
+            .any(|(owner, reader, _)| *owner == owner_id && *reader == reader_id))
+    }
+
+    async fn create(&self, owner_id: i64, reader: &UserSummary) -> DomainResult<Grant> {
+        let mut state = self.state.lock().unwrap();
+        if state
+            .grants
+            .iter()
+            .any(|(owner, r, _)| *owner == owner_id && *r == reader.id)
+        {
+            return Err(ErrorCode::GrantDuplicated.into());
+        }
+        let created_at = Utc::now();
+        state.grants.push((owner_id, reader.id, created_at));
+        Ok(Grant {
+            reader: reader.clone(),
+            created_at,
+        })
+    }
+
+    async fn delete(&self, owner_id: i64, reader_id: i64) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let before = state.grants.len();
+        state
+            .grants
+            .retain(|(owner, reader, _)| !(*owner == owner_id && *reader == reader_id));
+        Ok(state.grants.len() < before)
+    }
+}
+
+#[async_trait]
+impl ClientRepository for Memory {
+    async fn list(&self, owner_id: i64) -> DomainResult<Vec<Client>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .clients
+            .iter()
+            .filter(|(o, _)| *o == owner_id)
+            .map(|(_, c)| client_with_count(&state, owner_id, c))
+            .collect())
+    }
+
+    async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<Client>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .clients
+            .iter()
+            .find(|(o, c)| *o == owner_id && c.id == id)
+            .map(|(_, c)| client_with_count(&state, owner_id, c)))
+    }
+
+    async fn document_exists(
+        &self,
+        owner_id: i64,
+        document_type: &str,
+        document_number: &str,
+        exclude_id: Option<i64>,
+    ) -> DomainResult<bool> {
+        let state = self.state.lock().unwrap();
+        Ok(state.clients.iter().any(|(o, c)| {
+            *o == owner_id
+                && c.document_type == document_type
+                && c.document_number == document_number
+                && Some(c.id) != exclude_id
+        }))
+    }
+
+    async fn create(&self, owner_id: i64, draft: &ClientDraft) -> DomainResult<Client> {
+        let mut state = self.state.lock().unwrap();
+        let client = Client {
+            id: state.id(),
+            name: draft.name.clone(),
+            document_type: draft.document_type.clone(),
+            document_number: draft.document_number.clone(),
+            email: draft.email.clone(),
+            phone: draft.phone.clone(),
+            address: draft.address.clone(),
+            city: draft.city.clone(),
+            invoice_count: 0,
+        };
+        state.clients.push((owner_id, client.clone()));
+        Ok(client)
+    }
+
+    async fn update(
+        &self,
+        owner_id: i64,
+        id: i64,
+        draft: &ClientDraft,
+    ) -> DomainResult<Option<Client>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(position) = state
+            .clients
+            .iter()
+            .position(|(o, c)| *o == owner_id && c.id == id)
+        else {
+            return Ok(None);
+        };
+        let client = Client {
+            id,
+            name: draft.name.clone(),
+            document_type: draft.document_type.clone(),
+            document_number: draft.document_number.clone(),
+            email: draft.email.clone(),
+            phone: draft.phone.clone(),
+            address: draft.address.clone(),
+            city: draft.city.clone(),
+            invoice_count: 0,
+        };
+        state.clients[position] = (owner_id, client.clone());
+        Ok(Some(client_with_count(&state, owner_id, &client)))
+    }
+
+    async fn invoice_count(&self, owner_id: i64, id: i64) -> DomainResult<i64> {
+        let state = self.state.lock().unwrap();
+        Ok(i64::try_from(
+            state
+                .invoices
+                .iter()
+                .filter(|(o, invoice)| *o == owner_id && invoice.client_id == id)
+                .count(),
+        )
+        .unwrap())
+    }
+
+    async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let before = state.clients.len();
+        state
+            .clients
+            .retain(|(o, c)| !(*o == owner_id && c.id == id));
+        Ok(state.clients.len() < before)
+    }
+}
+
+#[async_trait]
+impl TaxRepository for Memory {
+    async fn list(&self, owner_id: i64) -> DomainResult<Vec<Tax>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .taxes
+            .iter()
+            .filter(|(o, _)| *o == owner_id)
+            .map(|(_, t)| t.clone())
+            .collect())
+    }
+
+    async fn exists(&self, owner_id: i64, id: i64) -> DomainResult<bool> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .taxes
+            .iter()
+            .any(|(o, t)| *o == owner_id && t.id == id))
+    }
+
+    async fn name_exists(
+        &self,
+        owner_id: i64,
+        name: &str,
+        exclude_id: Option<i64>,
+    ) -> DomainResult<bool> {
+        let state = self.state.lock().unwrap();
+        Ok(state.taxes.iter().any(|(o, t)| {
+            *o == owner_id
+                && t.name.to_lowercase() == name.to_lowercase()
+                && Some(t.id) != exclude_id
+        }))
+    }
+
+    async fn create(&self, owner_id: i64, draft: &TaxDraft) -> DomainResult<Tax> {
+        let mut state = self.state.lock().unwrap();
+        let tax = Tax {
+            id: state.id(),
+            name: draft.name.clone(),
+            rate: draft.rate,
+            is_default: draft.is_default,
+            active: draft.active,
+        };
+        state.taxes.push((owner_id, tax.clone()));
+        Ok(tax)
+    }
+
+    async fn update(&self, owner_id: i64, id: i64, draft: &TaxDraft) -> DomainResult<Option<Tax>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(position) = state
+            .taxes
+            .iter()
+            .position(|(o, t)| *o == owner_id && t.id == id)
+        else {
+            return Ok(None);
+        };
+        let tax = Tax {
+            id,
+            name: draft.name.clone(),
+            rate: draft.rate,
+            is_default: draft.is_default,
+            active: draft.active,
+        };
+        state.taxes[position] = (owner_id, tax.clone());
+        Ok(Some(tax))
+    }
+
+    async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let before = state.taxes.len();
+        state.taxes.retain(|(o, t)| !(*o == owner_id && t.id == id));
+        Ok(state.taxes.len() < before)
+    }
+}
+
+#[async_trait]
+impl InvoiceRepository for Memory {
+    async fn list(&self, owner_id: i64, filter: &InvoiceFilter) -> DomainResult<Vec<InvoiceView>> {
+        let state = self.state.lock().unwrap();
+        let mut found: Vec<InvoiceView> = state
+            .invoices
+            .iter()
+            .filter(|(o, _)| *o == owner_id)
+            .filter(|(_, invoice)| {
+                filter
+                    .number
+                    .as_ref()
+                    .is_none_or(|number| invoice.invoice_number.contains(number.as_str()))
+            })
+            .map(|(_, invoice)| view(&state, owner_id, invoice))
+            .collect();
+        found.sort_by_key(|view| std::cmp::Reverse((view.invoice.date, view.invoice.id)));
+        Ok(found)
+    }
+
+    async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<InvoiceView>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .invoices
+            .iter()
+            .find(|(o, invoice)| *o == owner_id && invoice.id == id)
+            .map(|(_, invoice)| view(&state, owner_id, invoice)))
+    }
+
+    async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<InvoiceView>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .invoices
+            .iter()
+            .filter(|(o, invoice)| *o == owner_id && ids.contains(&invoice.id))
+            .map(|(_, invoice)| view(&state, owner_id, invoice))
+            .collect())
+    }
+
+    async fn exists(&self, owner_id: i64, id: i64) -> DomainResult<bool> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .invoices
+            .iter()
+            .any(|(o, invoice)| *o == owner_id && invoice.id == id))
+    }
+
+    async fn numbers(&self, owner_id: i64) -> DomainResult<Vec<String>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .invoices
+            .iter()
+            .filter(|(o, _)| *o == owner_id)
+            .map(|(_, invoice)| invoice.invoice_number.clone())
+            .collect())
+    }
+
+    async fn last_exchange_rate(
+        &self,
+        owner_id: i64,
+        currency_code: &str,
+        rate_currency_code: &str,
+    ) -> DomainResult<Option<f64>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .invoices
+            .iter()
+            .filter(|(o, invoice)| {
+                *o == owner_id
+                    && invoice.currency_code.eq_ignore_ascii_case(currency_code)
+                    && invoice
+                        .rate_currency_code
+                        .eq_ignore_ascii_case(rate_currency_code)
+            })
+            .max_by_key(|(_, invoice)| (invoice.date, invoice.id))
+            .map(|(_, invoice)| invoice.exchange_rate))
+    }
+
+    async fn number_exists(
+        &self,
+        owner_id: i64,
+        number: &str,
+        exclude_id: Option<i64>,
+    ) -> DomainResult<bool> {
+        let state = self.state.lock().unwrap();
+        Ok(state.invoices.iter().any(|(o, invoice)| {
+            *o == owner_id && invoice.invoice_number == number && Some(invoice.id) != exclude_id
+        }))
+    }
+
+    async fn create(&self, owner_id: i64, draft: &InvoiceDraft) -> DomainResult<i64> {
+        let mut state = self.state.lock().unwrap();
+        let id = state.id();
+        state.invoices.push((owner_id, invoice_from(id, draft)));
+        Ok(id)
+    }
+
+    async fn update(&self, owner_id: i64, id: i64, draft: &InvoiceDraft) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let Some(position) = state
+            .invoices
+            .iter()
+            .position(|(o, i)| *o == owner_id && i.id == id)
+        else {
+            return Ok(false);
+        };
+        let status = state.invoices[position].1.status;
+        state.invoices[position] = (
+            owner_id,
+            Invoice {
+                status,
+                ..invoice_from(id, draft)
+            },
+        );
+        Ok(true)
+    }
+
+    async fn set_status(
+        &self,
+        owner_id: i64,
+        id: i64,
+        status: InvoiceStatus,
+    ) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        match state
+            .invoices
+            .iter_mut()
+            .find(|(o, i)| *o == owner_id && i.id == id)
+        {
+            Some((_, invoice)) => {
+                invoice.status = status;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<Option<Vec<String>>> {
+        let mut state = self.state.lock().unwrap();
+        let before = state.invoices.len();
+        state
+            .invoices
+            .retain(|(o, i)| !(*o == owner_id && i.id == id));
+        if state.invoices.len() == before {
+            return Ok(None);
+        }
+        let names: Vec<String> = state
+            .attachments
+            .iter()
+            .filter(|(o, a)| *o == owner_id && a.attachment.invoice_id == id)
+            .map(|(_, a)| a.stored_name.clone())
+            .collect();
+        state
+            .attachments
+            .retain(|(o, a)| !(*o == owner_id && a.attachment.invoice_id == id));
+        Ok(Some(names))
+    }
+}
+
+#[async_trait]
+impl AttachmentRepository for Memory {
+    async fn list_stored(
+        &self,
+        owner_id: i64,
+        invoice_id: i64,
+    ) -> DomainResult<Vec<StoredAttachment>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .attachments
+            .iter()
+            .filter(|(o, a)| *o == owner_id && a.attachment.invoice_id == invoice_id)
+            .map(|(_, a)| a.clone())
+            .collect())
+    }
+
+    async fn list(&self, owner_id: i64, invoice_id: i64) -> DomainResult<Vec<Attachment>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .attachments
+            .iter()
+            .filter(|(o, a)| *o == owner_id && a.attachment.invoice_id == invoice_id)
+            .map(|(_, a)| a.attachment.clone())
+            .collect())
+    }
+
+    async fn find(
+        &self,
+        owner_id: i64,
+        invoice_id: i64,
+        id: i64,
+    ) -> DomainResult<Option<StoredAttachment>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .attachments
+            .iter()
+            .find(|(o, a)| {
+                *o == owner_id && a.attachment.invoice_id == invoice_id && a.attachment.id == id
+            })
+            .map(|(_, a)| a.clone()))
+    }
+
+    async fn create(
+        &self,
+        owner_id: i64,
+        invoice_id: i64,
+        attachment: &NewAttachment,
+    ) -> DomainResult<Attachment> {
+        let mut state = self.state.lock().unwrap();
+        let created = Attachment {
+            id: state.id(),
+            invoice_id,
+            file_name: attachment.file_name.clone(),
+            content_type: attachment.content_type.clone(),
+            size_bytes: attachment.size_bytes,
+            created_at: Utc::now(),
+        };
+        state.attachments.push((
+            owner_id,
+            StoredAttachment {
+                attachment: created.clone(),
+                stored_name: attachment.stored_name.clone(),
+            },
+        ));
+        Ok(created)
+    }
+
+    async fn delete(
+        &self,
+        owner_id: i64,
+        invoice_id: i64,
+        id: i64,
+    ) -> DomainResult<Option<String>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(position) = state.attachments.iter().position(|(o, a)| {
+            *o == owner_id && a.attachment.invoice_id == invoice_id && a.attachment.id == id
+        }) else {
+            return Ok(None);
+        };
+        let (_, removed) = state.attachments.remove(position);
+        Ok(Some(removed.stored_name))
+    }
+}
+
+#[async_trait]
+impl SettingsRepository for Memory {
+    async fn find(&self, owner_id: i64) -> DomainResult<Option<Settings>> {
+        Ok(self.state.lock().unwrap().settings.get(&owner_id).cloned())
+    }
+
+    async fn save(&self, owner_id: i64, settings: &Settings) -> DomainResult<Settings> {
+        self.state
+            .lock()
+            .unwrap()
+            .settings
+            .insert(owner_id, settings.clone());
+        Ok(settings.clone())
+    }
+}
+
+#[async_trait]
+impl FileStorage for Memory {
+    async fn save(&self, bytes: &[u8]) -> DomainResult<String> {
+        let mut state = self.state.lock().unwrap();
+        let name = format!("{STORED_PREFIX}{}", state.id());
+        state.files.insert(name.clone(), bytes.to_vec());
+        Ok(name)
+    }
+
+    async fn read(&self, stored_name: &str) -> DomainResult<Vec<u8>> {
+        self.state
+            .lock()
+            .unwrap()
+            .files
+            .get(stored_name)
+            .cloned()
+            .ok_or(Failure::new(ErrorCode::AttachmentNotFound))
+    }
+
+    async fn delete(&self, stored_name: &str) -> DomainResult<()> {
+        self.state.lock().unwrap().files.remove(stored_name);
+        Ok(())
+    }
+}
+
+impl PasswordHasher for Memory {
+    fn hash(&self, password: &str) -> DomainResult<String> {
+        Ok(format!("{HASH_PREFIX}{password}"))
+    }
+
+    fn verify(&self, password: &str, hash: &str) -> bool {
+        hash == format!("{HASH_PREFIX}{password}")
+    }
+}
+
+impl TokenService for Memory {
+    fn issue(&self, user_id: i64) -> DomainResult<IssuedToken> {
+        Ok(IssuedToken {
+            token: format!("{TOKEN_PREFIX}{user_id}"),
+            expires_at: Utc::now(),
+        })
+    }
+
+    fn verify(&self, token: &str) -> DomainResult<i64> {
+        token
+            .strip_prefix(TOKEN_PREFIX)
+            .and_then(|id| id.parse().ok())
+            .ok_or(Failure::new(ErrorCode::AuthTokenInvalid))
+    }
+}
+
+pub struct FakeUpload {
+    files: Vec<DomainResult<UploadedFile>>,
+}
+
+impl FakeUpload {
+    pub fn new(files: Vec<DomainResult<UploadedFile>>) -> Self {
+        Self { files }
+    }
+}
+
+#[async_trait]
+impl UploadSource for FakeUpload {
+    async fn next_file(&mut self) -> DomainResult<Option<UploadedFile>> {
+        if self.files.is_empty() {
+            return Ok(None);
+        }
+        self.files.remove(0).map(Some)
+    }
+}

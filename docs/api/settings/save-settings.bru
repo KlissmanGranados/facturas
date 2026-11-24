@@ -1,0 +1,44 @@
+meta {
+  name: Save settings
+  type: http
+  seq: 2
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/settings
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "currency_code": "USD",
+    "currency_symbol": "$",
+    "theme": "dark",
+    "locale": "es",
+    "issuer_name": "",
+    "issuer_document": "",
+    "issuer_address": "",
+    "issuer_phone": "",
+    "issuer_email": ""
+  }
+}
+
+docs {
+  Stores the account settings. Owner only.
+
+  - Every text is trimmed; `currency_code` is uppercased.
+  - `422 settings.currency_required`, `422 settings.theme_invalid` (`dark` or `light`), `422 settings.locale_invalid` (`es` or `en`).
+  - Changing the currency never alters existing invoices.
+  - `200 Settings` as stored; `403 access.read_only` for readers.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

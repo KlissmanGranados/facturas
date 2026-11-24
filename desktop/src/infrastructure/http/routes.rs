@@ -1,0 +1,103 @@
+pub const API_PREFIX: &str = "/api/v1";
+pub const AUTH_LOGIN: &str = "/auth/login";
+pub const USERS: &str = "/users";
+pub const ACCOUNTS: &str = "/accounts";
+pub const ME_GRANTS: &str = "/me/grants";
+pub const SETTINGS: &str = "/settings";
+pub const CLIENTS: &str = "/clients";
+pub const TAXES: &str = "/taxes";
+pub const INVOICES: &str = "/invoices";
+pub const NEXT_NUMBER: &str = "/next-number";
+pub const LAST_RATE: &str = "/last-rate";
+pub const ATTACHMENTS: &str = "/attachments";
+pub const EXPORT: &str = "/export";
+pub const STATUS: &str = "/status";
+pub const EXPORTS: &str = "/exports";
+pub const DOWNLOAD: &str = "/download";
+
+pub const QUERY_NUMBER: &str = "number";
+pub const QUERY_CLIENT_DOCUMENT: &str = "client_document";
+pub const QUERY_DATE_FROM: &str = "date_from";
+pub const QUERY_DATE_TO: &str = "date_to";
+pub const QUERY_CURRENCY_CODE: &str = "currency_code";
+pub const QUERY_RATE_CURRENCY_CODE: &str = "rate_currency_code";
+
+pub const MULTIPART_FILE_FIELD: &str = "file";
+pub const BEARER_PREFIX: &str = "Bearer ";
+
+pub fn grant(reader_id: i64) -> String {
+    format!("{ME_GRANTS}/{reader_id}")
+}
+
+pub fn account(account_id: i64, resource: &str) -> String {
+    format!("{ACCOUNTS}/{account_id}{resource}")
+}
+
+pub fn account_item(account_id: i64, resource: &str, id: i64) -> String {
+    format!("{}/{id}", account(account_id, resource))
+}
+
+pub fn invoice_action(account_id: i64, action: &str) -> String {
+    account(account_id, &format!("{INVOICES}{action}"))
+}
+
+pub fn attachments(account_id: i64, invoice_id: i64) -> String {
+    format!(
+        "{}{ATTACHMENTS}",
+        account_item(account_id, INVOICES, invoice_id)
+    )
+}
+
+pub fn attachment(account_id: i64, invoice_id: i64, attachment_id: i64) -> String {
+    format!("{}/{attachment_id}", attachments(account_id, invoice_id))
+}
+
+pub fn base_url(server: &str) -> String {
+    let trimmed = server.trim().trim_end_matches('/');
+    if trimmed.ends_with(API_PREFIX) {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}{API_PREFIX}")
+    }
+}
+
+pub fn invoice_pdf(account_id: i64, invoice_id: i64) -> String {
+    format!("{}/pdf", account_item(account_id, INVOICES, invoice_id))
+}
+
+pub fn invoice_status(account_id: i64, invoice_id: i64) -> String {
+    format!("{}{STATUS}", account_item(account_id, INVOICES, invoice_id))
+}
+
+pub fn export_download(account_id: i64, export_id: i64) -> String {
+    format!("{}{DOWNLOAD}", account_item(account_id, EXPORTS, export_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_follow_the_contract() {
+        assert_eq!(grant(4), "/me/grants/4");
+        assert_eq!(account(2, CLIENTS), "/accounts/2/clients");
+        assert_eq!(account_item(2, TAXES, 9), "/accounts/2/taxes/9");
+        assert_eq!(
+            invoice_action(2, NEXT_NUMBER),
+            "/accounts/2/invoices/next-number"
+        );
+        assert_eq!(
+            invoice_action(2, LAST_RATE),
+            "/accounts/2/invoices/last-rate"
+        );
+        assert_eq!(attachment(2, 5, 7), "/accounts/2/invoices/5/attachments/7");
+        assert_eq!(invoice_status(2, 5), "/accounts/2/invoices/5/status");
+        assert_eq!(invoice_action(2, EXPORT), "/accounts/2/invoices/export");
+        assert_eq!(invoice_pdf(2, 5), "/accounts/2/invoices/5/pdf");
+        assert_eq!(account(2, EXPORTS), "/accounts/2/exports");
+        assert_eq!(account_item(2, EXPORTS, 7), "/accounts/2/exports/7");
+        assert_eq!(export_download(2, 7), "/accounts/2/exports/7/download");
+        assert_eq!(base_url(" http://h:8080/ "), "http://h:8080/api/v1");
+        assert_eq!(base_url("http://h:8080/api/v1"), "http://h:8080/api/v1");
+    }
+}

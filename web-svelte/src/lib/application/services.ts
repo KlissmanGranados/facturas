@@ -1,0 +1,252 @@
+import {
+	accountId,
+	billableItems,
+	emptyFilter,
+	isWritable,
+	localTimestamp,
+	needsExchangeRate,
+	type AccountAccess,
+	type AppSettings,
+	type Attachment,
+	type Client,
+	type Export,
+	type Grant,
+	type Invoice,
+	type InvoiceFilter,
+	type InvoiceItem,
+	type InvoiceStatus,
+	type NewUser,
+	type Tax,
+	type User
+} from '#lib/domain';
+import { AppError, toAppError } from './errors';
+import type {
+	AccountPort,
+	AttachmentPort,
+	ClientPort,
+	DocumentPort,
+	ExportPort,
+	InvoicePort,
+	SettingsPort,
+	TaxPort,
+	UserPort
+} from './ports';
+
+function ensureWritable(account: AccountAccess): void {
+	if (!isWritable(account)) throw new AppError({ kind: 'read_only' });
+}
+
+export class ClientService {
+	constructor(private readonly port: ClientPort) {}
+
+	all(account: AccountAccess): Promise<Client[]> {
+		return this.port.listClients(accountId(account));
+	}
+
+	save(account: AccountAccess, client: Client): Promise<Client> {
+		ensureWritable(account);
+		return client.id === null
+			? this.port.createClient(accountId(account), client)
+			: this.port.updateClient(accountId(account), client);
+	}
+
+	async delete(account: AccountAccess, clientId: number): Promise<void> {
+		ensureWritable(account);
+		await this.port.deleteClient(accountId(account), clientId);
+	}
+}
+
+export class TaxService {
+	constructor(private readonly port: TaxPort) {}
+
+	all(account: AccountAccess): Promise<Tax[]> {
+		return this.port.listTaxes(accountId(account));
+	}
+
+	save(account: AccountAccess, tax: Tax): Promise<Tax> {
+		ensureWritable(account);
+		return tax.id === null
+			? this.port.createTax(accountId(account), tax)
+			: this.port.updateTax(accountId(account), tax);
+	}
+
+	async delete(account: AccountAccess, taxId: number): Promise<void> {
+		ensureWritable(account);
+		await this.port.deleteTax(accountId(account), taxId);
+	}
+}
+
+export class SettingsService {
+	constructor(private readonly port: SettingsPort) {}
+
+	load(account: AccountAccess): Promise<AppSettings> {
+		return this.port.getSettings(accountId(account));
+	}
+
+	save(account: AccountAccess, settings: AppSettings): Promise<AppSettings> {
+		ensureWritable(account);
+		return this.port.putSettings(accountId(account), settings);
+	}
+}
+
+export class AccountService {
+	constructor(private readonly port: AccountPort) {}
+
+	grants(): Promise<Grant[]> {
+		return this.port.grants();
+	}
+
+	grant(username: string): Promise<Grant> {
+		return this.port.grant(username.trim());
+	}
+
+	revoke(readerId: number): Promise<void> {
+		return this.port.revoke(readerId);
+	}
+}
+
+export class UserService {
+	constructor(private readonly port: UserPort) {}
+
+	all(): Promise<User[]> {
+		return this.port.listUsers();
+	}
+
+	create(user: NewUser): Promise<User> {
+		return this.port.createUser(user);
+	}
+}
+
+export interface SaveOutcome {
+	invoice: Invoice;
+	/** Attachment uploads or removals that failed after the invoice was saved. */
+	problems: AppError[];
+}
+
+export class InvoiceService {
+	constructor(
+		private readonly invoices: InvoicePort,
+		private readonly attachmentsPort: AttachmentPort,
+		private readonly documents: DocumentPort
+	) {}
+
+	all(account: AccountAccess): Promise<Invoice[]> {
+		return this.search(account, emptyFilter());
+	}
+
+	search(account: AccountAccess, filter: InvoiceFilter): Promise<Invoice[]> {
+		return this.invoices.searchInvoices(accountId(account), filter);
+	}
+
+	get(account: AccountAccess, invoiceId: number): Promise<Invoice> {
+		return this.invoices.getInvoice(accountId(account), invoiceId);
+	}
+
+	nextInvoiceNumber(account: AccountAccess): Promise<string> {
+		return this.invoices.nextInvoiceNumber(accountId(account));
+	}
+
+	lastExchangeRate(account: AccountAccess, currencyCode: string, rateCurrencyCode: string): Promise<number | null> {
+		return this.invoices.lastExchangeRate(accountId(account), currencyCode, rateCurrencyCode);
+	}
+
+	async delete(account: AccountAccess, invoiceId: number): Promise<void> {
+		ensureWritable(account);
+		await this.invoices.deleteInvoice(accountId(account), invoiceId);
+	}
+
+	attachments(account: AccountAccess, invoiceId: number): Promise<Attachment[]> {
+		return this.attachmentsPort.listAttachments(accountId(account), invoiceId);
+	}
+
+	/**
+	 * Saves the invoice (only lines with a description), then uploads the new
+	 * files and removes the dropped attachments; their failures are reported
+	 * as problems because the invoice itself was already saved.
+	 */
+	async save(
+		account: AccountAccess,
+		invoice: Invoice,
+		items: InvoiceItem[],
+		newFiles: File[],
+		removed: Attachment[]
+	): Promise<SaveOutcome> {
+		ensureWritable(account);
+		const document: Invoice = { ...invoice, items: billableItems(items) };
+		if (!needsExchangeRate(document)) document.exchangeRate = 1;
+		const id = accountId(account);
+		const saved =
+			document.id !== null
+				? await this.invoices.updateInvoice(id, document)
+				: await this.invoices.createInvoice(id, document);
+		if (saved.id === null) throw new AppError({ kind: 'unexpected_response', status: 0 });
+		const problems: AppError[] = [];
+		if (newFiles.length > 0) {
+			try {
+				await this.attachmentsPort.uploadAttachments(id, saved.id, newFiles);
+			} catch (error) {
+				problems.push(toAppError(error));
+			}
+		}
+		for (const attachment of removed) {
+			try {
+				await this.attachmentsPort.deleteAttachment(id, saved.id, attachment.id);
+			} catch (error) {
+				problems.push(toAppError(error));
+			}
+		}
+		return { invoice: saved, problems };
+	}
+
+	/** Downloads the server-rendered PDF; read-only accounts can download too. */
+	async savePdf(account: AccountAccess, invoiceId: number, fileName: string): Promise<void> {
+		const pdf = await this.invoices.downloadInvoicePdf(accountId(account), invoiceId);
+		this.documents.saveFile(fileName, pdf);
+	}
+
+	/** Changes the payment status. Owner only. */
+	setStatus(account: AccountAccess, invoiceId: number, status: InvoiceStatus): Promise<Invoice> {
+		ensureWritable(account);
+		return this.invoices.updateInvoiceStatus(accountId(account), invoiceId, status);
+	}
+
+	async openAttachment(account: AccountAccess, attachment: Attachment): Promise<void> {
+		const data = await this.attachmentsPort.downloadAttachment(accountId(account), attachment.invoiceId, attachment.id);
+		this.documents.openFile(attachment.fileName, data);
+	}
+}
+
+/**
+ * Queued invoice ZIP exports. Every user with access to the account can
+ * request, list, download and delete their own exports, readers included.
+ */
+export class ExportService {
+	constructor(
+		private readonly exports: ExportPort,
+		private readonly documents: DocumentPort
+	) {}
+
+	/** Queues a ZIP of the selected invoices named after the local time `at`. */
+	request(account: AccountAccess, invoiceIds: number[], at: Date): Promise<Export> {
+		if (invoiceIds.length === 0) return Promise.reject(new AppError({ kind: 'nothing_selected' }));
+		return this.exports.requestExport(accountId(account), invoiceIds, localTimestamp(at));
+	}
+
+	all(account: AccountAccess): Promise<Export[]> {
+		return this.exports.listExports(accountId(account));
+	}
+
+	get(account: AccountAccess, exportId: number): Promise<Export> {
+		return this.exports.getExport(accountId(account), exportId);
+	}
+
+	/** Downloads the ZIP of a finished export; nothing is saved when it fails. */
+	async save(account: AccountAccess, item: Export): Promise<void> {
+		const zip = await this.exports.downloadExport(accountId(account), item.id);
+		this.documents.saveFile(item.fileName, zip);
+	}
+
+	delete(account: AccountAccess, exportId: number): Promise<void> {
+		return this.exports.deleteExport(accountId(account), exportId);
+	}
+}

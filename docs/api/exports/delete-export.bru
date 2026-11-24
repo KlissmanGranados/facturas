@@ -1,0 +1,28 @@
+meta {
+  name: Delete export
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/exports/{{exportId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes the export and its file. An export still processing is cancelled.
+
+  - `204`.
+  - `404 export.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

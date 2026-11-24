@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { emptyFilter, newClient, newInvoice } from '#lib/domain';
+import { AppError } from '#lib/application/errors';
+import { HttpApi, mapError } from './api';
+import { baseUrl } from './routes';
+
+interface Call {
+	url: string;
+	method: string;
+	headers: Record<string, string>;
+	body: unknown;
+}
+
+function fakeServer(status: number, body: unknown) {
+	const calls: Call[] = [];
+	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		calls.push({
+			url: String(input),
+			method: init?.method ?? 'GET',
+			headers: (init?.headers ?? {}) as Record<string, string>,
+			body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body
+		});
+		const text = typeof body === 'string' ? body : JSON.stringify(body);
+		return new Response(text, { status });
+	}) as typeof fetch;
+	return { calls, api: new HttpApi('http://h:8080', fetcher) };
+}
+
+describe('HttpApi', () => {
+	it('builds the base url with or without the api prefix', () => {
+		expect(baseUrl(' http://h:8080/ ')).toBe('http://h:8080/api/v1');
+		expect(baseUrl('http://h:8080/api/v1')).toBe('http://h:8080/api/v1');
+		expect(baseUrl('')).toBe('/api/v1');
+	});
+
+	it('sends the token and the language on every request', async () => {
+		const { calls, api } = fakeServer(200, []);
+		api.setToken('abc');
+		api.setLocale('en');
+		await api.listClients(2);
+		expect(calls[0]).toMatchObject({
+			url: 'http://h:8080/api/v1/accounts/2/clients',
+			method: 'GET',
+			headers: { Authorization: 'Bearer abc', 'Accept-Language': 'en' }
+		});
+	});
+
+	it('sends only the filters that have a value', async () => {
+		const { calls, api } = fakeServer(200, []);
+		await api.searchInvoices(3, { ...emptyFilter(), invoiceNumber: ' 12 ', dateTo: '2026-11-30' });
+		expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/3/invoices?number=12&date_to=2026-11-30');
+	});
+
+	it('writes snake_case JSON and reads the answer back', async () => {
+		const { calls, api } = fakeServer(200, { id: 9, name: 'ACME', document_type: 'RIF', document_number: 'J-1' });
+		const saved = await api.createClient(2, { ...newClient(), name: 'ACME', documentNumber: 'J-1' });
+		expect(calls[0].method).toBe('POST');
+		expect(calls[0].body).toEqual({
+			name: 'ACME',
+			document_type: 'RIF',
+			document_number: 'J-1',
+			email: '',
+			phone: '',
+			address: '',
+			city: ''
+		});
+		expect(saved).toMatchObject({ id: 9, name: 'ACME', documentNumber: 'J-1', email: '' });
+	});
+
+	it('posts the export request with ids and the local timestamp', async () => {
+		const { calls, api } = fakeServer(200, { id: 4, status: 'processing' });
+		const created = await api.requestExport(2, [5, 7], '2026-11-21T15:30:00');
+		expect(calls[0]).toMatchObject({
+			url: 'http://h:8080/api/v1/accounts/2/invoices/export',
+			body: { invoice_ids: [5, 7], local_timestamp: '2026-11-21T15:30:00' }
+		});
+		expect(created).toMatchObject({ id: 4, status: 'processing', fileName: '', sizeBytes: null });
+	});
+
+	it('maps invoices, defaulting a missing status to pending', async () => {
+		const { api } = fakeServer(200, {
+			id: 1,
+			invoice_number: '0001',
+			date: '2026-11-21',
+			client_id: 3,
+			currency_code: 'USD',
+			exchange_rate: 1,
+			rate_currency_code: 'USD',
+			items: [{ id: 2, description: 'x', quantity: 2, unit_price: 5 }]
+		});
+		const invoice = await api.getInvoice(2, 1);
+		expect(invoice.status).toBe('PENDIENTE');
+		expect(invoice.items[0]).toEqual({ id: 2, invoiceId: 1, description: 'x', quantity: 2, unitPrice: 5 });
+		const { calls, api: writer } = fakeServer(200, { ...invoice, id: 1, invoice_number: '1', date: '', client_id: 0, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' });
+		await writer.updateInvoiceStatus(2, 1, 'PAGADA');
+		expect(calls[0]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/invoices/1/status', method: 'PUT', body: { status: 'PAGADA' } });
+		expect(newInvoice().status).toBe('PENDIENTE');
+	});
+
+	it('turns error envelopes into server errors and 401 into unauthorized', async () => {
+		const { api } = fakeServer(410, { error: { code: 'export.expired', message: 'Expiró' } });
+		await expect(api.downloadExport(2, 7)).rejects.toSatisfy(
+			(error: AppError) => error.hasCode('export.expired') && error.serverMessage() === 'Expiró'
+		);
+		expect(mapError(401, '').isUnauthorized).toBe(true);
+		expect(mapError(500, 'oops').detail).toEqual({ kind: 'unexpected_response', status: 500 });
+	});
+
+	it('reports network failures as transport errors', async () => {
+		const api = new HttpApi('', (async () => {
+			throw new TypeError('Failed to fetch');
+		}) as typeof fetch);
+		await expect(api.accounts()).rejects.toSatisfy((error: AppError) => error.detail.kind === 'transport');
+	});
+});

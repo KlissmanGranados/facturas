@@ -1,0 +1,592 @@
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::application::auth::Session;
+use crate::application::ports::InvoiceView;
+use crate::domain::access::{AccountAccess, Grant};
+use crate::domain::attachment::Attachment;
+use crate::domain::client::{Client, ClientInput};
+use crate::domain::export::Export;
+use crate::domain::invoice::{
+    DATE_FORMAT, InvoiceFilterInput, InvoiceInput, InvoiceItemInput, InvoiceTaxInput,
+};
+use crate::domain::settings::{Settings, SettingsInput};
+use crate::domain::tax::{Tax, TaxInput};
+use crate::domain::user::{User, UserInput, UserSummary};
+
+pub const HEALTH_OK: &str = "ok";
+
+pub fn timestamp(value: DateTime<Utc>) -> String {
+    value.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+#[derive(Serialize)]
+pub struct HealthDto {
+    pub status: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct ErrorBodyDto {
+    pub code: &'static str,
+    pub message: String,
+}
+
+#[derive(Serialize)]
+pub struct ErrorEnvelopeDto {
+    pub error: ErrorBodyDto,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct LoginRequest {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Serialize)]
+pub struct UserDto {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub role: &'static str,
+    pub created_at: String,
+}
+
+impl From<User> for UserDto {
+    fn from(user: User) -> Self {
+        Self {
+            id: user.id,
+            username: user.username,
+            display_name: user.display_name,
+            role: user.role.as_str(),
+            created_at: timestamp(user.created_at),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct LoginResponse {
+    pub token: String,
+    pub expires_at: String,
+    pub user: UserDto,
+}
+
+impl From<Session> for LoginResponse {
+    fn from(session: Session) -> Self {
+        Self {
+            token: session.token.token,
+            expires_at: timestamp(session.token.expires_at),
+            user: session.user.into(),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct CreateUserRequest {
+    pub username: String,
+    pub display_name: String,
+    pub password: String,
+    pub role: String,
+}
+
+impl From<CreateUserRequest> for UserInput {
+    fn from(request: CreateUserRequest) -> Self {
+        Self {
+            username: request.username,
+            display_name: request.display_name,
+            password: request.password,
+            role: request.role,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct UserSummaryDto {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+}
+
+impl From<UserSummary> for UserSummaryDto {
+    fn from(summary: UserSummary) -> Self {
+        Self {
+            id: summary.id,
+            username: summary.username,
+            display_name: summary.display_name,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct AccountDto {
+    pub owner: UserSummaryDto,
+    pub permission: &'static str,
+}
+
+impl From<AccountAccess> for AccountDto {
+    fn from(access: AccountAccess) -> Self {
+        Self {
+            owner: access.owner.into(),
+            permission: access.permission.as_str(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct GrantDto {
+    pub reader: UserSummaryDto,
+    pub created_at: String,
+}
+
+impl From<Grant> for GrantDto {
+    fn from(grant: Grant) -> Self {
+        Self {
+            reader: grant.reader.into(),
+            created_at: timestamp(grant.created_at),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct GrantRequest {
+    pub username: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SettingsDto {
+    pub currency_code: String,
+    pub currency_symbol: String,
+    pub theme: String,
+    pub locale: String,
+    pub issuer_name: String,
+    pub issuer_document: String,
+    pub issuer_address: String,
+    pub issuer_phone: String,
+    pub issuer_email: String,
+}
+
+impl From<Settings> for SettingsDto {
+    fn from(settings: Settings) -> Self {
+        Self {
+            currency_code: settings.currency_code,
+            currency_symbol: settings.currency_symbol,
+            theme: settings.theme.as_str().to_string(),
+            locale: settings.locale.as_str().to_string(),
+            issuer_name: settings.issuer_name,
+            issuer_document: settings.issuer_document,
+            issuer_address: settings.issuer_address,
+            issuer_phone: settings.issuer_phone,
+            issuer_email: settings.issuer_email,
+        }
+    }
+}
+
+impl From<SettingsDto> for SettingsInput {
+    fn from(dto: SettingsDto) -> Self {
+        Self {
+            currency_code: dto.currency_code,
+            currency_symbol: dto.currency_symbol,
+            theme: dto.theme,
+            locale: dto.locale,
+            issuer_name: dto.issuer_name,
+            issuer_document: dto.issuer_document,
+            issuer_address: dto.issuer_address,
+            issuer_phone: dto.issuer_phone,
+            issuer_email: dto.issuer_email,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ClientDto {
+    pub id: i64,
+    pub name: String,
+    pub document_type: String,
+    pub document_number: String,
+    pub email: String,
+    pub phone: String,
+    pub address: String,
+    pub city: String,
+    pub invoice_count: i64,
+}
+
+impl From<Client> for ClientDto {
+    fn from(client: Client) -> Self {
+        Self {
+            id: client.id,
+            name: client.name,
+            document_type: client.document_type,
+            document_number: client.document_number,
+            email: client.email,
+            phone: client.phone,
+            address: client.address,
+            city: client.city,
+            invoice_count: client.invoice_count,
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ClientRequest {
+    pub name: String,
+    pub document_type: String,
+    pub document_number: String,
+    pub email: String,
+    pub phone: String,
+    pub address: String,
+    pub city: String,
+}
+
+impl From<ClientRequest> for ClientInput {
+    fn from(request: ClientRequest) -> Self {
+        Self {
+            name: request.name,
+            document_type: request.document_type,
+            document_number: request.document_number,
+            email: request.email,
+            phone: request.phone,
+            address: request.address,
+            city: request.city,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct TaxDto {
+    pub id: i64,
+    pub name: String,
+    pub rate: f64,
+    pub is_default: bool,
+    pub active: bool,
+}
+
+impl From<Tax> for TaxDto {
+    fn from(tax: Tax) -> Self {
+        Self {
+            id: tax.id,
+            name: tax.name,
+            rate: tax.rate,
+            is_default: tax.is_default,
+            active: tax.active,
+        }
+    }
+}
+
+const fn active_by_default() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+pub struct TaxRequest {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub rate: f64,
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default = "active_by_default")]
+    pub active: bool,
+}
+
+impl From<TaxRequest> for TaxInput {
+    fn from(request: TaxRequest) -> Self {
+        Self {
+            name: request.name,
+            rate: request.rate,
+            is_default: request.is_default,
+            active: request.active,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct InvoiceItemDto {
+    pub id: Option<i64>,
+    pub description: String,
+    pub quantity: f64,
+    pub unit_price: f64,
+    pub subtotal: f64,
+}
+
+#[derive(Serialize)]
+pub struct InvoiceTaxDto {
+    pub id: Option<i64>,
+    pub tax_id: Option<i64>,
+    pub name: String,
+    pub rate: f64,
+    pub amount: f64,
+}
+
+#[derive(Serialize)]
+pub struct InvoiceDto {
+    pub id: i64,
+    pub invoice_number: String,
+    pub date: String,
+    pub client_id: i64,
+    pub client_name: String,
+    pub client_document_type: String,
+    pub client_document_number: String,
+    pub notes: String,
+    pub currency_code: String,
+    pub currency_symbol: String,
+    pub exchange_rate: f64,
+    pub rate_currency_code: String,
+    pub rate_currency_symbol: String,
+    pub items: Vec<InvoiceItemDto>,
+    pub taxes: Vec<InvoiceTaxDto>,
+    pub subtotal: f64,
+    pub taxes_total: f64,
+    pub total: f64,
+    pub total_in_rate_currency: f64,
+    pub attachment_count: i64,
+    /// `PENDIENTE`, `PAGADA` or `ANULADA`.
+    pub status: &'static str,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct InvoiceStatusRequest {
+    pub status: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct InvoiceExportRequest {
+    pub invoice_ids: Vec<i64>,
+    /// Client wall clock, `YYYY-MM-DDTHH:MM:SS`; names the archive.
+    pub local_timestamp: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ExportDto {
+    pub id: i64,
+    /// `processing`, `finished` or `failed`.
+    pub status: &'static str,
+    pub file_name: String,
+    pub invoice_count: usize,
+    pub size_bytes: Option<i64>,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+    /// End of the download window (`finished` and `expired` only).
+    pub expires_at: Option<String>,
+    pub error_code: Option<String>,
+}
+
+impl From<Export> for ExportDto {
+    fn from(export: Export) -> Self {
+        let expires_at = export.expires_at().map(timestamp);
+        Self {
+            id: export.id,
+            status: export.status().as_str(),
+            file_name: export.file_name,
+            invoice_count: export.invoice_ids.len(),
+            size_bytes: export.size_bytes,
+            created_at: timestamp(export.created_at),
+            finished_at: export.finished_at.map(timestamp),
+            expires_at,
+            error_code: export.error_code,
+        }
+    }
+}
+
+impl From<InvoiceView> for InvoiceDto {
+    fn from(view: InvoiceView) -> Self {
+        let totals = view.invoice.totals();
+        let invoice = view.invoice;
+        Self {
+            id: invoice.id,
+            invoice_number: invoice.invoice_number,
+            date: invoice.date.format(DATE_FORMAT).to_string(),
+            client_id: invoice.client_id,
+            client_name: view.client_name,
+            client_document_type: view.client_document_type,
+            client_document_number: view.client_document_number,
+            notes: invoice.notes,
+            currency_code: invoice.currency_code,
+            currency_symbol: invoice.currency_symbol,
+            exchange_rate: invoice.exchange_rate,
+            rate_currency_code: invoice.rate_currency_code,
+            rate_currency_symbol: invoice.rate_currency_symbol,
+            items: invoice
+                .items
+                .into_iter()
+                .map(|item| InvoiceItemDto {
+                    id: item.id,
+                    subtotal: item.subtotal(),
+                    description: item.description,
+                    quantity: item.quantity,
+                    unit_price: item.unit_price,
+                })
+                .collect(),
+            taxes: invoice
+                .taxes
+                .into_iter()
+                .map(|tax| InvoiceTaxDto {
+                    id: tax.id,
+                    amount: tax.amount(totals.subtotal),
+                    tax_id: tax.tax_id,
+                    name: tax.name,
+                    rate: tax.rate,
+                })
+                .collect(),
+            subtotal: totals.subtotal,
+            taxes_total: totals.taxes_total,
+            total: totals.total,
+            total_in_rate_currency: totals.total_in_rate_currency,
+            attachment_count: view.attachment_count,
+            status: invoice.status.as_str(),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct InvoiceItemRequest {
+    pub description: String,
+    pub quantity: f64,
+    pub unit_price: f64,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct InvoiceTaxRequest {
+    pub tax_id: Option<i64>,
+    pub name: String,
+    pub rate: f64,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct InvoiceRequest {
+    pub invoice_number: String,
+    pub date: String,
+    pub client_id: i64,
+    pub notes: String,
+    pub currency_code: String,
+    pub currency_symbol: String,
+    pub exchange_rate: f64,
+    pub rate_currency_code: String,
+    pub rate_currency_symbol: String,
+    pub items: Vec<InvoiceItemRequest>,
+    pub taxes: Vec<InvoiceTaxRequest>,
+}
+
+impl From<InvoiceRequest> for InvoiceInput {
+    fn from(request: InvoiceRequest) -> Self {
+        Self {
+            invoice_number: request.invoice_number,
+            date: request.date,
+            client_id: request.client_id,
+            notes: request.notes,
+            currency_code: request.currency_code,
+            currency_symbol: request.currency_symbol,
+            exchange_rate: request.exchange_rate,
+            rate_currency_code: request.rate_currency_code,
+            rate_currency_symbol: request.rate_currency_symbol,
+            items: request
+                .items
+                .into_iter()
+                .map(|item| InvoiceItemInput {
+                    description: item.description,
+                    quantity: item.quantity,
+                    unit_price: item.unit_price,
+                })
+                .collect(),
+            taxes: request
+                .taxes
+                .into_iter()
+                .map(|tax| InvoiceTaxInput {
+                    tax_id: tax.tax_id,
+                    name: tax.name,
+                    rate: tax.rate,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct InvoiceQuery {
+    pub number: String,
+    pub client_document: String,
+    pub date_from: String,
+    pub date_to: String,
+}
+
+impl From<InvoiceQuery> for InvoiceFilterInput {
+    fn from(query: InvoiceQuery) -> Self {
+        Self {
+            number: query.number,
+            client_document: query.client_document,
+            date_from: query.date_from,
+            date_to: query.date_to,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct LastRateQuery {
+    pub currency_code: String,
+    pub rate_currency_code: String,
+}
+
+#[derive(Serialize)]
+pub struct NextNumberDto {
+    pub invoice_number: String,
+}
+
+#[derive(Serialize)]
+pub struct LastRateDto {
+    pub exchange_rate: Option<f64>,
+}
+
+#[derive(Serialize)]
+pub struct AttachmentDto {
+    pub id: i64,
+    pub invoice_id: i64,
+    pub file_name: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub created_at: String,
+}
+
+impl From<Attachment> for AttachmentDto {
+    fn from(attachment: Attachment) -> Self {
+        Self {
+            id: attachment.id,
+            invoice_id: attachment.invoice_id,
+            file_name: attachment.file_name,
+            content_type: attachment.content_type,
+            size_bytes: attachment.size_bytes,
+            created_at: timestamp(attachment.created_at),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AccountPath {
+    pub account_id: i64,
+}
+
+#[derive(Deserialize)]
+pub struct ResourcePath {
+    pub account_id: i64,
+    pub id: i64,
+}
+
+#[derive(Deserialize)]
+pub struct AttachmentPath {
+    pub account_id: i64,
+    pub id: i64,
+    pub attachment_id: i64,
+}
+
+#[derive(Deserialize)]
+pub struct ReaderPath {
+    pub reader_id: i64,
+}

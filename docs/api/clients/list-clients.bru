@@ -1,0 +1,27 @@
+meta {
+  name: List clients
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/clients
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Clients of the account ordered by name, each with its `invoice_count`. Readers allowed.
+
+  - `200 [Client]`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

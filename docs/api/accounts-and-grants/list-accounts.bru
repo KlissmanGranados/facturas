@@ -1,0 +1,27 @@
+meta {
+  name: List accounts
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/accounts
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Accounts the caller can open: the caller's own account first (`permission: owner`), then the accounts shared with the caller ordered by username (`permission: read`).
+
+  - `200 [{ "owner": UserSummary, "permission" }]`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

@@ -1,0 +1,94 @@
+use std::error::Error;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use facturas_backend::infrastructure::config::Config;
+use facturas_backend::infrastructure::export::files::LocalExportArchiver;
+use facturas_backend::infrastructure::export::queue::{
+    DEFAULT_POLL_INTERVAL, NotifyQueue, spawn_worker,
+};
+use facturas_backend::infrastructure::http::router::router;
+use facturas_backend::infrastructure::http::state::AppState;
+use facturas_backend::infrastructure::i18n::Catalog;
+use facturas_backend::infrastructure::postgres::{self, DEFAULT_MAX_CONNECTIONS};
+use facturas_backend::infrastructure::storage::local::LocalFileStorage;
+use facturas_backend::infrastructure::wiring::postgres_services;
+use tokio::net::TcpListener;
+use tracing_subscriber::EnvFilter;
+
+const DEFAULT_LOG_FILTER: &str = "info";
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER)),
+        )
+        .init();
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(%error, "backend stopped");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), Box<dyn Error>> {
+    let config = Config::from_env()?;
+    let catalog = Catalog::load(config.default_locale)?;
+    let pool = postgres::connect(&config.database_url, DEFAULT_MAX_CONNECTIONS).await?;
+    postgres::migrate(&pool).await?;
+    let storage = Arc::new(LocalFileStorage::new(config.attachments_dir.clone()).await?);
+    let archiver =
+        Arc::new(LocalExportArchiver::new(config.exports_dir.clone(), storage.clone()).await?);
+    let queue = Arc::new(NotifyQueue::default());
+    let services = Arc::new(postgres_services(
+        pool,
+        storage,
+        archiver.clone(),
+        queue.clone(),
+        &config.jwt_secret,
+        config.jwt_ttl_minutes,
+    )?);
+    if let Some(admin) = &config.admin {
+        match services.users.bootstrap_admin(admin).await {
+            Ok(Some(user)) => tracing::info!(username = %user.username, "bootstrap admin created"),
+            Ok(None) => tracing::info!("an admin already exists, bootstrap skipped"),
+            Err(failure) => tracing::warn!(code = %failure.code, "bootstrap admin not created"),
+        }
+    }
+    spawn_worker(services.export_worker.clone(), queue, DEFAULT_POLL_INTERVAL);
+    let state = AppState {
+        services,
+        catalog: Arc::new(catalog),
+        max_upload_bytes: config.max_upload_bytes,
+        exports: archiver,
+    };
+    let app = router(state, &config.cors_allowed_origins);
+    let listener = TcpListener::bind(&config.bind_address).await?;
+    tracing::info!(address = %config.bind_address, "listening");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    let interrupt = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    tokio::select! {
+        () = interrupt => {},
+        () = terminate => {},
+    }
+}

@@ -1,0 +1,28 @@
+meta {
+  name: Download attachment
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}/attachments/{{attachmentId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Downloads the stored bytes. Readers allowed.
+
+  - `200` raw bytes with `Content-Type` and `Content-Disposition: attachment; filename="..."` (plus `filename*=UTF-8''...` for non-ASCII names).
+  - `404 attachment.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

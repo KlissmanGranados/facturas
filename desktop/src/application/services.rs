@@ -1,0 +1,676 @@
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use super::AppError;
+use super::ports::{
+    AccountPort, AppResult, AttachmentPort, ClientPort, DocumentPort, ExportPort, InvoicePort,
+    SettingsPort, TaxPort, UserPort,
+};
+use crate::domain::invoice::billable_items;
+use crate::domain::{
+    AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceFilter,
+    InvoiceItem, InvoiceStatus, NewUser, Tax, User,
+};
+
+/// Wall clock format sent as `local_timestamp` when requesting an export.
+pub const LOCAL_TIMESTAMP_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+
+fn ensure_writable(account: &AccountAccess) -> AppResult<()> {
+    if account.is_writable() {
+        Ok(())
+    } else {
+        Err(AppError::ReadOnly)
+    }
+}
+
+pub struct ClientService {
+    port: Rc<dyn ClientPort>,
+}
+
+impl ClientService {
+    pub fn new(port: Rc<dyn ClientPort>) -> Self {
+        Self { port }
+    }
+
+    pub fn all(&self, account: &AccountAccess) -> AppResult<Vec<Client>> {
+        self.port.list_clients(account.id())
+    }
+
+    pub fn create(&self, account: &AccountAccess, client: &mut Client) -> AppResult<()> {
+        ensure_writable(account)?;
+        *client = self.port.create_client(account.id(), client)?;
+        Ok(())
+    }
+
+    pub fn update(&self, account: &AccountAccess, client: &mut Client) -> AppResult<()> {
+        ensure_writable(account)?;
+        *client = self.port.update_client(account.id(), client)?;
+        Ok(())
+    }
+
+    pub fn delete(&self, account: &AccountAccess, client_id: i64) -> AppResult<()> {
+        ensure_writable(account)?;
+        self.port.delete_client(account.id(), client_id)
+    }
+}
+
+pub struct TaxService {
+    port: Rc<dyn TaxPort>,
+}
+
+impl TaxService {
+    pub fn new(port: Rc<dyn TaxPort>) -> Self {
+        Self { port }
+    }
+
+    pub fn all(&self, account: &AccountAccess) -> AppResult<Vec<Tax>> {
+        self.port.list_taxes(account.id())
+    }
+
+    pub fn create(&self, account: &AccountAccess, tax: &mut Tax) -> AppResult<()> {
+        ensure_writable(account)?;
+        *tax = self.port.create_tax(account.id(), tax)?;
+        Ok(())
+    }
+
+    pub fn update(&self, account: &AccountAccess, tax: &mut Tax) -> AppResult<()> {
+        ensure_writable(account)?;
+        *tax = self.port.update_tax(account.id(), tax)?;
+        Ok(())
+    }
+
+    pub fn delete(&self, account: &AccountAccess, tax_id: i64) -> AppResult<()> {
+        ensure_writable(account)?;
+        self.port.delete_tax(account.id(), tax_id)
+    }
+}
+
+pub struct SettingsService {
+    port: Rc<dyn SettingsPort>,
+}
+
+impl SettingsService {
+    pub fn new(port: Rc<dyn SettingsPort>) -> Self {
+        Self { port }
+    }
+
+    pub fn load(&self, account: &AccountAccess) -> AppResult<AppSettings> {
+        self.port.get_settings(account.id())
+    }
+
+    pub fn save(&self, account: &AccountAccess, settings: &AppSettings) -> AppResult<AppSettings> {
+        ensure_writable(account)?;
+        self.port.put_settings(account.id(), settings)
+    }
+}
+
+pub struct AccountService {
+    port: Rc<dyn AccountPort>,
+}
+
+impl AccountService {
+    pub fn new(port: Rc<dyn AccountPort>) -> Self {
+        Self { port }
+    }
+
+    pub fn grants(&self) -> AppResult<Vec<Grant>> {
+        self.port.grants()
+    }
+
+    pub fn grant(&self, username: &str) -> AppResult<Grant> {
+        self.port.grant(username.trim())
+    }
+
+    pub fn revoke(&self, reader_id: i64) -> AppResult<()> {
+        self.port.revoke(reader_id)
+    }
+}
+
+pub struct UserService {
+    port: Rc<dyn UserPort>,
+}
+
+impl UserService {
+    pub fn new(port: Rc<dyn UserPort>) -> Self {
+        Self { port }
+    }
+
+    pub fn all(&self) -> AppResult<Vec<User>> {
+        self.port.list_users()
+    }
+
+    pub fn create(&self, user: &NewUser) -> AppResult<User> {
+        self.port.create_user(user)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SaveOutcome {
+    pub invoice: Invoice,
+    pub problems: Vec<AppError>,
+}
+
+pub struct InvoiceService {
+    invoices: Rc<dyn InvoicePort>,
+    attachments: Rc<dyn AttachmentPort>,
+    documents: Rc<dyn DocumentPort>,
+}
+
+impl InvoiceService {
+    pub fn new(
+        invoices: Rc<dyn InvoicePort>,
+        attachments: Rc<dyn AttachmentPort>,
+        documents: Rc<dyn DocumentPort>,
+    ) -> Self {
+        Self {
+            invoices,
+            attachments,
+            documents,
+        }
+    }
+
+    pub fn all(&self, account: &AccountAccess) -> AppResult<Vec<Invoice>> {
+        self.search(account, &InvoiceFilter::default())
+    }
+
+    pub fn search(
+        &self,
+        account: &AccountAccess,
+        filter: &InvoiceFilter,
+    ) -> AppResult<Vec<Invoice>> {
+        self.invoices.search_invoices(account.id(), filter)
+    }
+
+    pub fn get(&self, account: &AccountAccess, invoice_id: i64) -> AppResult<Invoice> {
+        self.invoices.get_invoice(account.id(), invoice_id)
+    }
+
+    pub fn next_invoice_number(&self, account: &AccountAccess) -> AppResult<String> {
+        self.invoices.next_invoice_number(account.id())
+    }
+
+    pub fn last_exchange_rate(
+        &self,
+        account: &AccountAccess,
+        currency_code: &str,
+        rate_currency_code: &str,
+    ) -> AppResult<Option<f64>> {
+        self.invoices
+            .last_exchange_rate(account.id(), currency_code, rate_currency_code)
+    }
+
+    pub fn delete(&self, account: &AccountAccess, invoice_id: i64) -> AppResult<()> {
+        ensure_writable(account)?;
+        self.invoices.delete_invoice(account.id(), invoice_id)
+    }
+
+    pub fn attachments(
+        &self,
+        account: &AccountAccess,
+        invoice_id: i64,
+    ) -> AppResult<Vec<Attachment>> {
+        self.attachments.list_attachments(account.id(), invoice_id)
+    }
+
+    pub fn save(
+        &self,
+        account: &AccountAccess,
+        invoice: &Invoice,
+        items: &[InvoiceItem],
+        new_files: &[PathBuf],
+        removed: &[Attachment],
+    ) -> AppResult<SaveOutcome> {
+        ensure_writable(account)?;
+        let mut document = Invoice {
+            items: billable_items(items),
+            ..invoice.clone()
+        };
+        if !document.needs_exchange_rate() {
+            document.exchange_rate = 1.0;
+        }
+        let saved = if document.id.is_some() {
+            self.invoices.update_invoice(account.id(), &document)?
+        } else {
+            self.invoices.create_invoice(account.id(), &document)?
+        };
+        let invoice_id = saved.id.ok_or(AppError::UnexpectedResponse { status: 0 })?;
+        let mut problems = Vec::new();
+        if !new_files.is_empty()
+            && let Err(error) =
+                self.attachments
+                    .upload_attachments(account.id(), invoice_id, new_files)
+        {
+            problems.push(error);
+        }
+        for attachment in removed {
+            if let Err(error) =
+                self.attachments
+                    .delete_attachment(account.id(), invoice_id, attachment.id)
+            {
+                problems.push(error);
+            }
+        }
+        Ok(SaveOutcome {
+            invoice: saved,
+            problems,
+        })
+    }
+
+    /// Downloads the server-rendered PDF of an invoice and saves it at `path`.
+    /// Read-only accounts can download too.
+    pub fn save_pdf(&self, account: &AccountAccess, invoice_id: i64, path: &Path) -> AppResult<()> {
+        let bytes = self
+            .invoices
+            .download_invoice_pdf(account.id(), invoice_id)?;
+        self.documents.save_file(path, &bytes)
+    }
+
+    /// Changes the payment status of an invoice. Owner only.
+    pub fn set_status(
+        &self,
+        account: &AccountAccess,
+        invoice_id: i64,
+        status: InvoiceStatus,
+    ) -> AppResult<Invoice> {
+        ensure_writable(account)?;
+        self.invoices
+            .update_invoice_status(account.id(), invoice_id, status)
+    }
+
+    pub fn open_attachment(
+        &self,
+        account: &AccountAccess,
+        attachment: &Attachment,
+    ) -> AppResult<PathBuf> {
+        let bytes = self.attachments.download_attachment(
+            account.id(),
+            attachment.invoice_id,
+            attachment.id,
+        )?;
+        self.documents.open_bytes(attachment, &bytes)
+    }
+}
+
+/// Queued invoice ZIP exports. Every user with access to the account can
+/// request, list, download and delete their own exports, readers included:
+/// exports belong to the user who requested them, not to the account.
+pub struct ExportService {
+    exports: Rc<dyn ExportPort>,
+    documents: Rc<dyn DocumentPort>,
+}
+
+impl ExportService {
+    pub fn new(exports: Rc<dyn ExportPort>, documents: Rc<dyn DocumentPort>) -> Self {
+        Self { exports, documents }
+    }
+
+    /// Queues a ZIP export of the selected invoices, named after the local
+    /// time `at`. An empty selection fails locally without calling the server.
+    pub fn request(
+        &self,
+        account: &AccountAccess,
+        invoice_ids: &[i64],
+        at: chrono::NaiveDateTime,
+    ) -> AppResult<Export> {
+        if invoice_ids.is_empty() {
+            return Err(AppError::NothingSelected);
+        }
+        let local_timestamp = at.format(LOCAL_TIMESTAMP_FORMAT).to_string();
+        self.exports
+            .request_export(account.id(), invoice_ids, &local_timestamp)
+    }
+
+    pub fn all(&self, account: &AccountAccess) -> AppResult<Vec<Export>> {
+        self.exports.list_exports(account.id())
+    }
+
+    pub fn get(&self, account: &AccountAccess, export_id: i64) -> AppResult<Export> {
+        self.exports.get_export(account.id(), export_id)
+    }
+
+    /// Downloads the ZIP of a finished export and saves it at `path`;
+    /// nothing is written when the download fails.
+    pub fn save(&self, account: &AccountAccess, export_id: i64, path: &Path) -> AppResult<()> {
+        let bytes = self.exports.download_export(account.id(), export_id)?;
+        self.documents.save_file(path, &bytes)
+    }
+
+    pub fn delete(&self, account: &AccountAccess, export_id: i64) -> AppResult<()> {
+        self.exports.delete_export(account.id(), export_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::fakes::{Call, FakeApi, account, attachment};
+    use crate::domain::{ExportStatus, InvoiceStatus, Permission};
+
+    fn owner() -> AccountAccess {
+        account(1, "ana", Permission::Owner)
+    }
+
+    fn reader() -> AccountAccess {
+        account(2, "luis", Permission::Read)
+    }
+
+    fn invoice_service(api: &Rc<FakeApi>) -> InvoiceService {
+        InvoiceService::new(api.clone(), api.clone(), api.clone())
+    }
+
+    fn item(description: &str) -> InvoiceItem {
+        InvoiceItem {
+            description: description.into(),
+            quantity: 1.0,
+            unit_price: 10.0,
+            ..InvoiceItem::new()
+        }
+    }
+
+    #[test]
+    fn read_only_accounts_never_reach_the_server_for_writes() {
+        let api = Rc::new(FakeApi::default());
+        let clients = ClientService::new(api.clone());
+        let taxes = TaxService::new(api.clone());
+        let settings = SettingsService::new(api.clone());
+        let invoices = invoice_service(&api);
+        let shared = reader();
+        assert_eq!(
+            clients.create(&shared, &mut Client::new()),
+            Err(AppError::ReadOnly)
+        );
+        assert_eq!(
+            clients.update(&shared, &mut Client::new()),
+            Err(AppError::ReadOnly)
+        );
+        assert_eq!(clients.delete(&shared, 1), Err(AppError::ReadOnly));
+        assert_eq!(
+            taxes.create(&shared, &mut Tax::new()),
+            Err(AppError::ReadOnly)
+        );
+        assert_eq!(taxes.delete(&shared, 1), Err(AppError::ReadOnly));
+        assert_eq!(
+            settings.save(&shared, &AppSettings::default()),
+            Err(AppError::ReadOnly)
+        );
+        assert_eq!(invoices.delete(&shared, 1), Err(AppError::ReadOnly));
+        assert_eq!(
+            invoices.save(&shared, &Invoice::new(), &[item("x")], &[], &[]),
+            Err(AppError::ReadOnly)
+        );
+        assert!(api.calls().is_empty(), "{:?}", api.calls());
+        clients.all(&shared).unwrap();
+        invoices.all(&shared).unwrap();
+        assert_eq!(
+            api.calls(),
+            vec![
+                Call::ListClients(2),
+                Call::SearchInvoices(2, InvoiceFilter::default())
+            ]
+        );
+    }
+
+    #[test]
+    fn create_returns_what_the_server_stored() {
+        let api = Rc::new(FakeApi::default());
+        let clients = ClientService::new(api.clone());
+        let mut client = Client {
+            name: "  Acme ".into(),
+            ..Client::new()
+        };
+        clients.create(&owner(), &mut client).unwrap();
+        assert_eq!(client.id, Some(FakeApi::CREATED_ID));
+        assert_eq!(client.name, "Acme");
+    }
+
+    #[test]
+    fn server_errors_are_returned_unchanged() {
+        let api = Rc::new(FakeApi::default());
+        let blocked = AppError::Server {
+            status: 409,
+            code: "client.has_invoices".into(),
+            message: "El cliente tiene 3 factura(s)".into(),
+        };
+        api.fail_next(blocked.clone());
+        assert_eq!(
+            ClientService::new(api.clone()).delete(&owner(), 5),
+            Err(blocked)
+        );
+    }
+
+    #[test]
+    fn save_creates_then_uploads_new_files_and_deletes_removed_ones() {
+        let api = Rc::new(FakeApi::default());
+        let files = vec![PathBuf::from("/tmp/a.pdf"), PathBuf::from("/tmp/b.png")];
+        let removed = vec![attachment(40, 0, "old.pdf")];
+        let outcome = invoice_service(&api)
+            .save(
+                &owner(),
+                &Invoice::new(),
+                &[item(" Service "), item("  ")],
+                &files,
+                &removed,
+            )
+            .unwrap();
+        assert!(outcome.problems.is_empty());
+        let id = FakeApi::CREATED_ID;
+        assert_eq!(outcome.invoice.id, Some(id));
+        let calls = api.calls();
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        match &calls[0] {
+            Call::CreateInvoice(1, sent) => {
+                assert_eq!(sent.items.len(), 1);
+                assert_eq!(sent.items[0].description, "Service");
+                assert_eq!(sent.exchange_rate, 1.0);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(calls[1], Call::Upload(1, id, files));
+        assert_eq!(calls[2], Call::DeleteAttachment(1, id, 40));
+    }
+
+    #[test]
+    fn save_updates_existing_invoices_and_skips_upload_without_files() {
+        let api = Rc::new(FakeApi::default());
+        let existing = Invoice {
+            id: Some(9),
+            ..Invoice::new()
+        };
+        invoice_service(&api)
+            .save(&owner(), &existing, &[item("x")], &[], &[])
+            .unwrap();
+        let calls = api.calls();
+        assert_eq!(calls.len(), 1);
+        assert!(matches!(calls[0], Call::UpdateInvoice(1, _)));
+    }
+
+    #[test]
+    fn attachment_failures_are_reported_without_losing_the_saved_invoice() {
+        let api = Rc::new(FakeApi::default());
+        let too_big = AppError::Server {
+            status: 413,
+            code: "attachment.too_large".into(),
+            message: "Archivo muy grande".into(),
+        };
+        api.fail_on_upload(too_big.clone());
+        let outcome = invoice_service(&api)
+            .save(
+                &owner(),
+                &Invoice::new(),
+                &[item("x")],
+                &[PathBuf::from("/tmp/big.bin")],
+                &[],
+            )
+            .unwrap();
+        assert_eq!(outcome.invoice.id, Some(FakeApi::CREATED_ID));
+        assert_eq!(outcome.problems, vec![too_big]);
+    }
+
+    #[test]
+    fn open_attachment_downloads_then_opens_the_bytes() {
+        let api = Rc::new(FakeApi::default());
+        let file = attachment(3, 12, "receipt.pdf");
+        let path = invoice_service(&api)
+            .open_attachment(&reader(), &file)
+            .unwrap();
+        assert!(path.ends_with("receipt.pdf"));
+        assert_eq!(
+            api.calls(),
+            vec![
+                Call::Download(2, 12, 3),
+                Call::OpenBytes("receipt.pdf".into(), FakeApi::BYTES.to_vec())
+            ]
+        );
+    }
+
+    #[test]
+    fn save_pdf_downloads_the_server_pdf_and_saves_it_even_for_readers() {
+        let api = Rc::new(FakeApi::default());
+        let path = PathBuf::from("/tmp/factura-000001.pdf");
+        invoice_service(&api)
+            .save_pdf(&reader(), 12, &path)
+            .unwrap();
+        assert_eq!(
+            api.calls(),
+            vec![
+                Call::InvoicePdf(2, 12),
+                Call::SaveFile(path, b"%PDF-1.4".to_vec())
+            ]
+        );
+    }
+
+    #[test]
+    fn status_changes_are_owner_only_and_return_the_server_invoice() {
+        let api = Rc::new(FakeApi::default());
+        let service = invoice_service(&api);
+        assert_eq!(
+            service.set_status(&reader(), 12, InvoiceStatus::Paid),
+            Err(AppError::ReadOnly)
+        );
+        assert!(api.calls().is_empty(), "{:?}", api.calls());
+        let updated = service
+            .set_status(&owner(), 12, InvoiceStatus::Void)
+            .unwrap();
+        assert_eq!(updated.id, Some(12));
+        assert_eq!(updated.status, InvoiceStatus::Void);
+        assert_eq!(
+            api.calls(),
+            vec![Call::SetStatus(1, 12, InvoiceStatus::Void)]
+        );
+    }
+
+    fn export_service(api: &Rc<FakeApi>) -> ExportService {
+        ExportService::new(api.clone(), api.clone())
+    }
+
+    fn local_time() -> chrono::NaiveDateTime {
+        chrono::NaiveDate::from_ymd_opt(2026, 11, 21)
+            .unwrap()
+            .and_hms_opt(15, 30, 5)
+            .unwrap()
+    }
+
+    #[test]
+    fn export_without_selection_never_reaches_the_server() {
+        let api = Rc::new(FakeApi::default());
+        assert_eq!(
+            export_service(&api).request(&owner(), &[], local_time()),
+            Err(AppError::NothingSelected)
+        );
+        assert_eq!(
+            export_service(&api).request(&reader(), &[], local_time()),
+            Err(AppError::NothingSelected)
+        );
+        assert!(api.calls().is_empty(), "{:?}", api.calls());
+    }
+
+    #[test]
+    fn export_request_sends_the_ids_and_local_time_even_for_readers() {
+        let api = Rc::new(FakeApi::default());
+        let queued = export_service(&api)
+            .request(&reader(), &[4, 9], local_time())
+            .unwrap();
+        assert_eq!(queued.id, FakeApi::CREATED_ID);
+        assert_eq!(queued.status, ExportStatus::Processing);
+        assert_eq!(queued.invoice_count, 2);
+        assert_eq!(
+            api.calls(),
+            vec![Call::RequestExport(
+                2,
+                vec![4, 9],
+                "2026-11-21T15:30:05".into()
+            )]
+        );
+    }
+
+    #[test]
+    fn readers_list_download_and_delete_their_exports() {
+        let api = Rc::new(FakeApi::default());
+        let service = export_service(&api);
+        let listed = service.all(&reader()).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(service.get(&reader(), 5).unwrap().id, 5);
+        let path = PathBuf::from("/tmp/facturador-20261121T153005.zip");
+        service.save(&reader(), 5, &path).unwrap();
+        service.delete(&reader(), 5).unwrap();
+        assert_eq!(
+            api.calls(),
+            vec![
+                Call::ListExports(2),
+                Call::GetExport(2, 5),
+                Call::DownloadExport(2, 5),
+                Call::SaveFile(path, FakeApi::ZIP.to_vec()),
+                Call::DeleteExport(2, 5),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_export_download_saves_nothing() {
+        let api = Rc::new(FakeApi::default());
+        let not_ready = AppError::Server {
+            status: 409,
+            code: "export.not_ready".into(),
+            message: "Todavía se está procesando".into(),
+        };
+        api.fail_next(not_ready.clone());
+        let path = PathBuf::from("/tmp/x.zip");
+        assert_eq!(
+            export_service(&api).save(&owner(), 3, &path),
+            Err(not_ready)
+        );
+        assert_eq!(api.calls(), vec![Call::DownloadExport(1, 3)]);
+    }
+
+    #[test]
+    fn failed_export_request_is_returned_unchanged() {
+        let api = Rc::new(FakeApi::default());
+        let too_many = AppError::Server {
+            status: 422,
+            code: "invoice.export_too_many".into(),
+            message: "Hasta 500".into(),
+        };
+        api.fail_next(too_many.clone());
+        assert_eq!(
+            export_service(&api).request(&owner(), &[1], local_time()),
+            Err(too_many)
+        );
+        assert_eq!(
+            api.calls(),
+            vec![Call::RequestExport(
+                1,
+                vec![1],
+                "2026-11-21T15:30:05".into()
+            )]
+        );
+    }
+
+    #[test]
+    fn grant_trims_the_username() {
+        let api = Rc::new(FakeApi::default());
+        AccountService::new(api.clone())
+            .grant("  contador ")
+            .unwrap();
+        assert_eq!(api.calls(), vec![Call::Grant("contador".into())]);
+    }
+}

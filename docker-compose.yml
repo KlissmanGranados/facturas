@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-facturas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-facturas}
+      POSTGRES_DB: ${POSTGRES_DB:-facturas}
+    ports:
+      - "127.0.0.1:${DB_PORT:-55432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-facturas}:${POSTGRES_PASSWORD:-facturas}@db:5432/${POSTGRES_DB:-facturas}
+      BIND_ADDRESS: 0.0.0.0:8080
+      ATTACHMENTS_DIR: /data/attachments
+      EXPORTS_DIR: /data/exports
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    volumes:
+      - attachments:/data/attachments
+      - exports:/data/exports
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./web-svelte
+    ports:
+      - "${WEB_PORT:-8081}:8081"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  attachments:
+  exports:

@@ -1,0 +1,221 @@
+# Backend (Rust + PostgreSQL)
+
+The `backend/` crate (`facturas-backend`) is the multi-user API defined in [`api-contract.md`](api-contract.md). It ports the single-user desktop rules to per-account data, adds users, an admin, and read-only sharing between accounts. Source files carry no comments (rule S8); this document is where the explanations live.
+
+## Quick path
+
+1. Start PostgreSQL and export the required variables (see [Configuration](#configuration)):
+   `DATABASE_URL=postgres://... JWT_SECRET=<32+ bytes> ADMIN_USERNAME=admin ADMIN_PASSWORD=<8+ chars>`
+2. Run `cargo run` inside `backend/`. Migrations run on startup and the admin is created if no admin exists.
+3. Check `GET http://localhost:8080/api/v1/health` returns `{ "status": "ok" }`, then log in with the Bruno collection in `docs/api/` (environment `local`).
+
+Run the tests:
+
+```bash
+cd backend
+cargo test                                    # domain + application tests, HTTP tests skip
+TEST_DATABASE_URL=postgres://facturas:facturas@localhost:55432/facturas_backend_test cargo test
+```
+
+Build the image: `docker build -t facturas-backend backend/` (listens on 8080, runs as uid 10001, attachments in the `/data/attachments` volume, export archives in `/data/exports`).
+
+## Architecture
+
+Hexagonal: dependencies only point inwards.
+
+| Layer | Path | Contains | May depend on |
+| --- | --- | --- | --- |
+| Domain | `src/domain/` | Entities, value objects, validation (`prepare` functions), totals, numbering, error codes | `chrono`, `strum`, `thiserror` only |
+| Application | `src/application/` | Ports (`ports.rs`) and use-case services; all authorization decisions | Domain |
+| Infrastructure | `src/infrastructure/` | Adapters: `postgres/`, `security/`, `storage/`, `http/`, `config.rs`, `i18n.rs`, `wiring.rs` | Application, domain, frameworks |
+| Composition root | `src/main.rs` | Reads config, connects, migrates, bootstraps the admin, serves | Everything |
+
+Key files:
+
+| Concern | File |
+| --- | --- |
+| Error codes and their HTTP category | `src/domain/error.rs` |
+| Invoice rules (`prepare`, totals, filter, next number) | `src/domain/invoice.rs` |
+| Ports (repository, storage, hasher, token, upload source traits) | `src/application/ports.rs` |
+| Owner/reader checks | `src/application/access.rs` |
+| Service wiring for PostgreSQL | `src/infrastructure/wiring.rs` |
+| Routes (path constants) | `src/infrastructure/http/routes.rs`, `router.rs` |
+| SQL schema | `src/infrastructure/postgres/migrations/0001_initial_schema.sql` |
+| Message catalogs | `backend/locales/es.json`, `backend/locales/en.json` |
+
+### Request lifecycle
+
+1. `CorsLayer` → `TraceLayer` → `localize_errors` middleware → route.
+2. Extractors run in handler-argument order: `CurrentUser` (bearer token → user loaded from the database), `ApiPath`, `ApiQuery`, `ApiJson` / `ApiMultipart`. Each maps framework rejections to an error code (`request.invalid_path`, `request.invalid_query`, `request.malformed_json`, `request.invalid_multipart`).
+3. The handler converts the DTO into a domain input and calls one service method with the actor and the `account_id` from the path.
+4. The service checks access first, then existence (404), then validation (422), then uniqueness (409).
+5. Errors travel as `Failure { code, params, detail }`. `ApiError` turns it into the status code and stores the `Failure` in the response extensions; `localize_errors` resolves the language from `Accept-Language` and writes `{ "error": { "code", "message" } }`. A bare 413 produced by a body-limit layer becomes `request.body_too_large`.
+6. `detail` is only logged (for 500 responses) and never sent to clients.
+
+## Authorization
+
+Every user owns exactly one account whose id is the user id.
+
+| Caller vs account | GET routes | POST / PUT / DELETE routes |
+| --- | --- | --- |
+| Owner (`actor.id == account_id`) | allowed | allowed |
+| Reader (row in `account_grants`) | allowed | `403 access.read_only` |
+| Anyone else, including admins | `403 access.denied` | `403 access.denied` |
+
+- `AccessService::permission` reads `account_grants` on every request, so a revoke takes effect on the reader's next request.
+- A non-existent account answers `403 access.denied`, so account ids cannot be probed.
+- Every repository method receives `owner_id` and every SQL statement filters by it. Ids from the path (client, tax, invoice, attachment) are always resolved inside the addressed account, so a foreign id answers 404.
+- Admin-only routes (`GET/POST /users`) check `role == admin`; admins have no special access to other accounts (assumption A4).
+- `/me/grants` always acts on the caller's own account.
+
+## Data model
+
+All tables live in one migration. Every business table has `owner_id BIGINT REFERENCES users`.
+
+| Table | Notes |
+| --- | --- |
+| `users` | `username` unique, `role IN ('admin','user')`, Argon2id hash in `password_hash` |
+| `account_grants` | `(owner_id, reader_id)` unique, owner and reader must differ |
+| `settings` | One row per owner (`owner_id` primary key); absent row means defaults |
+| `clients` | `(owner_id, document_type, document_number)` unique |
+| `taxes` | Unique index on `(owner_id, lower(name))`; rate checked 0..100 |
+| `invoices` | `(owner_id, invoice_number)` unique; `(client_id, owner_id)` references `clients (id, owner_id)` with `ON DELETE RESTRICT` |
+| `invoice_items`, `invoice_taxes`, `invoice_attachments` | `(invoice_id, owner_id)` references `invoices (id, owner_id)` with `ON DELETE CASCADE` |
+| `invoice_taxes.tax_id` | Nullable; `(tax_id, owner_id)` references `taxes` with `ON DELETE SET NULL (tax_id)` (PostgreSQL 15+) |
+
+Composite foreign keys make cross-account references impossible even if a service bug slipped through. Money, quantity and rates are `DOUBLE PRECISION` to keep parity with the original `f64` rules (assumption A4).
+
+Unique-constraint names are mapped back to error codes in `postgres/errors.rs`, so a race between the service check and the insert still answers 409 instead of 500.
+
+## Ported business rules
+
+| Original (`desktop/src/`) | New location | Notes |
+| --- | --- | --- |
+| `models::round_money` | `domain/money.rs` | `round(x * 100) / 100` |
+| `Invoice::subtotal/taxes_total/total/total_in_rate_currency` | `domain/invoice.rs` (`InvoiceTotals`) | Every line rounded before summing; empty sums are `+0.0` |
+| `DisplayTotals` | `domain/invoice.rs` | Ported with its tests; no endpoint uses it yet |
+| `InvoiceService::prepare`, `billable_items` | `InvoiceInput::prepare`, `billable_items` | Same order as the contract (rules 1-8); rule 3 gets the client lookup result from the service; rule 9 is in `application/invoices.rs` |
+| `repository::split_number`, `next_invoice_number` | `domain/invoice.rs` | Per account |
+| `repository::normalize_document`, `filter` | `domain/client.rs`, `InvoiceFilterInput::prepare`, SQL in `postgres/invoices.rs` | Also strips `.` (contract) |
+| `last_exchange_rate` | `postgres/invoices.rs` | Case-insensitive pair, latest by date then id |
+| `ClientService::validate`, `is_plausible_email` | `ClientInput::prepare` | `document_type` is trimmed too (contract: "trim every field") |
+| `TaxService::validate` | `TaxInput::prepare` | Inactive tax is never default |
+| `SettingsService::save` | `SettingsInput::prepare` | Adds `locale`; unknown `theme` is now a 422 instead of falling back to dark |
+
+## Internationalization
+
+- Catalogs: `backend/locales/{es,en}.json`, embedded with `include_str!`. Keys are exactly the error codes (`ErrorCode::as_str`).
+- `Accept-Language` is parsed with quality values (`fr, en;q=0.8` → `en`); unknown or missing falls back to `DEFAULT_LOCALE`.
+- Placeholders `{number}`, `{count}`, `{email}`, `{name}`, `{description}`, `{document_type}`, `{document_number}`, `{file_name}`, `{max}` come from `ErrorParam`.
+- Unit tests fail if any code lacks a message in any language, if a catalog has an unknown key, or if a message uses an unknown placeholder.
+- Server logs are English and are not localized.
+
+## Configuration
+
+Names and defaults are constants in `src/infrastructure/config.rs` and match the contract.
+
+| Variable | Default | Validation |
+| --- | --- | --- |
+| `DATABASE_URL` | required | — |
+| `JWT_SECRET` | required | at least 32 bytes |
+| `JWT_TTL_MINUTES` | `720` | positive integer |
+| `BIND_ADDRESS` | `0.0.0.0:8080` | — |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:8081` | comma separated; `*` allows any origin |
+| `ATTACHMENTS_DIR` | `./storage/attachments` | created on startup |
+| `EXPORTS_DIR` | `./storage/exports` | created on startup; finished export archives (`<id>.zip`) |
+| `MAX_UPLOAD_BYTES` | `10485760` | positive integer, per file |
+| `DEFAULT_LOCALE` | `es` | `es` or `en`, case-insensitive |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME` | unset | Admin is created only when both username and password are set and no admin exists; display name falls back to the username |
+| `RUST_LOG` | `info` | standard `tracing` filter |
+
+`Config` and `AdminBootstrap` implement `Debug` by hand so the secret, the database URL and the admin password print as `<redacted>`.
+
+## Security notes
+
+- Passwords: Argon2id with the crate defaults, PHC string stored. Never logged.
+- Tokens: HS256 JWT with `sub` (user id), `iat`, `exp`, zero leeway. The user is reloaded on every request, so roles are always current.
+- Login: unknown user and wrong password return the same 401 body. For an unknown user a decoy Argon2 verification runs to keep the timing similar.
+- Attachments: stored as `<uuid>.bin` under `ATTACHMENTS_DIR`; the storage adapter refuses any other name, so a stored name can never escape the directory. The original name is reduced to its last path segment without control characters and only used for display and `Content-Disposition`.
+- Body limits: JSON bodies up to 1 MiB; the upload route allows up to `MAX_UPLOAD_BYTES × 20 + 64 KiB` per request and enforces `MAX_UPLOAD_BYTES` per file while streaming.
+
+## Attachments flow
+
+1. The service checks owner access and that the invoice belongs to the account before the body is read.
+2. `MultipartUpload` (HTTP adapter, implements the `UploadSource` port) yields one `file` part at a time; other part names are ignored.
+3. Each file is saved, then its row is inserted. If any file fails (too large, bad multipart, storage error), the files and rows already stored by that request are removed, so an upload is all-or-nothing.
+4. Deleting an attachment or an invoice removes the rows in the database first, then the files. A file that cannot be deleted is logged and left behind.
+
+## Invoice PDF
+
+The PDF is titled "Recibo de pago" ("Payment receipt" in English). `GET /invoices/{id}/pdf` (readers allowed) loads the invoice, its client and the account settings through `InvoiceService::document`, and `infrastructure/pdf` renders it without extra crates:
+
+- `document.rs`: minimal PDF 1.4 writer (text, filled rectangles, lines, xref table) with the two standard Helvetica fonts in `WinAnsiEncoding`; nothing is embedded.
+- `fonts.rs`: glyph widths from the Adobe Core 14 AFM metrics, used to right-align amounts and wrap text. Characters outside Windows-1252 become `?`.
+- `labels.rs`: Spanish and English labels; numbers and dates mirror the web `Intl` formats (`es-VE`, `en-US`).
+- `invoice.rs`: US Letter layout. Long descriptions and notes wrap; the items table continues on new pages with its header repeated; every page gets a footer with "page N of M".
+
+The language is the account `locale`, not `Accept-Language`, so the document reads the same for the owner and for readers.
+
+## Invoice status
+
+`InvoiceStatus` (`domain/invoice.rs`) stores and serializes the exact strings `PENDIENTE`, `PAGADA`, `ANULADA`. Migration `0003_invoice_status` adds `invoices.status` with default `PENDIENTE` and a `CHECK` on the three values. `InvoiceDraft` has no status, so create and update never touch it; `InvoiceService::set_status` (owner only) is the only writer.
+
+## Invoice exports (queue)
+
+`POST /invoices/export` (readers allowed) goes to `ExportService::request`: it validates the selection (1..=500 distinct ids, all in the account, optional `local_timestamp`), stores a job in `invoice_exports` (migration `0004_invoice_exports`) and wakes the worker, then answers `202`. A partial unique index on `(owner_id, requested_by, dedupe_key) WHERE state IN ('queued', 'running')`, with `dedupe_key = md5(sorted ids)`, makes the request idempotent: an identical request while the first is in flight returns that job.
+
+The queue is the table itself. `infrastructure/export/queue.rs` runs one worker loop per backend process (`main.rs`), woken through a `tokio::sync::Notify` on every enqueue and polling every 5 s as a fallback. `ExportWorker::run_once`:
+
+1. `claim`: fails running jobs whose lease expired after the last of 3 attempts (`export.attempts_exhausted`), then takes the oldest queued job, or a running one whose 10-minute lease expired, with `FOR UPDATE SKIP LOCKED`, sets it `running`, extends the lease and increments `attempts`. Several processes can share the queue.
+2. Loads the invoices that still exist (request order), their clients, the account settings and the attachment rows. None left: failed with `export.invoices_missing`.
+3. `LocalExportArchiver::write` streams the archive on a blocking thread to `<EXPORTS_DIR>/<id>.<attempt>.<uuid>.part`, fsyncs it and renames it to `<EXPORTS_DIR>/<id>.<attempt>.zip`.
+4. `complete` / `fail` only apply when the job is still `running` with the same attempt number. Internal errors go back to the queue until the third attempt; `export.archive_too_large` fails at once. When `complete` refuses (the job was deleted, or another attempt took it over after the lease expired), the attempt removes its own file.
+
+So a job can run again after a crash or a lost lease, a late attempt never replaces the file of the attempt that completed the job (each attempt has its own file and the export stores the winning attempt number), and a deleted job leaves nothing behind. `GET /exports/{id}/download` streams `<id>.<attempts>.zip` from disk in 64 KiB chunks.
+
+Retention: the same worker loop runs `ExportWorker::expire_due` at start and every minute. It marks `expired` every `finished` export whose `finished_at` is older than 48 hours (`EXPORT_RETENTION_HOURS`, migration `0005_export_expiry`), deletes their files, and removes `.part` files untouched for 20 minutes (twice the lease: attempts that crashed or panicked). Downloads of an expired export answer `410 export.expired`; the row stays until its user deletes it.
+
+`infrastructure/export`:
+
+- `zip.rs`: streaming ZIP writer over any `Write`: each file is deflated (`flate2`) in 64 KiB chunks while its CRC-32 (`crc32fast`) is computed, then a data descriptor carries CRC and sizes. UTF-8 names, folder entries. No ZIP64: over 4 GiB or 65 535 entries the job fails with `export.archive_too_large`.
+- `xlsx.rs`: minimal Office Open XML workbook (inline strings, numeric money/rate/date cells, bold frozen header row with autofilter, text cut at Excel's 32 767 characters). Built in memory (bounded by 500 invoices).
+- `archive.rs`: layout and naming in the account `locale` (see the API contract). In memory at any time: the workbook, one receipt PDF and one 64 KiB attachment chunk.
+- `files.rs`: archive files on disk; `queue.rs`: the worker loop.
+
+## Exchange rate direction
+
+`exchange_rate` is invoice-currency units per 1 rate-currency unit (`1 USD = 36.50 VES`), and `total_in_rate_currency = total / exchange_rate`. Migration `0002_invert_exchange_rate` inverts rates stored with the previous direction (`1 VES = 0.0274 USD`), which keeps every converted total unchanged.
+
+## Contract interpretations
+
+These are choices where the contract was silent; none changes a path, a JSON shape or a documented status.
+
+| Topic | Behavior |
+| --- | --- |
+| Missing JSON fields | Treated as empty (`""`, `0`, `[]`), so they produce the documented 422 instead of a 400. Wrong JSON types are still 400. `active` defaults to `true` for taxes. |
+| Extra error codes | `request.invalid_path` (400), `request.body_too_large` (413), `route.not_found` (404) |
+| Filter date errors | Split into `invoice.filter_date_from_invalid` and `invoice.filter_date_to_invalid` so the message names the field |
+| `tax_id` not in the account | Stored as `null` (the invoice keeps the copied name and rate) instead of failing |
+| Check order on updates | 404 for a missing id comes before 422 validation |
+| Ordering | Clients and taxes by `lower(name)`, then id; users and shared accounts by username |
+| Settings default `locale` | Always `es` as written in the contract, independent of `DEFAULT_LOCALE` |
+| `Content-Disposition` | `attachment; filename="<ascii>"`; non-ASCII names add `filename*=UTF-8''<percent-encoded>` |
+| Timestamps | RFC 3339 UTC with second precision (`2026-11-20T10:00:00Z`) |
+
+## Testing
+
+| Suite | Location | What it covers |
+| --- | --- | --- |
+| Domain unit tests | `#[cfg(test)]` modules in `src/domain/` | Totals and per-line rounding (ported desktop tests), numbering, normalization, every validation rule |
+| Adapter unit tests | `src/infrastructure/` | Config parsing, catalogs completeness, `Accept-Language`, Argon2id, JWT expiry, storage naming, `Content-Disposition` |
+| Application tests | `tests/application/` | Services with in-memory fakes (`fakes.rs`): owner/reader/stranger rules, admin-only users, grants, revoke, scoping by id, uploads rollback |
+| HTTP integration | `tests/http/` | Router via `tower::ServiceExt::oneshot` against real PostgreSQL: status codes, JSON bodies, `es`/`en` messages, persisted rows and files |
+
+HTTP tests need `TEST_DATABASE_URL` and print a skip message when it is unset. They create users with a random prefix, so they can run in parallel and repeatedly against the same database. Rows are left in that database; files go to a temporary directory that each test removes.
+
+## Known limitations
+
+- No password change, user deactivation or deletion (assumption A4). A token stays valid until it expires.
+- Argon2 runs on the async worker thread; fine for this load, move it to `spawn_blocking` if logins become frequent.
+- Attachments use the local filesystem, so running more than one backend instance needs a shared volume.
+- Money uses `f64` with per-line rounding for parity with the desktop app; switching to decimals would be a schema and contract change.

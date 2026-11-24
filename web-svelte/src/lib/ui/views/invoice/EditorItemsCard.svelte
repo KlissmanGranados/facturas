@@ -1,0 +1,167 @@
+<script lang="ts">
+	import { tick } from 'svelte';
+	import { itemSubtotal, money, newInvoiceItem } from '#lib/domain';
+	import { t } from '#lib/i18n/index.svelte';
+	import { app } from '#lib/ui/app.svelte';
+	import { icons } from '#lib/ui/icons';
+	import AmountInput from './AmountInput.svelte';
+	import TotalsPanel from './TotalsPanel.svelte';
+	import { editorDocument, nextLine } from './rules';
+
+	const MAX_QUANTITY = 1_000_000_000;
+	const MAX_PRICE = 1_000_000_000_000;
+
+	const store = app();
+	const editor = $derived(store.editor);
+	const symbol = $derived(editor.invoice.currencySymbol);
+	const draft = $derived(editorDocument(editor.invoice, editor.items));
+	let lines: HTMLDivElement | undefined = $state();
+
+	async function focusLine(index: number) {
+		await tick();
+		lines?.querySelector<HTMLInputElement>(`[data-line="${index}"]`)?.focus();
+	}
+
+	function addLine() {
+		editor.items.push(newInvoiceItem());
+		void focusLine(editor.items.length - 1);
+	}
+
+	/** Enter in a description goes to the next line, adding one after the last. */
+	function onDescriptionKey(event: KeyboardEvent, index: number) {
+		if (event.key !== 'Enter' || event.isComposing) return;
+		event.preventDefault();
+		const next = nextLine(index, editor.items.length);
+		if (next.add) editor.items.push(newInvoiceItem());
+		void focusLine(next.focus);
+	}
+
+	function removeLine(index: number) {
+		editor.items.splice(index, 1);
+	}
+</script>
+
+<section class="card">
+	<h2 class="section-title">{t('editor.items')}</h2>
+	<p class="hint muted">{t('editor.items_hint')}</p>
+
+	<div class="lines" bind:this={lines}>
+		<div class="line head" aria-hidden="true">
+			<span>{t('col.description').toUpperCase()}</span>
+			<span class="num">{t('col.quantity').toUpperCase()}</span>
+			<span class="num">{t('col.unit_price').toUpperCase()}</span>
+			<span class="num">{t('col.amount').toUpperCase()}</span>
+			<span></span>
+		</div>
+		{#each editor.items as item, i (i)}
+			<div class="line">
+				<input
+					class="input"
+					data-line={i}
+					bind:value={item.description}
+					placeholder={t('editor.item_hint')}
+					aria-label={t('col.description')}
+					onkeydown={(event) => onDescriptionKey(event, i)}
+				/>
+				<AmountInput
+					class="input num"
+					max={MAX_QUANTITY}
+					step="0.001"
+					title={t('editor.drag_hint')}
+					aria-label={t('col.quantity')}
+					bind:value={item.quantity}
+				/>
+				<div class="price">
+					<span class="symbol muted">{symbol.trim()}</span>
+					<AmountInput
+						class="input num"
+						max={MAX_PRICE}
+						step="0.01"
+						title={t('editor.drag_hint')}
+						aria-label={t('col.unit_price')}
+						bind:value={item.unitPrice}
+					/>
+				</div>
+				<strong class="num">{money(itemSubtotal(item), symbol)}</strong>
+				<button
+					type="button"
+					class="btn btn-icon"
+					disabled={editor.items.length <= 1}
+					title={t('editor.remove_line')}
+					aria-label={t('editor.remove_line')}
+					onclick={() => removeLine(i)}
+				>
+					{icons.close}
+				</button>
+			</div>
+		{/each}
+	</div>
+
+	<button type="button" class="add" onclick={addLine}>{icons.add} {t('editor.add_line')}</button>
+	<hr />
+	<TotalsPanel invoice={draft} />
+</section>
+
+<style>
+	.hint {
+		margin: 0 0 var(--space-sm);
+		font-size: 12.5px;
+	}
+
+	.lines {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		overflow-x: auto;
+	}
+
+	.line {
+		display: grid;
+		grid-template-columns: minmax(160px, 1fr) 80px 130px 108px 32px;
+		gap: 8px;
+		align-items: center;
+		min-width: 560px;
+	}
+
+	.head {
+		font-size: 11.5px;
+		font-weight: 700;
+		color: var(--text-faint);
+		padding-bottom: 6px;
+		border-bottom: 1px solid var(--border);
+	}
+
+	.price {
+		position: relative;
+	}
+
+	.price :global(.input) {
+		padding-left: 30px;
+	}
+
+	.symbol {
+		position: absolute;
+		left: 8px;
+		top: 50%;
+		transform: translateY(-50%);
+		font-size: 12.5px;
+		pointer-events: none;
+	}
+
+	.add {
+		margin-top: var(--space-xs);
+		border: 0;
+		background: transparent;
+		color: var(--accent-hover);
+		font: inherit;
+		font-weight: 700;
+		padding: 6px 0;
+		cursor: pointer;
+	}
+
+	hr {
+		border: 0;
+		border-top: 1px solid var(--border);
+		margin: var(--space-sm) 0;
+	}
+</style>

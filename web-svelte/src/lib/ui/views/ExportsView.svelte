@@ -1,0 +1,186 @@
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import {
+		accountId,
+		displayLocalTimestamp,
+		ERROR_EXPORT_EXPIRED,
+		isDownloadable,
+		nextReloadIn,
+		shouldPoll,
+		type Export
+	} from '#lib/domain';
+	import { toAppError } from '#lib/application/errors';
+	import { t } from '#lib/i18n/index.svelte';
+	import { app } from '../app.svelte';
+	import { icons } from '../icons';
+	import { exportStatusLabel } from '../labels';
+	import EmptyState from '../components/EmptyState.svelte';
+	import PageHeader from '../components/PageHeader.svelte';
+	import { availableUntil, exportStatusTone, reloadExports, sizeText } from './parts/exports';
+
+	const store = app();
+
+	/** Reloads the exports of the active account; answers for another account are dropped. */
+	function reload(userInitiated: boolean): Promise<void> {
+		const account = store.account;
+		if (!account) return Promise.resolve();
+		return reloadExports(
+			{
+				state: store.exports,
+				outage: store.exportsOutage,
+				load: () => store.exportService.all(account),
+				isCurrent: () => store.account !== null && accountId(store.account) === accountId(account),
+				report: (error) => store.report(error),
+				fail: (error) => void store.fail(error),
+				now: () => Date.now()
+			},
+			userInitiated
+		);
+	}
+
+	/** User-initiated reload (refresh, after a delete or download): failures always show. */
+	function load(): Promise<void> {
+		return reload(true);
+	}
+
+	// Opening the view loads the list, and so does invalidating it (the account
+	// changed or an export was requested); both count as asked for by the user.
+	let entered = false;
+	$effect(() => {
+		const account = store.account;
+		const stale = store.exports.loadedAt === null;
+		untrack(() => {
+			if (account && (stale || !entered)) void load();
+			entered = true;
+		});
+	});
+
+	// While an export is processing, reloads every few seconds; automatic
+	// failures are reported once per outage.
+	$effect(() => {
+		const loadedAt = store.exports.loadedAt;
+		if (loadedAt === null) return;
+		const wait = nextReloadIn(store.exports.list, Date.now() - loadedAt);
+		if (wait === null) return;
+		const timer = setTimeout(() => void reload(false), wait);
+		return () => clearTimeout(timer);
+	});
+
+	/** Checks the export is still finished, then downloads it. */
+	async function download(id: number) {
+		const account = store.account;
+		if (!account) return;
+		const current = await store.take(store.exportService.get(account, id));
+		if (!current || !isDownloadable(current)) {
+			await load();
+			return;
+		}
+		try {
+			await store.exportService.save(account, current);
+			store.toastOk(t('toast.export_saved', { path: current.fileName }));
+		} catch (error) {
+			// The 48 h sweep can delete the file between the check and the
+			// download (`410 export.expired`): show the server's message and
+			// reload so the row shows it as expired.
+			const expired = toAppError(error).hasCode(ERROR_EXPORT_EXPIRED);
+			store.report(error);
+			if (expired) await load();
+		}
+	}
+
+	function askDelete(item: Export) {
+		store.confirm({
+			title: t('confirm.delete_export_title'),
+			message: t('confirm.delete_export_message', { name: item.fileName }),
+			confirmLabel: t('exports.delete'),
+			onConfirm: async () => {
+				const account = store.account;
+				if (!account) return;
+				const done = await store.take(store.exportService.delete(account, item.id).then(() => true));
+				if (done) store.toastOk(t('toast.export_deleted'));
+				await load();
+			}
+		});
+	}
+
+	function statusTip(item: Export): string | undefined {
+		if (item.status === 'failed') return t('exports.failed_tip');
+		if (item.status === 'expired') return t('exports.expired_tip');
+		return undefined;
+	}
+</script>
+
+<div class="page">
+	<PageHeader title={t('nav.exports')} subtitle={t('exports.subtitle')}>
+		{#snippet actions()}
+			<button type="button" class="btn" onclick={() => load()}>{icons.reset} {t('exports.refresh')}</button>
+		{/snippet}
+	</PageHeader>
+
+	<section class="card">
+		<div class="row">
+			<h2 class="section-title">{t('exports.list')}</h2>
+			<span class="badge accent">{store.exports.list.length}</span>
+		</div>
+		{#if shouldPoll(store.exports.list)}
+			<p class="muted">{t('exports.processing_hint')}</p>
+		{/if}
+		{#if store.exports.list.length === 0}
+			<EmptyState icon={icons.download} title={t('exports.empty_title')} message={t('exports.empty_message')} />
+		{:else}
+			<div class="table-wrap">
+				<table class="table">
+					<thead>
+						<tr>
+							<th>{t('exports.col_file')}</th>
+							<th>{t('exports.col_requested')}</th>
+							<th>{t('exports.col_invoices')}</th>
+							<th>{t('exports.col_size')}</th>
+							<th>{t('exports.col_available_until')}</th>
+							<th>{t('col.status')}</th>
+							<th>{t('col.actions')}</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each store.exports.list as item (item.id)}
+							<tr>
+								<td class="strong">{item.fileName}</td>
+								<td class="muted nowrap">{displayLocalTimestamp(item.createdAt)}</td>
+								<td>{item.invoiceCount}</td>
+								<td class="muted nowrap">{sizeText(item, store.locale)}</td>
+								<td class="muted nowrap">{availableUntil(item)}</td>
+								<td><span class="badge {exportStatusTone(item.status)}" title={statusTip(item)}>{exportStatusLabel(item.status)}</span></td>
+								<td>
+									<div class="row actions">
+										{#if isDownloadable(item)}
+											<button type="button" class="btn" onclick={() => download(item.id)}>{icons.download} {t('exports.download')}</button>
+										{/if}
+										<button type="button" class="btn btn-danger" onclick={() => askDelete(item)}>{t('exports.delete')}</button>
+									</div>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
+	</section>
+</div>
+
+<style>
+	p {
+		margin: 0 0 var(--space-sm);
+	}
+
+	.strong {
+		font-weight: 600;
+	}
+
+	.nowrap {
+		white-space: nowrap;
+	}
+
+	.actions {
+		flex-wrap: nowrap;
+	}
+</style>

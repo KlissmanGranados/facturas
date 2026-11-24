@@ -1,0 +1,289 @@
+import type {
+	AccountAccess,
+	AppSettings,
+	Attachment,
+	Client,
+	Export,
+	Grant,
+	Invoice,
+	InvoiceFilter,
+	InvoiceStatus,
+	Locale,
+	NewUser,
+	Tax,
+	User
+} from '#lib/domain';
+import { DEFAULT_LOCALE } from '#lib/domain';
+import { AppError } from '#lib/application/errors';
+import type { Api, LoginResult } from '#lib/application/ports';
+import * as dto from './dto';
+import * as routes from './routes';
+
+const REQUEST_TIMEOUT_MS = 120_000;
+const UNAUTHORIZED = 401;
+
+type Query = Record<string, string>;
+type Fetch = typeof fetch;
+
+/** Maps a non-2xx answer to an AppError using the `{ error: { code, message } }` envelope. */
+export function mapError(status: number, body: string): AppError {
+	let envelope: dto.ErrorEnvelope | null = null;
+	try {
+		envelope = JSON.parse(body) as dto.ErrorEnvelope;
+	} catch {
+		envelope = null;
+	}
+	const message = envelope?.error?.message ?? '';
+	if (status === UNAUTHORIZED) return new AppError({ kind: 'unauthorized', message });
+	if (message) return new AppError({ kind: 'server', status, code: envelope?.error?.code ?? '', message });
+	return new AppError({ kind: 'unexpected_response', status });
+}
+
+/** REST adapter of every application port, over `fetch`. */
+export class HttpApi implements Api {
+	private token: string | null = null;
+	private locale: Locale = DEFAULT_LOCALE;
+	private readonly base: string;
+
+	constructor(
+		server = '',
+		private readonly fetcher: Fetch = (...args) => fetch(...args)
+	) {
+		this.base = routes.baseUrl(server);
+	}
+
+	setToken(token: string | null): void {
+		this.token = token;
+	}
+
+	setLocale(locale: Locale): void {
+		this.locale = locale;
+	}
+
+	private async send(method: string, path: string, init: { query?: Query; body?: unknown; form?: FormData } = {}): Promise<Response> {
+		const query = init.query && Object.keys(init.query).length > 0 ? `?${new URLSearchParams(init.query)}` : '';
+		const headers: Record<string, string> = { 'Accept-Language': this.locale };
+		if (this.token) headers.Authorization = `Bearer ${this.token}`;
+		let body: BodyInit | undefined;
+		if (init.form) body = init.form;
+		else if (init.body !== undefined) {
+			headers['Content-Type'] = 'application/json';
+			body = JSON.stringify(init.body);
+		}
+		let response: Response;
+		try {
+			response = await this.fetcher(`${this.base}${path}${query}`, {
+				method,
+				headers,
+				body,
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+			});
+		} catch (error) {
+			throw new AppError({ kind: 'transport', detail: error instanceof Error ? error.message : String(error) });
+		}
+		if (response.ok) return response;
+		throw mapError(response.status, await response.text().catch(() => ''));
+	}
+
+	private async json<T>(response: Response): Promise<T> {
+		try {
+			return (await response.json()) as T;
+		} catch {
+			throw new AppError({ kind: 'unexpected_response', status: response.status });
+		}
+	}
+
+	private async blob(response: Response): Promise<Blob> {
+		try {
+			return await response.blob();
+		} catch {
+			throw new AppError({ kind: 'unexpected_response', status: response.status });
+		}
+	}
+
+	private async get<T>(path: string, query?: Query): Promise<T> {
+		return this.json<T>(await this.send('GET', path, { query }));
+	}
+
+	private async write<T>(method: string, path: string, body: unknown): Promise<T> {
+		return this.json<T>(await this.send(method, path, { body }));
+	}
+
+	private async remove(path: string): Promise<void> {
+		await this.send('DELETE', path);
+	}
+
+	async login(username: string, password: string): Promise<LoginResult> {
+		const response = await this.write<dto.LoginResponse>('POST', routes.AUTH_LOGIN, { username, password });
+		return { token: response.token, expiresAt: response.expires_at ?? '', user: dto.toUser(response.user) };
+	}
+
+	async me(): Promise<User> {
+		return dto.toUser(await this.get<dto.UserDto>(routes.ME));
+	}
+
+	async listUsers(): Promise<User[]> {
+		return (await this.get<dto.UserDto[]>(routes.USERS)).map(dto.toUser);
+	}
+
+	async createUser(user: NewUser): Promise<User> {
+		return dto.toUser(await this.write<dto.UserDto>('POST', routes.USERS, dto.fromNewUser(user)));
+	}
+
+	async accounts(): Promise<AccountAccess[]> {
+		return (await this.get<dto.AccountDto[]>(routes.ACCOUNTS)).map(dto.toAccount);
+	}
+
+	async grants(): Promise<Grant[]> {
+		return (await this.get<dto.GrantDto[]>(routes.ME_GRANTS)).map(dto.toGrant);
+	}
+
+	async grant(username: string): Promise<Grant> {
+		return dto.toGrant(await this.write<dto.GrantDto>('POST', routes.ME_GRANTS, { username }));
+	}
+
+	revoke(readerId: number): Promise<void> {
+		return this.remove(routes.grant(readerId));
+	}
+
+	async listClients(accountId: number): Promise<Client[]> {
+		return (await this.get<dto.ClientDto[]>(routes.account(accountId, routes.CLIENTS))).map(dto.toClient);
+	}
+
+	async createClient(accountId: number, client: Client): Promise<Client> {
+		const path = routes.account(accountId, routes.CLIENTS);
+		return dto.toClient(await this.write<dto.ClientDto>('POST', path, dto.fromClient(client)));
+	}
+
+	async updateClient(accountId: number, client: Client): Promise<Client> {
+		if (client.id === null) throw new AppError({ kind: 'unexpected_response', status: 0 });
+		const path = routes.accountItem(accountId, routes.CLIENTS, client.id);
+		return dto.toClient(await this.write<dto.ClientDto>('PUT', path, dto.fromClient(client)));
+	}
+
+	deleteClient(accountId: number, clientId: number): Promise<void> {
+		return this.remove(routes.accountItem(accountId, routes.CLIENTS, clientId));
+	}
+
+	async listTaxes(accountId: number): Promise<Tax[]> {
+		return (await this.get<dto.TaxDto[]>(routes.account(accountId, routes.TAXES))).map(dto.toTax);
+	}
+
+	async createTax(accountId: number, tax: Tax): Promise<Tax> {
+		const path = routes.account(accountId, routes.TAXES);
+		return dto.toTax(await this.write<dto.TaxDto>('POST', path, dto.fromTax(tax)));
+	}
+
+	async updateTax(accountId: number, tax: Tax): Promise<Tax> {
+		if (tax.id === null) throw new AppError({ kind: 'unexpected_response', status: 0 });
+		const path = routes.accountItem(accountId, routes.TAXES, tax.id);
+		return dto.toTax(await this.write<dto.TaxDto>('PUT', path, dto.fromTax(tax)));
+	}
+
+	deleteTax(accountId: number, taxId: number): Promise<void> {
+		return this.remove(routes.accountItem(accountId, routes.TAXES, taxId));
+	}
+
+	async searchInvoices(accountId: number, filter: InvoiceFilter): Promise<Invoice[]> {
+		const query: Query = {};
+		const pairs: [string, string][] = [
+			['number', filter.invoiceNumber],
+			['client_document', filter.clientDocument],
+			['date_from', filter.dateFrom],
+			['date_to', filter.dateTo]
+		];
+		for (const [name, value] of pairs) if (value.trim()) query[name] = value.trim();
+		return (await this.get<dto.InvoiceDto[]>(routes.account(accountId, routes.INVOICES), query)).map(dto.toInvoice);
+	}
+
+	async getInvoice(accountId: number, invoiceId: number): Promise<Invoice> {
+		return dto.toInvoice(await this.get<dto.InvoiceDto>(routes.accountItem(accountId, routes.INVOICES, invoiceId)));
+	}
+
+	async nextInvoiceNumber(accountId: number): Promise<string> {
+		return (await this.get<{ invoice_number: string }>(routes.invoiceAction(accountId, '/next-number'))).invoice_number;
+	}
+
+	async lastExchangeRate(accountId: number, currencyCode: string, rateCurrencyCode: string): Promise<number | null> {
+		const path = routes.invoiceAction(accountId, '/last-rate');
+		const answer = await this.get<{ exchange_rate?: number | null }>(path, {
+			currency_code: currencyCode,
+			rate_currency_code: rateCurrencyCode
+		});
+		return answer.exchange_rate ?? null;
+	}
+
+	async createInvoice(accountId: number, invoice: Invoice): Promise<Invoice> {
+		const path = routes.account(accountId, routes.INVOICES);
+		return dto.toInvoice(await this.write<dto.InvoiceDto>('POST', path, dto.fromInvoice(invoice)));
+	}
+
+	async updateInvoice(accountId: number, invoice: Invoice): Promise<Invoice> {
+		if (invoice.id === null) throw new AppError({ kind: 'unexpected_response', status: 0 });
+		const path = routes.accountItem(accountId, routes.INVOICES, invoice.id);
+		return dto.toInvoice(await this.write<dto.InvoiceDto>('PUT', path, dto.fromInvoice(invoice)));
+	}
+
+	deleteInvoice(accountId: number, invoiceId: number): Promise<void> {
+		return this.remove(routes.accountItem(accountId, routes.INVOICES, invoiceId));
+	}
+
+	async downloadInvoicePdf(accountId: number, invoiceId: number): Promise<Blob> {
+		return this.blob(await this.send('GET', routes.invoicePdf(accountId, invoiceId)));
+	}
+
+	async updateInvoiceStatus(accountId: number, invoiceId: number, status: InvoiceStatus): Promise<Invoice> {
+		const path = routes.invoiceStatus(accountId, invoiceId);
+		return dto.toInvoice(await this.write<dto.InvoiceDto>('PUT', path, { status }));
+	}
+
+	async requestExport(accountId: number, invoiceIds: number[], localTimestamp: string): Promise<Export> {
+		const path = routes.invoiceAction(accountId, '/export');
+		const body = { invoice_ids: invoiceIds, local_timestamp: localTimestamp };
+		return dto.toExport(await this.write<dto.ExportDto>('POST', path, body));
+	}
+
+	async listExports(accountId: number): Promise<Export[]> {
+		return (await this.get<dto.ExportDto[]>(routes.account(accountId, routes.EXPORTS))).map(dto.toExport);
+	}
+
+	async getExport(accountId: number, exportId: number): Promise<Export> {
+		return dto.toExport(await this.get<dto.ExportDto>(routes.accountItem(accountId, routes.EXPORTS, exportId)));
+	}
+
+	async downloadExport(accountId: number, exportId: number): Promise<Blob> {
+		return this.blob(await this.send('GET', routes.exportDownload(accountId, exportId)));
+	}
+
+	deleteExport(accountId: number, exportId: number): Promise<void> {
+		return this.remove(routes.accountItem(accountId, routes.EXPORTS, exportId));
+	}
+
+	async listAttachments(accountId: number, invoiceId: number): Promise<Attachment[]> {
+		return (await this.get<dto.AttachmentDto[]>(routes.attachments(accountId, invoiceId))).map(dto.toAttachment);
+	}
+
+	async uploadAttachments(accountId: number, invoiceId: number, files: File[]): Promise<Attachment[]> {
+		const form = new FormData();
+		for (const file of files) form.append(routes.MULTIPART_FILE_FIELD, file, file.name);
+		const response = await this.send('POST', routes.attachments(accountId, invoiceId), { form });
+		return (await this.json<dto.AttachmentDto[]>(response)).map(dto.toAttachment);
+	}
+
+	async downloadAttachment(accountId: number, invoiceId: number, attachmentId: number): Promise<Blob> {
+		return this.blob(await this.send('GET', routes.attachment(accountId, invoiceId, attachmentId)));
+	}
+
+	deleteAttachment(accountId: number, invoiceId: number, attachmentId: number): Promise<void> {
+		return this.remove(routes.attachment(accountId, invoiceId, attachmentId));
+	}
+
+	async getSettings(accountId: number): Promise<AppSettings> {
+		return dto.toSettings(await this.get<dto.SettingsDto>(routes.account(accountId, routes.SETTINGS)));
+	}
+
+	async putSettings(accountId: number, settings: AppSettings): Promise<AppSettings> {
+		const path = routes.account(accountId, routes.SETTINGS);
+		return dto.toSettings(await this.write<dto.SettingsDto>('PUT', path, dto.fromSettings(settings)));
+	}
+}

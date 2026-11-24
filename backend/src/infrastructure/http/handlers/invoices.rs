@@ -1,0 +1,162 @@
+use axum::Json;
+use axum::extract::State;
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
+};
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+
+use crate::domain::error::Failure;
+use crate::infrastructure::http::dto::{
+    AccountPath, InvoiceDto, InvoiceQuery, InvoiceRequest, InvoiceStatusRequest, LastRateDto,
+    LastRateQuery, NextNumberDto, ResourcePath,
+};
+use crate::infrastructure::http::error::ApiError;
+use crate::infrastructure::http::extractors::{ApiJson, ApiPath, ApiQuery, CurrentUser};
+use crate::infrastructure::http::headers::content_disposition;
+use crate::infrastructure::http::state::AppState;
+use crate::infrastructure::pdf;
+
+const NOSNIFF: &str = "nosniff";
+const NO_STORE: &str = "no-store";
+
+pub async fn list(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<AccountPath>,
+    ApiQuery(query): ApiQuery<InvoiceQuery>,
+) -> Result<Json<Vec<InvoiceDto>>, ApiError> {
+    let invoices = state
+        .services
+        .invoices
+        .list(&actor, path.account_id, &query.into())
+        .await?;
+    Ok(Json(invoices.into_iter().map(InvoiceDto::from).collect()))
+}
+
+pub async fn next_number(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<AccountPath>,
+) -> Result<Json<NextNumberDto>, ApiError> {
+    let invoice_number = state
+        .services
+        .invoices
+        .next_number(&actor, path.account_id)
+        .await?;
+    Ok(Json(NextNumberDto { invoice_number }))
+}
+
+pub async fn last_rate(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<AccountPath>,
+    ApiQuery(query): ApiQuery<LastRateQuery>,
+) -> Result<Json<LastRateDto>, ApiError> {
+    let exchange_rate = state
+        .services
+        .invoices
+        .last_exchange_rate(
+            &actor,
+            path.account_id,
+            &query.currency_code,
+            &query.rate_currency_code,
+        )
+        .await?;
+    Ok(Json(LastRateDto { exchange_rate }))
+}
+
+pub async fn get(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<ResourcePath>,
+) -> Result<Json<InvoiceDto>, ApiError> {
+    let invoice = state
+        .services
+        .invoices
+        .get(&actor, path.account_id, path.id)
+        .await?;
+    Ok(Json(invoice.into()))
+}
+
+/// Invoice rendered as a PDF file, served as a download.
+pub async fn pdf(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<ResourcePath>,
+) -> Result<Response, ApiError> {
+    let document = state
+        .services
+        .invoices
+        .document(&actor, path.account_id, path.id)
+        .await?;
+    let bytes = pdf::invoice::render(&document);
+    let disposition =
+        HeaderValue::from_str(&content_disposition(&pdf::invoice::file_name(&document)))
+            .map_err(Failure::internal)?;
+    Ok((
+        [
+            (CONTENT_TYPE, HeaderValue::from_static(pdf::CONTENT_TYPE)),
+            (CONTENT_DISPOSITION, disposition),
+            (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static(NOSNIFF)),
+            (CACHE_CONTROL, HeaderValue::from_static(NO_STORE)),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+pub async fn set_status(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<ResourcePath>,
+    ApiJson(request): ApiJson<InvoiceStatusRequest>,
+) -> Result<Json<InvoiceDto>, ApiError> {
+    let invoice = state
+        .services
+        .invoices
+        .set_status(&actor, path.account_id, path.id, &request.status)
+        .await?;
+    Ok(Json(invoice.into()))
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<AccountPath>,
+    ApiJson(request): ApiJson<InvoiceRequest>,
+) -> Result<(StatusCode, Json<InvoiceDto>), ApiError> {
+    let invoice = state
+        .services
+        .invoices
+        .create(&actor, path.account_id, request.into())
+        .await?;
+    Ok((StatusCode::CREATED, Json(invoice.into())))
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<ResourcePath>,
+    ApiJson(request): ApiJson<InvoiceRequest>,
+) -> Result<Json<InvoiceDto>, ApiError> {
+    let invoice = state
+        .services
+        .invoices
+        .update(&actor, path.account_id, path.id, request.into())
+        .await?;
+    Ok(Json(invoice.into()))
+}
+
+pub async fn delete(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<ResourcePath>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .services
+        .invoices
+        .delete(&actor, path.account_id, path.id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}

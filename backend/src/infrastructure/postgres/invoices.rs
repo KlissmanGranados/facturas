@@ -1,0 +1,384 @@
+use std::collections::HashMap;
+
+use async_trait::async_trait;
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Postgres, Row, Transaction};
+
+use crate::application::ports::{InvoiceRepository, InvoiceView};
+use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
+use crate::domain::invoice::{
+    Invoice, InvoiceDraft, InvoiceFilter, InvoiceItem, InvoiceStatus, InvoiceTax,
+};
+
+use super::errors::{failure, with_conflict_detail};
+
+/// `SELECT` of the invoice view columns followed by the given SQL tail
+/// (static strings only, so queries stay `'static`).
+macro_rules! view_query {
+    ($tail:literal) => {
+        concat!(
+            "SELECT i.id, i.invoice_number, i.date, i.client_id, i.notes, i.currency_code, \
+             i.currency_symbol, i.exchange_rate, i.rate_currency_code, i.rate_currency_symbol, \
+             i.status, c.name AS client_name, c.document_type AS client_document_type, \
+             c.document_number AS client_document_number, \
+             (SELECT count(*) FROM invoice_attachments a WHERE a.owner_id = i.owner_id AND a.invoice_id = i.id) \
+             AS attachment_count \
+             FROM invoices i JOIN clients c ON c.id = i.client_id AND c.owner_id = i.owner_id ",
+            $tail
+        )
+    };
+}
+
+pub struct PgInvoiceRepository {
+    pool: PgPool,
+}
+
+impl PgInvoiceRepository {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    async fn load_lines(&self, owner_id: i64, views: &mut [InvoiceView]) -> DomainResult<()> {
+        let ids: Vec<i64> = views.iter().map(|view| view.invoice.id).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let item_rows = sqlx::query(
+            "SELECT id, invoice_id, description, quantity, unit_price FROM invoice_items \
+             WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY id",
+        )
+        .bind(owner_id)
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
+        let tax_rows = sqlx::query(
+            "SELECT id, invoice_id, tax_id, name, rate FROM invoice_taxes \
+             WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY id",
+        )
+        .bind(owner_id)
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
+        let mut items: HashMap<i64, Vec<InvoiceItem>> = HashMap::new();
+        for row in &item_rows {
+            let invoice_id: i64 = row.try_get("invoice_id").map_err(failure)?;
+            items.entry(invoice_id).or_default().push(InvoiceItem {
+                id: Some(row.try_get("id").map_err(failure)?),
+                description: row.try_get("description").map_err(failure)?,
+                quantity: row.try_get("quantity").map_err(failure)?,
+                unit_price: row.try_get("unit_price").map_err(failure)?,
+            });
+        }
+        let mut taxes: HashMap<i64, Vec<InvoiceTax>> = HashMap::new();
+        for row in &tax_rows {
+            let invoice_id: i64 = row.try_get("invoice_id").map_err(failure)?;
+            taxes.entry(invoice_id).or_default().push(InvoiceTax {
+                id: Some(row.try_get("id").map_err(failure)?),
+                tax_id: row.try_get("tax_id").map_err(failure)?,
+                name: row.try_get("name").map_err(failure)?,
+                rate: row.try_get("rate").map_err(failure)?,
+            });
+        }
+        for view in views.iter_mut() {
+            view.invoice.items = items.remove(&view.invoice.id).unwrap_or_default();
+            view.invoice.taxes = taxes.remove(&view.invoice.id).unwrap_or_default();
+        }
+        Ok(())
+    }
+}
+
+fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
+    Ok(InvoiceView {
+        invoice: Invoice {
+            id: row.try_get("id").map_err(failure)?,
+            invoice_number: row.try_get("invoice_number").map_err(failure)?,
+            date: row.try_get("date").map_err(failure)?,
+            client_id: row.try_get("client_id").map_err(failure)?,
+            notes: row.try_get("notes").map_err(failure)?,
+            currency_code: row.try_get("currency_code").map_err(failure)?,
+            currency_symbol: row.try_get("currency_symbol").map_err(failure)?,
+            exchange_rate: row.try_get("exchange_rate").map_err(failure)?,
+            rate_currency_code: row.try_get("rate_currency_code").map_err(failure)?,
+            rate_currency_symbol: row.try_get("rate_currency_symbol").map_err(failure)?,
+            status: InvoiceStatus::parse(row.try_get("status").map_err(failure)?)
+                .map_err(|_| Failure::internal("unknown invoice status in storage"))?,
+            items: Vec::new(),
+            taxes: Vec::new(),
+        },
+        client_name: row.try_get("client_name").map_err(failure)?,
+        client_document_type: row.try_get("client_document_type").map_err(failure)?,
+        client_document_number: row.try_get("client_document_number").map_err(failure)?,
+        attachment_count: row.try_get("attachment_count").map_err(failure)?,
+    })
+}
+
+fn duplicated(draft: &InvoiceDraft) -> impl FnOnce(Failure) -> Failure + '_ {
+    move |mapped| {
+        if mapped.code == ErrorCode::InvoiceNumberDuplicated {
+            mapped.with(ErrorParam::Number, &draft.invoice_number)
+        } else {
+            mapped
+        }
+    }
+}
+
+async fn insert_lines(
+    transaction: &mut Transaction<'_, Postgres>,
+    owner_id: i64,
+    invoice_id: i64,
+    draft: &InvoiceDraft,
+) -> DomainResult<()> {
+    for item in &draft.items {
+        sqlx::query(
+            "INSERT INTO invoice_items (owner_id, invoice_id, description, quantity, unit_price) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(owner_id)
+        .bind(invoice_id)
+        .bind(&item.description)
+        .bind(item.quantity)
+        .bind(item.unit_price)
+        .execute(&mut **transaction)
+        .await
+        .map_err(failure)?;
+    }
+    for tax in &draft.taxes {
+        sqlx::query(
+            "INSERT INTO invoice_taxes (owner_id, invoice_id, tax_id, name, rate) VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(owner_id)
+        .bind(invoice_id)
+        .bind(tax.tax_id)
+        .bind(&tax.name)
+        .bind(tax.rate)
+        .execute(&mut **transaction)
+        .await
+        .map_err(failure)?;
+    }
+    Ok(())
+}
+
+#[async_trait]
+impl InvoiceRepository for PgInvoiceRepository {
+    async fn list(&self, owner_id: i64, filter: &InvoiceFilter) -> DomainResult<Vec<InvoiceView>> {
+        let rows = sqlx::query(
+            view_query!(
+                "WHERE i.owner_id = $1 \
+             AND ($2::TEXT IS NULL OR strpos(i.invoice_number, $2) > 0) \
+             AND ($3::TEXT IS NULL OR strpos(upper(replace(replace(replace(c.document_number, '-', ''), ' ', ''), '.', '')), $3) > 0) \
+             AND ($4::DATE IS NULL OR i.date >= $4) \
+             AND ($5::DATE IS NULL OR i.date <= $5) \
+             ORDER BY i.date DESC, i.id DESC"
+            ),
+        )
+        .bind(owner_id)
+        .bind(filter.number.as_deref())
+        .bind(filter.client_document.as_deref())
+        .bind(filter.date_from)
+        .bind(filter.date_to)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
+        let mut views = rows
+            .iter()
+            .map(map_view)
+            .collect::<DomainResult<Vec<_>>>()?;
+        self.load_lines(owner_id, &mut views).await?;
+        Ok(views)
+    }
+
+    async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<InvoiceView>> {
+        let row = sqlx::query(view_query!("WHERE i.owner_id = $1 AND i.id = $2"))
+            .bind(owner_id)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(failure)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let mut views = vec![map_view(&row)?];
+        self.load_lines(owner_id, &mut views).await?;
+        Ok(views.pop())
+    }
+
+    async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<InvoiceView>> {
+        let rows = sqlx::query(view_query!("WHERE i.owner_id = $1 AND i.id = ANY($2)"))
+            .bind(owner_id)
+            .bind(ids)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(failure)?;
+        let mut views = rows
+            .iter()
+            .map(map_view)
+            .collect::<DomainResult<Vec<_>>>()?;
+        self.load_lines(owner_id, &mut views).await?;
+        Ok(views)
+    }
+
+    async fn exists(&self, owner_id: i64, id: i64) -> DomainResult<bool> {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM invoices WHERE owner_id = $1 AND id = $2)",
+        )
+        .bind(owner_id)
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(failure)
+    }
+
+    async fn numbers(&self, owner_id: i64) -> DomainResult<Vec<String>> {
+        sqlx::query_scalar::<_, String>(
+            "SELECT invoice_number FROM invoices WHERE owner_id = $1 ORDER BY id",
+        )
+        .bind(owner_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)
+    }
+
+    async fn last_exchange_rate(
+        &self,
+        owner_id: i64,
+        currency_code: &str,
+        rate_currency_code: &str,
+    ) -> DomainResult<Option<f64>> {
+        sqlx::query_scalar::<_, f64>(
+            "SELECT exchange_rate FROM invoices WHERE owner_id = $1 AND upper(currency_code) = upper($2) \
+             AND upper(rate_currency_code) = upper($3) ORDER BY date DESC, id DESC LIMIT 1",
+        )
+        .bind(owner_id)
+        .bind(currency_code)
+        .bind(rate_currency_code)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failure)
+    }
+
+    async fn number_exists(
+        &self,
+        owner_id: i64,
+        number: &str,
+        exclude_id: Option<i64>,
+    ) -> DomainResult<bool> {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM invoices WHERE owner_id = $1 AND invoice_number = $2 \
+             AND ($3::BIGINT IS NULL OR id <> $3))",
+        )
+        .bind(owner_id)
+        .bind(number)
+        .bind(exclude_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(failure)
+    }
+
+    async fn create(&self, owner_id: i64, draft: &InvoiceDraft) -> DomainResult<i64> {
+        let mut transaction = self.pool.begin().await.map_err(failure)?;
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO invoices (owner_id, invoice_number, date, client_id, notes, currency_code, currency_symbol, \
+             exchange_rate, rate_currency_code, rate_currency_symbol) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+        )
+        .bind(owner_id)
+        .bind(&draft.invoice_number)
+        .bind(draft.date)
+        .bind(draft.client_id)
+        .bind(&draft.notes)
+        .bind(&draft.currency_code)
+        .bind(&draft.currency_symbol)
+        .bind(draft.exchange_rate)
+        .bind(&draft.rate_currency_code)
+        .bind(&draft.rate_currency_symbol)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(|error| with_conflict_detail(error, duplicated(draft)))?;
+        insert_lines(&mut transaction, owner_id, id, draft).await?;
+        transaction.commit().await.map_err(failure)?;
+        Ok(id)
+    }
+
+    async fn update(&self, owner_id: i64, id: i64, draft: &InvoiceDraft) -> DomainResult<bool> {
+        let mut transaction = self.pool.begin().await.map_err(failure)?;
+        let updated = sqlx::query(
+            "UPDATE invoices SET invoice_number = $3, date = $4, client_id = $5, notes = $6, currency_code = $7, \
+             currency_symbol = $8, exchange_rate = $9, rate_currency_code = $10, rate_currency_symbol = $11 \
+             WHERE owner_id = $1 AND id = $2",
+        )
+        .bind(owner_id)
+        .bind(id)
+        .bind(&draft.invoice_number)
+        .bind(draft.date)
+        .bind(draft.client_id)
+        .bind(&draft.notes)
+        .bind(&draft.currency_code)
+        .bind(&draft.currency_symbol)
+        .bind(draft.exchange_rate)
+        .bind(&draft.rate_currency_code)
+        .bind(&draft.rate_currency_symbol)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| with_conflict_detail(error, duplicated(draft)))?;
+        if updated.rows_affected() == 0 {
+            return Ok(false);
+        }
+        sqlx::query("DELETE FROM invoice_items WHERE owner_id = $1 AND invoice_id = $2")
+            .bind(owner_id)
+            .bind(id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(failure)?;
+        sqlx::query("DELETE FROM invoice_taxes WHERE owner_id = $1 AND invoice_id = $2")
+            .bind(owner_id)
+            .bind(id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(failure)?;
+        insert_lines(&mut transaction, owner_id, id, draft).await?;
+        transaction.commit().await.map_err(failure)?;
+        Ok(true)
+    }
+
+    async fn set_status(
+        &self,
+        owner_id: i64,
+        id: i64,
+        status: InvoiceStatus,
+    ) -> DomainResult<bool> {
+        let updated =
+            sqlx::query("UPDATE invoices SET status = $3 WHERE owner_id = $1 AND id = $2")
+                .bind(owner_id)
+                .bind(id)
+                .bind(status.as_str())
+                .execute(&self.pool)
+                .await
+                .map_err(failure)?;
+        Ok(updated.rows_affected() > 0)
+    }
+
+    async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<Option<Vec<String>>> {
+        let mut transaction = self.pool.begin().await.map_err(failure)?;
+        let stored: Vec<String> = sqlx::query_scalar(
+            "DELETE FROM invoice_attachments WHERE owner_id = $1 AND invoice_id = $2 RETURNING stored_name",
+        )
+        .bind(owner_id)
+        .bind(id)
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(failure)?;
+        let deleted = sqlx::query("DELETE FROM invoices WHERE owner_id = $1 AND id = $2")
+            .bind(owner_id)
+            .bind(id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(failure)?;
+        if deleted.rows_affected() == 0 {
+            return Ok(None);
+        }
+        transaction.commit().await.map_err(failure)?;
+        Ok(Some(stored))
+    }
+}

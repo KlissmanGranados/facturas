@@ -1,0 +1,280 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::header::{ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_TYPE};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use facturas_backend::application::Services;
+use facturas_backend::application::ports::{NewUserRecord, PasswordHasher, UserRepository};
+use facturas_backend::domain::settings::Language;
+use facturas_backend::domain::user::{Role, User};
+use facturas_backend::infrastructure::export::files::LocalExportArchiver;
+use facturas_backend::infrastructure::export::queue::NotifyQueue;
+use facturas_backend::infrastructure::http::router::router;
+use facturas_backend::infrastructure::http::state::AppState;
+use facturas_backend::infrastructure::i18n::Catalog;
+use facturas_backend::infrastructure::postgres::users::PgUserRepository;
+use facturas_backend::infrastructure::postgres::{connect, migrate};
+use facturas_backend::infrastructure::security::argon::Argon2Hasher;
+use facturas_backend::infrastructure::storage::local::LocalFileStorage;
+use facturas_backend::infrastructure::wiring::postgres_services;
+
+pub const TEST_DATABASE_URL: &str = "TEST_DATABASE_URL";
+pub const API: &str = "/api/v1";
+pub const PASSWORD: &str = "correct-horse-battery";
+pub const MAX_UPLOAD_BYTES: usize = 1024;
+pub const BOUNDARY: &str = "facturas-test-boundary";
+pub const JWT_SECRET: &str = "integration-test-secret-0123456789abcdef";
+const JWT_TTL_MINUTES: i64 = 60;
+const POOL_SIZE: u32 = 4;
+const BEARER: &str = "Bearer ";
+const JSON_CONTENT_TYPE: &str = "application/json";
+const MULTIPART_CONTENT_TYPE: &str = "multipart/form-data; boundary=";
+
+/// Tests that run the export worker share one queue table; each holds this
+/// lock so its worker never processes (and files) another test's jobs.
+pub static EXPORT_QUEUE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub struct TestApp {
+    pub router: Router,
+    pub pool: PgPool,
+    /// No background worker runs in tests: they drive it with `run_once`.
+    pub services: Arc<Services>,
+    pub storage_dir: PathBuf,
+    pub exports_dir: PathBuf,
+    pub prefix: String,
+}
+
+pub struct Reply {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub bytes: Vec<u8>,
+}
+
+impl Reply {
+    pub fn json(&self) -> Value {
+        if self.bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&self.bytes).expect("json body")
+        }
+    }
+
+    pub fn code(&self) -> String {
+        self.json()["error"]["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    pub fn message(&self) -> String {
+        self.json()["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    }
+}
+
+pub async fn app() -> Option<TestApp> {
+    let Ok(url) = std::env::var(TEST_DATABASE_URL) else {
+        eprintln!("skipping HTTP integration test: {TEST_DATABASE_URL} is not set");
+        return None;
+    };
+    let pool = connect(&url, POOL_SIZE).await.expect("test database");
+    migrate(&pool).await.expect("migrations");
+    let storage_dir = std::env::temp_dir().join(format!("facturas-http-test-{}", Uuid::new_v4()));
+    let exports_dir = storage_dir.with_extension("exports");
+    let storage = Arc::new(
+        LocalFileStorage::new(storage_dir.clone())
+            .await
+            .expect("storage"),
+    );
+    let archiver = Arc::new(
+        LocalExportArchiver::new(exports_dir.clone(), storage.clone())
+            .await
+            .expect("exports dir"),
+    );
+    let services = Arc::new(
+        postgres_services(
+            pool.clone(),
+            storage,
+            archiver.clone(),
+            Arc::new(NotifyQueue::default()),
+            JWT_SECRET,
+            JWT_TTL_MINUTES,
+        )
+        .expect("services"),
+    );
+    let state = AppState {
+        services: services.clone(),
+        catalog: Arc::new(Catalog::load(Language::Es).expect("catalog")),
+        max_upload_bytes: MAX_UPLOAD_BYTES,
+        exports: archiver,
+    };
+    let prefix = Uuid::new_v4().simple().to_string()[..10].to_string();
+    Some(TestApp {
+        router: router(state, &["http://localhost:8081".to_string()]),
+        pool,
+        services,
+        storage_dir,
+        exports_dir,
+        prefix,
+    })
+}
+
+impl TestApp {
+    pub fn username(&self, name: &str) -> String {
+        format!("t{}-{name}", self.prefix)
+    }
+
+    pub async fn admin(&self) -> (User, String) {
+        let username = self.username("admin");
+        let user = PgUserRepository::new(self.pool.clone())
+            .create(NewUserRecord {
+                username: username.clone(),
+                display_name: "Administrator".into(),
+                password_hash: Argon2Hasher::new().hash(PASSWORD).unwrap(),
+                role: Role::Admin,
+            })
+            .await
+            .unwrap();
+        let token = self.login(&username).await;
+        (user, token)
+    }
+
+    pub async fn login(&self, username: &str) -> String {
+        let reply = self
+            .send(
+                Method::POST,
+                "/auth/login",
+                None,
+                None,
+                Some(json!({ "username": username, "password": PASSWORD })),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+        reply.json()["token"].as_str().unwrap().to_string()
+    }
+
+    pub async fn user(&self, admin_token: &str, name: &str) -> (i64, String) {
+        let username = self.username(name);
+        let reply = self
+            .send(
+                Method::POST,
+                "/users",
+                Some(admin_token),
+                None,
+                Some(json!({ "username": username, "display_name": name, "password": PASSWORD, "role": "user" })),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_i64().unwrap();
+        (id, self.login(&username).await)
+    }
+
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        language: Option<&str>,
+        body: Option<Value>,
+    ) -> Reply {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(format!("{API}{path}"));
+        if let Some(token) = token {
+            builder = builder.header(AUTHORIZATION, format!("{BEARER}{token}"));
+        }
+        if let Some(language) = language {
+            builder = builder.header(ACCEPT_LANGUAGE, language);
+        }
+        let request = match body {
+            Some(body) => builder
+                .header(CONTENT_TYPE, JSON_CONTENT_TYPE)
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+            None => builder.body(Body::empty()).unwrap(),
+        };
+        self.dispatch(request).await
+    }
+
+    pub async fn send_raw(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> Reply {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(format!("{API}{path}"))
+            .header(CONTENT_TYPE, content_type);
+        if let Some(token) = token {
+            builder = builder.header(AUTHORIZATION, format!("{BEARER}{token}"));
+        }
+        self.dispatch(builder.body(Body::from(body)).unwrap()).await
+    }
+
+    pub async fn upload(&self, path: &str, token: &str, parts: &[(&str, &str, &[u8])]) -> Reply {
+        self.send_raw(
+            Method::POST,
+            path,
+            Some(token),
+            &format!("{MULTIPART_CONTENT_TYPE}{BOUNDARY}"),
+            multipart(parts),
+        )
+        .await
+    }
+
+    pub async fn dispatch(&self, request: Request<Body>) -> Reply {
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec();
+        Reply {
+            status,
+            headers,
+            bytes,
+        }
+    }
+
+    pub fn stored_files(&self) -> usize {
+        std::fs::read_dir(&self.storage_dir)
+            .map(|entries| entries.count())
+            .unwrap_or(0)
+    }
+
+    pub async fn cleanup(self) {
+        let _ = tokio::fs::remove_dir_all(&self.storage_dir).await;
+        let _ = tokio::fs::remove_dir_all(&self.exports_dir).await;
+    }
+}
+
+pub fn multipart(parts: &[(&str, &str, &[u8])]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (field, file_name, bytes) in parts {
+        body.extend_from_slice(format!("--{BOUNDARY}\r\n").as_bytes());
+        body.extend_from_slice(
+            format!(
+                "Content-Disposition: form-data; name=\"{field}\"; filename=\"{file_name}\"\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(b"Content-Type: text/plain\r\n\r\n");
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+    body
+}

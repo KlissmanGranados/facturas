@@ -1,0 +1,130 @@
+import { DEFAULT_CURRENCY_CODE, DEFAULT_CURRENCY_SYMBOL } from './currency';
+import { isoDate } from './format';
+import { roundMoney } from './money';
+import { taxAmount, type InvoiceTax } from './tax';
+
+/** Payment status; the wire values are the backend contract. */
+export const INVOICE_STATUSES = ['PENDIENTE', 'PAGADA', 'ANULADA'] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+export const DEFAULT_INVOICE_STATUS: InvoiceStatus = 'PENDIENTE';
+
+/** Unknown or missing values (an older server) read as pending. */
+export function parseInvoiceStatus(value: string): InvoiceStatus {
+	const upper = value.trim().toUpperCase();
+	return INVOICE_STATUSES.find((status) => status === upper) ?? DEFAULT_INVOICE_STATUS;
+}
+
+export interface InvoiceItem {
+	id: number | null;
+	invoiceId: number | null;
+	description: string;
+	quantity: number;
+	unitPrice: number;
+}
+
+export function newInvoiceItem(): InvoiceItem {
+	return { id: null, invoiceId: null, description: '', quantity: 1, unitPrice: 0 };
+}
+
+export function itemSubtotal(item: InvoiceItem): number {
+	return roundMoney(item.quantity * item.unitPrice);
+}
+
+export interface Invoice {
+	id: number | null;
+	invoiceNumber: string;
+	date: string;
+	clientId: number;
+	notes: string;
+	currencyCode: string;
+	currencySymbol: string;
+	/** Invoice-currency units per 1 rate-currency unit (1 USD = 36,50 VES). */
+	exchangeRate: number;
+	rateCurrencyCode: string;
+	rateCurrencySymbol: string;
+	items: InvoiceItem[];
+	taxes: InvoiceTax[];
+	status: InvoiceStatus;
+}
+
+export function newInvoice(): Invoice {
+	return {
+		id: null,
+		invoiceNumber: '',
+		date: isoDate(new Date()),
+		clientId: 0,
+		notes: '',
+		currencyCode: DEFAULT_CURRENCY_CODE,
+		currencySymbol: DEFAULT_CURRENCY_SYMBOL,
+		exchangeRate: 1,
+		rateCurrencyCode: DEFAULT_CURRENCY_CODE,
+		rateCurrencySymbol: DEFAULT_CURRENCY_SYMBOL,
+		items: [],
+		taxes: [],
+		status: DEFAULT_INVOICE_STATUS
+	};
+}
+
+export function billableItems(items: InvoiceItem[]): InvoiceItem[] {
+	return items
+		.filter((item) => item.description.trim() !== '')
+		.map((item) => ({ ...item, description: item.description.trim() }));
+}
+
+export function subtotal(invoice: Invoice): number {
+	return roundMoney(invoice.items.reduce((acc, item) => acc + itemSubtotal(item), 0));
+}
+
+export function taxesTotal(invoice: Invoice): number {
+	const base = subtotal(invoice);
+	return roundMoney(invoice.taxes.reduce((acc, tax) => acc + taxAmount(tax, base), 0));
+}
+
+export function total(invoice: Invoice): number {
+	return roundMoney(subtotal(invoice) + taxesTotal(invoice));
+}
+
+export function totalInRateCurrency(invoice: Invoice): number {
+	return invoice.exchangeRate > 0 ? roundMoney(total(invoice) / invoice.exchangeRate) : 0;
+}
+
+const sameCode = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
+
+export function needsExchangeRate(invoice: Invoice): boolean {
+	return !sameCode(invoice.currencyCode, invoice.rateCurrencyCode);
+}
+
+export function totalIn(invoice: Invoice, code: string): number | null {
+	if (sameCode(invoice.currencyCode, code)) return total(invoice);
+	if (sameCode(invoice.rateCurrencyCode, code)) return totalInRateCurrency(invoice);
+	return null;
+}
+
+export interface CurrencyAmount {
+	code: string;
+	symbol: string;
+	amount: number;
+}
+
+export interface DisplayTotals {
+	converted: number;
+	others: CurrencyAmount[];
+}
+
+/** Sums in `code` what can be converted exactly; the rest stays per currency. */
+export function displayTotals(invoices: Iterable<Invoice>, code: string): DisplayTotals {
+	const totals: DisplayTotals = { converted: 0, others: [] };
+	for (const invoice of invoices) {
+		const known = totalIn(invoice, code);
+		if (known !== null) {
+			totals.converted = roundMoney(totals.converted + known);
+			continue;
+		}
+		const key = invoice.currencyCode.trim().toUpperCase();
+		const other = totals.others.find((o) => o.code === key);
+		if (other) other.amount = roundMoney(other.amount + total(invoice));
+		else totals.others.push({ code: key, symbol: invoice.currencySymbol, amount: total(invoice) });
+	}
+	totals.others.sort((a, b) => a.code.localeCompare(b.code));
+	return totals;
+}

@@ -1,0 +1,37 @@
+# =============================================================================
+# BACKEND — Rust (axum + SQLx + Postgres)
+# =============================================================================
+
+# ---------- Rust build artifacts ----------
+target/
+**/*.rs.bk
+
+# ---------- SQLx ----------
+.sqlx/
+
+# ---------- Storage (archivos subidos, etc.) ----------
+storage/
+
+# ---------- Entorno y secretos ----------
+.env
+.env.*
+!.env.example
+
+# ---------- Binarios compilados ----------
+facturas-backend
+
+# ---------- Logs ----------
+*.log
+
+# ---------- IDEs ----------
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+
+# ---------- OS ----------
+.DS_Store
+Thumbs.db
+Desktop.ini

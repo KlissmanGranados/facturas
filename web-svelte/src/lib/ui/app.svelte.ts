@@ -1,0 +1,726 @@
+import { goto } from '$app/navigation';
+import {
+	accountId,
+	amount,
+	defaultSettings,
+	displayTotals,
+	emptyFilter,
+	isoDate,
+	money,
+	newClient,
+	newInvoice,
+	newTax,
+	newUser,
+	parseLocale,
+	toInvoiceTax,
+	DEFAULT_LOCALE,
+	ReloadOutage,
+	type AccountAccess,
+	type AppSettings,
+	type Attachment,
+	type Client,
+	type DisplayTotals,
+	type Export,
+	type Grant,
+	type Invoice,
+	type InvoiceStatus,
+	type Locale,
+	type NewUser,
+	type Tax,
+	type ThemeMode,
+	type User
+} from '#lib/domain';
+import { AppError, toAppError } from '#lib/application/errors';
+import {
+	AccountService,
+	ClientService,
+	ExportService,
+	InvoiceService,
+	SettingsService,
+	TaxService,
+	UserService
+} from '#lib/application/services';
+import { AuthService, Session } from '#lib/application/session';
+import type { DocumentPort } from '#lib/application/ports';
+import { invoicesCsv } from '#lib/infrastructure/browser/csv';
+import { BrowserFiles, pdfFileName } from '#lib/infrastructure/browser/files';
+import { HttpApi } from '#lib/infrastructure/http/api';
+import { locale as activeLocale, setLocale, t } from '#lib/i18n/index.svelte';
+import { EditorState } from './editor.svelte';
+import { invoiceStatusLabel } from './labels';
+import { paths } from './paths';
+import { Selection } from './selection.svelte';
+
+export const PAGE_SIZE = 25;
+const MAX_TOASTS = 4;
+const TOAST_OK_MS = 4_000;
+const TOAST_ERROR_MS = 7_000;
+const TOKEN_KEY = 'facturador.token';
+const LOCALE_KEY = 'facturador.locale';
+
+export interface Toast {
+	id: number;
+	text: string;
+	error: boolean;
+	link?: { href: string; label: string };
+}
+
+export interface ConfirmRequest {
+	title: string;
+	message: string;
+	confirmLabel: string;
+	/** Runs when the user confirms; the dialog is already closed. */
+	onConfirm: () => void | Promise<void>;
+}
+
+export interface ClientFormState {
+	client: Client;
+	error: string | null;
+	/** Opened from the editor's quick-add: the new client is picked on save. */
+	fromEditor: boolean;
+}
+
+export interface TaxFormState {
+	tax: Tax;
+	error: string | null;
+}
+
+export interface DetailState {
+	invoice: Invoice;
+	attachments: Attachment[];
+}
+
+export type EditorPane = 'edit' | 'preview';
+
+function storage(): Storage | null {
+	try {
+		return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+	} catch {
+		return null;
+	}
+}
+
+/** The text shown for an error: the server message when there is one. */
+export function errorText(error: unknown): string {
+	const appError = toAppError(error);
+	const message = appError.serverMessage();
+	if (message && message.trim()) return message;
+	const [key, params] = appError.messageKey();
+	return t(key, params);
+}
+
+/**
+ * Application state and use cases of the signed-in user, the web port of the
+ * desktop `FacturadorApp`: session and active account, the account data
+ * (clients, invoices, taxes), the editor draft, dialogs and toasts.
+ */
+export class AppStore {
+	readonly api: HttpApi;
+	readonly documents: DocumentPort;
+	readonly auth: AuthService;
+	readonly clientService: ClientService;
+	readonly invoiceService: InvoiceService;
+	readonly exportService: ExportService;
+	readonly settingsService: SettingsService;
+	readonly taxService: TaxService;
+	readonly accountService: AccountService;
+	readonly userService: UserService;
+
+	private session: Session | null = null;
+
+	/** True once a stored session was restored or discarded. */
+	ready = $state(false);
+	user = $state<User | null>(null);
+	accounts = $state<AccountAccess[]>([]);
+	account = $state<AccountAccess | null>(null);
+
+	loginLocale = $state<Locale>(DEFAULT_LOCALE);
+	loginError = $state<string | null>(null);
+
+	ownSettings = $state<AppSettings>(defaultSettings());
+	/** Settings of the active account (currency, issuer). */
+	settings = $state<AppSettings>(defaultSettings());
+	settingsDraft = $state<AppSettings>(defaultSettings());
+
+	clients = $state<Client[]>([]);
+	invoices = $state<Invoice[]>([]);
+	taxes = $state<Tax[]>([]);
+	nextNumber = $state('');
+
+	invoiceFilter = $state(emptyFilter());
+	invoiceResults = $state<Invoice[]>([]);
+	invoicePage = $state(0);
+	invoiceFilterError = $state<string | null>(null);
+	readonly invoiceSelection = new Selection();
+
+	clientQuery = $state('');
+	clientDocFilter = $state('');
+	clientPage = $state(0);
+
+	editor = $state(new EditorState(newInvoice()));
+	editorPane = $state<EditorPane>('edit');
+
+	clientForm = $state<ClientFormState | null>(null);
+	taxForm = $state<TaxFormState | null>(null);
+	detail = $state<DetailState | null>(null);
+	confirmRequest = $state<ConfirmRequest | null>(null);
+
+	sharing = $state<{ grants: Grant[]; username: string; error: string | null }>({ grants: [], username: '', error: null });
+	users = $state<{ list: User[]; form: NewUser; error: string | null }>({ list: [], form: newUser(), error: null });
+	exports = $state<{ list: Export[]; loadedAt: number | null }>({ list: [], loadedAt: null });
+	readonly exportsOutage = new ReloadOutage();
+
+	toasts = $state<Toast[]>([]);
+	private toastSeq = 0;
+
+	/** Clients by id, invoice count per client and invoices per catalog tax. */
+	readonly clientIndex = $derived(new Map(this.clients.filter((c) => c.id !== null).map((c) => [c.id as number, c])));
+	readonly invoiceCounts = $derived(countBy(this.invoices, (invoice) => [invoice.clientId]));
+	readonly taxUsage = $derived(
+		countBy(this.invoices, (invoice) => invoice.taxes.flatMap((tax) => (tax.taxId === null ? [] : [tax.taxId])))
+	);
+
+	constructor(api = new HttpApi(import.meta.env.VITE_API_URL ?? ''), documents: DocumentPort = new BrowserFiles()) {
+		this.api = api;
+		this.documents = documents;
+		this.auth = new AuthService(api, api, api, api);
+		this.clientService = new ClientService(api);
+		this.invoiceService = new InvoiceService(api, api, documents);
+		this.exportService = new ExportService(api, documents);
+		this.settingsService = new SettingsService(api);
+		this.taxService = new TaxService(api);
+		this.accountService = new AccountService(api);
+		this.userService = new UserService(api);
+		const stored = parseLocale(storage()?.getItem(LOCALE_KEY) ?? '');
+		this.applyLocale(stored ?? DEFAULT_LOCALE);
+	}
+
+	get signedIn(): boolean {
+		return this.user !== null;
+	}
+
+	get canWrite(): boolean {
+		return this.account?.permission === 'owner';
+	}
+
+	get isAdmin(): boolean {
+		return this.user?.role === 'admin';
+	}
+
+	get isOwnActive(): boolean {
+		return this.account !== null && this.user !== null && accountId(this.account) === this.user.id;
+	}
+
+	private syncSession(): void {
+		const session = this.session;
+		this.user = session?.user ?? null;
+		this.accounts = session ? [...session.accounts] : [];
+		this.account = session?.active ?? null;
+	}
+
+	/* Errors and toasts */
+
+	/** Ends the session on 401 (returns null); otherwise the text to show. */
+	fail(error: unknown): string | null {
+		const appError = toAppError(error);
+		if (appError.isUnauthorized) {
+			this.auth.logout();
+			this.expireSession();
+			return null;
+		}
+		return errorText(appError);
+	}
+
+	report(error: unknown): void {
+		const text = this.fail(error);
+		if (text) this.toastError(text);
+	}
+
+	/** Awaits `work`; on failure reports it and resolves to undefined. */
+	async take<T>(work: Promise<T>): Promise<T | undefined> {
+		try {
+			return await work;
+		} catch (error) {
+			this.report(error);
+			return undefined;
+		}
+	}
+
+	toastOk(text: string, link?: Toast['link']): void {
+		this.pushToast({ text, error: false, link });
+	}
+
+	toastError(text: string): void {
+		this.pushToast({ text, error: true });
+	}
+
+	dismissToast(id: number): void {
+		this.toasts = this.toasts.filter((toast) => toast.id !== id);
+	}
+
+	private pushToast(toast: Omit<Toast, 'id'>): void {
+		const id = ++this.toastSeq;
+		this.toasts = [...this.toasts, { ...toast, id }].slice(-MAX_TOASTS);
+		setTimeout(() => this.dismissToast(id), toast.error ? TOAST_ERROR_MS : TOAST_OK_MS);
+	}
+
+	/* Session */
+
+	applyLocale(locale: Locale): void {
+		setLocale(locale);
+		this.auth.setLocale(locale);
+		this.loginLocale = locale;
+		storage()?.setItem(LOCALE_KEY, locale);
+	}
+
+	/** Restores the session of the token kept in this tab, if any. */
+	async restore(): Promise<void> {
+		const token = storage()?.getItem(TOKEN_KEY);
+		if (!token) {
+			this.ready = true;
+			return;
+		}
+		try {
+			const { session, settings } = await this.auth.resume(token, this.loginLocale);
+			this.startSession(session, settings);
+		} catch (error) {
+			storage()?.removeItem(TOKEN_KEY);
+			if (!toAppError(error).isUnauthorized) this.loginError = errorText(error);
+		} finally {
+			this.ready = true;
+		}
+	}
+
+	async signIn(username: string, password: string): Promise<boolean> {
+		const locale = this.loginLocale;
+		this.applyLocale(locale);
+		try {
+			const { session, settings, token } = await this.auth.login(username, password, locale);
+			storage()?.setItem(TOKEN_KEY, token);
+			this.loginError = null;
+			this.startSession(session, settings);
+			return true;
+		} catch (error) {
+			this.loginError = errorText(error);
+			return false;
+		}
+	}
+
+	private startSession(session: Session, own: AppSettings): void {
+		this.applyLocale(own.locale);
+		this.ownSettings = own;
+		this.settings = structuredClone(own);
+		this.settingsDraft = structuredClone(own);
+		this.session = session;
+		this.syncSession();
+		this.clearAccountState();
+		this.resetEditor();
+		void this.reload();
+	}
+
+	logout(): void {
+		if (this.editor.isDirty) {
+			this.askDiscard(() => this.signOut());
+			return;
+		}
+		this.signOut();
+	}
+
+	private signOut(): void {
+		this.auth.logout();
+		this.endSession();
+		void goto(paths.login);
+	}
+
+	private expireSession(): void {
+		this.endSession();
+		this.loginError = t('err.session_expired');
+		void goto(paths.login);
+	}
+
+	private endSession(): void {
+		storage()?.removeItem(TOKEN_KEY);
+		this.session = null;
+		this.syncSession();
+		this.clearAccountState();
+		this.sharing = { grants: [], username: '', error: null };
+		this.users = { list: [], form: newUser(), error: null };
+		this.confirmRequest = null;
+		this.editor = new EditorState(newInvoice());
+		this.applyLocale(this.ownSettings.locale);
+	}
+
+	private clearAccountState(): void {
+		this.clients = [];
+		this.invoices = [];
+		this.taxes = [];
+		this.nextNumber = '';
+		this.invoiceFilter = emptyFilter();
+		this.invoiceResults = [];
+		this.invoicePage = 0;
+		this.invoiceFilterError = null;
+		this.invoiceSelection.reset();
+		this.clientQuery = '';
+		this.clientDocFilter = '';
+		this.clientPage = 0;
+		this.clientForm = null;
+		this.taxForm = null;
+		this.detail = null;
+		this.exports = { list: [], loadedAt: null };
+	}
+
+	switchAccount(id: number): void {
+		if (this.account && accountId(this.account) === id) return;
+		if (this.editor.isDirty) {
+			this.askDiscard(() => this.activateAccount(id));
+			return;
+		}
+		void this.activateAccount(id);
+	}
+
+	private async activateAccount(id: number): Promise<void> {
+		const session = this.session;
+		if (!session || !session.select(id)) return;
+		this.syncSession();
+		const account = session.active;
+		this.clearAccountState();
+		if (session.isOwnActive) this.settings = structuredClone($state.snapshot(this.ownSettings));
+		else {
+			const settings = await this.take(this.settingsService.load(account));
+			if (!settings) return;
+			this.settings = settings;
+		}
+		this.settingsDraft = structuredClone($state.snapshot(this.settings));
+		this.resetEditor();
+		await this.reload();
+		if (!this.canWrite && location.pathname.startsWith(paths.editor)) void goto(paths.home);
+	}
+
+	async refreshAccounts(): Promise<void> {
+		if (!this.session) return;
+		await this.take(this.auth.refreshAccounts(this.session));
+		this.syncSession();
+	}
+
+	/* Account data */
+
+	/** Loads clients, invoices, taxes and the next number of the active account. */
+	async reload(): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		try {
+			const [clients, invoices, taxes, next] = await Promise.all([
+				this.clientService.all(account),
+				this.invoiceService.all(account),
+				this.taxService.all(account),
+				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account) : Promise.resolve('')
+			]);
+			if (this.account !== account) return;
+			this.clients = clients;
+			this.invoices = invoices;
+			this.taxes = taxes;
+			this.nextNumber = next;
+		} catch (error) {
+			this.report(error);
+			return;
+		}
+		await this.runInvoiceSearch();
+		if (this.signedIn && !this.editor.isEditing && !this.editor.isDirty) this.editor = new EditorState(this.blankInvoice());
+	}
+
+	blankInvoice(): Invoice {
+		const settings = this.settings;
+		return {
+			...newInvoice(),
+			invoiceNumber: this.nextNumber,
+			currencyCode: settings.currencyCode,
+			currencySymbol: settings.currencySymbol,
+			exchangeRate: 1,
+			rateCurrencyCode: settings.currencyCode,
+			rateCurrencySymbol: settings.currencySymbol,
+			taxes: this.taxes.filter((tax) => tax.active && tax.isDefault).map(toInvoiceTax)
+		};
+	}
+
+	async runInvoiceSearch(): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		try {
+			this.invoiceResults = await this.invoiceService.search(account, $state.snapshot(this.invoiceFilter));
+			this.invoiceFilterError = null;
+		} catch (error) {
+			const text = this.fail(error);
+			if (text) this.invoiceFilterError = text;
+		}
+		this.invoiceSelection.sync(this.invoiceResults.flatMap((invoice) => (invoice.id === null ? [] : [invoice.id])));
+		const pages = Math.max(Math.ceil(this.invoiceResults.length / PAGE_SIZE), 1);
+		this.invoicePage = Math.min(this.invoicePage, pages - 1);
+	}
+
+	/** Runs the search after the filters changed: the selection starts over. */
+	async searchInvoicesAnew(): Promise<void> {
+		this.invoiceSelection.reset();
+		this.invoicePage = 0;
+		await this.runInvoiceSearch();
+	}
+
+	client(id: number): Client | undefined {
+		return this.clientIndex.get(id);
+	}
+
+	clientLabel(id: number): string {
+		return this.client(id)?.name ?? t('client.fallback', { id });
+	}
+
+	/** An amount in the active account's currency. */
+	money(value: number): string {
+		return money(value, this.settings.currencySymbol);
+	}
+
+	displayTotals(invoices: Iterable<Invoice>): DisplayTotals {
+		return displayTotals(invoices, this.settings.currencyCode);
+	}
+
+	/** `+ EUR 5,00  + VES 100,00` for the amounts that could not be converted. */
+	othersText(totals: DisplayTotals, separator = '  '): string | null {
+		if (totals.others.length === 0) return null;
+		return totals.others.map((other) => `+ ${other.code} ${amount(other.amount)}`).join(separator);
+	}
+
+	invoiceMoney(invoice: Invoice, value: number): string {
+		return money(value, invoice.currencySymbol);
+	}
+
+	/* Dialogs */
+
+	confirm(request: ConfirmRequest): void {
+		this.confirmRequest = request;
+	}
+
+	async resolveConfirm(accepted: boolean): Promise<void> {
+		const request = this.confirmRequest;
+		this.confirmRequest = null;
+		if (accepted && request) await request.onConfirm();
+	}
+
+	/** Asks before throwing away the draft; `after` runs once it was discarded. */
+	askDiscard(after: () => void | Promise<void>): void {
+		this.confirm({
+			title: t('confirm.discard_title'),
+			message: t(this.editor.isEditing ? 'confirm.discard_edit' : 'confirm.discard_new'),
+			confirmLabel: t('confirm.discard_action'),
+			onConfirm: async () => {
+				this.resetEditor();
+				await after();
+			}
+		});
+	}
+
+	askDeleteInvoice(id: number, invoiceNumber: string): void {
+		this.confirm({
+			title: t('confirm.delete_invoice_title'),
+			message: t('confirm.delete_invoice_message', { number: invoiceNumber }),
+			confirmLabel: t('confirm.delete_invoice_title'),
+			onConfirm: () => this.deleteInvoice(id)
+		});
+	}
+
+	private async deleteInvoice(id: number): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		const done = await this.take(this.invoiceService.delete(account, id).then(() => true));
+		if (!done) return;
+		this.toastOk(t('toast.invoice_deleted'));
+		if (this.detail?.invoice.id === id) this.detail = null;
+		const wasEditingIt = this.editor.invoice.id === id;
+		await this.reload();
+		if (wasEditingIt) {
+			this.resetEditor();
+			if (location.pathname.startsWith(paths.editor)) void goto(paths.invoices);
+		}
+	}
+
+	askDeleteClient(id: number, name: string): void {
+		this.confirm({
+			title: t('confirm.delete_client_title'),
+			message: t('confirm.delete_client_message', { name }),
+			confirmLabel: t('confirm.delete_client_title'),
+			onConfirm: async () => {
+				const account = this.account;
+				if (!account) return;
+				const done = await this.take(this.clientService.delete(account, id).then(() => true));
+				if (done) {
+					this.toastOk(t('toast.client_deleted'));
+					await this.reload();
+				}
+			}
+		});
+	}
+
+	openClientForm(client: Client | null, fromEditor = false): void {
+		if (!this.canWrite) return;
+		this.clientForm = { client: structuredClone(client ? $state.snapshot(client) : newClient()), error: null, fromEditor };
+	}
+
+	openTaxForm(tax: Tax | null): void {
+		if (!this.canWrite) return;
+		this.taxForm = { tax: structuredClone(tax ? $state.snapshot(tax) : newTax()), error: null };
+	}
+
+	/* Editor */
+
+	resetEditor(): void {
+		this.editor = new EditorState(this.blankInvoice());
+		this.editorPane = 'edit';
+	}
+
+	newInvoice(): void {
+		if (!this.canWrite) return;
+		if (this.editor.isDirty) {
+			this.askDiscard(() => goto(paths.editor));
+			return;
+		}
+		this.resetEditor();
+		void goto(paths.editor);
+	}
+
+	editInvoice(id: number): void {
+		if (!this.canWrite) return;
+		if (this.editor.isDirty && this.editor.invoice.id !== id) {
+			this.askDiscard(() => this.openEditorFor(id));
+			return;
+		}
+		if (this.editor.invoice.id === id) {
+			this.detail = null;
+			void goto(paths.editor);
+			return;
+		}
+		void this.openEditorFor(id);
+	}
+
+	private async openEditorFor(id: number): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		const invoice = await this.take(this.invoiceService.get(account, id));
+		if (!invoice) return;
+		const attachments = (await this.take(this.invoiceService.attachments(account, id))) ?? [];
+		if (!this.signedIn) return;
+		this.editor = new EditorState(invoice, attachments, this.nextNumber);
+		this.detail = null;
+		void goto(paths.editor);
+	}
+
+	/* Invoice actions */
+
+	async openDetail(id: number): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		const invoice = await this.take(this.invoiceService.get(account, id));
+		if (!invoice) return;
+		const attachments = (await this.take(this.invoiceService.attachments(account, id))) ?? [];
+		if (this.signedIn) this.detail = { invoice, attachments };
+	}
+
+	async openAttachment(attachment: Attachment): Promise<void> {
+		const account = this.account;
+		if (account) await this.take(this.invoiceService.openAttachment(account, attachment));
+	}
+
+	/** Downloads the server-rendered PDF of the invoice. */
+	async downloadInvoicePdf(invoice: Invoice): Promise<void> {
+		const account = this.account;
+		if (invoice.id === null || !account) return;
+		const fileName = pdfFileName(t('file.pdf_prefix'), invoice.invoiceNumber);
+		const done = await this.take(this.invoiceService.savePdf(account, invoice.id, fileName).then(() => true));
+		if (done) this.toastOk(t('toast.pdf_saved', { number: invoice.invoiceNumber, path: fileName }));
+	}
+
+	/** Changes the payment status and updates every loaded copy of the invoice. */
+	async setInvoiceStatus(invoiceId: number, status: InvoiceStatus): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		const updated = await this.take(this.invoiceService.setStatus(account, invoiceId, status));
+		if (!updated) return;
+		for (const invoice of [...this.invoices, ...this.invoiceResults, ...(this.detail ? [this.detail.invoice] : [])]) {
+			if (invoice.id === invoiceId) invoice.status = updated.status;
+		}
+		this.editor.syncStatus(invoiceId, updated.status);
+		this.toastOk(t('toast.status_updated', { number: updated.invoiceNumber, status: invoiceStatusLabel(updated.status) }));
+	}
+
+	/** Queues a ZIP export of the selected invoices; with nothing selected only warns. */
+	async exportSelectedInvoices(): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		const created = await this.take(this.exportService.request(account, this.invoiceSelection.ids(), new Date()));
+		if (created) {
+			this.toastOk(t('toast.export_requested'), { href: paths.exports, label: t('invoices.view_exports') });
+			this.exports.loadedAt = null;
+		}
+	}
+
+	/** Downloads the invoices as CSV, named `<base>_<date>.csv`. */
+	exportCsv(invoices: Invoice[], baseName: string): void {
+		const fileName = `${baseName}_${isoDate(new Date())}.csv`;
+		const csv = invoicesCsv(invoices, this.clients, this.settings.currencyCode, (key, params) => t(key, params));
+		this.documents.saveFile(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+		this.toastOk(t('toast.exported', { count: invoices.length, path: fileName }));
+	}
+
+	/* Settings, sharing, users */
+
+	/** Saves the theme in the user's own account settings. */
+	async setTheme(mode: ThemeMode): Promise<void> {
+		if (this.ownSettings.theme === mode || !this.session) return;
+		const updated = { ...$state.snapshot(this.ownSettings), theme: mode };
+		const saved = await this.take(this.settingsService.save(this.session.own, updated));
+		if (!saved) return;
+		this.ownSettings = saved;
+		if (this.isOwnActive) {
+			this.settings.theme = saved.theme;
+			this.settingsDraft.theme = saved.theme;
+		}
+	}
+
+	/** Stores the saved settings of the active account (and the own copy). */
+	applySavedSettings(saved: AppSettings): void {
+		this.settings = saved;
+		this.settingsDraft = structuredClone(saved);
+		if (this.isOwnActive) {
+			this.ownSettings = structuredClone(saved);
+			this.applyLocale(saved.locale);
+		}
+	}
+
+	async loadSharing(): Promise<void> {
+		const grants = await this.take(this.accountService.grants());
+		if (grants) this.sharing.grants = grants;
+		await this.refreshAccounts();
+	}
+
+	async loadUsers(): Promise<void> {
+		const users = await this.take(this.userService.all());
+		if (users) this.users.list = users;
+	}
+
+	/** The locale the UI is showing right now. */
+	get locale(): Locale {
+		return activeLocale();
+	}
+}
+
+function countBy(invoices: Invoice[], keys: (invoice: Invoice) => number[]): Map<number, number> {
+	const counts = new Map<number, number>();
+	for (const invoice of invoices) for (const key of keys(invoice)) counts.set(key, (counts.get(key) ?? 0) + 1);
+	return counts;
+}
+
+export { AppError };
+
+let instance: AppStore | null = null;
+
+/** The single application store of this tab. */
+export function app(): AppStore {
+	instance ??= new AppStore();
+	return instance;
+}

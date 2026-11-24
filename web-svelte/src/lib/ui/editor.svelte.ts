@@ -1,0 +1,57 @@
+import { newInvoiceItem, type Attachment, type Invoice, type InvoiceItem, type InvoiceStatus } from '#lib/domain';
+
+const snapshotOf = (invoice: Invoice, items: InvoiceItem[]) => JSON.stringify([invoice, items]);
+
+/** Editor status shown in its header and tab. */
+export type EditorStatus = 'draft' | 'unsaved' | 'issued';
+
+/** The invoice being created or edited, with the files to upload or remove on save. */
+export class EditorState {
+	invoice = $state<Invoice>() as Invoice;
+	items = $state<InvoiceItem[]>([]);
+	attachments = $state<Attachment[]>([]);
+	pendingFiles = $state<File[]>([]);
+	removedAttachments = $state<Attachment[]>([]);
+	suggestedNumber = $state('');
+	clientQuery = $state('');
+	error = $state<string | null>(null);
+	private snapshot = $state('');
+
+	constructor(invoice: Invoice, attachments: Attachment[] = [], suggestedNumber?: string) {
+		const items = invoice.id === null || invoice.items.length === 0 ? [newInvoiceItem()] : structuredClone($state.snapshot(invoice.items));
+		this.invoice = structuredClone($state.snapshot(invoice));
+		this.items = items;
+		this.attachments = attachments;
+		this.suggestedNumber = suggestedNumber ?? invoice.invoiceNumber;
+		this.snapshot = snapshotOf(this.invoice, this.items);
+	}
+
+	get isEditing(): boolean {
+		return this.invoice.id !== null;
+	}
+
+	get isDirty(): boolean {
+		return (
+			snapshotOf($state.snapshot(this.invoice), $state.snapshot(this.items)) !== this.snapshot ||
+			this.pendingFiles.length > 0 ||
+			this.removedAttachments.length > 0
+		);
+	}
+
+	get status(): EditorStatus {
+		if (!this.isEditing) return 'draft';
+		return this.isDirty ? 'unsaved' : 'issued';
+	}
+
+	/** Keeps an open invoice in step with a status changed elsewhere, without marking it edited. */
+	syncStatus(invoiceId: number, status: InvoiceStatus): void {
+		if (this.invoice.id !== invoiceId) return;
+		const wasDirty = this.isDirty;
+		this.invoice.status = status;
+		if (!wasDirty) this.snapshot = snapshotOf($state.snapshot(this.invoice), $state.snapshot(this.items));
+		else {
+			const [savedInvoice, savedItems] = JSON.parse(this.snapshot) as [Invoice, InvoiceItem[]];
+			this.snapshot = snapshotOf({ ...savedInvoice, status }, savedItems);
+		}
+	}
+}

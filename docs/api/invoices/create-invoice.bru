@@ -1,0 +1,73 @@
+meta {
+  name: Create invoice
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "invoice_number": "000001",
+    "date": "2026-11-20",
+    "client_id": {{clientId}},
+    "notes": "",
+    "currency_code": "VES",
+    "currency_symbol": "Bs",
+    "exchange_rate": 40.0,
+    "rate_currency_code": "USD",
+    "rate_currency_symbol": "$",
+    "items": [
+      {
+        "description": "Service",
+        "quantity": 2.0,
+        "unit_price": 50.0
+      }
+    ],
+    "taxes": [
+      {
+        "tax_id": null,
+        "name": "IVA",
+        "rate": 16.0
+      }
+    ]
+  }
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setEnvVar("invoiceId", res.body.id);
+  }
+}
+
+docs {
+  Creates an invoice. Owner only. Rules in order:
+
+  1. Number and notes trimmed; number required (`422 invoice.number_required`).
+  2. Date `YYYY-MM-DD` (`422 invoice.date_invalid`).
+  3. `client_id` must be a client of the same account (`422 invoice.client_invalid`).
+  4. Currency code trimmed, uppercased, required (`422 invoice.currency_required`); empty symbol becomes the code.
+  5. Rate currency code the same (`422 invoice.rate_currency_required`).
+  6. Same currency and rate currency forces the rate to `1`; rate finite and > 0 (`422 invoice.exchange_rate_invalid`).
+  7. Every tax needs a name and a rate within 0..=100 (`422 invoice.tax_invalid`).
+  8. Items without description are dropped; at least one item (`422 invoice.items_required`); quantity > 0 (`422 invoice.quantity_invalid`); unit price >= 0 (`422 invoice.unit_price_invalid`).
+  9. Number unique in the account (`409 invoice.number_duplicated`).
+
+  A `tax_id` that is not a tax of the account is stored as `null`.
+
+  - `201 Invoice`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

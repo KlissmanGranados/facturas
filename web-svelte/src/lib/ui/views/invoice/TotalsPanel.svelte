@@ -1,0 +1,58 @@
+<script lang="ts">
+	import { money, needsExchangeRate, percent, rate, subtotal, taxAmount, total, totalInRateCurrency, type Invoice } from '#lib/domain';
+	import { t } from '#lib/i18n/index.svelte';
+
+	/** Subtotal, taxes, total and the rate-currency equivalent of the editor draft. */
+	let { invoice }: { invoice: Invoice } = $props();
+
+	const cash = (value: number) => money(value, invoice.currencySymbol);
+	const base = $derived(subtotal(invoice));
+</script>
+
+<div class="totals">
+	<div class="line">
+		<span class="muted">{t('totals.subtotal')}</span>
+		<span class="num">{cash(base)}</span>
+	</div>
+	{#each invoice.taxes as tax, i (i)}
+		<div class="line">
+			<span class="muted">{tax.name} ({percent(tax.rate)})</span>
+			<span class="num">{cash(taxAmount(tax, base))}</span>
+		</div>
+	{/each}
+	<div class="line grand">
+		<strong>{t('totals.total', { code: invoice.currencyCode })}</strong>
+		<strong class="num">{cash(total(invoice))}</strong>
+	</div>
+	{#if needsExchangeRate(invoice) && invoice.exchangeRate > 0}
+		<div class="line muted">
+			<span class="small">{t('totals.approx_in', { code: invoice.rateCurrencyCode, from: invoice.currencyCode, rate: rate(invoice.exchangeRate) })}</span>
+			<span class="num">{money(totalInRateCurrency(invoice), invoice.rateCurrencySymbol)}</span>
+		</div>
+	{/if}
+</div>
+
+<style>
+	.totals {
+		margin-left: auto;
+		width: min(340px, 100%);
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.line {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: var(--space-sm);
+	}
+
+	.grand .num {
+		font-size: 20px;
+	}
+
+	.small {
+		font-size: 12.5px;
+	}
+</style>

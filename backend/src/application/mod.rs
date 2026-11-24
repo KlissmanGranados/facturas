@@ -1,0 +1,108 @@
+pub mod access;
+pub mod attachments;
+pub mod auth;
+pub mod clients;
+pub mod exports;
+pub mod grants;
+pub mod invoices;
+pub mod ports;
+pub mod settings;
+pub mod taxes;
+pub mod users;
+
+use std::sync::Arc;
+
+use access::AccessService;
+use attachments::AttachmentService;
+use auth::AuthService;
+use clients::ClientService;
+use exports::{ExportService, ExportWorker};
+use grants::GrantService;
+use invoices::InvoiceService;
+use ports::{
+    AttachmentRepository, ClientRepository, ExportArchiver, ExportQueue, ExportRepository,
+    FileStorage, GrantRepository, InvoiceRepository, PasswordHasher, SettingsRepository,
+    TaxRepository, TokenService, UserRepository,
+};
+use settings::SettingsService;
+use taxes::TaxService;
+use users::UserService;
+
+#[derive(Clone)]
+pub struct Ports {
+    pub users: Arc<dyn UserRepository>,
+    pub grants: Arc<dyn GrantRepository>,
+    pub clients: Arc<dyn ClientRepository>,
+    pub taxes: Arc<dyn TaxRepository>,
+    pub invoices: Arc<dyn InvoiceRepository>,
+    pub attachments: Arc<dyn AttachmentRepository>,
+    pub settings: Arc<dyn SettingsRepository>,
+    pub storage: Arc<dyn FileStorage>,
+    pub exports: Arc<dyn ExportRepository>,
+    pub archiver: Arc<dyn ExportArchiver>,
+    pub queue: Arc<dyn ExportQueue>,
+    pub hasher: Arc<dyn PasswordHasher>,
+    pub tokens: Arc<dyn TokenService>,
+}
+
+pub struct Services {
+    pub auth: AuthService,
+    pub users: UserService,
+    pub access: Arc<AccessService>,
+    pub grants: GrantService,
+    pub clients: ClientService,
+    pub taxes: TaxService,
+    pub invoices: InvoiceService,
+    pub attachments: AttachmentService,
+    pub settings: SettingsService,
+    pub exports: ExportService,
+    pub export_worker: Arc<ExportWorker>,
+}
+
+impl Services {
+    pub fn new(ports: Ports) -> Self {
+        let access = Arc::new(AccessService::new(ports.grants.clone()));
+        Self {
+            auth: AuthService::new(
+                ports.users.clone(),
+                ports.hasher.clone(),
+                ports.tokens.clone(),
+            ),
+            users: UserService::new(ports.users.clone(), ports.hasher.clone()),
+            grants: GrantService::new(ports.users.clone(), ports.grants.clone()),
+            clients: ClientService::new(access.clone(), ports.clients.clone()),
+            taxes: TaxService::new(access.clone(), ports.taxes.clone()),
+            invoices: InvoiceService::new(
+                access.clone(),
+                ports.invoices.clone(),
+                ports.clients.clone(),
+                ports.taxes.clone(),
+                ports.settings.clone(),
+                ports.storage.clone(),
+            ),
+            attachments: AttachmentService::new(
+                access.clone(),
+                ports.invoices.clone(),
+                ports.attachments.clone(),
+                ports.storage.clone(),
+            ),
+            settings: SettingsService::new(access.clone(), ports.settings.clone()),
+            exports: ExportService::new(
+                access.clone(),
+                ports.invoices.clone(),
+                ports.exports.clone(),
+                ports.archiver.clone(),
+                ports.queue.clone(),
+            ),
+            export_worker: Arc::new(ExportWorker::new(
+                ports.exports.clone(),
+                ports.invoices.clone(),
+                ports.clients.clone(),
+                ports.settings.clone(),
+                ports.attachments.clone(),
+                ports.archiver.clone(),
+            )),
+            access,
+        }
+    }
+}

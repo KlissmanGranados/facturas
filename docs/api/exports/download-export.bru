@@ -1,0 +1,29 @@
+meta {
+  name: Download export
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/exports/{{exportId}}/download
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Streams the finished ZIP from disk.
+
+  - `200 application/zip` with `Content-Disposition: attachment; filename="facturador-20261121T153000.zip"` and `Content-Length`.
+  - `409 export.not_ready` while processing, `409 export.failed` when it failed, `410 export.expired` after its 48 hours (the file was deleted).
+  - `404 export.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

@@ -1,0 +1,40 @@
+meta {
+  name: Upload attachments
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}/attachments
+  body: multipartForm
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:multipart-form {
+  file: @file(receipt.pdf)
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setEnvVar("attachmentId", res.body[0].id);
+  }
+}
+
+docs {
+  Uploads one or more files as `multipart/form-data` parts named `file`. Owner only.
+
+  - Each file at most `MAX_UPLOAD_BYTES` (`413 attachment.too_large`).
+  - No `file` part: `400 attachment.file_missing`; not a multipart body: `400 request.invalid_multipart`.
+  - The original file name is kept for display and download only; stored files use generated names.
+  - `201 [Attachment]`. Pick a real file for the `file` field before sending.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

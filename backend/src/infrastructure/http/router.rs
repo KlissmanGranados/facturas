@@ -1,0 +1,110 @@
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::http::header::{
+    ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE,
+};
+use axum::http::{HeaderValue, Method};
+use axum::middleware::from_fn_with_state;
+use axum::routing::{delete, get, post, put};
+use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::trace::TraceLayer;
+
+use super::error::{localize_errors, route_not_found};
+use super::handlers::{
+    accounts, attachments, auth, clients, exports, health, invoices, settings, taxes, users,
+};
+use super::routes::{
+    ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENTS, CLIENT, CLIENTS, EXPORT, EXPORT_DOWNLOAD,
+    EXPORTS, HEALTH, INVOICE, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS,
+    INVOICES, INVOICES_EXPORT, LOGIN, ME, MY_GRANT, MY_GRANTS, SETTINGS, TAX, TAXES, USERS,
+};
+use super::state::AppState;
+
+pub const JSON_BODY_LIMIT_BYTES: usize = 1_048_576;
+pub const MAX_FILES_PER_UPLOAD: usize = 20;
+pub const MULTIPART_OVERHEAD_BYTES: usize = 65_536;
+pub const WILDCARD_ORIGIN: &str = "*";
+const CORS_MAX_AGE: Duration = Duration::from_secs(3600);
+
+fn cors(origins: &[String]) -> CorsLayer {
+    let allow_origin = if origins.iter().any(|origin| origin == WILDCARD_ORIGIN) {
+        AllowOrigin::any()
+    } else {
+        AllowOrigin::list(
+            origins
+                .iter()
+                .filter_map(|origin| HeaderValue::from_str(origin).ok()),
+        )
+    };
+    CorsLayer::new()
+        .allow_origin(allow_origin)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([AUTHORIZATION, CONTENT_TYPE, ACCEPT, ACCEPT_LANGUAGE])
+        .expose_headers([CONTENT_DISPOSITION, CONTENT_TYPE])
+        .max_age(CORS_MAX_AGE)
+}
+
+pub fn router(state: AppState, cors_origins: &[String]) -> Router {
+    let upload_limit = state
+        .max_upload_bytes
+        .saturating_mul(MAX_FILES_PER_UPLOAD)
+        .saturating_add(MULTIPART_OVERHEAD_BYTES);
+    let api = Router::new()
+        .route(HEALTH, get(health::health))
+        .route(LOGIN, post(auth::login))
+        .route(ME, get(auth::me))
+        .route(MY_GRANTS, get(accounts::grants).post(accounts::grant))
+        .route(MY_GRANT, delete(accounts::revoke))
+        .route(USERS, get(users::list).post(users::create))
+        .route(ACCOUNTS, get(accounts::list))
+        .route(SETTINGS, get(settings::get).put(settings::save))
+        .route(CLIENTS, get(clients::list).post(clients::create))
+        .route(CLIENT, put(clients::update).delete(clients::delete))
+        .route(TAXES, get(taxes::list).post(taxes::create))
+        .route(TAX, put(taxes::update).delete(taxes::delete))
+        .route(INVOICES, get(invoices::list).post(invoices::create))
+        .route(INVOICE_NEXT_NUMBER, get(invoices::next_number))
+        .route(INVOICE_LAST_RATE, get(invoices::last_rate))
+        .route(INVOICE_PDF, get(invoices::pdf))
+        .route(INVOICE_STATUS, put(invoices::set_status))
+        .route(INVOICES_EXPORT, post(exports::request))
+        .route(EXPORTS, get(exports::list))
+        .route(EXPORT, get(exports::get).delete(exports::delete))
+        .route(EXPORT_DOWNLOAD, get(exports::download))
+        .route(
+            INVOICE,
+            get(invoices::get)
+                .put(invoices::update)
+                .delete(invoices::delete),
+        )
+        .route(
+            ATTACHMENT,
+            get(attachments::download).delete(attachments::delete),
+        )
+        .merge(
+            Router::new()
+                .route(
+                    ATTACHMENTS,
+                    get(attachments::list).post(attachments::upload),
+                )
+                .layer(DefaultBodyLimit::disable())
+                .layer(RequestBodyLimitLayer::new(upload_limit)),
+        );
+    Router::new()
+        .nest(API_PREFIX, api)
+        .fallback(route_not_found)
+        .layer(DefaultBodyLimit::max(JSON_BODY_LIMIT_BYTES))
+        .layer(from_fn_with_state(state.clone(), localize_errors))
+        .layer(TraceLayer::new_for_http())
+        .layer(cors(cors_origins))
+        .with_state(state)
+}

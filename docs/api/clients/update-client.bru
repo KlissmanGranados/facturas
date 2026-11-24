@@ -1,0 +1,39 @@
+meta {
+  name: Update client
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/clients/{{clientId}}
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "name": "Acme SA",
+    "document_type": "RIF",
+    "document_number": "J-123",
+    "email": "",
+    "phone": "",
+    "address": "",
+    "city": ""
+  }
+}
+
+docs {
+  Updates a client of the account. Owner only. Same rules as create.
+
+  - `200 Client`; `404 client.not_found` when the id does not belong to the account.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

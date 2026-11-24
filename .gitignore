@@ -1,0 +1,49 @@
+# =============================================================================
+# RAÍZ DEL PROYECTO — facturas
+# =============================================================================
+
+# ---------- Rust (build artifacts compartidos) ----------
+target/
+**/*.rs.bk
+
+# ---------- Datos y archivos generados ----------
+/data/
+/data.zip
+/odd/
+backend/storage/
+
+# ---------- Entorno y secretos ----------
+.env
+.env.*
+!.env.example
+
+# ---------- Docker ----------
+*.log
+docker-compose.override.yml
+
+# ---------- IDEs y editores ----------
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.settings/
+
+# ---------- Editor global (no borrar si existe) ----------
+# .editorconfig  # descomenta si no quieres versionarlo
+
+# ---------- OS ----------
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.pem
+*.key
+
+# ---------- Logs ----------
+*.log
+
+# ---------- Binarios compilados (por si se generan en la raíz) ----------
+facturas-backend
+facturador

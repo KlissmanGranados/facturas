@@ -1,0 +1,72 @@
+<script lang="ts">
+	import { t } from '#lib/i18n/index.svelte';
+	import { app } from '../app.svelte';
+	import { icons } from '../icons';
+
+	const store = app();
+</script>
+
+<div class="toasts" aria-live="polite">
+	{#each store.toasts as toast (toast.id)}
+		<div class="toast" class:error={toast.error} role={toast.error ? 'alert' : 'status'}>
+			<span class="icon">{toast.error ? icons.error : icons.ok}</span>
+			<span class="text">
+				{toast.text}
+				{#if toast.link}
+					<a href={toast.link.href} onclick={() => store.dismissToast(toast.id)}>{toast.link.label}</a>
+				{/if}
+			</span>
+			<button type="button" class="btn btn-icon" title={t('toast.close_tip')} aria-label={t('toast.close_tip')} onclick={() => store.dismissToast(toast.id)}>{icons.close}</button>
+		</div>
+	{/each}
+</div>
+
+<style>
+	.toasts {
+		position: fixed;
+		right: 20px;
+		bottom: 20px;
+		z-index: 70;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-sm);
+		max-width: min(420px, calc(100vw - 40px));
+	}
+
+	.toast {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-sm);
+		padding: 10px 8px 10px 14px;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-left: 4px solid var(--success);
+		border-radius: var(--radius-md);
+		box-shadow: 0 4px 16px rgb(0 0 0 / 24%);
+	}
+
+	.toast.error {
+		border-left-color: var(--danger);
+	}
+
+	.icon {
+		font-size: 16px;
+		color: var(--success);
+		line-height: 1.4;
+	}
+
+	.toast.error .icon {
+		color: var(--danger);
+	}
+
+	.text {
+		flex: 1;
+		overflow-wrap: anywhere;
+		padding-top: 2px;
+	}
+
+	.text a {
+		margin-left: 6px;
+		font-weight: 600;
+	}
+</style>

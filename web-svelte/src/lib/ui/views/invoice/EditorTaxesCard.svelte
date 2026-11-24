@@ -1,0 +1,80 @@
+<script lang="ts">
+	import { money, percent, subtotal, taxAmount, toInvoiceTax, type Tax } from '#lib/domain';
+	import { t } from '#lib/i18n/index.svelte';
+	import { app } from '#lib/ui/app.svelte';
+	import { paths } from '#lib/ui/paths';
+	import { editorDocument, taxChoices, toggleTax } from './rules';
+
+	const store = app();
+	const editor = $derived(store.editor);
+	const symbol = $derived(editor.invoice.currencySymbol);
+	const base = $derived(subtotal(editorDocument(editor.invoice, editor.items)));
+	const choices = $derived(taxChoices(store.taxes, editor.invoice.taxes));
+	const empty = $derived(choices.catalog.length === 0 && editor.invoice.taxes.length === 0);
+
+	function toggle(tax: Tax) {
+		editor.invoice.taxes = toggleTax(editor.invoice.taxes, tax);
+	}
+
+	function remove(index: number) {
+		editor.invoice.taxes = editor.invoice.taxes.filter((_, i) => i !== index);
+	}
+</script>
+
+<section class="card">
+	<div class="head">
+		<h2 class="section-title">{t('nav.taxes')}</h2>
+		<a href={paths.taxes}>{t('editor.manage_taxes')}</a>
+	</div>
+	{#if empty}
+		<p class="muted">{t('editor.no_taxes')}</p>
+	{:else}
+		<p class="hint muted">{t('editor.taxes_hint')}</p>
+		<div class="chips">
+			{#each choices.catalog as choice (choice.tax.id)}
+				{@const amount = money(taxAmount({ ...toInvoiceTax(choice.tax), rate: choice.rate }, base), symbol)}
+				<label
+					class="checkbox"
+					title={choice.changed ? t('editor.tax_rate_changed', { rate: percent(choice.rate), catalog: percent(choice.tax.rate) }) : undefined}
+				>
+					<input type="checkbox" checked={choice.on} onchange={() => toggle(choice.tax)} />
+					{choice.tax.name} ({percent(choice.rate)})  ·  {amount}
+				</label>
+			{/each}
+			{#each choices.extra as choice (choice.index)}
+				<label class="checkbox" title={t('editor.tax_inactive')}>
+					<input type="checkbox" checked onchange={() => remove(choice.index)} />
+					{choice.tax.name} ({percent(choice.tax.rate)})  ·  {money(taxAmount(choice.tax, base), symbol)}
+				</label>
+			{/each}
+		</div>
+	{/if}
+</section>
+
+<style>
+	.head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: var(--space-sm);
+	}
+
+	p {
+		margin: 0;
+	}
+
+	.hint {
+		font-size: 12.5px;
+		margin-bottom: var(--space-sm);
+	}
+
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-sm) var(--space-lg);
+	}
+
+	.checkbox {
+		white-space: pre-wrap;
+	}
+</style>

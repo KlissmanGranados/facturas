@@ -1,0 +1,28 @@
+meta {
+  name: Get export
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/exports/{{exportId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  One export of the current user; poll it until `status` leaves `processing`.
+
+  - `200 Export`.
+  - `404 export.not_found` (also for another user's export).
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

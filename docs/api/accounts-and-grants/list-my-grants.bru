@@ -1,0 +1,27 @@
+meta {
+  name: List my grants
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/me/grants
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Users who can read the caller's account.
+
+  - `200 [{ "reader": UserSummary, "created_at" }]`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

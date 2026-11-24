@@ -1,0 +1,75 @@
+<script lang="ts">
+	interface Props {
+		icon: string;
+		label: string;
+		value: string;
+		note?: string | null;
+		tone?: 'accent' | 'success' | 'warning' | 'danger';
+	}
+
+	let { icon, label, value, note = null, tone = 'accent' }: Props = $props();
+</script>
+
+<div class="card stat {tone}">
+	<span class="icon" aria-hidden="true">{icon}</span>
+	<div>
+		<div class="label">{label}</div>
+		<div class="value">{value}</div>
+		{#if note}<div class="note">{note}</div>{/if}
+	</div>
+</div>
+
+<style>
+	.stat {
+		display: flex;
+		gap: var(--space-md);
+		align-items: flex-start;
+		min-width: 0;
+	}
+
+	.icon {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 42px;
+		height: 42px;
+		flex: none;
+		border-radius: var(--radius-md);
+		font-size: 20px;
+		background: var(--accent-soft);
+		color: var(--accent-hover);
+	}
+
+	.success .icon {
+		background: var(--success-soft);
+		color: var(--success);
+	}
+
+	.warning .icon {
+		background: var(--warning-soft);
+		color: var(--warning);
+	}
+
+	.danger .icon {
+		background: var(--danger-soft);
+		color: var(--danger);
+	}
+
+	.label {
+		font-size: 12.5px;
+		color: var(--text-muted);
+	}
+
+	.value {
+		font-size: 21px;
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+		overflow-wrap: anywhere;
+	}
+
+	.note {
+		font-size: 12px;
+		color: var(--text-muted);
+		white-space: pre-line;
+	}
+</style>

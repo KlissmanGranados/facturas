@@ -1,0 +1,335 @@
+use std::fmt;
+
+use strum::EnumIter;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorCategory {
+    BadRequest,
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    Conflict,
+    /// The resource existed but is no longer available.
+    Gone,
+    Validation,
+    PayloadTooLarge,
+    Internal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EnumIter)]
+pub enum ErrorCode {
+    RequestMalformedJson,
+    RequestInvalidQuery,
+    RequestInvalidPath,
+    RequestInvalidMultipart,
+    RequestBodyTooLarge,
+    AttachmentFileMissing,
+    AttachmentTooLarge,
+    AuthInvalidCredentials,
+    AuthTokenMissing,
+    AuthTokenInvalid,
+    AccessAdminRequired,
+    AccessReadOnly,
+    AccessDenied,
+    RouteNotFound,
+    UserNotFound,
+    GrantNotFound,
+    ClientNotFound,
+    TaxNotFound,
+    InvoiceNotFound,
+    AttachmentNotFound,
+    UserUsernameTaken,
+    GrantDuplicated,
+    ClientDocumentDuplicated,
+    ClientHasInvoices,
+    TaxNameDuplicated,
+    InvoiceNumberDuplicated,
+    UserUsernameInvalid,
+    UserDisplayNameRequired,
+    UserPasswordTooShort,
+    UserRoleInvalid,
+    GrantSelf,
+    SettingsCurrencyRequired,
+    SettingsThemeInvalid,
+    SettingsLocaleInvalid,
+    ClientNameRequired,
+    ClientDocumentRequired,
+    ClientEmailInvalid,
+    TaxNameRequired,
+    TaxRateInvalid,
+    InvoiceNumberRequired,
+    InvoiceDateInvalid,
+    InvoiceClientInvalid,
+    InvoiceCurrencyRequired,
+    InvoiceRateCurrencyRequired,
+    InvoiceExchangeRateInvalid,
+    InvoiceTaxInvalid,
+    InvoiceItemsRequired,
+    InvoiceQuantityInvalid,
+    InvoiceUnitPriceInvalid,
+    InvoiceFilterDateFromInvalid,
+    InvoiceFilterDateToInvalid,
+    InvoiceFilterDateRangeInvalid,
+    InvoiceStatusInvalid,
+    InvoiceExportEmpty,
+    InvoiceExportTooMany,
+    ExportNotFound,
+    ExportNotReady,
+    ExportFailed,
+    ExportExpired,
+    ExportTimestampInvalid,
+    ExportArchiveTooLarge,
+    ExportInvoicesMissing,
+    ExportAttemptsExhausted,
+    InternalUnexpected,
+}
+
+impl ErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RequestMalformedJson => "request.malformed_json",
+            Self::RequestInvalidQuery => "request.invalid_query",
+            Self::RequestInvalidPath => "request.invalid_path",
+            Self::RequestInvalidMultipart => "request.invalid_multipart",
+            Self::RequestBodyTooLarge => "request.body_too_large",
+            Self::AttachmentFileMissing => "attachment.file_missing",
+            Self::AttachmentTooLarge => "attachment.too_large",
+            Self::AuthInvalidCredentials => "auth.invalid_credentials",
+            Self::AuthTokenMissing => "auth.token_missing",
+            Self::AuthTokenInvalid => "auth.token_invalid",
+            Self::AccessAdminRequired => "access.admin_required",
+            Self::AccessReadOnly => "access.read_only",
+            Self::AccessDenied => "access.denied",
+            Self::RouteNotFound => "route.not_found",
+            Self::UserNotFound => "user.not_found",
+            Self::GrantNotFound => "grant.not_found",
+            Self::ClientNotFound => "client.not_found",
+            Self::TaxNotFound => "tax.not_found",
+            Self::InvoiceNotFound => "invoice.not_found",
+            Self::AttachmentNotFound => "attachment.not_found",
+            Self::UserUsernameTaken => "user.username_taken",
+            Self::GrantDuplicated => "grant.duplicated",
+            Self::ClientDocumentDuplicated => "client.document_duplicated",
+            Self::ClientHasInvoices => "client.has_invoices",
+            Self::TaxNameDuplicated => "tax.name_duplicated",
+            Self::InvoiceNumberDuplicated => "invoice.number_duplicated",
+            Self::UserUsernameInvalid => "user.username_invalid",
+            Self::UserDisplayNameRequired => "user.display_name_required",
+            Self::UserPasswordTooShort => "user.password_too_short",
+            Self::UserRoleInvalid => "user.role_invalid",
+            Self::GrantSelf => "grant.self",
+            Self::SettingsCurrencyRequired => "settings.currency_required",
+            Self::SettingsThemeInvalid => "settings.theme_invalid",
+            Self::SettingsLocaleInvalid => "settings.locale_invalid",
+            Self::ClientNameRequired => "client.name_required",
+            Self::ClientDocumentRequired => "client.document_required",
+            Self::ClientEmailInvalid => "client.email_invalid",
+            Self::TaxNameRequired => "tax.name_required",
+            Self::TaxRateInvalid => "tax.rate_invalid",
+            Self::InvoiceNumberRequired => "invoice.number_required",
+            Self::InvoiceDateInvalid => "invoice.date_invalid",
+            Self::InvoiceClientInvalid => "invoice.client_invalid",
+            Self::InvoiceCurrencyRequired => "invoice.currency_required",
+            Self::InvoiceRateCurrencyRequired => "invoice.rate_currency_required",
+            Self::InvoiceExchangeRateInvalid => "invoice.exchange_rate_invalid",
+            Self::InvoiceTaxInvalid => "invoice.tax_invalid",
+            Self::InvoiceItemsRequired => "invoice.items_required",
+            Self::InvoiceQuantityInvalid => "invoice.quantity_invalid",
+            Self::InvoiceUnitPriceInvalid => "invoice.unit_price_invalid",
+            Self::InvoiceFilterDateFromInvalid => "invoice.filter_date_from_invalid",
+            Self::InvoiceFilterDateToInvalid => "invoice.filter_date_to_invalid",
+            Self::InvoiceFilterDateRangeInvalid => "invoice.filter_date_range_invalid",
+            Self::InvoiceStatusInvalid => "invoice.status_invalid",
+            Self::InvoiceExportEmpty => "invoice.export_empty",
+            Self::InvoiceExportTooMany => "invoice.export_too_many",
+            Self::ExportNotFound => "export.not_found",
+            Self::ExportNotReady => "export.not_ready",
+            Self::ExportFailed => "export.failed",
+            Self::ExportExpired => "export.expired",
+            Self::ExportTimestampInvalid => "export.timestamp_invalid",
+            Self::ExportArchiveTooLarge => "export.archive_too_large",
+            Self::ExportInvoicesMissing => "export.invoices_missing",
+            Self::ExportAttemptsExhausted => "export.attempts_exhausted",
+            Self::InternalUnexpected => "internal.unexpected",
+        }
+    }
+
+    pub fn category(self) -> ErrorCategory {
+        match self {
+            Self::RequestMalformedJson
+            | Self::RequestInvalidQuery
+            | Self::RequestInvalidPath
+            | Self::RequestInvalidMultipart
+            | Self::AttachmentFileMissing => ErrorCategory::BadRequest,
+            Self::RequestBodyTooLarge | Self::AttachmentTooLarge => ErrorCategory::PayloadTooLarge,
+            Self::AuthInvalidCredentials | Self::AuthTokenMissing | Self::AuthTokenInvalid => {
+                ErrorCategory::Unauthorized
+            }
+            Self::AccessAdminRequired | Self::AccessReadOnly | Self::AccessDenied => {
+                ErrorCategory::Forbidden
+            }
+            Self::RouteNotFound
+            | Self::UserNotFound
+            | Self::GrantNotFound
+            | Self::ClientNotFound
+            | Self::TaxNotFound
+            | Self::InvoiceNotFound
+            | Self::AttachmentNotFound
+            | Self::ExportNotFound => ErrorCategory::NotFound,
+            Self::UserUsernameTaken
+            | Self::GrantDuplicated
+            | Self::ClientDocumentDuplicated
+            | Self::ClientHasInvoices
+            | Self::TaxNameDuplicated
+            | Self::InvoiceNumberDuplicated
+            | Self::ExportNotReady
+            | Self::ExportFailed => ErrorCategory::Conflict,
+            Self::ExportExpired => ErrorCategory::Gone,
+            Self::InternalUnexpected
+            | Self::ExportArchiveTooLarge
+            | Self::ExportInvoicesMissing
+            | Self::ExportAttemptsExhausted => ErrorCategory::Internal,
+            Self::UserUsernameInvalid
+            | Self::UserDisplayNameRequired
+            | Self::UserPasswordTooShort
+            | Self::UserRoleInvalid
+            | Self::GrantSelf
+            | Self::SettingsCurrencyRequired
+            | Self::SettingsThemeInvalid
+            | Self::SettingsLocaleInvalid
+            | Self::ClientNameRequired
+            | Self::ClientDocumentRequired
+            | Self::ClientEmailInvalid
+            | Self::TaxNameRequired
+            | Self::TaxRateInvalid
+            | Self::InvoiceNumberRequired
+            | Self::InvoiceDateInvalid
+            | Self::InvoiceClientInvalid
+            | Self::InvoiceCurrencyRequired
+            | Self::InvoiceRateCurrencyRequired
+            | Self::InvoiceExchangeRateInvalid
+            | Self::InvoiceTaxInvalid
+            | Self::InvoiceItemsRequired
+            | Self::InvoiceQuantityInvalid
+            | Self::InvoiceUnitPriceInvalid
+            | Self::InvoiceFilterDateFromInvalid
+            | Self::InvoiceFilterDateToInvalid
+            | Self::InvoiceFilterDateRangeInvalid
+            | Self::InvoiceStatusInvalid
+            | Self::InvoiceExportEmpty
+            | Self::InvoiceExportTooMany
+            | Self::ExportTimestampInvalid => ErrorCategory::Validation,
+        }
+    }
+}
+
+impl fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EnumIter)]
+pub enum ErrorParam {
+    Number,
+    Count,
+    Email,
+    Name,
+    Description,
+    DocumentType,
+    DocumentNumber,
+    FileName,
+    Max,
+}
+
+impl ErrorParam {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Number => "number",
+            Self::Count => "count",
+            Self::Email => "email",
+            Self::Name => "name",
+            Self::Description => "description",
+            Self::DocumentType => "document_type",
+            Self::DocumentNumber => "document_number",
+            Self::FileName => "file_name",
+            Self::Max => "max",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("{code}")]
+pub struct Failure {
+    pub code: ErrorCode,
+    pub params: Vec<(ErrorParam, String)>,
+    pub detail: Option<String>,
+}
+
+impl Failure {
+    pub fn new(code: ErrorCode) -> Self {
+        Self {
+            code,
+            params: Vec::new(),
+            detail: None,
+        }
+    }
+
+    pub fn internal(detail: impl fmt::Display) -> Self {
+        Self {
+            code: ErrorCode::InternalUnexpected,
+            params: Vec::new(),
+            detail: Some(detail.to_string()),
+        }
+    }
+
+    pub fn with(mut self, param: ErrorParam, value: impl fmt::Display) -> Self {
+        self.params.push((param, value.to_string()));
+        self
+    }
+
+    pub fn param(&self, param: ErrorParam) -> Option<&str> {
+        self.params
+            .iter()
+            .find(|(key, _)| *key == param)
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub fn category(&self) -> ErrorCategory {
+        self.code.category()
+    }
+}
+
+impl From<ErrorCode> for Failure {
+    fn from(code: ErrorCode) -> Self {
+        Self::new(code)
+    }
+}
+
+pub type DomainResult<T> = Result<T, Failure>;
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use strum::IntoEnumIterator;
+
+    use super::*;
+
+    #[test]
+    fn every_code_has_a_unique_dotted_identifier() {
+        let codes: Vec<&str> = ErrorCode::iter().map(ErrorCode::as_str).collect();
+        let unique: HashSet<&str> = codes.iter().copied().collect();
+        assert_eq!(codes.len(), unique.len());
+        assert!(codes.iter().all(|code| code.contains('.')));
+    }
+
+    #[test]
+    fn failure_keeps_its_parameters() {
+        let failure =
+            Failure::new(ErrorCode::InvoiceNumberDuplicated).with(ErrorParam::Number, "000001");
+        assert_eq!(failure.param(ErrorParam::Number), Some("000001"));
+        assert_eq!(failure.category(), ErrorCategory::Conflict);
+        assert_eq!(failure.to_string(), "invoice.number_duplicated");
+    }
+}

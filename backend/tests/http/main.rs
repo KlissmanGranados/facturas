@@ -1,0 +1,2145 @@
+mod support;
+
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::{Method, StatusCode};
+use serde_json::{Value, json};
+use sqlx::Row;
+
+use support::{JWT_SECRET, MAX_UPLOAD_BYTES, PASSWORD, TestApp, app};
+
+fn client_body(name: &str, document: &str) -> Value {
+    json!({
+        "name": name, "document_type": "RIF", "document_number": document,
+        "email": "", "phone": "", "address": "", "city": ""
+    })
+}
+
+fn invoice_body(number: &str, date: &str, client_id: i64) -> Value {
+    json!({
+        "invoice_number": number, "date": date, "client_id": client_id, "notes": "",
+        "currency_code": "USD", "currency_symbol": "$", "exchange_rate": 0.025,
+        "rate_currency_code": "VES", "rate_currency_symbol": "Bs",
+        "items": [ { "description": "Service", "quantity": 2.0, "unit_price": 50.0 } ],
+        "taxes": [ { "tax_id": null, "name": "IVA", "rate": 16.0 } ]
+    })
+}
+
+async fn owner_with_client(app: &TestApp, admin_token: &str, name: &str) -> (i64, String, i64) {
+    let (id, token) = app.user(admin_token, name).await;
+    let reply = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{id}/clients"),
+            Some(&token),
+            None,
+            Some(client_body("Acme", "j-123")),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    (id, token, reply.json()["id"].as_i64().unwrap())
+}
+
+#[tokio::test]
+async fn health_and_errors_use_the_envelope() {
+    let Some(app) = app().await else { return };
+    let health = app.send(Method::GET, "/health", None, None, None).await;
+    assert_eq!(health.status, StatusCode::OK);
+    assert_eq!(health.json(), json!({ "status": "ok" }));
+
+    let missing = app.send(Method::GET, "/me", None, Some("en"), None).await;
+    assert_eq!(missing.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(missing.code(), "auth.token_missing");
+    assert_eq!(missing.message(), "You must sign in to continue");
+
+    let invalid = app
+        .send(Method::GET, "/me", Some("not-a-token"), None, None)
+        .await;
+    assert_eq!(invalid.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(invalid.code(), "auth.token_invalid");
+    assert_eq!(
+        invalid.message(),
+        "La sesión no es válida o ha expirado. Inicie sesión nuevamente"
+    );
+
+    let unknown = app
+        .send(Method::GET, "/nothing-here", None, Some("fr"), None)
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(unknown.message(), "El recurso solicitado no existe");
+
+    let (_, admin_token) = app.admin().await;
+    let malformed = app
+        .send_raw(
+            Method::POST,
+            "/users",
+            Some(&admin_token),
+            "application/json",
+            b"{ nope".to_vec(),
+        )
+        .await;
+    assert_eq!(malformed.status, StatusCode::BAD_REQUEST);
+    assert_eq!(malformed.code(), "request.malformed_json");
+
+    let bad_path = app
+        .send(
+            Method::GET,
+            "/accounts/abc/clients",
+            Some(&admin_token),
+            Some("en"),
+            None,
+        )
+        .await;
+    assert_eq!(bad_path.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad_path.code(), "request.invalid_path");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn login_hides_whether_the_user_exists_in_both_languages() {
+    let Some(app) = app().await else { return };
+    let (admin, _) = app.admin().await;
+    for (language, expected) in [
+        ("es", "Usuario o contraseña incorrectos"),
+        ("en", "Incorrect username or password"),
+    ] {
+        let wrong = app
+            .send(
+                Method::POST,
+                "/auth/login",
+                None,
+                Some(language),
+                Some(json!({ "username": admin.username, "password": "wrong-password" })),
+            )
+            .await;
+        let unknown = app
+            .send(
+                Method::POST,
+                "/auth/login",
+                None,
+                Some(language),
+                Some(json!({ "username": app.username("ghost"), "password": "wrong-password" })),
+            )
+            .await;
+        assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+        assert_eq!(wrong.bytes, unknown.bytes);
+        assert_eq!(wrong.code(), "auth.invalid_credentials");
+        assert_eq!(wrong.message(), expected);
+    }
+    let ok = app
+        .send(
+            Method::POST,
+            "/auth/login",
+            None,
+            None,
+            Some(json!({ "username": format!("  {}  ", admin.username.to_uppercase()), "password": PASSWORD })),
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::OK);
+    let body = ok.json();
+    assert!(
+        body["token"]
+            .as_str()
+            .is_some_and(|token| !token.is_empty())
+    );
+    assert!(body["expires_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(body["user"]["role"], "admin");
+    assert_eq!(body["user"]["display_name"], "Administrator");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn admin_creates_users_and_others_cannot() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let username = app.username("ana");
+    let created = app
+        .send(
+            Method::POST,
+            "/users",
+            Some(&admin_token),
+            None,
+            Some(json!({ "username": format!(" {} ", username.to_uppercase()), "display_name": " Ana ", "password": PASSWORD, "role": "user" })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let user = created.json();
+    assert_eq!(user["username"], username.as_str());
+    assert_eq!(user["display_name"], "Ana");
+    assert_eq!(user["role"], "user");
+    assert!(user["created_at"].as_str().unwrap().ends_with('Z'));
+    let stored_hash: String = sqlx::query("SELECT password_hash FROM users WHERE username = $1")
+        .bind(&username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+        .get(0);
+    assert!(stored_hash.starts_with("$argon2id$"));
+
+    let duplicated = app
+        .send(
+            Method::POST,
+            "/users",
+            Some(&admin_token),
+            Some("en"),
+            Some(json!({ "username": username, "display_name": "Ana", "password": PASSWORD, "role": "user" })),
+        )
+        .await;
+    assert_eq!(duplicated.status, StatusCode::CONFLICT);
+    assert_eq!(
+        duplicated.message(),
+        "A user with that username already exists"
+    );
+
+    for (body, code) in [
+        (
+            json!({ "username": "x", "display_name": "A", "password": PASSWORD, "role": "user" }),
+            "user.username_invalid",
+        ),
+        (
+            json!({ "username": app.username("b"), "display_name": " ", "password": PASSWORD, "role": "user" }),
+            "user.display_name_required",
+        ),
+        (
+            json!({ "username": app.username("c"), "display_name": "C", "password": "short", "role": "user" }),
+            "user.password_too_short",
+        ),
+        (
+            json!({ "username": app.username("d"), "display_name": "D", "password": PASSWORD, "role": "root" }),
+            "user.role_invalid",
+        ),
+    ] {
+        let reply = app
+            .send(Method::POST, "/users", Some(&admin_token), None, Some(body))
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(reply.code(), code);
+    }
+
+    let ana_token = app.login(&username).await;
+    let me = app
+        .send(Method::GET, "/me", Some(&ana_token), None, None)
+        .await;
+    assert_eq!(me.json()["username"], username.as_str());
+    for (language, expected) in [
+        ("es", "Esta operación requiere un usuario administrador"),
+        ("en", "This operation requires an administrator"),
+    ] {
+        let forbidden = app
+            .send(
+                Method::POST,
+                "/users",
+                Some(&ana_token),
+                Some(language),
+                Some(json!({ "username": app.username("e"), "display_name": "E", "password": PASSWORD, "role": "admin" })),
+            )
+            .await;
+        assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+        assert_eq!(forbidden.message(), expected);
+    }
+    let list_forbidden = app
+        .send(Method::GET, "/users", Some(&ana_token), None, None)
+        .await;
+    assert_eq!(list_forbidden.status, StatusCode::FORBIDDEN);
+
+    let listed = app
+        .send(Method::GET, "/users", Some(&admin_token), None, None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    let usernames: Vec<String> = listed
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|user| user["username"].as_str().unwrap().to_string())
+        .collect();
+    let mut sorted = usernames.clone();
+    sorted.sort();
+    assert_eq!(usernames, sorted);
+    assert!(usernames.contains(&username));
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn read_access_can_be_granted_and_revoked() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, _) = owner_with_client(&app, &admin_token, "owner").await;
+    let (reader_id, reader_token) = app.user(&admin_token, "reader").await;
+    let (_, stranger_token) = app.user(&admin_token, "stranger").await;
+    let clients_path = format!("/accounts/{owner_id}/clients");
+
+    let denied = app
+        .send(
+            Method::GET,
+            &clients_path,
+            Some(&reader_token),
+            Some("en"),
+            None,
+        )
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    assert_eq!(denied.message(), "You do not have access to this account");
+
+    let granted = app
+        .send(
+            Method::POST,
+            "/me/grants",
+            Some(&owner_token),
+            None,
+            Some(json!({ "username": app.username("reader") })),
+        )
+        .await;
+    assert_eq!(granted.status, StatusCode::CREATED);
+    assert_eq!(granted.json()["reader"]["id"], reader_id);
+    assert!(granted.json()["created_at"].is_string());
+
+    let self_grant = app
+        .send(
+            Method::POST,
+            "/me/grants",
+            Some(&owner_token),
+            None,
+            Some(json!({ "username": app.username("owner") })),
+        )
+        .await;
+    assert_eq!(self_grant.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let unknown = app
+        .send(
+            Method::POST,
+            "/me/grants",
+            Some(&owner_token),
+            None,
+            Some(json!({ "username": app.username("nobody") })),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    let duplicated = app
+        .send(
+            Method::POST,
+            "/me/grants",
+            Some(&owner_token),
+            Some("es"),
+            Some(json!({ "username": app.username("reader") })),
+        )
+        .await;
+    assert_eq!(duplicated.status, StatusCode::CONFLICT);
+    assert_eq!(
+        duplicated.message(),
+        "Ese usuario ya tiene acceso de lectura a su cuenta"
+    );
+
+    let grants = app
+        .send(Method::GET, "/me/grants", Some(&owner_token), None, None)
+        .await;
+    assert_eq!(grants.json().as_array().unwrap().len(), 1);
+
+    let accounts = app
+        .send(Method::GET, "/accounts", Some(&reader_token), None, None)
+        .await;
+    let accounts = accounts.json();
+    assert_eq!(accounts[0]["owner"]["id"], reader_id);
+    assert_eq!(accounts[0]["permission"], "owner");
+    assert_eq!(accounts[1]["owner"]["id"], owner_id);
+    assert_eq!(accounts[1]["permission"], "read");
+
+    let read = app
+        .send(Method::GET, &clients_path, Some(&reader_token), None, None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.json().as_array().unwrap().len(), 1);
+    for path in [
+        format!("/accounts/{owner_id}/settings"),
+        format!("/accounts/{owner_id}/taxes"),
+        format!("/accounts/{owner_id}/invoices"),
+        format!("/accounts/{owner_id}/invoices/next-number"),
+    ] {
+        let reply = app
+            .send(Method::GET, &path, Some(&reader_token), None, None)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+    }
+
+    let write = app
+        .send(
+            Method::POST,
+            &clients_path,
+            Some(&reader_token),
+            Some("es"),
+            Some(client_body("Other", "J-9")),
+        )
+        .await;
+    assert_eq!(write.status, StatusCode::FORBIDDEN);
+    assert_eq!(write.code(), "access.read_only");
+    assert_eq!(
+        write.message(),
+        "Solo tiene acceso de lectura a esta cuenta"
+    );
+    let settings_write = app
+        .send(
+            Method::PUT,
+            &format!("/accounts/{owner_id}/settings"),
+            Some(&reader_token),
+            None,
+            Some(json!({ "currency_code": "EUR", "currency_symbol": "€", "theme": "dark", "locale": "es" })),
+        )
+        .await;
+    assert_eq!(settings_write.status, StatusCode::FORBIDDEN);
+
+    let stranger = app
+        .send(
+            Method::GET,
+            &clients_path,
+            Some(&stranger_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(stranger.status, StatusCode::FORBIDDEN);
+    assert_eq!(stranger.code(), "access.denied");
+
+    let revoked = app
+        .send(
+            Method::DELETE,
+            &format!("/me/grants/{reader_id}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(revoked.status, StatusCode::NO_CONTENT);
+    assert!(revoked.bytes.is_empty());
+    let after = app
+        .send(Method::GET, &clients_path, Some(&reader_token), None, None)
+        .await;
+    assert_eq!(after.status, StatusCode::FORBIDDEN);
+    let again = app
+        .send(
+            Method::DELETE,
+            &format!("/me/grants/{reader_id}"),
+            Some(&owner_token),
+            Some("en"),
+            None,
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        again.message(),
+        "That user does not have read access to your account"
+    );
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM account_grants WHERE owner_id = $1")
+            .bind(owner_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining, 0);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn clients_follow_the_original_rules() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let (other_id, other_token, other_client) =
+        owner_with_client(&app, &admin_token, "other").await;
+    let path = format!("/accounts/{owner_id}/clients");
+
+    let listed = app
+        .send(Method::GET, &path, Some(&owner_token), None, None)
+        .await
+        .json();
+    assert_eq!(
+        listed,
+        json!([{
+            "id": client_id, "name": "Acme", "document_type": "RIF", "document_number": "J-123",
+            "email": "", "phone": "", "address": "", "city": "", "invoice_count": 0
+        }])
+    );
+
+    let duplicated = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            Some("es"),
+            Some(client_body("Otro", " J-123 ")),
+        )
+        .await;
+    assert_eq!(duplicated.status, StatusCode::CONFLICT);
+    assert_eq!(duplicated.message(), "Ya existe un cliente con RIF J-123");
+
+    let invalid_email = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            Some("en"),
+            Some(json!({ "name": "B", "document_type": "RIF", "document_number": "J-2", "email": "nope" })),
+        )
+        .await;
+    assert_eq!(invalid_email.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(invalid_email.message(), "The email \"nope\" is not valid");
+
+    let cross = app
+        .send(
+            Method::PUT,
+            &format!("{path}/{other_client}"),
+            Some(&owner_token),
+            None,
+            Some(client_body("Hijack", "J-777")),
+        )
+        .await;
+    assert_eq!(cross.status, StatusCode::NOT_FOUND);
+    let untouched: String = sqlx::query_scalar("SELECT name FROM clients WHERE id = $1")
+        .bind(other_client)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(untouched, "Acme");
+    let cross_delete = app
+        .send(
+            Method::DELETE,
+            &format!("/accounts/{owner_id}/clients/{other_client}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(cross_delete.status, StatusCode::NOT_FOUND);
+    let foreign_write = app
+        .send(
+            Method::DELETE,
+            &format!("/accounts/{other_id}/clients/{other_client}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(foreign_write.status, StatusCode::FORBIDDEN);
+
+    let updated = app
+        .send(
+            Method::PUT,
+            &format!("{path}/{client_id}"),
+            Some(&owner_token),
+            None,
+            Some(client_body(" Acme SA ", "j-123")),
+        )
+        .await;
+    assert_eq!(updated.status, StatusCode::OK);
+    assert_eq!(updated.json()["name"], "Acme SA");
+
+    let invoice = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/invoices"),
+            Some(&owner_token),
+            None,
+            Some(invoice_body("000001", "2026-11-20", client_id)),
+        )
+        .await;
+    assert_eq!(invoice.status, StatusCode::CREATED);
+    for (language, expected) in [
+        (
+            "es",
+            "No se puede eliminar: el cliente tiene 1 factura(s) registradas",
+        ),
+        ("en", "Cannot delete: the client has 1 invoice(s)"),
+    ] {
+        let blocked = app
+            .send(
+                Method::DELETE,
+                &format!("{path}/{client_id}"),
+                Some(&owner_token),
+                Some(language),
+                None,
+            )
+            .await;
+        assert_eq!(blocked.status, StatusCode::CONFLICT);
+        assert_eq!(blocked.message(), expected);
+    }
+    let second = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(client_body("Free", "J-5")),
+        )
+        .await
+        .json();
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("{path}/{}", second["id"]),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM clients WHERE owner_id = $1")
+        .bind(owner_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    let _ = other_token;
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn taxes_follow_the_original_rules() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token) = app.user(&admin_token, "owner").await;
+    let path = format!("/accounts/{owner_id}/taxes");
+    let created = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(json!({ "name": " IVA ", "rate": 16.0, "is_default": true, "active": true })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let tax_id = created.json()["id"].as_i64().unwrap();
+    assert_eq!(
+        created.json(),
+        json!({ "id": tax_id, "name": "IVA", "rate": 16.0, "is_default": true, "active": true })
+    );
+    let duplicated = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            Some("es"),
+            Some(json!({ "name": "iva", "rate": 1.0, "is_default": false, "active": true })),
+        )
+        .await;
+    assert_eq!(duplicated.status, StatusCode::CONFLICT);
+    assert_eq!(
+        duplicated.message(),
+        "Ya existe un impuesto llamado \"iva\""
+    );
+    let bad_rate = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            Some("en"),
+            Some(json!({ "name": "X", "rate": 101.0, "is_default": false, "active": true })),
+        )
+        .await;
+    assert_eq!(bad_rate.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_rate.message(), "The rate must be between 0 and 100 %");
+    let inactive = app
+        .send(
+            Method::PUT,
+            &format!("{path}/{tax_id}"),
+            Some(&owner_token),
+            None,
+            Some(json!({ "name": "IVA", "rate": 16.0, "is_default": true, "active": false })),
+        )
+        .await;
+    assert_eq!(inactive.status, StatusCode::OK);
+    assert_eq!(inactive.json()["is_default"], false);
+
+    let client = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/clients"),
+            Some(&owner_token),
+            None,
+            Some(client_body("A", "J-1")),
+        )
+        .await
+        .json();
+    let mut body = invoice_body("1", "2026-01-01", client["id"].as_i64().unwrap());
+    body["taxes"] = json!([{ "tax_id": tax_id, "name": "IVA", "rate": 16.0 }]);
+    let invoice = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/invoices"),
+            Some(&owner_token),
+            None,
+            Some(body),
+        )
+        .await
+        .json();
+    assert_eq!(invoice["taxes"][0]["tax_id"], tax_id);
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("{path}/{tax_id}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let after = app
+        .send(
+            Method::GET,
+            &format!("/accounts/{owner_id}/invoices/{}", invoice["id"]),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await
+        .json();
+    assert_eq!(after["taxes"][0]["tax_id"], Value::Null);
+    assert_eq!(after["taxes"][0]["name"], "IVA");
+    assert_eq!(after["taxes"][0]["rate"], 16.0);
+    assert_eq!(after["total"], 116.0);
+    let missing = app
+        .send(
+            Method::DELETE,
+            &format!("{path}/{tax_id}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn invoices_follow_the_original_rules() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let (other_id, other_token, other_client) =
+        owner_with_client(&app, &admin_token, "other").await;
+    let path = format!("/accounts/{owner_id}/invoices");
+
+    let empty_next = app
+        .send(
+            Method::GET,
+            &format!("{path}/next-number"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(empty_next.json(), json!({ "invoice_number": "000001" }));
+    let no_rate = app
+        .send(
+            Method::GET,
+            &format!("{path}/last-rate?currency_code=USD&rate_currency_code=VES"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(no_rate.json(), json!({ "exchange_rate": null }));
+
+    let created = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(invoice_body(" 000001 ", "2026-11-20", client_id)),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let invoice = created.json();
+    let invoice_id = invoice["id"].as_i64().unwrap();
+    assert_eq!(invoice["invoice_number"], "000001");
+    assert_eq!(invoice["date"], "2026-11-20");
+    assert_eq!(invoice["client_name"], "Acme");
+    assert_eq!(invoice["client_document_type"], "RIF");
+    assert_eq!(invoice["client_document_number"], "J-123");
+    assert_eq!(invoice["items"][0]["subtotal"], 100.0);
+    assert_eq!(invoice["taxes"][0]["amount"], 16.0);
+    assert_eq!(invoice["subtotal"], 100.0);
+    assert_eq!(invoice["taxes_total"], 16.0);
+    assert_eq!(invoice["total"], 116.0);
+    assert_eq!(invoice["total_in_rate_currency"], 4640.0);
+    assert_eq!(invoice["attachment_count"], 0);
+
+    for (language, expected) in [
+        ("es", "Ya existe una factura con el número \"000001\""),
+        ("en", "An invoice with number \"000001\" already exists"),
+    ] {
+        let duplicated = app
+            .send(
+                Method::POST,
+                &path,
+                Some(&owner_token),
+                Some(language),
+                Some(invoice_body("000001", "2026-11-21", client_id)),
+            )
+            .await;
+        assert_eq!(duplicated.status, StatusCode::CONFLICT);
+        assert_eq!(duplicated.code(), "invoice.number_duplicated");
+        assert_eq!(duplicated.message(), expected);
+    }
+
+    let foreign_client = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(invoice_body("000002", "2026-11-21", other_client)),
+        )
+        .await;
+    assert_eq!(foreign_client.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(foreign_client.code(), "invoice.client_invalid");
+
+    let mut same_currency = invoice_body("F0009", "2026-10-01", client_id);
+    same_currency["rate_currency_code"] = json!("usd");
+    same_currency["exchange_rate"] = json!(0.0);
+    same_currency["items"] = json!([
+        { "description": "  Kept ", "quantity": 0.333, "unit_price": 10.0 },
+        { "description": "   ", "quantity": 0.0, "unit_price": -1.0 }
+    ]);
+    same_currency["taxes"] = json!([]);
+    let second = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(same_currency),
+        )
+        .await;
+    assert_eq!(second.status, StatusCode::CREATED, "{:?}", second.json());
+    let second = second.json();
+    assert_eq!(second["exchange_rate"], 1.0);
+    assert_eq!(second["rate_currency_code"], "USD");
+    assert_eq!(second["items"].as_array().unwrap().len(), 1);
+    assert_eq!(second["items"][0]["description"], "Kept");
+    assert_eq!(second["subtotal"], 3.33);
+
+    let next = app
+        .send(
+            Method::GET,
+            &format!("{path}/next-number"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(next.json(), json!({ "invoice_number": "F0010" }));
+    let rate = app
+        .send(
+            Method::GET,
+            &format!("{path}/last-rate?currency_code=usd&rate_currency_code=ves"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(rate.json(), json!({ "exchange_rate": 0.025 }));
+
+    let listed = app
+        .send(Method::GET, &path, Some(&owner_token), None, None)
+        .await
+        .json();
+    let numbers: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["invoice_number"].as_str().unwrap())
+        .collect();
+    assert_eq!(numbers, vec!["000001", "F0009"]);
+    let by_number = app
+        .send(
+            Method::GET,
+            &format!("{path}?number=0009&client_document="),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(by_number.json().as_array().unwrap().len(), 1);
+    let by_document = app
+        .send(
+            Method::GET,
+            &format!("{path}?client_document=j.12%203"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(by_document.json().as_array().unwrap().len(), 2);
+    let by_dates = app
+        .send(
+            Method::GET,
+            &format!("{path}?date_from=2026-11-01&date_to=2026-11-20"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(by_dates.json().as_array().unwrap().len(), 1);
+    let bad_date = app
+        .send(
+            Method::GET,
+            &format!("{path}?date_from=2026-13-01"),
+            Some(&owner_token),
+            Some("es"),
+            None,
+        )
+        .await;
+    assert_eq!(bad_date.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        bad_date.message(),
+        "La fecha \"desde\" no es válida (use AAAA-MM-DD)"
+    );
+    let inverted = app
+        .send(
+            Method::GET,
+            &format!("{path}?date_from=2026-12-01&date_to=2026-01-01"),
+            Some(&owner_token),
+            Some("en"),
+            None,
+        )
+        .await;
+    assert_eq!(inverted.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        inverted.message(),
+        "The \"from\" date cannot be after the \"to\" date"
+    );
+
+    let mut changed = invoice_body("000001", "2026-11-20", client_id);
+    changed["items"] = json!([{ "description": "Other", "quantity": 1.0, "unit_price": 10.0 }]);
+    changed["taxes"] = json!([]);
+    let updated = app
+        .send(
+            Method::PUT,
+            &format!("{path}/{invoice_id}"),
+            Some(&owner_token),
+            None,
+            Some(changed.clone()),
+        )
+        .await;
+    assert_eq!(updated.status, StatusCode::OK);
+    assert_eq!(updated.json()["total"], 10.0);
+    let items: i64 = sqlx::query_scalar("SELECT count(*) FROM invoice_items WHERE invoice_id = $1")
+        .bind(invoice_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let taxes: i64 = sqlx::query_scalar("SELECT count(*) FROM invoice_taxes WHERE invoice_id = $1")
+        .bind(invoice_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!((items, taxes), (1, 0));
+
+    let mut empty_items = changed.clone();
+    empty_items["items"] = json!([{ "description": " ", "quantity": 1.0, "unit_price": 1.0 }]);
+    let rejected = app
+        .send(
+            Method::PUT,
+            &format!("{path}/{invoice_id}"),
+            Some(&owner_token),
+            Some("es"),
+            Some(empty_items),
+        )
+        .await;
+    assert_eq!(rejected.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        rejected.message(),
+        "Debe agregar al menos un ítem con descripción"
+    );
+
+    let cross_get = app
+        .send(
+            Method::GET,
+            &format!("/accounts/{other_id}/invoices/{invoice_id}"),
+            Some(&other_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(cross_get.status, StatusCode::NOT_FOUND);
+    let cross_delete = app
+        .send(
+            Method::DELETE,
+            &format!("/accounts/{other_id}/invoices/{invoice_id}"),
+            Some(&other_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(cross_delete.status, StatusCode::NOT_FOUND);
+    let other_next = app
+        .send(
+            Method::GET,
+            &format!("/accounts/{other_id}/invoices/next-number"),
+            Some(&other_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(other_next.json(), json!({ "invoice_number": "000001" }));
+
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("{path}/{invoice_id}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let gone = app
+        .send(
+            Method::GET,
+            &format!("{path}/{invoice_id}"),
+            Some(&owner_token),
+            Some("en"),
+            None,
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.message(), "The invoice does not exist");
+    let leftovers: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM invoice_items WHERE invoice_id = $1")
+            .bind(invoice_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(leftovers, 0);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn settings_default_and_validate() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token) = app.user(&admin_token, "owner").await;
+    let path = format!("/accounts/{owner_id}/settings");
+    let defaults = app
+        .send(Method::GET, &path, Some(&owner_token), None, None)
+        .await;
+    assert_eq!(
+        defaults.json(),
+        json!({
+            "currency_code": "USD", "currency_symbol": "$", "theme": "dark", "locale": "es",
+            "issuer_name": "", "issuer_document": "", "issuer_address": "", "issuer_phone": "", "issuer_email": ""
+        })
+    );
+    let saved = app
+        .send(
+            Method::PUT,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(json!({
+                "currency_code": " ves ", "currency_symbol": " Bs ", "theme": "light", "locale": "en",
+                "issuer_name": " Me ", "issuer_document": "", "issuer_address": "", "issuer_phone": "", "issuer_email": ""
+            })),
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(saved.json()["currency_code"], "VES");
+    assert_eq!(saved.json()["issuer_name"], "Me");
+    assert_eq!(
+        app.send(Method::GET, &path, Some(&owner_token), None, None)
+            .await
+            .json(),
+        saved.json()
+    );
+    for (body, code) in [
+        (
+            json!({ "currency_code": "", "currency_symbol": "$", "theme": "dark", "locale": "es" }),
+            "settings.currency_required",
+        ),
+        (
+            json!({ "currency_code": "USD", "currency_symbol": "$", "theme": "blue", "locale": "es" }),
+            "settings.theme_invalid",
+        ),
+        (
+            json!({ "currency_code": "USD", "currency_symbol": "$", "theme": "dark", "locale": "fr" }),
+            "settings.locale_invalid",
+        ),
+    ] {
+        let reply = app
+            .send(
+                Method::PUT,
+                &path,
+                Some(&owner_token),
+                Some("en"),
+                Some(body),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(reply.code(), code);
+    }
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn attachments_are_stored_scoped_and_cleaned_up() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let (_, reader_token) = app.user(&admin_token, "reader").await;
+    app.send(
+        Method::POST,
+        "/me/grants",
+        Some(&owner_token),
+        None,
+        Some(json!({ "username": app.username("reader") })),
+    )
+    .await;
+    let invoice = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/invoices"),
+            Some(&owner_token),
+            None,
+            Some(invoice_body("1", "2026-11-20", client_id)),
+        )
+        .await
+        .json();
+    let invoice_id = invoice["id"].as_i64().unwrap();
+    let path = format!("/accounts/{owner_id}/invoices/{invoice_id}/attachments");
+
+    let uploaded = app
+        .upload(
+            &path,
+            &owner_token,
+            &[
+                ("file", "../receipt.txt", b"hello"),
+                ("file", "b.txt", b"bye"),
+            ],
+        )
+        .await;
+    assert_eq!(
+        uploaded.status,
+        StatusCode::CREATED,
+        "{:?}",
+        uploaded.json()
+    );
+    let attachments = uploaded.json();
+    assert_eq!(attachments.as_array().unwrap().len(), 2);
+    assert_eq!(attachments[0]["file_name"], "receipt.txt");
+    assert_eq!(attachments[0]["content_type"], "text/plain");
+    assert_eq!(attachments[0]["size_bytes"], 5);
+    assert_eq!(attachments[0]["invoice_id"], invoice_id);
+    assert_eq!(app.stored_files(), 2);
+    let stored_name: String =
+        sqlx::query_scalar("SELECT stored_name FROM invoice_attachments WHERE id = $1")
+            .bind(attachments[0]["id"].as_i64().unwrap())
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(!stored_name.contains("receipt"));
+
+    let counted = app
+        .send(
+            Method::GET,
+            &format!("/accounts/{owner_id}/invoices/{invoice_id}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(counted.json()["attachment_count"], 2);
+
+    let too_large = vec![b'x'; MAX_UPLOAD_BYTES + 1];
+    let rejected = app
+        .upload(&path, &owner_token, &[("file", "big.bin", &too_large)])
+        .await;
+    assert_eq!(rejected.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(rejected.code(), "attachment.too_large");
+    assert_eq!(app.stored_files(), 2);
+
+    let no_file = app
+        .upload(&path, &owner_token, &[("other", "x.txt", b"x")])
+        .await;
+    assert_eq!(no_file.status, StatusCode::BAD_REQUEST);
+    assert_eq!(no_file.code(), "attachment.file_missing");
+
+    let not_multipart = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(not_multipart.status, StatusCode::BAD_REQUEST);
+    assert_eq!(not_multipart.code(), "request.invalid_multipart");
+
+    let reader_upload = app
+        .upload(&path, &reader_token, &[("file", "r.txt", b"r")])
+        .await;
+    assert_eq!(reader_upload.status, StatusCode::FORBIDDEN);
+
+    let listed = app
+        .send(Method::GET, &path, Some(&reader_token), None, None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.json().as_array().unwrap().len(), 2);
+
+    let first = attachments[0]["id"].as_i64().unwrap();
+    let download = app
+        .send(
+            Method::GET,
+            &format!("{path}/{first}"),
+            Some(&reader_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(download.status, StatusCode::OK);
+    assert_eq!(download.bytes, b"hello");
+    assert_eq!(download.headers[CONTENT_TYPE], "text/plain");
+    assert_eq!(
+        download.headers[CONTENT_DISPOSITION],
+        "attachment; filename=\"receipt.txt\""
+    );
+
+    let reader_delete = app
+        .send(
+            Method::DELETE,
+            &format!("{path}/{first}"),
+            Some(&reader_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(reader_delete.status, StatusCode::FORBIDDEN);
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("{path}/{first}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.stored_files(), 1);
+    let missing = app
+        .send(
+            Method::GET,
+            &format!("{path}/{first}"),
+            Some(&owner_token),
+            Some("en"),
+            None,
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.message(), "The attachment does not exist");
+
+    let removed = app
+        .send(
+            Method::DELETE,
+            &format!("/accounts/{owner_id}/invoices/{invoice_id}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.stored_files(), 0);
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM invoice_attachments WHERE invoice_id = $1")
+            .bind(invoice_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, 0);
+    app.cleanup().await;
+}
+
+const ALG_NONE_HEADER: &str = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0";
+const TOKEN_SEPARATOR: char = '.';
+const EXPIRED_SECONDS_AGO: i64 = 3600;
+const NOSNIFF: &str = "nosniff";
+const X_CONTENT_TYPE_OPTIONS: &str = "x-content-type-options";
+
+fn token_parts(token: &str) -> Vec<String> {
+    token.split(TOKEN_SEPARATOR).map(str::to_string).collect()
+}
+
+#[tokio::test]
+async fn forged_and_expired_tokens_are_rejected() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (alice_id, alice_token) = app.user(&admin_token, "alice").await;
+    let (_, bob_token) = app.user(&admin_token, "bob").await;
+    let alice = token_parts(&alice_token);
+    let bob = token_parts(&bob_token);
+
+    let alg_none = format!("{ALG_NONE_HEADER}.{}.", alice[1]);
+    let swapped_payload = format!("{}.{}.{}", bob[0], alice[1], bob[2]);
+    let now = chrono::Utc::now().timestamp();
+    let expired = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &json!({ "sub": alice_id.to_string(), "iat": now - 2 * EXPIRED_SECONDS_AGO, "exp": now - EXPIRED_SECONDS_AGO }),
+        &jsonwebtoken::EncodingKey::from_secret(JWT_SECRET.as_bytes()).unwrap(),
+    )
+    .unwrap();
+
+    for forged in [alg_none, swapped_payload, expired] {
+        let reply = app
+            .send(Method::GET, "/me", Some(&forged), None, None)
+            .await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{forged}");
+        assert_eq!(reply.code(), "auth.token_invalid");
+    }
+    let control = app
+        .send(Method::GET, "/me", Some(&alice_token), None, None)
+        .await;
+    assert_eq!(control.status, StatusCode::OK);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn ids_from_another_account_never_resolve() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (a_id, a_token, a_client) = owner_with_client(&app, &admin_token, "owner-a").await;
+    let (b_id, b_token, b_client) = owner_with_client(&app, &admin_token, "owner-b").await;
+    let a_invoice = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{a_id}/invoices"),
+            Some(&a_token),
+            None,
+            Some(invoice_body("A1", "2026-11-20", a_client)),
+        )
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+    let a_attachment = app
+        .upload(
+            &format!("/accounts/{a_id}/invoices/{a_invoice}/attachments"),
+            &a_token,
+            &[("file", "a.txt", b"a")],
+        )
+        .await
+        .json()[0]["id"]
+        .as_i64()
+        .unwrap();
+    let b_invoice = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{b_id}/invoices"),
+            Some(&b_token),
+            None,
+            Some(invoice_body("B1", "2026-11-20", b_client)),
+        )
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+
+    let foreign_attachment = app
+        .send(
+            Method::GET,
+            &format!("/accounts/{b_id}/invoices/{a_invoice}/attachments/{a_attachment}"),
+            Some(&b_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(foreign_attachment.status, StatusCode::NOT_FOUND);
+    let attachment_under_own_invoice = app
+        .send(
+            Method::GET,
+            &format!("/accounts/{b_id}/invoices/{b_invoice}/attachments/{a_attachment}"),
+            Some(&b_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(attachment_under_own_invoice.status, StatusCode::NOT_FOUND);
+    assert_eq!(attachment_under_own_invoice.code(), "attachment.not_found");
+
+    let foreign_client = app
+        .send(
+            Method::PUT,
+            &format!("/accounts/{b_id}/invoices/{b_invoice}"),
+            Some(&b_token),
+            None,
+            Some(invoice_body("B1", "2026-11-20", a_client)),
+        )
+        .await;
+    assert_eq!(foreign_client.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(foreign_client.code(), "invoice.client_invalid");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn revoked_reader_loses_access_with_the_same_token() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, _) = owner_with_client(&app, &admin_token, "owner").await;
+    let (reader_id, reader_token) = app.user(&admin_token, "reader").await;
+    app.send(
+        Method::POST,
+        "/me/grants",
+        Some(&owner_token),
+        None,
+        Some(json!({ "username": app.username("reader") })),
+    )
+    .await;
+    let path = format!("/accounts/{owner_id}/clients");
+    let before = app
+        .send(Method::GET, &path, Some(&reader_token), None, None)
+        .await;
+    assert_eq!(before.status, StatusCode::OK);
+
+    let revoked = app
+        .send(
+            Method::DELETE,
+            &format!("/me/grants/{reader_id}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(revoked.status, StatusCode::NO_CONTENT);
+    let after = app
+        .send(Method::GET, &path, Some(&reader_token), None, None)
+        .await;
+    assert_eq!(after.status, StatusCode::FORBIDDEN);
+    assert_eq!(after.code(), "access.denied");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn mixed_upload_with_an_oversized_file_stores_nothing() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let invoice_id = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/invoices"),
+            Some(&owner_token),
+            None,
+            Some(invoice_body("1", "2026-11-20", client_id)),
+        )
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+    let path = format!("/accounts/{owner_id}/invoices/{invoice_id}/attachments");
+    let too_large = vec![b'x'; MAX_UPLOAD_BYTES + 1];
+
+    let rejected = app
+        .upload(
+            &path,
+            &owner_token,
+            &[("file", "ok.txt", b"ok"), ("file", "big.bin", &too_large)],
+        )
+        .await;
+    assert_eq!(rejected.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(app.stored_files(), 0);
+    let listed = app
+        .send(Method::GET, &path, Some(&owner_token), None, None)
+        .await;
+    assert_eq!(listed.json().as_array().unwrap().len(), 0);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn filters_treat_sql_as_plain_text() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    app.send(
+        Method::POST,
+        &format!("/accounts/{owner_id}/invoices"),
+        Some(&owner_token),
+        None,
+        Some(invoice_body("1", "2026-11-20", client_id)),
+    )
+    .await;
+
+    let reply = app
+        .send(
+            Method::GET,
+            &format!("/accounts/{owner_id}/invoices?number=%27%20OR%201%3D1--"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.json(), json!([]));
+    let all = app
+        .send(
+            Method::GET,
+            &format!("/accounts/{owner_id}/invoices"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(all.json().as_array().unwrap().len(), 1);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn downloads_disable_content_sniffing() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let invoice_id = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/invoices"),
+            Some(&owner_token),
+            None,
+            Some(invoice_body("1", "2026-11-20", client_id)),
+        )
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+    let path = format!("/accounts/{owner_id}/invoices/{invoice_id}/attachments");
+    let attachment = app
+        .upload(&path, &owner_token, &[("file", "page.html", b"<p>x</p>")])
+        .await
+        .json()[0]["id"]
+        .as_i64()
+        .unwrap();
+
+    let download = app
+        .send(
+            Method::GET,
+            &format!("{path}/{attachment}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(download.status, StatusCode::OK);
+    assert_eq!(download.headers[X_CONTENT_TYPE_OPTIONS], NOSNIFF);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn invoice_pdf_downloads_for_owner_and_readers_only() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let (_, reader_token) = app.user(&admin_token, "reader").await;
+    let (_, stranger_token) = app.user(&admin_token, "stranger").await;
+    app.send(
+        Method::POST,
+        "/me/grants",
+        Some(&owner_token),
+        None,
+        Some(json!({ "username": app.username("reader") })),
+    )
+    .await;
+    let mut body = invoice_body("000007", "2026-11-20", client_id);
+    body["currency_code"] = json!("VES");
+    body["currency_symbol"] = json!("Bs");
+    body["exchange_rate"] = json!(40.0);
+    body["rate_currency_code"] = json!("USD");
+    body["rate_currency_symbol"] = json!("$");
+    let created = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/invoices"),
+            Some(&owner_token),
+            None,
+            Some(body),
+        )
+        .await
+        .json();
+    assert_eq!(created["total"], 116.0);
+    assert_eq!(created["total_in_rate_currency"], 2.9);
+    let invoice_id = created["id"].as_i64().unwrap();
+    let path = format!("/accounts/{owner_id}/invoices/{invoice_id}/pdf");
+
+    for token in [&owner_token, &reader_token] {
+        let pdf = app.send(Method::GET, &path, Some(token), None, None).await;
+        assert_eq!(pdf.status, StatusCode::OK);
+        assert_eq!(pdf.headers[CONTENT_TYPE], "application/pdf");
+        assert_eq!(
+            pdf.headers[CONTENT_DISPOSITION],
+            "attachment; filename=\"factura-000007.pdf\""
+        );
+        assert_eq!(pdf.headers[X_CONTENT_TYPE_OPTIONS], NOSNIFF);
+        assert!(pdf.bytes.starts_with(b"%PDF-1.4"));
+        let content: String = pdf.bytes.iter().map(|byte| char::from(*byte)).collect();
+        assert!(content.contains("(Tasa de cambio: 1 USD = 40,00 VES)"));
+        assert!(content.contains("($2,90)"));
+    }
+
+    let stranger = app
+        .send(Method::GET, &path, Some(&stranger_token), None, None)
+        .await;
+    assert_eq!(stranger.status, StatusCode::FORBIDDEN);
+    assert_eq!(stranger.code(), "access.denied");
+    let missing = app
+        .send(
+            Method::GET,
+            &format!("/accounts/{owner_id}/invoices/999999999/pdf"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.code(), "invoice.not_found");
+    let anonymous = app.send(Method::GET, &path, None, None, None).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    app.cleanup().await;
+}
+
+/// Entry names from the central directory of a ZIP archive.
+fn zip_names(archive: &[u8]) -> Vec<String> {
+    let u16_at = |at: usize| usize::from(u16::from_le_bytes([archive[at], archive[at + 1]]));
+    let u32_at = |at: usize| {
+        u32::from_le_bytes([
+            archive[at],
+            archive[at + 1],
+            archive[at + 2],
+            archive[at + 3],
+        ]) as usize
+    };
+    let end = archive.len() - 22;
+    assert_eq!(u32_at(end), 0x0605_4b50, "end of central directory");
+    let mut at = u32_at(end + 16);
+    (0..u16_at(end + 10))
+        .map(|_| {
+            assert_eq!(u32_at(at), 0x0201_4b50);
+            let length = u16_at(at + 28);
+            let name = String::from_utf8(archive[at + 46..at + 46 + length].to_vec()).unwrap();
+            at += 46 + length;
+            name
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn invoice_status_starts_pending_and_only_the_owner_changes_it() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let (_, reader_token) = app.user(&admin_token, "reader").await;
+    app.send(
+        Method::POST,
+        "/me/grants",
+        Some(&owner_token),
+        None,
+        Some(json!({ "username": app.username("reader") })),
+    )
+    .await;
+    let invoices = format!("/accounts/{owner_id}/invoices");
+    let mut body = invoice_body("000001", "2026-11-20", client_id);
+    body["status"] = json!("PAGADA");
+    let created = app
+        .send(
+            Method::POST,
+            &invoices,
+            Some(&owner_token),
+            None,
+            Some(body),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    assert_eq!(
+        created.json()["status"],
+        "PENDIENTE",
+        "create ignores status"
+    );
+    let id = created.json()["id"].as_i64().unwrap();
+    let status_path = format!("{invoices}/{id}/status");
+
+    let read_only = app
+        .send(
+            Method::PUT,
+            &status_path,
+            Some(&reader_token),
+            None,
+            Some(json!({ "status": "PAGADA" })),
+        )
+        .await;
+    assert_eq!(read_only.status, StatusCode::FORBIDDEN);
+    assert_eq!(read_only.code(), "access.read_only");
+    for bad in ["pagada", "", "PAID"] {
+        let invalid = app
+            .send(
+                Method::PUT,
+                &status_path,
+                Some(&owner_token),
+                Some("es"),
+                Some(json!({ "status": bad })),
+            )
+            .await;
+        assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(invalid.code(), "invoice.status_invalid");
+    }
+    let missing = app
+        .send(
+            Method::PUT,
+            &format!("{invoices}/999999999/status"),
+            Some(&owner_token),
+            None,
+            Some(json!({ "status": "PAGADA" })),
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.code(), "invoice.not_found");
+
+    let paid = app
+        .send(
+            Method::PUT,
+            &status_path,
+            Some(&owner_token),
+            None,
+            Some(json!({ "status": "PAGADA" })),
+        )
+        .await;
+    assert_eq!(paid.status, StatusCode::OK);
+    assert_eq!(paid.json()["status"], "PAGADA");
+    assert_eq!(paid.json()["invoice_number"], "000001");
+    let edited = app
+        .send(
+            Method::PUT,
+            &format!("{invoices}/{id}"),
+            Some(&owner_token),
+            None,
+            Some(invoice_body("000001", "2026-11-21", client_id)),
+        )
+        .await;
+    assert_eq!(
+        edited.json()["status"],
+        "PAGADA",
+        "editing keeps the status"
+    );
+    app.send(
+        Method::PUT,
+        &status_path,
+        Some(&owner_token),
+        None,
+        Some(json!({ "status": "ANULADA" })),
+    )
+    .await;
+    let listed = app
+        .send(Method::GET, &invoices, Some(&reader_token), None, None)
+        .await;
+    assert_eq!(listed.json()[0]["status"], "ANULADA");
+    let stored: String = sqlx::query("SELECT status FROM invoices WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+        .get("status");
+    assert_eq!(stored, "ANULADA");
+    app.cleanup().await;
+}
+
+/// Runs the export worker until the export leaves `processing`. Jobs left
+/// queued by other tests or earlier runs may be processed first.
+async fn process_until_done(app: &TestApp, path: &str, token: &str) -> Value {
+    for _ in 0..200 {
+        let export = app
+            .send(Method::GET, path, Some(token), None, None)
+            .await
+            .json();
+        if export["status"] != "processing" {
+            return export;
+        }
+        app.services.export_worker.run_once().await.unwrap();
+    }
+    panic!("export {path} never finished");
+}
+
+#[tokio::test]
+async fn exports_are_queued_processed_downloaded_and_deleted() {
+    let Some(app) = app().await else { return };
+    let _queue = support::EXPORT_QUEUE.lock().await;
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, _) = owner_with_client(&app, &admin_token, "owner").await;
+    let (_, reader_token) = app.user(&admin_token, "reader").await;
+    let (_, stranger_token) = app.user(&admin_token, "stranger").await;
+    app.send(
+        Method::POST,
+        "/me/grants",
+        Some(&owner_token),
+        None,
+        Some(json!({ "username": app.username("reader") })),
+    )
+    .await;
+    let client = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/clients"),
+            Some(&owner_token),
+            None,
+            Some(client_body("Empresa anónima", "J-999")),
+        )
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+    let invoices = format!("/accounts/{owner_id}/invoices");
+    let mut ids = Vec::new();
+    for number in ["000001", "000002"] {
+        let created = app
+            .send(
+                Method::POST,
+                &invoices,
+                Some(&owner_token),
+                None,
+                Some(invoice_body(number, "2026-11-20", client)),
+            )
+            .await;
+        ids.push(created.json()["id"].as_i64().unwrap());
+    }
+    let uploaded = app
+        .upload(
+            &format!("{invoices}/{}/attachments", ids[0]),
+            &owner_token,
+            &[("file", "Comprobante pago.png", b"png-bytes")],
+        )
+        .await;
+    assert_eq!(uploaded.status, StatusCode::CREATED);
+    let request = format!("{invoices}/export");
+    let exports = format!("/accounts/{owner_id}/exports");
+
+    let queued = app
+        .send(
+            Method::POST,
+            &request,
+            Some(&reader_token),
+            None,
+            Some(json!({
+                "invoice_ids": [ids[0], ids[1], ids[0]],
+                "local_timestamp": "2026-11-21T08:05:09"
+            })),
+        )
+        .await;
+    assert_eq!(queued.status, StatusCode::ACCEPTED);
+    let queued = queued.json();
+    assert_eq!(queued["status"], "processing");
+    assert_eq!(queued["file_name"], "facturador-20261121T080509.zip");
+    assert_eq!(queued["invoice_count"], 2);
+    assert_eq!(queued["size_bytes"], Value::Null);
+    let id = queued["id"].as_i64().unwrap();
+    let again = app
+        .send(
+            Method::POST,
+            &request,
+            Some(&reader_token),
+            None,
+            Some(json!({ "invoice_ids": [ids[1], ids[0]] })),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::ACCEPTED);
+    assert_eq!(again.json()["id"], id, "same selection while processing");
+    let not_ready = app
+        .send(
+            Method::GET,
+            &format!("{exports}/{id}/download"),
+            Some(&reader_token),
+            Some("es"),
+            None,
+        )
+        .await;
+    assert_eq!(not_ready.status, StatusCode::CONFLICT);
+    assert_eq!(not_ready.code(), "export.not_ready");
+    assert_eq!(
+        not_ready.message(),
+        "La exportación todavía se está procesando"
+    );
+
+    let done = process_until_done(&app, &format!("{exports}/{id}"), &reader_token).await;
+    assert_eq!(done["status"], "finished");
+    assert!(done["finished_at"].is_string());
+    let listed = app
+        .send(Method::GET, &exports, Some(&reader_token), None, None)
+        .await
+        .json();
+    assert_eq!(listed[0]["id"], id);
+    let owner_view = app
+        .send(
+            Method::GET,
+            &format!("{exports}/{id}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(owner_view.status, StatusCode::NOT_FOUND);
+    assert_eq!(owner_view.code(), "export.not_found");
+    let stranger = app
+        .send(Method::GET, &exports, Some(&stranger_token), None, None)
+        .await;
+    assert_eq!(stranger.status, StatusCode::FORBIDDEN);
+
+    let download = app
+        .send(
+            Method::GET,
+            &format!("{exports}/{id}/download"),
+            Some(&reader_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(download.status, StatusCode::OK);
+    assert_eq!(download.headers[CONTENT_TYPE], "application/zip");
+    assert_eq!(
+        download.headers[CONTENT_DISPOSITION],
+        "attachment; filename=\"facturador-20261121T080509.zip\""
+    );
+    assert_eq!(
+        download.headers["content-length"].to_str().unwrap(),
+        done["size_bytes"].to_string()
+    );
+    assert_eq!(download.headers[X_CONTENT_TYPE_OPTIONS], NOSNIFF);
+    let folder = "000001_20-11-2026_Empresa-anonima";
+    assert_eq!(
+        zip_names(&download.bytes),
+        [
+            "facturador-20261121T080509.xlsx".to_string(),
+            format!("{folder}/"),
+            format!("{folder}/{folder}_recibo.pdf"),
+            format!("{folder}/{folder}_adjunto-1_Comprobante-pago.png"),
+            "000002_20-11-2026_Empresa-anonima/".to_string(),
+            "000002_20-11-2026_Empresa-anonima/000002_20-11-2026_Empresa-anonima_recibo.pdf"
+                .to_string(),
+        ]
+    );
+
+    app.send(
+        Method::PUT,
+        &format!("/accounts/{owner_id}/settings"),
+        Some(&owner_token),
+        None,
+        Some(json!({
+            "currency_code": "USD", "currency_symbol": "$", "theme": "light", "locale": "en"
+        })),
+    )
+    .await;
+    let english = app
+        .send(
+            Method::POST,
+            &request,
+            Some(&reader_token),
+            None,
+            Some(json!({ "invoice_ids": [ids[0]], "local_timestamp": "2026-11-21T09:00:00" })),
+        )
+        .await
+        .json();
+    let english_id = english["id"].as_i64().unwrap();
+    assert_ne!(english_id, id, "a finished export is not reused");
+    process_until_done(&app, &format!("{exports}/{english_id}"), &reader_token).await;
+    let english_zip = app
+        .send(
+            Method::GET,
+            &format!("{exports}/{english_id}/download"),
+            Some(&reader_token),
+            None,
+            None,
+        )
+        .await;
+    let folder = "000001_11-20-2026_Empresa-anonima";
+    assert_eq!(
+        zip_names(&english_zip.bytes),
+        [
+            "facturador-20261121T090000.xlsx".to_string(),
+            format!("{folder}/"),
+            format!("{folder}/{folder}_receipt.pdf"),
+            format!("{folder}/{folder}_attachment-1_Comprobante-pago.png"),
+        ]
+    );
+
+    let english_file = app.exports_dir.join(format!("{english_id}.1.zip"));
+    assert!(english_file.exists());
+    sqlx::query(
+        "UPDATE invoice_exports SET finished_at = now() - interval '48 hours 1 minute' \
+         WHERE id = $1",
+    )
+    .bind(english_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    assert!(app.services.export_worker.expire_due().await.unwrap() >= 1);
+    let expired = app
+        .send(
+            Method::GET,
+            &format!("{exports}/{english_id}"),
+            Some(&reader_token),
+            None,
+            None,
+        )
+        .await
+        .json();
+    assert_eq!(expired["status"], "expired");
+    assert!(expired["expires_at"].is_string());
+    assert!(
+        !english_file.exists(),
+        "the expired archive is deleted from disk"
+    );
+    let gone = app
+        .send(
+            Method::GET,
+            &format!("{exports}/{english_id}/download"),
+            Some(&reader_token),
+            Some("es"),
+            None,
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::GONE);
+    assert_eq!(gone.code(), "export.expired");
+    let still_available = app
+        .send(
+            Method::GET,
+            &format!("{exports}/{id}"),
+            Some(&reader_token),
+            None,
+            None,
+        )
+        .await
+        .json();
+    assert_eq!(still_available["status"], "finished", "recent exports stay");
+    assert!(still_available["expires_at"].is_string());
+
+    let file = app.exports_dir.join(format!("{id}.1.zip"));
+    assert!(file.exists());
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("{exports}/{id}"),
+            Some(&reader_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert!(!file.exists(), "the archive is removed from disk");
+    let gone = app
+        .send(
+            Method::GET,
+            &format!("{exports}/{id}/download"),
+            Some(&reader_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(gone.code(), "export.not_found");
+
+    for (body, code) in [
+        (json!({ "invoice_ids": [] }), "invoice.export_empty"),
+        (
+            json!({ "invoice_ids": (1..=501).collect::<Vec<i64>>() }),
+            "invoice.export_too_many",
+        ),
+        (
+            json!({ "invoice_ids": [ids[0], 999999999] }),
+            "invoice.not_found",
+        ),
+        (
+            json!({ "invoice_ids": [ids[0]], "local_timestamp": "mañana" }),
+            "export.timestamp_invalid",
+        ),
+    ] {
+        let rejected = app
+            .send(Method::POST, &request, Some(&owner_token), None, Some(body))
+            .await;
+        assert_eq!(rejected.code(), code);
+    }
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn concurrent_requests_and_workers_never_duplicate_work() {
+    let Some(app) = app().await else { return };
+    let _queue = support::EXPORT_QUEUE.lock().await;
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let invoices = format!("/accounts/{owner_id}/invoices");
+    let mut ids = Vec::new();
+    for n in 1..=6 {
+        let created = app
+            .send(
+                Method::POST,
+                &invoices,
+                Some(&owner_token),
+                None,
+                Some(invoice_body(&format!("{n:06}"), "2026-11-20", client_id)),
+            )
+            .await;
+        ids.push(created.json()["id"].as_i64().unwrap());
+    }
+    let request = format!("{invoices}/export");
+
+    let same = futures_util::future::join_all((0..8).map(|_| {
+        app.send(
+            Method::POST,
+            &request,
+            Some(&owner_token),
+            None,
+            Some(json!({ "invoice_ids": [ids[0], ids[1]] })),
+        )
+    }))
+    .await;
+    let same_ids: std::collections::HashSet<i64> = same
+        .iter()
+        .map(|reply| {
+            assert_eq!(reply.status, StatusCode::ACCEPTED);
+            reply.json()["id"].as_i64().unwrap()
+        })
+        .collect();
+    assert_eq!(
+        same_ids.len(),
+        1,
+        "identical concurrent requests share one job"
+    );
+
+    let mut mine = vec![*same_ids.iter().next().unwrap()];
+    for id in &ids[2..] {
+        let reply = app
+            .send(
+                Method::POST,
+                &request,
+                Some(&owner_token),
+                None,
+                Some(json!({ "invoice_ids": [id] })),
+            )
+            .await;
+        mine.push(reply.json()["id"].as_i64().unwrap());
+    }
+    let workers = (0..4).map(|_| {
+        let worker = app.services.export_worker.clone();
+        tokio::spawn(async move { while worker.run_once().await.unwrap() {} })
+    });
+    for handle in futures_util::future::join_all(workers).await {
+        handle.unwrap();
+    }
+    let rows = sqlx::query("SELECT id, state, attempts FROM invoice_exports WHERE id = ANY($1)")
+        .bind(&mine)
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), mine.len());
+    for row in rows {
+        let state: String = row.get("state");
+        let attempts: i32 = row.get("attempts");
+        assert_eq!(state, "finished");
+        assert_eq!(attempts, 1, "each job claimed exactly once");
+    }
+    let files = std::fs::read_dir(&app.exports_dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".part"))
+        .count();
+    assert_eq!(files, 0, "no partial files left behind");
+    app.cleanup().await;
+}

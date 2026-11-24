@@ -1,0 +1,27 @@
+meta {
+  name: Next invoice number
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/next-number
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Suggests the next number: highest numeric suffix + 1 keeping prefix and zero padding (`000007` -> `000008`, `F0009` -> `F0010`); `000001` when the account has no invoices.
+
+  - `200 { "invoice_number" }`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

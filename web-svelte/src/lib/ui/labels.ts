@@ -1,0 +1,64 @@
+import type { ExportStatus, InvoiceStatus, Locale, Role } from '#lib/domain';
+import { t } from '#lib/i18n/index.svelte';
+
+const CURRENCY_KEYS: Record<string, string> = {
+	USD: 'currency.usd',
+	VES: 'currency.ves',
+	EUR: 'currency.eur',
+	COP: 'currency.cop',
+	ARS: 'currency.ars',
+	GBP: 'currency.gbp'
+};
+
+const DOCUMENT_TYPE_KEYS: Record<string, string> = {
+	RIF: 'document.type_rif',
+	Cédula: 'document.type_id_card',
+	NIT: 'document.type_nit',
+	Pasaporte: 'document.type_passport'
+};
+
+const INVOICE_STATUS_KEYS: Record<InvoiceStatus, string> = {
+	PENDIENTE: 'invoice_status.pending',
+	PAGADA: 'invoice_status.paid',
+	ANULADA: 'invoice_status.void'
+};
+
+const EXPORT_STATUS_KEYS: Record<ExportStatus, string> = {
+	processing: 'export_status.processing',
+	finished: 'export_status.finished',
+	failed: 'export_status.failed',
+	expired: 'export_status.expired'
+};
+
+export function currencyName(code: string): string {
+	const key = CURRENCY_KEYS[code.trim().toUpperCase()];
+	return key ? t(key) : code;
+}
+
+export function documentType(value: string): string {
+	const key = DOCUMENT_TYPE_KEYS[value];
+	return key ? t(key) : value;
+}
+
+export function roleLabel(role: Role): string {
+	return t(role === 'admin' ? 'role.admin' : 'role.user');
+}
+
+export function invoiceStatusLabel(status: InvoiceStatus): string {
+	return t(INVOICE_STATUS_KEYS[status]);
+}
+
+export function exportStatusLabel(status: ExportStatus): string {
+	return t(EXPORT_STATUS_KEYS[status]);
+}
+
+export function localeName(locale: Locale): string {
+	return t(locale === 'es' ? 'locale.es' : 'locale.en');
+}
+
+/** Badge tone of each payment status. */
+export const INVOICE_STATUS_TONE: Record<InvoiceStatus, 'warning' | 'success' | 'danger'> = {
+	PENDIENTE: 'warning',
+	PAGADA: 'success',
+	ANULADA: 'danger'
+};

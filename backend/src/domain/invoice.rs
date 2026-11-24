@@ -1,0 +1,885 @@
+use chrono::NaiveDate;
+
+use super::client::normalize_document;
+use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
+use super::money::round_money;
+
+pub const DATE_FORMAT: &str = "%Y-%m-%d";
+pub const FIRST_INVOICE_NUMBER: &str = "000001";
+pub const SAME_CURRENCY_RATE: f64 = 1.0;
+pub const TAX_RATE_MIN: f64 = 0.0;
+pub const TAX_RATE_MAX: f64 = 100.0;
+const PERCENT: f64 = 100.0;
+
+pub fn parse_date(value: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(value.trim(), DATE_FORMAT).ok()
+}
+
+pub fn is_valid_tax_rate(rate: f64) -> bool {
+    rate.is_finite() && (TAX_RATE_MIN..=TAX_RATE_MAX).contains(&rate)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvoiceItem {
+    pub id: Option<i64>,
+    pub description: String,
+    pub quantity: f64,
+    pub unit_price: f64,
+}
+
+impl InvoiceItem {
+    pub fn new(description: impl Into<String>, quantity: f64, unit_price: f64) -> Self {
+        Self {
+            id: None,
+            description: description.into(),
+            quantity,
+            unit_price,
+        }
+    }
+
+    pub fn subtotal(&self) -> f64 {
+        round_money(self.quantity * self.unit_price)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvoiceTax {
+    pub id: Option<i64>,
+    pub tax_id: Option<i64>,
+    pub name: String,
+    pub rate: f64,
+}
+
+impl InvoiceTax {
+    pub fn new(tax_id: Option<i64>, name: impl Into<String>, rate: f64) -> Self {
+        Self {
+            id: None,
+            tax_id,
+            name: name.into(),
+            rate,
+        }
+    }
+
+    pub fn amount(&self, base: f64) -> f64 {
+        round_money(base * self.rate / PERCENT)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InvoiceTotals {
+    pub subtotal: f64,
+    pub taxes_total: f64,
+    pub total: f64,
+    pub total_in_rate_currency: f64,
+}
+
+impl InvoiceTotals {
+    pub fn of(items: &[InvoiceItem], taxes: &[InvoiceTax], exchange_rate: f64) -> Self {
+        let subtotal = round_money(items.iter().fold(0.0, |acc, item| acc + item.subtotal()));
+        let taxes_total = round_money(
+            taxes
+                .iter()
+                .fold(0.0, |acc, tax| acc + tax.amount(subtotal)),
+        );
+        let total = round_money(subtotal + taxes_total);
+        Self {
+            subtotal,
+            taxes_total,
+            total,
+            total_in_rate_currency: round_money(total / exchange_rate),
+        }
+    }
+}
+
+/// Payment state of an invoice. The wire and storage values are the Spanish
+/// upper-case words the business uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InvoiceStatus {
+    #[default]
+    Pending,
+    Paid,
+    Voided,
+}
+
+impl InvoiceStatus {
+    pub const ALL: [Self; 3] = [Self::Pending, Self::Paid, Self::Voided];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "PENDIENTE",
+            Self::Paid => "PAGADA",
+            Self::Voided => "ANULADA",
+        }
+    }
+
+    /// Exact match on the stored value; anything else is rejected.
+    pub fn parse(value: &str) -> DomainResult<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|status| status.as_str() == value)
+            .ok_or(Failure::new(ErrorCode::InvoiceStatusInvalid))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Invoice {
+    pub id: i64,
+    pub invoice_number: String,
+    pub date: NaiveDate,
+    pub client_id: i64,
+    pub notes: String,
+    pub currency_code: String,
+    pub currency_symbol: String,
+    pub exchange_rate: f64,
+    pub rate_currency_code: String,
+    pub rate_currency_symbol: String,
+    pub status: InvoiceStatus,
+    pub items: Vec<InvoiceItem>,
+    pub taxes: Vec<InvoiceTax>,
+}
+
+impl Invoice {
+    pub fn totals(&self) -> InvoiceTotals {
+        InvoiceTotals::of(&self.items, &self.taxes, self.exchange_rate)
+    }
+
+    pub fn needs_exchange_rate(&self) -> bool {
+        needs_exchange_rate(&self.currency_code, &self.rate_currency_code)
+    }
+
+    pub fn total_in(&self, code: &str) -> Option<f64> {
+        let totals = self.totals();
+        if self.currency_code.eq_ignore_ascii_case(code) {
+            Some(totals.total)
+        } else if self.rate_currency_code.eq_ignore_ascii_case(code) {
+            Some(totals.total_in_rate_currency)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn needs_exchange_rate(currency_code: &str, rate_currency_code: &str) -> bool {
+    !currency_code.eq_ignore_ascii_case(rate_currency_code)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CurrencyAmount {
+    pub code: String,
+    pub symbol: String,
+    pub amount: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DisplayTotals {
+    pub converted: f64,
+    pub others: Vec<CurrencyAmount>,
+}
+
+impl DisplayTotals {
+    pub fn of<'a>(invoices: impl IntoIterator<Item = &'a Invoice>, code: &str) -> Self {
+        let mut totals = Self::default();
+        for invoice in invoices {
+            match invoice.total_in(code) {
+                Some(amount) => totals.converted = round_money(totals.converted + amount),
+                None => {
+                    let key = invoice.currency_code.trim().to_uppercase();
+                    let total = invoice.totals().total;
+                    match totals.others.iter_mut().find(|other| other.code == key) {
+                        Some(other) => other.amount = round_money(other.amount + total),
+                        None => totals.others.push(CurrencyAmount {
+                            code: key,
+                            symbol: invoice.currency_symbol.clone(),
+                            amount: total,
+                        }),
+                    }
+                }
+            }
+        }
+        totals.others.sort_by(|a, b| a.code.cmp(&b.code));
+        totals
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct InvoiceItemInput {
+    pub description: String,
+    pub quantity: f64,
+    pub unit_price: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct InvoiceTaxInput {
+    pub tax_id: Option<i64>,
+    pub name: String,
+    pub rate: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct InvoiceInput {
+    pub invoice_number: String,
+    pub date: String,
+    pub client_id: i64,
+    pub notes: String,
+    pub currency_code: String,
+    pub currency_symbol: String,
+    pub exchange_rate: f64,
+    pub rate_currency_code: String,
+    pub rate_currency_symbol: String,
+    pub items: Vec<InvoiceItemInput>,
+    pub taxes: Vec<InvoiceTaxInput>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvoiceDraft {
+    pub invoice_number: String,
+    pub date: NaiveDate,
+    pub client_id: i64,
+    pub notes: String,
+    pub currency_code: String,
+    pub currency_symbol: String,
+    pub exchange_rate: f64,
+    pub rate_currency_code: String,
+    pub rate_currency_symbol: String,
+    pub items: Vec<InvoiceItem>,
+    pub taxes: Vec<InvoiceTax>,
+}
+
+impl InvoiceDraft {
+    pub fn totals(&self) -> InvoiceTotals {
+        InvoiceTotals::of(&self.items, &self.taxes, self.exchange_rate)
+    }
+}
+
+pub fn billable_items(items: &[InvoiceItemInput]) -> Vec<InvoiceItem> {
+    items
+        .iter()
+        .filter(|item| !item.description.trim().is_empty())
+        .map(|item| InvoiceItem::new(item.description.trim(), item.quantity, item.unit_price))
+        .collect()
+}
+
+fn currency_pair(code: &str, symbol: &str) -> (String, String) {
+    let code = code.trim().to_uppercase();
+    let symbol = symbol.trim();
+    let symbol = if symbol.is_empty() {
+        code.clone()
+    } else {
+        symbol.to_string()
+    };
+    (code, symbol)
+}
+
+impl InvoiceInput {
+    pub fn prepare(self, client_belongs_to_account: bool) -> DomainResult<InvoiceDraft> {
+        let invoice_number = self.invoice_number.trim().to_string();
+        let notes = self.notes.trim().to_string();
+        if invoice_number.is_empty() {
+            return Err(ErrorCode::InvoiceNumberRequired.into());
+        }
+        let date = parse_date(&self.date).ok_or(Failure::new(ErrorCode::InvoiceDateInvalid))?;
+        if self.client_id <= 0 || !client_belongs_to_account {
+            return Err(ErrorCode::InvoiceClientInvalid.into());
+        }
+        let (currency_code, currency_symbol) =
+            currency_pair(&self.currency_code, &self.currency_symbol);
+        if currency_code.is_empty() {
+            return Err(ErrorCode::InvoiceCurrencyRequired.into());
+        }
+        let (rate_currency_code, rate_currency_symbol) =
+            currency_pair(&self.rate_currency_code, &self.rate_currency_symbol);
+        if rate_currency_code.is_empty() {
+            return Err(ErrorCode::InvoiceRateCurrencyRequired.into());
+        }
+        let exchange_rate = if needs_exchange_rate(&currency_code, &rate_currency_code) {
+            self.exchange_rate
+        } else {
+            SAME_CURRENCY_RATE
+        };
+        if !exchange_rate.is_finite() || exchange_rate <= 0.0 {
+            return Err(ErrorCode::InvoiceExchangeRateInvalid.into());
+        }
+        if let Some(bad) = self
+            .taxes
+            .iter()
+            .find(|tax| tax.name.trim().is_empty() || !is_valid_tax_rate(tax.rate))
+        {
+            return Err(
+                Failure::new(ErrorCode::InvoiceTaxInvalid).with(ErrorParam::Name, &bad.name)
+            );
+        }
+        let items = billable_items(&self.items);
+        if items.is_empty() {
+            return Err(ErrorCode::InvoiceItemsRequired.into());
+        }
+        if let Some(bad) = items
+            .iter()
+            .find(|item| !item.quantity.is_finite() || item.quantity <= 0.0)
+        {
+            return Err(Failure::new(ErrorCode::InvoiceQuantityInvalid)
+                .with(ErrorParam::Description, &bad.description));
+        }
+        if let Some(bad) = items
+            .iter()
+            .find(|item| !item.unit_price.is_finite() || item.unit_price < 0.0)
+        {
+            return Err(Failure::new(ErrorCode::InvoiceUnitPriceInvalid)
+                .with(ErrorParam::Description, &bad.description));
+        }
+        let taxes = self
+            .taxes
+            .into_iter()
+            .map(|tax| InvoiceTax::new(tax.tax_id, tax.name, tax.rate))
+            .collect();
+        Ok(InvoiceDraft {
+            invoice_number,
+            date,
+            client_id: self.client_id,
+            notes,
+            currency_code,
+            currency_symbol,
+            exchange_rate,
+            rate_currency_code,
+            rate_currency_symbol,
+            items,
+            taxes,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct InvoiceFilter {
+    pub number: Option<String>,
+    pub client_document: Option<String>,
+    pub date_from: Option<NaiveDate>,
+    pub date_to: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct InvoiceFilterInput {
+    pub number: String,
+    pub client_document: String,
+    pub date_from: String,
+    pub date_to: String,
+}
+
+fn non_empty(value: String) -> Option<String> {
+    if value.is_empty() { None } else { Some(value) }
+}
+
+fn optional_date(value: &str, invalid: ErrorCode) -> DomainResult<Option<NaiveDate>> {
+    if value.trim().is_empty() {
+        return Ok(None);
+    }
+    parse_date(value).map(Some).ok_or(Failure::new(invalid))
+}
+
+impl InvoiceFilterInput {
+    pub fn prepare(&self) -> DomainResult<InvoiceFilter> {
+        let date_from = optional_date(&self.date_from, ErrorCode::InvoiceFilterDateFromInvalid)?;
+        let date_to = optional_date(&self.date_to, ErrorCode::InvoiceFilterDateToInvalid)?;
+        if let (Some(from), Some(to)) = (date_from, date_to)
+            && from > to
+        {
+            return Err(ErrorCode::InvoiceFilterDateRangeInvalid.into());
+        }
+        Ok(InvoiceFilter {
+            number: non_empty(self.number.trim().to_string()),
+            client_document: non_empty(normalize_document(&self.client_document)),
+            date_from,
+            date_to,
+        })
+    }
+}
+
+fn split_number(number: &str) -> Option<(String, u64, usize)> {
+    let number = number.trim();
+    let digits_start = number
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| c.is_ascii_digit())
+        .last()
+        .map(|(index, _)| index)?;
+    let digits = &number[digits_start..];
+    let value = digits.parse::<u64>().ok()?;
+    Some((number[..digits_start].to_string(), value, digits.len()))
+}
+
+pub fn next_invoice_number<S: AsRef<str>>(numbers: &[S]) -> String {
+    numbers
+        .iter()
+        .filter_map(|number| split_number(number.as_ref()))
+        .max_by_key(|(_, value, _)| *value)
+        .map(|(prefix, value, width)| format!("{prefix}{:0width$}", value + 1))
+        .unwrap_or_else(|| FIRST_INVOICE_NUMBER.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn invoice(
+        currency: (&str, &str),
+        rate: f64,
+        rate_currency: &str,
+        items: Vec<InvoiceItem>,
+        taxes: Vec<InvoiceTax>,
+    ) -> Invoice {
+        Invoice {
+            id: 1,
+            invoice_number: FIRST_INVOICE_NUMBER.into(),
+            date: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
+            client_id: 1,
+            notes: String::new(),
+            currency_code: currency.0.into(),
+            currency_symbol: currency.1.into(),
+            exchange_rate: rate,
+            rate_currency_code: rate_currency.into(),
+            rate_currency_symbol: rate_currency.into(),
+            status: InvoiceStatus::default(),
+            items,
+            taxes,
+        }
+    }
+
+    fn priced(currency: (&str, &str), rate: f64, rate_currency: &str, price: f64) -> Invoice {
+        invoice(
+            currency,
+            rate,
+            rate_currency,
+            vec![InvoiceItem::new("x", 1.0, price)],
+            vec![],
+        )
+    }
+
+    fn amount(value: f64) -> String {
+        format!("{:.2}", round_money(value))
+    }
+
+    #[test]
+    fn totals_apply_taxes_on_subtotal_and_convert_to_base() {
+        let invoice = invoice(
+            ("USD", "$"),
+            1.0 / 40.0,
+            "VES",
+            vec![
+                InvoiceItem::new("a", 2.0, 50.0),
+                InvoiceItem::new("b", 1.0, 100.0),
+            ],
+            vec![
+                InvoiceTax::new(Some(1), "IVA", 16.0),
+                InvoiceTax::new(None, "Otro", 1.5),
+            ],
+        );
+        let totals = invoice.totals();
+        assert_eq!(totals.subtotal, 200.0);
+        assert!((totals.taxes_total - 35.0).abs() < 1e-9);
+        assert!((totals.total - 235.0).abs() < 1e-9);
+        assert!((totals.total_in_rate_currency - 9400.0).abs() < 1e-9);
+        assert!(invoice.needs_exchange_rate());
+        assert!(
+            !Invoice {
+                rate_currency_code: "usd".into(),
+                ..invoice.clone()
+            }
+            .needs_exchange_rate()
+        );
+    }
+
+    #[test]
+    fn rate_is_invoice_units_per_one_reference_unit() {
+        let bolivars = priced(("VES", "Bs"), 36.5, "USD", 3650.0);
+        assert_eq!(bolivars.totals().total_in_rate_currency, 100.0);
+        assert_eq!(bolivars.total_in("USD"), Some(100.0));
+        let euros = priced(("EUR", "€"), 0.92, "USD", 92.0);
+        assert_eq!(euros.total_in("usd"), Some(100.0));
+    }
+
+    #[test]
+    fn total_in_is_only_known_for_the_invoice_or_rate_currency() {
+        let usd_in_ves = priced(("USD", "$"), 1.0 / 40.0, "VES", 10.0);
+        assert_eq!(usd_in_ves.total_in("usd"), Some(10.0));
+        assert_eq!(usd_in_ves.total_in("VES"), Some(400.0));
+        assert_eq!(usd_in_ves.total_in("EUR"), None);
+    }
+
+    #[test]
+    fn display_totals_convert_what_is_known_and_keep_the_rest_apart() {
+        let invoices = [
+            priced(("VES", "Bs"), 1.0, "VES", 100.0),
+            priced(("USD", "$"), 1.0 / 40.0, "VES", 10.0),
+            priced(("EUR", "€"), 1.0 / 45.0, "VES", 2.0),
+            priced(("EUR", "€"), 1.0 / 45.0, "VES", 3.0),
+        ];
+        assert_eq!(
+            DisplayTotals::of(&invoices, "VES"),
+            DisplayTotals {
+                converted: 100.0 + 400.0 + 90.0 + 135.0,
+                others: vec![],
+            }
+        );
+        assert_eq!(
+            DisplayTotals::of(&invoices, "USD"),
+            DisplayTotals {
+                converted: 10.0,
+                others: vec![
+                    CurrencyAmount {
+                        code: "EUR".into(),
+                        symbol: "€".into(),
+                        amount: 5.0,
+                    },
+                    CurrencyAmount {
+                        code: "VES".into(),
+                        symbol: "Bs".into(),
+                        amount: 100.0,
+                    },
+                ],
+            }
+        );
+        assert_eq!(DisplayTotals::of(&[], "USD"), DisplayTotals::default());
+    }
+
+    #[test]
+    fn display_totals_ignore_code_case_and_round_like_the_list() {
+        let invoices = [
+            priced(("EUR", "€"), 1.0 / 1.1, "USD", 10.0),
+            priced(("eur", "€"), 1.0 / 45.0, "VES", 2.0),
+            priced(("VES", "Bs"), 1.0, "VES", 100.0),
+            priced(("USD", "$"), 1.0, "usd", 3.333),
+        ];
+        let others = |totals: &DisplayTotals| -> Vec<(String, f64)> {
+            totals
+                .others
+                .iter()
+                .map(|other| (other.code.clone(), other.amount))
+                .collect()
+        };
+        let usd = DisplayTotals::of(&invoices, "usd");
+        assert_eq!(usd.converted, 14.33);
+        assert_eq!(
+            others(&usd),
+            vec![("EUR".into(), 2.0), ("VES".into(), 100.0)]
+        );
+        let eur = DisplayTotals::of(&invoices, "EUR");
+        assert_eq!(eur.converted, 12.0);
+        assert_eq!(
+            others(&eur),
+            vec![("USD".into(), 3.33), ("VES".into(), 100.0)]
+        );
+        let ves = DisplayTotals::of(&invoices, "VES");
+        assert_eq!(ves.converted, 190.0);
+        assert_eq!(
+            others(&ves),
+            vec![("EUR".into(), 10.0), ("USD".into(), 3.33)]
+        );
+
+        let fx = [
+            priced(("USD", "$"), 1.0 / 36.555, "VES", 1.01),
+            priced(("USD", "$"), 1.0 / 36.555, "VES", 1.01),
+        ];
+        let listed: f64 = fx
+            .iter()
+            .map(|invoice| invoice.total_in("VES").unwrap())
+            .sum();
+        assert_eq!(DisplayTotals::of(&fx, "VES").converted, round_money(listed));
+    }
+
+    #[test]
+    fn printed_lines_add_up_to_printed_total() {
+        let invoice = invoice(
+            ("USD", "$"),
+            1.0 / 36.5,
+            "VES",
+            vec![InvoiceItem::new("x", 1.0, 10.03)],
+            vec![
+                InvoiceTax::new(None, "IVA", 16.0),
+                InvoiceTax::new(None, "IGTF", 3.0),
+            ],
+        );
+        let totals = invoice.totals();
+        let lines: Vec<String> = invoice
+            .taxes
+            .iter()
+            .map(|tax| amount(tax.amount(totals.subtotal)))
+            .collect();
+        assert_eq!(
+            (amount(totals.subtotal), lines),
+            (
+                "10.03".to_string(),
+                vec!["1.60".to_string(), "0.30".to_string()]
+            )
+        );
+        assert_eq!(amount(totals.total), "11.93");
+        assert_eq!(amount(totals.total_in_rate_currency), amount(11.93 * 36.5));
+        assert_eq!(InvoiceItem::new("y", 0.333, 10.0).subtotal(), 3.33);
+    }
+
+    #[test]
+    fn empty_invoice_totals_are_positive_zero() {
+        let totals = InvoiceTotals::of(&[], &[], 1.0);
+        assert_eq!(format!("{:.2}", totals.subtotal), "0.00");
+        assert_eq!(format!("{:.2}", totals.taxes_total), "0.00");
+        assert_eq!(format!("{:.2}", totals.total_in_rate_currency), "0.00");
+    }
+
+    #[test]
+    fn status_round_trips_its_exact_stored_value() {
+        for status in InvoiceStatus::ALL {
+            assert_eq!(InvoiceStatus::parse(status.as_str()), Ok(status));
+        }
+        assert_eq!(InvoiceStatus::default(), InvoiceStatus::Pending);
+        assert_eq!(InvoiceStatus::Pending.as_str(), "PENDIENTE");
+        assert_eq!(InvoiceStatus::Paid.as_str(), "PAGADA");
+        assert_eq!(InvoiceStatus::Voided.as_str(), "ANULADA");
+        for bad in ["", "pagada", " PAGADA", "PAID"] {
+            assert_eq!(
+                InvoiceStatus::parse(bad).unwrap_err().code,
+                ErrorCode::InvoiceStatusInvalid
+            );
+        }
+    }
+
+    #[test]
+    fn next_invoice_number_keeps_format_and_uses_highest() {
+        let none: [&str; 0] = [];
+        assert_eq!(next_invoice_number(&none), "000001");
+        assert_eq!(next_invoice_number(&["000007", "000003"]), "000008");
+        assert_eq!(next_invoice_number(&["000007", "000003", "F0999"]), "F1000");
+        assert_eq!(next_invoice_number(&["F0009"]), "F0010");
+        assert_eq!(next_invoice_number(&["ABC", "  12 "]), "13");
+        assert_eq!(next_invoice_number(&["ABC"]), "000001");
+    }
+
+    fn valid_input() -> InvoiceInput {
+        InvoiceInput {
+            invoice_number: "  000001 ".into(),
+            date: "2026-11-20".into(),
+            client_id: 7,
+            notes: "  note ".into(),
+            currency_code: " usd ".into(),
+            currency_symbol: " ".into(),
+            exchange_rate: 1.0 / 40.0,
+            rate_currency_code: "ves".into(),
+            rate_currency_symbol: "Bs".into(),
+            items: vec![
+                InvoiceItemInput {
+                    description: "  Service ".into(),
+                    quantity: 2.0,
+                    unit_price: 50.0,
+                },
+                InvoiceItemInput {
+                    description: "   ".into(),
+                    quantity: 0.0,
+                    unit_price: -1.0,
+                },
+            ],
+            taxes: vec![InvoiceTaxInput {
+                tax_id: Some(1),
+                name: "IVA".into(),
+                rate: 16.0,
+            }],
+        }
+    }
+
+    fn code(input: InvoiceInput, client_ok: bool) -> ErrorCode {
+        input.prepare(client_ok).unwrap_err().code
+    }
+
+    #[test]
+    fn prepare_normalizes_and_drops_blank_items() {
+        let draft = valid_input().prepare(true).unwrap();
+        assert_eq!(draft.invoice_number, "000001");
+        assert_eq!(draft.notes, "note");
+        assert_eq!(draft.currency_code, "USD");
+        assert_eq!(draft.currency_symbol, "USD");
+        assert_eq!(draft.rate_currency_code, "VES");
+        assert_eq!(draft.items, vec![InvoiceItem::new("Service", 2.0, 50.0)]);
+        assert_eq!(draft.totals().total_in_rate_currency, 4640.0);
+    }
+
+    #[test]
+    fn prepare_forces_rate_one_for_the_same_currency() {
+        let draft = InvoiceInput {
+            rate_currency_code: "USD".into(),
+            exchange_rate: -5.0,
+            ..valid_input()
+        }
+        .prepare(true)
+        .unwrap();
+        assert_eq!(draft.exchange_rate, 1.0);
+    }
+
+    #[test]
+    fn prepare_applies_rules_in_order() {
+        assert_eq!(
+            code(
+                InvoiceInput {
+                    invoice_number: " ".into(),
+                    date: "bad".into(),
+                    ..valid_input()
+                },
+                false
+            ),
+            ErrorCode::InvoiceNumberRequired
+        );
+        assert_eq!(
+            code(
+                InvoiceInput {
+                    date: "2026-13-01".into(),
+                    ..valid_input()
+                },
+                false
+            ),
+            ErrorCode::InvoiceDateInvalid
+        );
+        assert_eq!(code(valid_input(), false), ErrorCode::InvoiceClientInvalid);
+        assert_eq!(
+            code(
+                InvoiceInput {
+                    client_id: 0,
+                    ..valid_input()
+                },
+                true
+            ),
+            ErrorCode::InvoiceClientInvalid
+        );
+        assert_eq!(
+            code(
+                InvoiceInput {
+                    currency_code: " ".into(),
+                    ..valid_input()
+                },
+                true
+            ),
+            ErrorCode::InvoiceCurrencyRequired
+        );
+        assert_eq!(
+            code(
+                InvoiceInput {
+                    rate_currency_code: "".into(),
+                    ..valid_input()
+                },
+                true
+            ),
+            ErrorCode::InvoiceRateCurrencyRequired
+        );
+        for rate in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                code(
+                    InvoiceInput {
+                        exchange_rate: rate,
+                        ..valid_input()
+                    },
+                    true
+                ),
+                ErrorCode::InvoiceExchangeRateInvalid
+            );
+        }
+        let bad_tax = InvoiceInput {
+            taxes: vec![InvoiceTaxInput {
+                tax_id: None,
+                name: "X".into(),
+                rate: 101.0,
+            }],
+            ..valid_input()
+        }
+        .prepare(true)
+        .unwrap_err();
+        assert_eq!(bad_tax.code, ErrorCode::InvoiceTaxInvalid);
+        assert_eq!(bad_tax.param(ErrorParam::Name), Some("X"));
+        assert_eq!(
+            code(
+                InvoiceInput {
+                    taxes: vec![InvoiceTaxInput {
+                        tax_id: None,
+                        name: " ".into(),
+                        rate: 1.0,
+                    }],
+                    ..valid_input()
+                },
+                true
+            ),
+            ErrorCode::InvoiceTaxInvalid
+        );
+        assert_eq!(
+            code(
+                InvoiceInput {
+                    items: vec![],
+                    ..valid_input()
+                },
+                true
+            ),
+            ErrorCode::InvoiceItemsRequired
+        );
+        let quantity = InvoiceInput {
+            items: vec![InvoiceItemInput {
+                description: "Q".into(),
+                quantity: 0.0,
+                unit_price: 1.0,
+            }],
+            ..valid_input()
+        }
+        .prepare(true)
+        .unwrap_err();
+        assert_eq!(quantity.code, ErrorCode::InvoiceQuantityInvalid);
+        assert_eq!(quantity.param(ErrorParam::Description), Some("Q"));
+        assert_eq!(
+            code(
+                InvoiceInput {
+                    items: vec![InvoiceItemInput {
+                        description: "P".into(),
+                        quantity: 1.0,
+                        unit_price: -0.01,
+                    }],
+                    ..valid_input()
+                },
+                true
+            ),
+            ErrorCode::InvoiceUnitPriceInvalid
+        );
+    }
+
+    #[test]
+    fn filter_ignores_empty_values_and_normalizes_the_document() {
+        let filter = InvoiceFilterInput {
+            number: " 0001 ".into(),
+            client_document: "j-12.345 678".into(),
+            date_from: "".into(),
+            date_to: " ".into(),
+        }
+        .prepare()
+        .unwrap();
+        assert_eq!(filter.number.as_deref(), Some("0001"));
+        assert_eq!(filter.client_document.as_deref(), Some("J12345678"));
+        assert_eq!(filter.date_from, None);
+        assert_eq!(
+            InvoiceFilterInput::default().prepare().unwrap(),
+            InvoiceFilter::default()
+        );
+    }
+
+    #[test]
+    fn filter_rejects_bad_dates_and_inverted_ranges() {
+        let with = |from: &str, to: &str| {
+            InvoiceFilterInput {
+                date_from: from.into(),
+                date_to: to.into(),
+                ..InvoiceFilterInput::default()
+            }
+            .prepare()
+        };
+        assert_eq!(
+            with("x", "").unwrap_err().code,
+            ErrorCode::InvoiceFilterDateFromInvalid
+        );
+        assert_eq!(
+            with("", "2026-02-30").unwrap_err().code,
+            ErrorCode::InvoiceFilterDateToInvalid
+        );
+        assert_eq!(
+            with("2026-02-01", "2026-01-01").unwrap_err().code,
+            ErrorCode::InvoiceFilterDateRangeInvalid
+        );
+        assert!(with("2026-01-01", "2026-01-01").is_ok());
+    }
+}

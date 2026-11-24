@@ -1,0 +1,45 @@
+meta {
+  name: Create tax
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/taxes
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "name": "IVA",
+    "rate": 16.0,
+    "is_default": true,
+    "active": true
+  }
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setEnvVar("taxId", res.body.id);
+  }
+}
+
+docs {
+  Creates a catalog tax. Owner only.
+
+  - Trimmed name required (`422 tax.name_required`); rate finite within 0..=100 (`422 tax.rate_invalid`).
+  - An inactive tax is stored with `is_default = false`.
+  - `409 tax.name_duplicated` (case-insensitive, per account).
+  - `201 Tax`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

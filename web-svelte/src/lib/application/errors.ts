@@ -1,0 +1,60 @@
+import type { Params } from '#lib/i18n/catalog';
+
+export type AppErrorKind =
+	| { kind: 'server'; status: number; code: string; message: string }
+	| { kind: 'unauthorized'; message: string }
+	| { kind: 'transport'; detail: string }
+	| { kind: 'read_only' }
+	| { kind: 'no_session' }
+	/** An export was requested with no invoice selected; nothing is sent. */
+	| { kind: 'nothing_selected' }
+	| { kind: 'unexpected_response'; status: number };
+
+export class AppError extends Error {
+	constructor(readonly detail: AppErrorKind) {
+		super(detail.kind);
+		this.name = 'AppError';
+	}
+
+	get isUnauthorized(): boolean {
+		return this.detail.kind === 'unauthorized';
+	}
+
+	/** True when the server answered with this error code. */
+	hasCode(code: string): boolean {
+		return this.detail.kind === 'server' && this.detail.code === code;
+	}
+
+	serverMessage(): string | null {
+		const detail = this.detail;
+		return detail.kind === 'server' || detail.kind === 'unauthorized' ? detail.message : null;
+	}
+
+	/** i18n key (and its parameters) describing this error. */
+	messageKey(): [string, Params?] {
+		const detail = this.detail;
+		switch (detail.kind) {
+			case 'server':
+				return ['err.server'];
+			case 'unauthorized':
+				return ['err.session_expired'];
+			case 'transport':
+				return ['err.connection', { detail: detail.detail }];
+			case 'read_only':
+				return ['err.read_only'];
+			case 'no_session':
+				return ['err.no_session'];
+			case 'nothing_selected':
+				return ['invoices.export_none_selected'];
+			case 'unexpected_response':
+				return ['err.unexpected_response', { status: detail.status }];
+		}
+	}
+}
+
+/** Wraps anything thrown into an AppError (unknown failures become transport errors). */
+export function toAppError(error: unknown): AppError {
+	if (error instanceof AppError) return error;
+	const detail = error instanceof Error ? error.message : String(error);
+	return new AppError({ kind: 'transport', detail });
+}

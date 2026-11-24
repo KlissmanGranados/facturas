@@ -1,0 +1,242 @@
+# API contract v1
+
+Single source of truth shared by `backend/`, `web/` and `desktop/`. The Bruno collection in `docs/api/` must match it request by request.
+
+## Conventions
+
+- Base path: `/api/v1`. JSON bodies (`Content-Type: application/json`) except attachment uploads (multipart) and downloads (raw bytes).
+- Authentication: `Authorization: Bearer <token>` on every endpoint except `GET /health` and `POST /auth/login`.
+- Language: clients send `Accept-Language: es` or `Accept-Language: en`. Every error `message` is localized with it. Unknown or missing language falls back to `DEFAULT_LOCALE` (default `es`).
+- Ids are 64-bit integers. Dates are `YYYY-MM-DD`. Timestamps are RFC 3339 UTC.
+- Money fields are JSON numbers. Every computed money value is rounded to cents per line before it is summed (same rule as the original desktop app: `round_money(x) = round(x * 100) / 100`).
+
+### Error envelope
+
+```json
+{ "error": { "code": "invoice.number_duplicated", "message": "Ya existe una factura con el número \"000001\"" } }
+```
+
+| Status | When |
+| --- | --- |
+| 400 | Malformed request (bad JSON, bad query value, bad multipart) |
+| 401 | Missing, invalid or expired token; wrong credentials on login |
+| 403 | Authenticated but not allowed (not admin; write on an account you only read; no access to the account) |
+| 404 | Resource does not exist inside the addressed account |
+| 413 | Uploaded file or request body larger than the configured limit |
+| 409 | Uniqueness conflict (username, client document, invoice number, tax name, duplicated grant) or delete blocked (client with invoices) |
+| 422 | Validation error (business rules) |
+| 500 | Unexpected error (message is generic, details only in server logs) |
+
+Clients show `error.message` as-is. On 401 clients drop the session and go back to login.
+
+## Users and auth
+
+`User`:
+
+```json
+{ "id": 1, "username": "admin", "display_name": "Administrator", "role": "admin", "created_at": "2026-11-20T10:00:00Z" }
+```
+
+`role` is `admin` or `user`. `UserSummary` is `{ "id", "username", "display_name" }`.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/health` | | `200 { "status": "ok" }` |
+| POST | `/auth/login` | `{ "username", "password" }` | `200 { "token", "expires_at", "user": User }` |
+| GET | `/me` | | `200 User` |
+| GET | `/users` | | `200 [User]` ordered by username. Admin only (403 otherwise) |
+| POST | `/users` | `{ "username", "display_name", "password", "role" }` | `201 User`. Admin only |
+
+Rules:
+
+- Username is trimmed and lowercased; 3 to 32 characters from `a-z`, `0-9`, `.`, `_`, `-`. Duplicated username: 409.
+- Display name is trimmed and required.
+- Password: at least 8 characters. Stored only as an Argon2id hash.
+- `role` must be `admin` or `user`.
+- Login with an unknown user or wrong password returns the same 401 message (no user enumeration).
+- On startup, when no admin exists and `ADMIN_USERNAME` / `ADMIN_PASSWORD` are set, the backend creates that admin.
+
+## Accounts and read access
+
+Every user owns exactly one account whose id is the user id. All business data (clients, taxes, invoices, attachments, settings) belongs to one account.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/accounts` | | `200 [{ "owner": UserSummary, "permission": "owner" \| "read" }]`: the caller's own account first, then the accounts shared with the caller ordered by username |
+| GET | `/me/grants` | | `200 [{ "reader": UserSummary, "created_at" }]`: users who can read the caller's account |
+| POST | `/me/grants` | `{ "username" }` | `201 { "reader": UserSummary, "created_at" }` |
+| DELETE | `/me/grants/{reader_id}` | | `204` |
+
+Rules:
+
+- Granting to yourself: 422. Unknown username: 404. Already granted: 409.
+- Revoking a reader who has no grant: 404. Revoking takes effect on the reader's next request.
+- A reader can call every `GET` below on the shared account. Any `POST`, `PUT` or `DELETE` on an account other than the caller's own: 403. No access at all: 403.
+
+## Account resources
+
+Every path below is prefixed with `/accounts/{account_id}`.
+
+### Settings
+
+`Settings`:
+
+```json
+{
+  "currency_code": "USD", "currency_symbol": "$", "theme": "dark", "locale": "es",
+  "issuer_name": "", "issuer_document": "", "issuer_address": "", "issuer_phone": "", "issuer_email": ""
+}
+```
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/settings` | | `200 Settings` (defaults above when never saved) |
+| PUT | `/settings` | `Settings` | `200 Settings` as stored |
+
+Rules: every text is trimmed; `currency_code` is uppercased; code and symbol are required (422); `theme` is `dark` or `light`; `locale` is `es` or `en` (422 otherwise). Changing the currency never alters existing invoices.
+
+### Clients
+
+`Client`:
+
+```json
+{ "id": 1, "name": "Acme", "document_type": "RIF", "document_number": "J-123", "email": "", "phone": "", "address": "", "city": "", "invoice_count": 0 }
+```
+
+Request body: the same fields without `id` and `invoice_count`.
+
+| Method | Path | Response |
+| --- | --- | --- |
+| GET | `/clients` | `200 [Client]` ordered by name |
+| POST | `/clients` | `201 Client` |
+| PUT | `/clients/{id}` | `200 Client` |
+| DELETE | `/clients/{id}` | `204` |
+
+Rules (ported from `desktop/src/services/client_service.rs`): trim every field; uppercase `document_number`; name required (422); document number required (422); non-empty email must be plausible (422); `document_type` + `document_number` unique inside the account (409); deleting a client that has invoices: 409 with the invoice count in the message.
+
+### Taxes
+
+`Tax`: `{ "id": 1, "name": "IVA", "rate": 16.0, "is_default": true, "active": true }`. Request body without `id`.
+
+| Method | Path | Response |
+| --- | --- | --- |
+| GET | `/taxes` | `200 [Tax]` ordered by name |
+| POST | `/taxes` | `201 Tax` |
+| PUT | `/taxes/{id}` | `200 Tax` |
+| DELETE | `/taxes/{id}` | `204` (invoices keep their copied name and rate) |
+
+Rules: trimmed name required (422); rate finite and within 0..=100 (422); an inactive tax is stored with `is_default = false`; name unique inside the account, case-insensitive (409).
+
+### Invoices
+
+`Invoice`:
+
+```json
+{
+  "id": 1, "invoice_number": "000001", "date": "2026-11-20",
+  "client_id": 1, "client_name": "Acme", "client_document_type": "RIF", "client_document_number": "J-123",
+  "notes": "",
+  "currency_code": "VES", "currency_symbol": "Bs", "exchange_rate": 40.0,
+  "rate_currency_code": "USD", "rate_currency_symbol": "$",
+  "items": [ { "id": 1, "description": "Service", "quantity": 2.0, "unit_price": 2000.0, "subtotal": 4000.0 } ],
+  "taxes": [ { "id": 1, "tax_id": 1, "name": "IVA", "rate": 16.0, "amount": 640.0 } ],
+  "subtotal": 4000.0, "taxes_total": 640.0, "total": 4640.0, "total_in_rate_currency": 116.0,
+  "attachment_count": 0, "status": "PENDIENTE"
+}
+```
+
+`status` is `PENDIENTE` (every new invoice, and every invoice that existed before migration `0003_invoice_status`), `PAGADA` or `ANULADA`. The request body of create/update has no status: create starts `PENDIENTE`, update keeps the current one. Only `PUT /invoices/{id}/status` changes it, and any status may follow any other.
+
+`exchange_rate` is the number of invoice-currency units worth 1 unit of the rate currency: `1 USD = 40.00 VES` above. `total_in_rate_currency = total / exchange_rate`. Databases created before migration `0002_invert_exchange_rate` stored the inverse; that migration inverts every stored rate so converted totals do not change.
+
+Request body (`InvoiceInput`): `invoice_number`, `date`, `client_id`, `notes`, `currency_code`, `currency_symbol`, `exchange_rate`, `rate_currency_code`, `rate_currency_symbol`, `items: [{ description, quantity, unit_price }]`, `taxes: [{ tax_id | null, name, rate }]`.
+
+| Method | Path | Response |
+| --- | --- | --- |
+| GET | `/invoices?number=&client_document=&date_from=&date_to=` | `200 [Invoice]` ordered by date desc, id desc. Empty parameters are ignored |
+| GET | `/invoices/next-number` | `200 { "invoice_number": "000008" }` |
+| GET | `/invoices/last-rate?currency_code=VES&rate_currency_code=USD` | `200 { "exchange_rate": 40.0 }` or `{ "exchange_rate": null }` |
+| GET | `/invoices/{id}` | `200 Invoice` |
+| GET | `/invoices/{id}/pdf` | `200 application/pdf` download (`Content-Disposition: attachment; filename="factura-000001.pdf"`, `invoice-…` in English). Readers allowed. Titled "Recibo de pago" ("Payment receipt" in English). Layout: issuer header, bill-to and currency blocks, items table that continues on new pages, totals with the rate-currency equivalent, notes and page footers. Labels and number formats follow the account `locale` |
+| POST | `/invoices` | `201 Invoice` |
+| PUT | `/invoices/{id}` | `200 Invoice` (items and taxes are replaced) |
+| PUT | `/invoices/{id}/status` | Body `{ "status": "PAGADA" }`. `200 Invoice`. Owner only (`403 access.read_only` for readers); a value other than the three exact strings: `422 invoice.status_invalid` |
+| POST | `/invoices/export` | Body `{ "invoice_ids": [1, 2], "local_timestamp": "2026-11-20T15:30:00" }` (`local_timestamp` optional: the client's wall clock, names the files; absent = server UTC). Queues an export and returns `202 Export` at once (see Exports). Readers allowed. Duplicate ids count once; empty list: `422 invoice.export_empty`; more than 500 ids: `422 invoice.export_too_many` (param `max`); any id outside the account: `404 invoice.not_found`; bad `local_timestamp`: `422 export.timestamp_invalid`. While an export of the same ids by the same user is still `processing`, the same export is returned instead of queueing another |
+| DELETE | `/invoices/{id}` | `204` (deletes items, taxes, attachments and their stored files) |
+
+Export archive layout, ids in request order. Names inside the archive follow the account `locale` (`es` shown first, `en` second); `facturador` is the product name and is not translated:
+
+```text
+facturador-20261120T153000.xlsx                 matrix: sheets Facturas, Conceptos, Impuestos (Invoices, Line items, Taxes)
+000001_20-11-2026_Empresa-anonima/              en: 000001_11-20-2026_Empresa-anonima/
+  000001_20-11-2026_Empresa-anonima_recibo.pdf  en: …_receipt.pdf (same document as GET /invoices/{id}/pdf)
+  000001_20-11-2026_Empresa-anonima_adjunto-1_Comprobante-pago.png    en: …_attachment-1_Comprobante-pago.png
+```
+
+Folder names are `<number>_<date>_<client name>` (`dd-mm-yyyy` in Spanish, `mm-dd-yyyy` in English), each part reduced to ASCII letters, digits and `-` (accents folded, spaces and `/ \ | + & _ -` become one `-`, other punctuation dropped, at most 60 characters); a client without a usable name becomes `cliente-<id>` / `client-<id>`. A repeated folder name gets `-2`, `-3`… Attachments keep their upload order and original extension; one whose stored file is missing is left out.
+
+Filter rules: `number` matches as a substring; `client_document` is normalized (uppercase, `-`, ` ` and `.` removed) and matched as a substring of the normalized client document; `date_from` / `date_to` are inclusive and must be valid dates (422); `date_from` after `date_to`: 422.
+
+Numbering rule (`next-number`): take every invoice number of the account that ends in digits, pick the one with the highest numeric value, keep its prefix and zero padding and add one (`000007` → `000008`, `F0009` → `F0010`). No invoices: `000001`.
+
+Save rules (ported from `desktop/src/services/invoice_service.rs::prepare`), in this order:
+
+1. Trim number and notes. Number required (422).
+2. Date must be a valid `YYYY-MM-DD` (422).
+3. `client_id` must be a client of the same account (422).
+4. Currency code trimmed and uppercased, required (422); empty symbol becomes the code.
+5. Rate currency code trimmed and uppercased, required (422); empty symbol becomes the code.
+6. When currency and rate currency are equal (case-insensitive) the rate is forced to `1`. The rate must be finite and > 0 (422).
+7. Every tax needs a non-empty name and a finite rate within 0..=100 (422).
+8. Items without description are dropped; descriptions are trimmed. At least one item (422). Quantity finite and > 0 (422). Unit price finite and >= 0 (422).
+9. Number unique inside the account (409).
+
+### Exports
+
+Exports are processed in the background (see `POST /invoices/export`). Each export belongs to the user who requested it: other users of the account, the owner included, get `404 export.not_found`. Every route needs read access to the account.
+
+`Export`:
+
+```json
+{
+  "id": 7, "status": "processing", "file_name": "facturador-20261121T153000.zip",
+  "invoice_count": 2, "size_bytes": null, "created_at": "2026-11-21T19:30:00Z",
+  "finished_at": null, "expires_at": null, "error_code": null
+}
+```
+
+`status` is `processing` (queued or being written), `finished`, `failed` or `expired`. `size_bytes` and `finished_at` are set when it finishes. A finished export is downloadable for 48 hours: `expires_at = finished_at + 48 h` (set for `finished` and `expired`, otherwise `null`). After that a background sweep (every minute) deletes the file from disk and the export stays listed as `expired`. `error_code` tells why it failed: `export.invoices_missing` (every selected invoice was deleted before processing), `export.archive_too_large` (over 4 GiB or 65 535 files), `export.attempts_exhausted` or `internal.unexpected` (after 3 attempts).
+
+| Method | Path | Response |
+| --- | --- | --- |
+| GET | `/exports` | `200 [Export]` of the current user, newest first |
+| GET | `/exports/{id}` | `200 Export` |
+| GET | `/exports/{id}/download` | `200 application/zip` streamed from disk, with `Content-Disposition: attachment; filename="<file_name>"` and `Content-Length`. `409 export.not_ready` while processing; `409 export.failed` when failed; `410 export.expired` once its 48 hours are over |
+| DELETE | `/exports/{id}` | `204`. Removes the export and its file (any status, `expired` included); an export still processing is cancelled |
+
+### Attachments
+
+`Attachment`: `{ "id": 1, "invoice_id": 1, "file_name": "receipt.pdf", "content_type": "application/pdf", "size_bytes": 1234, "created_at": "..." }`
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/invoices/{id}/attachments` | | `200 [Attachment]` ordered by id |
+| POST | `/invoices/{id}/attachments` | `multipart/form-data`, one or more parts named `file` | `201 [Attachment]` |
+| GET | `/invoices/{id}/attachments/{attachment_id}` | | `200` raw bytes with `Content-Type`, `X-Content-Type-Options: nosniff` and `Content-Disposition: attachment; filename="..."`; non-ASCII names add `filename*=UTF-8''...` (RFC 5987) next to an ASCII fallback, and clients must prefer `filename*` |
+| DELETE | `/invoices/{id}/attachments/{attachment_id}` | | `204` |
+
+Rules: each file at most `MAX_UPLOAD_BYTES` (413 otherwise); the original file name is kept for display and download only, stored files use generated names; an upload with no `file` part: 400.
+
+## Backend configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | required | PostgreSQL connection string |
+| `JWT_SECRET` | required | HMAC secret for tokens (at least 32 bytes) |
+| `JWT_TTL_MINUTES` | `720` | Token lifetime |
+| `BIND_ADDRESS` | `0.0.0.0:8080` | Listen address |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:8081` | Comma-separated origins allowed by CORS |
+| `ATTACHMENTS_DIR` | `./storage/attachments` | Where uploaded files are stored |
+| `MAX_UPLOAD_BYTES` | `10485760` | Per-file upload limit |
+| `DEFAULT_LOCALE` | `es` | Fallback language |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME` | unset | Bootstrap admin, created only when no admin exists |

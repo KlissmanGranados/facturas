@@ -1,0 +1,27 @@
+meta {
+  name: List attachments
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}/attachments
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Attachments of an invoice ordered by id. Readers allowed.
+
+  - `200 [Attachment]`; `404 invoice.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

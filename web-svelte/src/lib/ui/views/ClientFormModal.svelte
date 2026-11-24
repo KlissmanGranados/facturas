@@ -1,0 +1,93 @@
+<script lang="ts">
+	import { DOCUMENT_TYPES } from '#lib/domain';
+	import { t } from '#lib/i18n/index.svelte';
+	import { app } from '../app.svelte';
+	import { icons } from '../icons';
+	import { documentType } from '../labels';
+	import Modal from '../components/Modal.svelte';
+	import TextField from '../components/TextField.svelte';
+
+	const DOCUMENT_EXAMPLE = 'J-12345678-9';
+	const PHONE_EXAMPLE = '0414-0000000';
+	const FORM_ID = 'client-form';
+
+	const store = app();
+	// Mounted by the root layout only while `store.clientForm` is set; the
+	// form object stays the same while the dialog is open.
+	const form = store.clientForm!;
+	const editing = form.client.id !== null;
+	let busy = $state(false);
+
+	function close() {
+		store.clientForm = null;
+	}
+
+	async function save(event: SubmitEvent) {
+		event.preventDefault();
+		const account = store.account;
+		const current = store.clientForm;
+		if (!account || !current || busy) return;
+		const wasEditing = current.client.id !== null;
+		busy = true;
+		try {
+			const saved = await store.clientService.save(account, $state.snapshot(current.client));
+			const fromEditor = current.fromEditor;
+			store.clientForm = null;
+			await store.reload();
+			if (fromEditor && saved.id !== null) store.editor.invoice.clientId = saved.id;
+			store.toastOk(t(wasEditing ? 'toast.client_updated' : 'toast.client_created', { name: saved.name }));
+		} catch (error) {
+			const text = store.fail(error);
+			if (text && store.clientForm) store.clientForm.error = text;
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<Modal title={t(editing ? 'clients.edit' : 'clients.new')} width={620} onclose={close}>
+	<form id={FORM_ID} class="stack" novalidate onsubmit={save}>
+		<p class="muted hint">{t('form.required_hint')}</p>
+		<!-- svelte-ignore a11y_autofocus -->
+		<TextField label={t('field.name')} bind:value={form.client.name} placeholder={t('clients.name_hint')} required autofocus={!editing} />
+		<div class="grid-2">
+			<div class="field">
+				<label class="field-label" for="client-form-doc-type">{t('field.document_type')}<span class="required" aria-hidden="true">*</span></label>
+				<select id="client-form-doc-type" class="select" bind:value={form.client.documentType}>
+					{#each DOCUMENT_TYPES as type (type)}
+						<option value={type}>{documentType(type)}</option>
+					{/each}
+				</select>
+			</div>
+			<TextField
+				label={t('field.document_number')}
+				bind:value={form.client.documentNumber}
+				placeholder={t('hint.example', { value: DOCUMENT_EXAMPLE })}
+				required
+			/>
+		</div>
+		<div class="grid-2">
+			<TextField label={t('field.email')} bind:value={form.client.email} placeholder={t('clients.email_hint')} />
+			<TextField label={t('field.phone')} bind:value={form.client.phone} placeholder={PHONE_EXAMPLE} />
+		</div>
+		<TextField label={t('field.address')} bind:value={form.client.address} placeholder={t('clients.address_hint')} />
+		<div class="grid-2">
+			<TextField label={t('field.city')} bind:value={form.client.city} placeholder={t('clients.city_hint')} />
+		</div>
+		{#if form.error}
+			<div class="alert" role="alert">{form.error}</div>
+		{/if}
+	</form>
+
+	{#snippet footer()}
+		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy}>{icons.save} {t('clients.save')}</button>
+		<button type="button" class="btn" onclick={close}>{t('action.cancel')}</button>
+	{/snippet}
+</Modal>
+
+<style>
+	.hint {
+		margin: 0;
+		font-size: 12.5px;
+	}
+</style>

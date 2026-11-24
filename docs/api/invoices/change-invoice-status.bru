@@ -1,0 +1,36 @@
+meta {
+  name: Change invoice status
+  type: http
+  seq: 9
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}/status
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "status": "PAGADA"
+  }
+}
+
+docs {
+  Sets the payment status of an invoice: `PENDIENTE`, `PAGADA` or `ANULADA` (exact strings). New invoices start as `PENDIENTE`; any status may follow any other. Owner only.
+
+  - `200 Invoice` with the new `status`.
+  - `403 access.read_only` for readers.
+  - `404 invoice.not_found`.
+  - `422 invoice.status_invalid`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

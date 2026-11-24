@@ -1,0 +1,140 @@
+import {
+	billableItems,
+	parseDate,
+	PRESET_CURRENCIES,
+	toInvoiceTax,
+	type AppSettings,
+	type Client,
+	type Invoice,
+	type InvoiceItem,
+	type InvoiceTax,
+	type Tax
+} from '#lib/domain';
+
+/** Separator of the contact fields under the picked client. */
+export const LIST_SEPARATOR = '  ·  ';
+const LOCATION_SEPARATOR = ', ';
+
+/** A filter date triggers the search only when it is blank or a real date. */
+export function validOrEmpty(value: string): boolean {
+	return value.trim() === '' || parseDate(value) !== null;
+}
+
+/** Status shown next to a listed invoice: unsaved while the editor holds changes to it. */
+export function rowStatus(invoice: Invoice, editor: { invoice: Invoice; isDirty: boolean }): 'unsaved' | 'issued' {
+	return invoice.id !== null && editor.invoice.id === invoice.id && editor.isDirty ? 'unsaved' : 'issued';
+}
+
+/** The draft as it would be saved: only the lines with a description. */
+export function editorDocument(invoice: Invoice, items: InvoiceItem[]): Invoice {
+	return { ...invoice, items: billableItems(items) };
+}
+
+export function sameCurrency(a: string, b: string): boolean {
+	return a.trim().toUpperCase() === b.trim().toUpperCase();
+}
+
+export interface CurrencyOption {
+	code: string;
+	symbol: string;
+	name: string;
+	/** The invoice's rate (reference) currency. */
+	reference: boolean;
+}
+
+/**
+ * The preset currencies, plus the rate, account and invoice currencies when
+ * they are not presets (named by their code).
+ */
+export function currencyOptions(
+	invoice: Invoice,
+	settings: Pick<AppSettings, 'currencyCode' | 'currencySymbol'>,
+	nameOf: (code: string) => string
+): CurrencyOption[] {
+	const base = invoice.rateCurrencyCode;
+	const options = PRESET_CURRENCIES.map(([code, symbol]) => ({ code, symbol, name: nameOf(code) }));
+	const extra: Array<[string, string]> = [
+		[base, invoice.rateCurrencySymbol],
+		[settings.currencyCode, settings.currencySymbol],
+		[invoice.currencyCode, invoice.currencySymbol]
+	];
+	for (const [code, symbol] of extra) {
+		if (!options.some((option) => sameCurrency(option.code, code))) options.push({ code, symbol, name: code });
+	}
+	return options.map((option) => ({ ...option, reference: sameCurrency(option.code, base) }));
+}
+
+/** Rate for a newly picked currency: 1 for the reference one, else the last used (or 0). */
+export function exchangeRateFor(code: string, base: string, lastRate: number | null | undefined): number {
+	return sameCurrency(code, base) ? 1 : (lastRate ?? 0);
+}
+
+export function clientMatches(client: Client, query: string): boolean {
+	const needle = query.trim().toLowerCase();
+	return needle === '' || `${client.name} ${client.documentNumber}`.toLowerCase().includes(needle);
+}
+
+/** Email, phone and city of the picked client, the non-blank ones. */
+export function contactLine(client: Client): string {
+	return [client.email, client.phone, client.city].filter((value) => value.trim() !== '').join(LIST_SEPARATOR);
+}
+
+/** `address, city` on the invoice sheet. */
+export function locationLine(client: Client): string {
+	return [client.address.trim(), client.city.trim()].filter((value) => value !== '').join(LOCATION_SEPARATOR);
+}
+
+export interface CatalogTaxChoice {
+	tax: Tax;
+	on: boolean;
+	/** The rate stored on the invoice when applied, else the catalog rate. */
+	rate: number;
+	/** Applied with a rate that differs from the catalog. */
+	changed: boolean;
+}
+
+export interface ExtraTaxChoice {
+	tax: InvoiceTax;
+	/** Position in the applied taxes. */
+	index: number;
+}
+
+/** Active catalog taxes to tick, and applied taxes no longer in the active catalog. */
+export function taxChoices(catalog: Tax[], applied: InvoiceTax[]): { catalog: CatalogTaxChoice[]; extra: ExtraTaxChoice[] } {
+	const active = catalog.filter((tax) => tax.active);
+	const choices = active.map((tax) => {
+		const found = applied.find((item) => item.taxId === tax.id);
+		const rate = found ? found.rate : tax.rate;
+		return { tax, on: found !== undefined, rate, changed: found !== undefined && Math.abs(rate - tax.rate) > Number.EPSILON };
+	});
+	const extra = applied.flatMap((tax, index) =>
+		active.some((item) => item.id !== null && item.id === tax.taxId) ? [] : [{ tax, index }]
+	);
+	return { catalog: choices, extra };
+}
+
+/** Removes the catalog tax from the applied ones, or applies it with the catalog rate. */
+export function toggleTax(applied: InvoiceTax[], tax: Tax): InvoiceTax[] {
+	const position = applied.findIndex((item) => item.taxId === tax.id);
+	return position >= 0 ? applied.filter((_, i) => i !== position) : [...applied, toInvoiceTax(tax)];
+}
+
+/** Enter in line `index`: focus the next line, adding one after the last. */
+export function nextLine(index: number, count: number): { focus: number; add: boolean } {
+	return { focus: index + 1, add: index + 1 === count };
+}
+
+const sameFile = (a: File, b: File) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+
+/** Pending uploads plus the picked files that are not pending yet. */
+export function addPendingFiles(pending: File[], files: Iterable<File>): File[] {
+	const result = [...pending];
+	for (const file of files) if (!result.some((other) => sameFile(other, file))) result.push(file);
+	return result;
+}
+
+/** A number typed in an amount input, kept within `[0, max]`. */
+export function clampAmount(value: number | null | undefined, max: number): number {
+	if (value === null || value === undefined || !Number.isFinite(value)) return 0;
+	return Math.min(Math.max(value, 0), max);
+}

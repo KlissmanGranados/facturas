@@ -1,0 +1,36 @@
+meta {
+  name: Update tax
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/taxes/{{taxId}}
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "name": "IVA",
+    "rate": 16.0,
+    "is_default": true,
+    "active": true
+  }
+}
+
+docs {
+  Updates a catalog tax. Owner only. Same rules as create.
+
+  - `200 Tax`; `404 tax.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

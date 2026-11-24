@@ -1,0 +1,37 @@
+meta {
+  name: List invoices
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices?number=&client_document=&date_from=&date_to=
+  body: none
+  auth: bearer
+}
+
+params:query {
+  number: 
+  client_document: 
+  date_from: 
+  date_to: 
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Invoices of the account ordered by date desc, id desc. Readers allowed. Empty parameters are ignored.
+
+  - `number`: substring of the invoice number.
+  - `client_document`: normalized (uppercase, `-`, space and `.` removed) and matched as a substring of the normalized client document.
+  - `date_from` / `date_to`: inclusive `YYYY-MM-DD` (`422 invoice.filter_date_from_invalid`, `422 invoice.filter_date_to_invalid`); `date_from` after `date_to`: `422 invoice.filter_date_range_invalid`.
+  - `200 [Invoice]`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

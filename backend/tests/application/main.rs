@@ -1,0 +1,1331 @@
+mod fakes;
+
+use facturas_backend::application::Services;
+use facturas_backend::application::exports::MAX_EXPORT_INVOICES;
+use facturas_backend::application::ports::{ExportArchiver, ExportRepository};
+use facturas_backend::application::users::AdminBootstrap;
+use facturas_backend::domain::access::Permission;
+use facturas_backend::domain::attachment::UploadedFile;
+use facturas_backend::domain::client::ClientInput;
+use facturas_backend::domain::error::{ErrorCode, ErrorParam, Failure};
+use facturas_backend::domain::export::{ExportStatus, MAX_EXPORT_ATTEMPTS};
+use facturas_backend::domain::invoice::{
+    InvoiceFilterInput, InvoiceInput, InvoiceItemInput, InvoiceStatus, InvoiceTaxInput,
+};
+use facturas_backend::domain::settings::{Language, SettingsInput, Theme};
+use facturas_backend::domain::tax::TaxInput;
+use facturas_backend::domain::user::{Role, User, UserInput};
+
+use fakes::{FakeUpload, Memory};
+
+struct World {
+    memory: Memory,
+    services: Services,
+    admin: User,
+    owner: User,
+    reader: User,
+    stranger: User,
+}
+
+fn world() -> World {
+    let memory = Memory::default();
+    let services = memory.services();
+    World {
+        admin: memory.add_user("admin", Role::Admin),
+        owner: memory.add_user("owner", Role::User),
+        reader: memory.add_user("reader", Role::User),
+        stranger: memory.add_user("stranger", Role::User),
+        memory,
+        services,
+    }
+}
+
+async fn shared_world() -> World {
+    let world = world();
+    world
+        .services
+        .grants
+        .grant(&world.owner, "reader")
+        .await
+        .unwrap();
+    world
+}
+
+fn code<T: std::fmt::Debug>(result: Result<T, Failure>) -> ErrorCode {
+    result.unwrap_err().code
+}
+
+fn client_input(name: &str, document: &str) -> ClientInput {
+    ClientInput {
+        name: name.into(),
+        document_type: "RIF".into(),
+        document_number: document.into(),
+        ..ClientInput::default()
+    }
+}
+
+fn invoice_input(number: &str, client_id: i64) -> InvoiceInput {
+    InvoiceInput {
+        invoice_number: number.into(),
+        date: "2026-11-20".into(),
+        client_id,
+        currency_code: "USD".into(),
+        currency_symbol: "$".into(),
+        exchange_rate: 40.0,
+        rate_currency_code: "VES".into(),
+        rate_currency_symbol: "Bs".into(),
+        items: vec![InvoiceItemInput {
+            description: "Service".into(),
+            quantity: 2.0,
+            unit_price: 50.0,
+        }],
+        taxes: vec![],
+        ..InvoiceInput::default()
+    }
+}
+
+fn upload(name: &str, bytes: &[u8]) -> UploadedFile {
+    UploadedFile {
+        file_name: name.into(),
+        content_type: "text/plain".into(),
+        bytes: bytes.to_vec(),
+    }
+}
+
+#[tokio::test]
+async fn owner_has_owner_permission_and_others_need_a_grant() {
+    let w = shared_world().await;
+    let access = &w.services.access;
+    assert_eq!(
+        access.permission(&w.owner, w.owner.id).await.unwrap(),
+        Permission::Owner
+    );
+    assert_eq!(
+        access.permission(&w.reader, w.owner.id).await.unwrap(),
+        Permission::Read
+    );
+    assert_eq!(
+        code(access.permission(&w.stranger, w.owner.id).await),
+        ErrorCode::AccessDenied
+    );
+    assert_eq!(
+        code(access.permission(&w.admin, w.owner.id).await),
+        ErrorCode::AccessDenied
+    );
+    assert_eq!(
+        code(access.permission(&w.owner, 9999).await),
+        ErrorCode::AccessDenied
+    );
+}
+
+#[tokio::test]
+async fn owner_writes_and_reader_only_reads() {
+    let w = shared_world().await;
+    let clients = &w.services.clients;
+    clients
+        .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    assert_eq!(clients.list(&w.reader, w.owner.id).await.unwrap().len(), 1);
+    assert_eq!(
+        code(
+            clients
+                .create(&w.reader, w.owner.id, &client_input("B", "J-2"))
+                .await
+        ),
+        ErrorCode::AccessReadOnly
+    );
+    assert_eq!(
+        code(clients.list(&w.stranger, w.owner.id).await),
+        ErrorCode::AccessDenied
+    );
+    assert_eq!(
+        code(
+            clients
+                .create(&w.stranger, w.owner.id, &client_input("B", "J-2"))
+                .await
+        ),
+        ErrorCode::AccessDenied
+    );
+    assert_eq!(
+        code(
+            w.services
+                .settings
+                .save(&w.reader, w.owner.id, &SettingsInput::default())
+                .await
+        ),
+        ErrorCode::AccessReadOnly
+    );
+    assert_eq!(
+        code(w.services.taxes.delete(&w.reader, w.owner.id, 1).await),
+        ErrorCode::AccessReadOnly
+    );
+}
+
+#[tokio::test]
+async fn only_admins_list_and_create_users() {
+    let w = world();
+    let input = UserInput {
+        username: " New.User ".into(),
+        display_name: "New".into(),
+        password: "secret-password".into(),
+        role: "user".into(),
+    };
+    assert_eq!(
+        code(w.services.users.create(&w.owner, &input).await),
+        ErrorCode::AccessAdminRequired
+    );
+    assert_eq!(
+        code(w.services.users.list(&w.owner).await),
+        ErrorCode::AccessAdminRequired
+    );
+    let created = w.services.users.create(&w.admin, &input).await.unwrap();
+    assert_eq!(created.username, "new.user");
+    assert_eq!(created.role, Role::User);
+    assert_ne!(
+        w.memory.password_hash_of("new.user").unwrap(),
+        "secret-password"
+    );
+    assert_eq!(
+        code(w.services.users.create(&w.admin, &input).await),
+        ErrorCode::UserUsernameTaken
+    );
+    let usernames: Vec<String> = w
+        .services
+        .users
+        .list(&w.admin)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|user| user.username)
+        .collect();
+    assert_eq!(
+        usernames,
+        vec!["admin", "new.user", "owner", "reader", "stranger"]
+    );
+}
+
+#[tokio::test]
+async fn user_creation_validates_before_storing() {
+    let w = world();
+    let input = UserInput {
+        username: "ok-name".into(),
+        display_name: "Ok".into(),
+        password: "short".into(),
+        role: "user".into(),
+    };
+    assert_eq!(
+        code(w.services.users.create(&w.admin, &input).await),
+        ErrorCode::UserPasswordTooShort
+    );
+}
+
+#[tokio::test]
+async fn bootstrap_creates_the_admin_only_when_none_exists() {
+    let memory = Memory::default();
+    let services = memory.services();
+    let bootstrap = AdminBootstrap {
+        username: "Root".into(),
+        password: "root-password".into(),
+        display_name: None,
+    };
+    let created = services
+        .users
+        .bootstrap_admin(&bootstrap)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(created.username, "root");
+    assert_eq!(created.display_name, "root");
+    assert_eq!(created.role, Role::Admin);
+    assert!(
+        services
+            .users
+            .bootstrap_admin(&bootstrap)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn login_does_not_reveal_whether_the_user_exists() {
+    let w = world();
+    let session = w
+        .services
+        .auth
+        .login(" OWNER ", "password-owner")
+        .await
+        .unwrap();
+    assert_eq!(session.user.id, w.owner.id);
+    assert_eq!(
+        w.services
+            .auth
+            .authenticate(&session.token.token)
+            .await
+            .unwrap()
+            .id,
+        w.owner.id
+    );
+    let wrong = w.services.auth.login("owner", "nope").await.unwrap_err();
+    let unknown = w.services.auth.login("ghost", "nope").await.unwrap_err();
+    assert_eq!(wrong, unknown);
+    assert_eq!(wrong.code, ErrorCode::AuthInvalidCredentials);
+    assert_eq!(
+        code(w.services.auth.authenticate("garbage").await),
+        ErrorCode::AuthTokenInvalid
+    );
+    assert_eq!(
+        code(w.services.auth.authenticate("token-9999").await),
+        ErrorCode::AuthTokenInvalid
+    );
+}
+
+#[tokio::test]
+async fn grant_rules() {
+    let w = world();
+    let grants = &w.services.grants;
+    let grant = grants.grant(&w.owner, " Reader ").await.unwrap();
+    assert_eq!(grant.reader.id, w.reader.id);
+    assert_eq!(
+        code(grants.grant(&w.owner, "owner").await),
+        ErrorCode::GrantSelf
+    );
+    assert_eq!(
+        code(grants.grant(&w.owner, "ghost").await),
+        ErrorCode::UserNotFound
+    );
+    assert_eq!(
+        code(grants.grant(&w.owner, "reader").await),
+        ErrorCode::GrantDuplicated
+    );
+    let readers = grants.readers(&w.owner).await.unwrap();
+    assert_eq!(readers.len(), 1);
+    assert_eq!(readers[0].reader.username, "reader");
+}
+
+#[tokio::test]
+async fn revoke_removes_access_on_the_next_request() {
+    let w = shared_world().await;
+    w.services
+        .clients
+        .list(&w.reader, w.owner.id)
+        .await
+        .unwrap();
+    w.services
+        .grants
+        .revoke(&w.owner, w.reader.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        code(w.services.clients.list(&w.reader, w.owner.id).await),
+        ErrorCode::AccessDenied
+    );
+    assert_eq!(
+        code(w.services.grants.revoke(&w.owner, w.reader.id).await),
+        ErrorCode::GrantNotFound
+    );
+}
+
+#[tokio::test]
+async fn accounts_list_own_account_first_then_shared_by_username() {
+    let w = world();
+    w.services
+        .grants
+        .grant(&w.stranger, "reader")
+        .await
+        .unwrap();
+    w.services.grants.grant(&w.owner, "reader").await.unwrap();
+    let accounts = w.services.grants.accounts(&w.reader).await.unwrap();
+    let shape: Vec<(String, Permission)> = accounts
+        .into_iter()
+        .map(|account| (account.owner.username, account.permission))
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            ("reader".to_string(), Permission::Owner),
+            ("owner".to_string(), Permission::Read),
+            ("stranger".to_string(), Permission::Read),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn client_rules_are_scoped_per_account() {
+    let w = world();
+    let clients = &w.services.clients;
+    let acme = clients
+        .create(&w.owner, w.owner.id, &client_input(" Acme ", " j-1 "))
+        .await
+        .unwrap();
+    assert_eq!(acme.document_number, "J-1");
+    let duplicated = clients
+        .create(&w.owner, w.owner.id, &client_input("Other", "J-1"))
+        .await
+        .unwrap_err();
+    assert_eq!(duplicated.code, ErrorCode::ClientDocumentDuplicated);
+    assert_eq!(duplicated.param(ErrorParam::DocumentNumber), Some("J-1"));
+    clients
+        .create(&w.stranger, w.stranger.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    clients
+        .update(
+            &w.owner,
+            w.owner.id,
+            acme.id,
+            &client_input("Acme 2", "J-1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        code(
+            clients
+                .update(
+                    &w.stranger,
+                    w.stranger.id,
+                    acme.id,
+                    &client_input("X", "J-9")
+                )
+                .await
+        ),
+        ErrorCode::ClientNotFound
+    );
+    assert_eq!(
+        code(clients.delete(&w.stranger, w.stranger.id, acme.id).await),
+        ErrorCode::ClientNotFound
+    );
+}
+
+#[tokio::test]
+async fn client_with_invoices_cannot_be_deleted() {
+    let w = world();
+    let client = w
+        .services
+        .clients
+        .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    w.services
+        .invoices
+        .create(&w.owner, w.owner.id, invoice_input("000001", client.id))
+        .await
+        .unwrap();
+    let blocked = w
+        .services
+        .clients
+        .delete(&w.owner, w.owner.id, client.id)
+        .await
+        .unwrap_err();
+    assert_eq!(blocked.code, ErrorCode::ClientHasInvoices);
+    assert_eq!(blocked.param(ErrorParam::Count), Some("1"));
+    assert_eq!(
+        w.services.clients.list(&w.owner, w.owner.id).await.unwrap()[0].invoice_count,
+        1
+    );
+}
+
+#[tokio::test]
+async fn tax_names_are_unique_case_insensitively_per_account() {
+    let w = world();
+    let taxes = &w.services.taxes;
+    let input = |name: &str| TaxInput {
+        name: name.into(),
+        rate: 16.0,
+        is_default: true,
+        active: true,
+    };
+    let iva = taxes
+        .create(&w.owner, w.owner.id, &input("IVA"))
+        .await
+        .unwrap();
+    assert_eq!(
+        code(taxes.create(&w.owner, w.owner.id, &input(" iva ")).await),
+        ErrorCode::TaxNameDuplicated
+    );
+    taxes
+        .create(&w.stranger, w.stranger.id, &input("IVA"))
+        .await
+        .unwrap();
+    let inactive = taxes
+        .update(
+            &w.owner,
+            w.owner.id,
+            iva.id,
+            &TaxInput {
+                active: false,
+                ..input("IVA")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!inactive.is_default);
+    assert_eq!(
+        code(
+            taxes
+                .update(&w.stranger, w.stranger.id, iva.id, &input("X"))
+                .await
+        ),
+        ErrorCode::TaxNotFound
+    );
+    assert_eq!(
+        code(taxes.delete(&w.owner, w.owner.id, 9999).await),
+        ErrorCode::TaxNotFound
+    );
+}
+
+#[tokio::test]
+async fn invoice_rules_are_scoped_per_account() {
+    let w = world();
+    let own = w
+        .services
+        .clients
+        .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    let foreign = w
+        .services
+        .clients
+        .create(&w.stranger, w.stranger.id, &client_input("Other", "J-2"))
+        .await
+        .unwrap();
+    let foreign_tax = w
+        .services
+        .taxes
+        .create(
+            &w.stranger,
+            w.stranger.id,
+            &TaxInput {
+                name: "IVA".into(),
+                rate: 16.0,
+                is_default: false,
+                active: true,
+            },
+        )
+        .await
+        .unwrap();
+    let invoices = &w.services.invoices;
+    assert_eq!(
+        code(
+            invoices
+                .create(&w.owner, w.owner.id, invoice_input("1", foreign.id))
+                .await
+        ),
+        ErrorCode::InvoiceClientInvalid
+    );
+    let created = invoices
+        .create(
+            &w.owner,
+            w.owner.id,
+            InvoiceInput {
+                taxes: vec![InvoiceTaxInput {
+                    tax_id: Some(foreign_tax.id),
+                    name: "IVA".into(),
+                    rate: 16.0,
+                }],
+                ..invoice_input("000007", own.id)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.invoice.taxes[0].tax_id, None);
+    assert_eq!(created.invoice.totals().total, 116.0);
+    assert_eq!(created.client_name, "Acme");
+    let duplicated = invoices
+        .create(&w.owner, w.owner.id, invoice_input("000007", own.id))
+        .await
+        .unwrap_err();
+    assert_eq!(duplicated.code, ErrorCode::InvoiceNumberDuplicated);
+    assert_eq!(duplicated.param(ErrorParam::Number), Some("000007"));
+    assert_eq!(
+        invoices.next_number(&w.owner, w.owner.id).await.unwrap(),
+        "000008"
+    );
+    assert_eq!(
+        invoices
+            .next_number(&w.stranger, w.stranger.id)
+            .await
+            .unwrap(),
+        "000001"
+    );
+    invoices
+        .update(
+            &w.owner,
+            w.owner.id,
+            created.invoice.id,
+            invoice_input("000007", own.id),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        code(
+            invoices
+                .get(&w.stranger, w.stranger.id, created.invoice.id)
+                .await
+        ),
+        ErrorCode::InvoiceNotFound
+    );
+    assert_eq!(
+        code(
+            invoices
+                .update(
+                    &w.stranger,
+                    w.stranger.id,
+                    created.invoice.id,
+                    invoice_input("9", foreign.id)
+                )
+                .await
+        ),
+        ErrorCode::InvoiceNotFound
+    );
+    assert_eq!(
+        invoices
+            .last_exchange_rate(&w.owner, w.owner.id, "usd", "ves")
+            .await
+            .unwrap(),
+        Some(40.0)
+    );
+    assert_eq!(
+        code(
+            invoices
+                .list(
+                    &w.owner,
+                    w.owner.id,
+                    &InvoiceFilterInput {
+                        date_from: "2026-12-01".into(),
+                        date_to: "2026-01-01".into(),
+                        ..InvoiceFilterInput::default()
+                    }
+                )
+                .await
+        ),
+        ErrorCode::InvoiceFilterDateRangeInvalid
+    );
+}
+
+#[tokio::test]
+async fn settings_default_until_saved_and_never_touch_invoices() {
+    let w = shared_world().await;
+    let defaults = w
+        .services
+        .settings
+        .get(&w.reader, w.owner.id)
+        .await
+        .unwrap();
+    assert_eq!(defaults.currency_code, "USD");
+    let saved = w
+        .services
+        .settings
+        .save(
+            &w.owner,
+            w.owner.id,
+            &SettingsInput {
+                currency_code: "ves".into(),
+                currency_symbol: "Bs".into(),
+                theme: "light".into(),
+                locale: "en".into(),
+                ..SettingsInput::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved.currency_code, "VES");
+    assert_eq!(saved.theme, Theme::Light);
+    assert_eq!(saved.locale, Language::En);
+    assert_eq!(
+        w.services
+            .settings
+            .get(&w.reader, w.owner.id)
+            .await
+            .unwrap(),
+        saved
+    );
+}
+
+#[tokio::test]
+async fn attachments_upload_download_and_cleanup() {
+    let w = shared_world().await;
+    let client = w
+        .services
+        .clients
+        .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    let invoice = w
+        .services
+        .invoices
+        .create(&w.owner, w.owner.id, invoice_input("1", client.id))
+        .await
+        .unwrap();
+    let attachments = &w.services.attachments;
+    let id = invoice.invoice.id;
+    assert_eq!(
+        code(
+            attachments
+                .upload(&w.owner, w.owner.id, id, &mut FakeUpload::new(vec![]))
+                .await
+        ),
+        ErrorCode::AttachmentFileMissing
+    );
+    assert_eq!(
+        code(
+            attachments
+                .upload(
+                    &w.reader,
+                    w.owner.id,
+                    id,
+                    &mut FakeUpload::new(vec![Ok(upload("a.txt", b"a"))])
+                )
+                .await
+        ),
+        ErrorCode::AccessReadOnly
+    );
+    let failing = FakeUpload::new(vec![
+        Ok(upload("a.txt", b"a")),
+        Err(ErrorCode::AttachmentTooLarge.into()),
+    ]);
+    let mut failing = failing;
+    assert_eq!(
+        code(
+            attachments
+                .upload(&w.owner, w.owner.id, id, &mut failing)
+                .await
+        ),
+        ErrorCode::AttachmentTooLarge
+    );
+    assert_eq!(w.memory.file_count(), 0);
+    assert_eq!(w.memory.attachment_count(), 0);
+    let stored = attachments
+        .upload(
+            &w.owner,
+            w.owner.id,
+            id,
+            &mut FakeUpload::new(vec![
+                Ok(upload("a.txt", b"hello")),
+                Ok(upload("b.txt", b"bye")),
+            ]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[0].size_bytes, 5);
+    let download = attachments
+        .download(&w.reader, w.owner.id, id, stored[0].id)
+        .await
+        .unwrap();
+    assert_eq!(download.bytes, b"hello");
+    assert_eq!(
+        code(
+            attachments
+                .download(&w.stranger, w.owner.id, id, stored[0].id)
+                .await
+        ),
+        ErrorCode::AccessDenied
+    );
+    assert_eq!(
+        code(
+            attachments
+                .delete(&w.reader, w.owner.id, id, stored[0].id)
+                .await
+        ),
+        ErrorCode::AccessReadOnly
+    );
+    attachments
+        .delete(&w.owner, w.owner.id, id, stored[0].id)
+        .await
+        .unwrap();
+    assert_eq!(w.memory.file_count(), 1);
+    w.services
+        .invoices
+        .delete(&w.owner, w.owner.id, id)
+        .await
+        .unwrap();
+    assert_eq!(w.memory.file_count(), 0);
+    assert_eq!(
+        code(attachments.list(&w.owner, w.owner.id, id).await),
+        ErrorCode::InvoiceNotFound
+    );
+}
+
+#[tokio::test]
+async fn cors_preflight_allows_the_web_client() {
+    use std::sync::Arc;
+
+    use axum::body::Body;
+    use axum::http::header::{
+        ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
+        ACCESS_CONTROL_EXPOSE_HEADERS, ACCESS_CONTROL_REQUEST_HEADERS,
+        ACCESS_CONTROL_REQUEST_METHOD, ORIGIN,
+    };
+    use axum::http::{Method, Request, StatusCode};
+    use facturas_backend::infrastructure::export::files::LocalExportArchiver;
+    use facturas_backend::infrastructure::http::router::router;
+    use facturas_backend::infrastructure::http::state::AppState;
+    use facturas_backend::infrastructure::i18n::Catalog;
+    use facturas_backend::infrastructure::storage::local::LocalFileStorage;
+    use tower::ServiceExt;
+
+    let scratch = std::env::temp_dir().join(format!("facturas-cors-{}", std::process::id()));
+    let storage = Arc::new(LocalFileStorage::new(scratch.join("a")).await.unwrap());
+    let state = AppState {
+        services: Arc::new(Memory::default().services()),
+        catalog: Arc::new(Catalog::load(Language::Es).unwrap()),
+        max_upload_bytes: 1024,
+        exports: Arc::new(
+            LocalExportArchiver::new(scratch.join("e"), storage)
+                .await
+                .unwrap(),
+        ),
+    };
+    let app = router(state, &["http://localhost:8081".to_string()]);
+    let preflight = Request::builder()
+        .method(Method::OPTIONS)
+        .uri("/api/v1/accounts/1/invoices/1/attachments/1")
+        .header(ORIGIN, "http://localhost:8081")
+        .header(ACCESS_CONTROL_REQUEST_METHOD, "DELETE")
+        .header(
+            ACCESS_CONTROL_REQUEST_HEADERS,
+            "authorization, content-type, accept-language",
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(preflight).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let headers = response.headers();
+    assert_eq!(
+        headers[ACCESS_CONTROL_ALLOW_ORIGIN],
+        "http://localhost:8081"
+    );
+    let methods = headers[ACCESS_CONTROL_ALLOW_METHODS]
+        .to_str()
+        .unwrap()
+        .to_uppercase();
+    for method in ["GET", "POST", "PUT", "DELETE", "OPTIONS"] {
+        assert!(methods.contains(method), "{methods}");
+    }
+    let allowed = headers[ACCESS_CONTROL_ALLOW_HEADERS]
+        .to_str()
+        .unwrap()
+        .to_lowercase();
+    for header in ["authorization", "content-type", "accept-language"] {
+        assert!(allowed.contains(header), "{allowed}");
+    }
+
+    let simple = Request::builder()
+        .uri("/api/v1/health")
+        .header(ORIGIN, "http://localhost:8081")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(simple).await.unwrap();
+    let exposed = response.headers()[ACCESS_CONTROL_EXPOSE_HEADERS]
+        .to_str()
+        .unwrap()
+        .to_lowercase();
+    assert!(exposed.contains("content-disposition"), "{exposed}");
+
+    let foreign = Request::builder()
+        .uri("/api/v1/health")
+        .header(ORIGIN, "http://evil.example")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(foreign).await.unwrap();
+    assert!(!response.headers().contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
+}
+
+#[tokio::test]
+async fn invoice_status_defaults_to_pending_and_only_the_owner_changes_it() {
+    let w = shared_world().await;
+    let client = w
+        .services
+        .clients
+        .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    let invoices = &w.services.invoices;
+    let created = invoices
+        .create(&w.owner, w.owner.id, invoice_input("1", client.id))
+        .await
+        .unwrap();
+    let id = created.invoice.id;
+    assert_eq!(created.invoice.status, InvoiceStatus::Pending);
+    assert_eq!(
+        code(
+            invoices
+                .set_status(&w.reader, w.owner.id, id, "PAGADA")
+                .await
+        ),
+        ErrorCode::AccessReadOnly
+    );
+    assert_eq!(
+        code(
+            invoices
+                .set_status(&w.owner, w.owner.id, id, "pagado")
+                .await
+        ),
+        ErrorCode::InvoiceStatusInvalid
+    );
+    assert_eq!(
+        code(
+            invoices
+                .set_status(&w.owner, w.owner.id, id + 99, "PAGADA")
+                .await
+        ),
+        ErrorCode::InvoiceNotFound
+    );
+    let paid = invoices
+        .set_status(&w.owner, w.owner.id, id, "PAGADA")
+        .await
+        .unwrap();
+    assert_eq!(paid.invoice.status, InvoiceStatus::Paid);
+    let edited = invoices
+        .update(&w.owner, w.owner.id, id, invoice_input("1", client.id))
+        .await
+        .unwrap();
+    assert_eq!(edited.invoice.status, InvoiceStatus::Paid);
+    let voided = invoices
+        .set_status(&w.owner, w.owner.id, id, "ANULADA")
+        .await
+        .unwrap();
+    assert_eq!(voided.invoice.status, InvoiceStatus::Voided);
+    let read = invoices.get(&w.reader, w.owner.id, id).await.unwrap();
+    assert_eq!(read.invoice.status, InvoiceStatus::Voided);
+}
+
+async fn export_world() -> (World, i64, i64) {
+    let w = shared_world().await;
+    let client = w
+        .services
+        .clients
+        .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    for number in ["000001", "000002"] {
+        ids.push(
+            w.services
+                .invoices
+                .create(&w.owner, w.owner.id, invoice_input(number, client.id))
+                .await
+                .unwrap()
+                .invoice
+                .id,
+        );
+    }
+    w.services
+        .attachments
+        .upload(
+            &w.owner,
+            w.owner.id,
+            ids[0],
+            &mut FakeUpload::new(vec![
+                Ok(upload("a.txt", b"alpha")),
+                Ok(upload("b.png", b"beta")),
+            ]),
+        )
+        .await
+        .unwrap();
+    (w, ids[0], ids[1])
+}
+
+#[tokio::test]
+async fn export_requests_are_validated_queued_and_idempotent() {
+    let (w, first, second) = export_world().await;
+    let exports = &w.services.exports;
+    let owner = w.owner.id;
+    assert_eq!(
+        code(exports.request(&w.owner, owner, &[], None).await),
+        ErrorCode::InvoiceExportEmpty
+    );
+    let too_many: Vec<i64> = (1..=i64::try_from(MAX_EXPORT_INVOICES).unwrap() + 1).collect();
+    let failure = exports
+        .request(&w.owner, owner, &too_many, None)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::InvoiceExportTooMany);
+    assert_eq!(
+        failure.param(ErrorParam::Max),
+        Some(MAX_EXPORT_INVOICES.to_string().as_str())
+    );
+    assert_eq!(
+        code(exports.request(&w.owner, owner, &[first, 999], None).await),
+        ErrorCode::InvoiceNotFound
+    );
+    assert_eq!(
+        code(exports.request(&w.stranger, owner, &[first], None).await),
+        ErrorCode::AccessDenied
+    );
+    assert_eq!(
+        code(
+            exports
+                .request(&w.owner, owner, &[first], Some("21/11/2026"))
+                .await
+        ),
+        ErrorCode::ExportTimestampInvalid
+    );
+    assert_eq!(w.memory.export_count(), 0, "nothing queued on errors");
+    assert_eq!(w.memory.wakes(), 0);
+
+    let queued = exports
+        .request(
+            &w.reader,
+            owner,
+            &[second, first, second],
+            Some("2026-11-21T08:05:09"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(queued.status(), ExportStatus::Processing);
+    assert_eq!(queued.invoice_ids, [second, first]);
+    assert_eq!(queued.file_name, "facturador-20261121T080509.zip");
+    assert_eq!(w.memory.wakes(), 1);
+    let again = exports
+        .request(&w.reader, owner, &[first, second], None)
+        .await
+        .unwrap();
+    assert_eq!(again.id, queued.id, "same selection while processing");
+    let owners = exports
+        .request(&w.owner, owner, &[first, second], None)
+        .await
+        .unwrap();
+    assert_ne!(owners.id, queued.id, "each requester has their own exports");
+    assert_eq!(w.memory.export_count(), 2);
+
+    let listed: Vec<i64> = exports
+        .list(&w.reader, owner)
+        .await
+        .unwrap()
+        .iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(listed, [queued.id]);
+    assert_eq!(
+        code(exports.get(&w.owner, owner, queued.id).await),
+        ErrorCode::ExportNotFound
+    );
+    assert_eq!(
+        code(exports.download(&w.reader, owner, queued.id).await),
+        ErrorCode::ExportNotReady
+    );
+}
+
+#[tokio::test]
+async fn the_worker_archives_queued_exports_in_request_order() {
+    let (w, first, second) = export_world().await;
+    let exports = &w.services.exports;
+    let owner = w.owner.id;
+    let queued = exports
+        .request(&w.reader, owner, &[second, first], None)
+        .await
+        .unwrap();
+    assert!(w.services.export_worker.run_once().await.unwrap());
+    assert!(!w.services.export_worker.run_once().await.unwrap());
+
+    let done = exports.download(&w.reader, owner, queued.id).await.unwrap();
+    assert_eq!(done.status(), ExportStatus::Finished);
+    assert_eq!(done.size_bytes, Some(200));
+    assert!(done.finished_at.is_some());
+    let bundle = w.memory.archive(queued.id).unwrap();
+    let numbers: Vec<&str> = bundle
+        .invoices
+        .iter()
+        .map(|entry| entry.document.view.invoice.invoice_number.as_str())
+        .collect();
+    assert_eq!(numbers, ["000002", "000001"]);
+    let files: Vec<&str> = bundle.invoices[1]
+        .attachments
+        .iter()
+        .map(|file| file.attachment.file_name.as_str())
+        .collect();
+    assert_eq!(files, ["a.txt", "b.png"]);
+    assert_eq!(
+        bundle.invoices[1]
+            .document
+            .client
+            .as_ref()
+            .map(|c| c.name.as_str()),
+        Some("Acme")
+    );
+    assert_eq!(bundle.stamp, done.stamp);
+
+    let fresh = exports
+        .request(&w.reader, owner, &[first, second], None)
+        .await
+        .unwrap();
+    assert_ne!(fresh.id, queued.id, "a finished export is not reused");
+}
+
+#[tokio::test]
+async fn internal_failures_are_retried_and_then_marked_failed() {
+    let (w, first, _) = export_world().await;
+    let exports = &w.services.exports;
+    let owner = w.owner.id;
+    let worker = &w.services.export_worker;
+
+    let flaky = exports
+        .request(&w.owner, owner, &[first], None)
+        .await
+        .unwrap();
+    w.memory
+        .fail_next_archives(vec![Failure::internal("disk full")]);
+    assert!(worker.run_once().await.unwrap());
+    assert_eq!(
+        exports
+            .get(&w.owner, owner, flaky.id)
+            .await
+            .unwrap()
+            .status(),
+        ExportStatus::Processing,
+        "queued again after one internal failure"
+    );
+    assert!(worker.run_once().await.unwrap());
+    let recovered = exports.get(&w.owner, owner, flaky.id).await.unwrap();
+    assert_eq!(recovered.status(), ExportStatus::Finished);
+    assert_eq!(recovered.attempts, 2);
+    assert_eq!(recovered.error_code, None);
+
+    let broken = exports
+        .request(&w.owner, owner, &[first], None)
+        .await
+        .unwrap();
+    let attempts = usize::try_from(MAX_EXPORT_ATTEMPTS).unwrap();
+    w.memory
+        .fail_next_archives(vec![Failure::internal("disk full"); attempts]);
+    for _ in 0..attempts {
+        assert!(worker.run_once().await.unwrap());
+    }
+    let failed = exports.get(&w.owner, owner, broken.id).await.unwrap();
+    assert_eq!(failed.status(), ExportStatus::Failed);
+    assert_eq!(failed.attempts, MAX_EXPORT_ATTEMPTS);
+    assert_eq!(failed.error_code.as_deref(), Some("internal.unexpected"));
+    assert_eq!(
+        code(exports.download(&w.owner, owner, broken.id).await),
+        ErrorCode::ExportFailed
+    );
+
+    let huge = exports
+        .request(&w.reader, owner, &[first], None)
+        .await
+        .unwrap();
+    w.memory
+        .fail_next_archives(vec![ErrorCode::ExportArchiveTooLarge.into()]);
+    assert!(worker.run_once().await.unwrap());
+    let too_large = exports.get(&w.reader, owner, huge.id).await.unwrap();
+    assert_eq!(too_large.status(), ExportStatus::Failed, "not retried");
+    assert_eq!(too_large.attempts, 1);
+    assert_eq!(
+        too_large.error_code.as_deref(),
+        Some("export.archive_too_large")
+    );
+}
+
+#[tokio::test]
+async fn crashed_attempts_are_taken_over_until_attempts_run_out() {
+    let (w, first, second) = export_world().await;
+    let exports = &w.services.exports;
+    let owner = w.owner.id;
+    let worker = &w.services.export_worker;
+
+    let job = exports
+        .request(&w.owner, owner, &[first], None)
+        .await
+        .unwrap();
+    let crashed = ExportRepository::claim(&w.memory, 600)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(crashed.id, job.id);
+    assert!(!worker.run_once().await.unwrap(), "lease still held");
+    w.memory.expire_leases();
+    assert!(worker.run_once().await.unwrap());
+    let done = exports.get(&w.owner, owner, job.id).await.unwrap();
+    assert_eq!(done.status(), ExportStatus::Finished);
+    assert_eq!(done.attempts, 2);
+    assert!(
+        !ExportRepository::complete(&w.memory, job.id, 1, 1)
+            .await
+            .unwrap(),
+        "the crashed attempt can no longer complete it"
+    );
+
+    let doomed = exports
+        .request(&w.owner, owner, &[second], None)
+        .await
+        .unwrap();
+    for _ in 0..MAX_EXPORT_ATTEMPTS {
+        ExportRepository::claim(&w.memory, 600)
+            .await
+            .unwrap()
+            .unwrap();
+        w.memory.expire_leases();
+    }
+    assert!(!worker.run_once().await.unwrap());
+    let exhausted = exports.get(&w.owner, owner, doomed.id).await.unwrap();
+    assert_eq!(exhausted.status(), ExportStatus::Failed);
+    assert_eq!(
+        exhausted.error_code.as_deref(),
+        Some("export.attempts_exhausted")
+    );
+}
+
+#[tokio::test]
+async fn deleting_an_export_removes_its_file_and_vanished_invoices_fail_the_job() {
+    let (w, first, second) = export_world().await;
+    let exports = &w.services.exports;
+    let owner = w.owner.id;
+    let worker = &w.services.export_worker;
+
+    let job = exports
+        .request(&w.reader, owner, &[first, second], None)
+        .await
+        .unwrap();
+    worker.run_once().await.unwrap();
+    assert!(w.memory.archive(job.id).is_some());
+    assert_eq!(
+        code(exports.delete(&w.owner, owner, job.id).await),
+        ErrorCode::ExportNotFound,
+        "only the requester manages an export"
+    );
+    exports.delete(&w.reader, owner, job.id).await.unwrap();
+    assert!(w.memory.archive(job.id).is_none());
+    assert_eq!(
+        code(exports.get(&w.reader, owner, job.id).await),
+        ErrorCode::ExportNotFound
+    );
+    assert_eq!(
+        code(exports.delete(&w.reader, owner, job.id).await),
+        ErrorCode::ExportNotFound
+    );
+
+    let orphan = exports
+        .request(&w.owner, owner, &[second], None)
+        .await
+        .unwrap();
+    w.services
+        .invoices
+        .delete(&w.owner, owner, second)
+        .await
+        .unwrap();
+    worker.run_once().await.unwrap();
+    let failed = exports.get(&w.owner, owner, orphan.id).await.unwrap();
+    assert_eq!(failed.status(), ExportStatus::Failed);
+    assert_eq!(
+        failed.error_code.as_deref(),
+        Some("export.invoices_missing")
+    );
+}
+
+#[tokio::test]
+async fn finished_exports_expire_after_48_hours_and_lose_their_file() {
+    let (w, first, second) = export_world().await;
+    let exports = &w.services.exports;
+    let owner = w.owner.id;
+    let worker = &w.services.export_worker;
+
+    let old = exports
+        .request(&w.reader, owner, &[first], None)
+        .await
+        .unwrap();
+    let recent = exports
+        .request(&w.reader, owner, &[second], None)
+        .await
+        .unwrap();
+    let failed = exports
+        .request(&w.reader, owner, &[first, second], None)
+        .await
+        .unwrap();
+    worker.run_once().await.unwrap();
+    worker.run_once().await.unwrap();
+    w.memory
+        .fail_next_archives(vec![ErrorCode::ExportArchiveTooLarge.into()]);
+    worker.run_once().await.unwrap();
+    let pending = exports
+        .request(&w.owner, owner, &[first], None)
+        .await
+        .unwrap();
+
+    w.memory.age_export(
+        old.id,
+        chrono::Duration::hours(48) + chrono::Duration::minutes(1),
+    );
+    w.memory.age_export(recent.id, chrono::Duration::hours(47));
+    assert_eq!(worker.expire_due().await.unwrap(), 1);
+    assert_eq!(worker.expire_due().await.unwrap(), 0, "already expired");
+
+    let expired = exports.get(&w.reader, owner, old.id).await.unwrap();
+    assert_eq!(expired.status(), ExportStatus::Expired);
+    assert_eq!(
+        expired.expires_at(),
+        expired
+            .finished_at
+            .map(|at| at + chrono::Duration::hours(48))
+    );
+    assert!(w.memory.archive(old.id).is_none(), "file deleted");
+    assert_eq!(
+        code(exports.download(&w.reader, owner, old.id).await),
+        ErrorCode::ExportExpired
+    );
+    assert_eq!(
+        exports.list(&w.reader, owner).await.unwrap().len(),
+        3,
+        "expired exports stay listed"
+    );
+    exports.delete(&w.reader, owner, old.id).await.unwrap();
+
+    assert_eq!(
+        exports
+            .download(&w.reader, owner, recent.id)
+            .await
+            .unwrap()
+            .status(),
+        ExportStatus::Finished
+    );
+    assert!(w.memory.archive(recent.id).is_some());
+    assert_eq!(
+        exports
+            .get(&w.reader, owner, failed.id)
+            .await
+            .unwrap()
+            .status(),
+        ExportStatus::Failed
+    );
+    assert_eq!(
+        exports
+            .get(&w.owner, owner, pending.id)
+            .await
+            .unwrap()
+            .status(),
+        ExportStatus::Processing
+    );
+}
+
+#[tokio::test]
+async fn a_late_attempt_never_replaces_the_winning_file() {
+    let (w, first, _) = export_world().await;
+    let exports = &w.services.exports;
+    let owner = w.owner.id;
+    let job = exports
+        .request(&w.owner, owner, &[first], None)
+        .await
+        .unwrap();
+    let crashed = ExportRepository::claim(&w.memory, 600)
+        .await
+        .unwrap()
+        .unwrap();
+    w.memory.expire_leases();
+    w.services.export_worker.run_once().await.unwrap();
+    let done = exports.get(&w.owner, owner, job.id).await.unwrap();
+    assert_eq!(done.attempts, 2);
+    assert_eq!(w.memory.archive(job.id).map(|b| b.attempt), Some(2));
+    // The crashed attempt resurfaces: it cannot complete, and removing its
+    // own file leaves the winner's file in place.
+    assert!(
+        !ExportRepository::complete(&w.memory, job.id, crashed.attempts, 1)
+            .await
+            .unwrap()
+    );
+    ExportArchiver::remove_attempt(&w.memory, job.id, crashed.attempts)
+        .await
+        .unwrap();
+    assert_eq!(w.memory.archive(job.id).map(|b| b.attempt), Some(2));
+}
