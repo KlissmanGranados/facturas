@@ -19,6 +19,10 @@ export interface UserSummary {
 export interface User extends UserSummary {
 	role: Role;
 	createdAt: string;
+	/** Address used to verify the account and to recover a lost second factor. */
+	email: string | null;
+	emailVerified: boolean;
+	mfaEnabled: boolean;
 }
 
 export interface NewUser {

@@ -35,6 +35,24 @@ export interface MfaChallenge {
 	mfaExpiresAt: string;
 }
 
+/** A completed login; `mfaReset` is true when email recovery just switched 2FA off. */
+export interface MfaLoginResult extends LoginResult {
+	mfaReset: boolean;
+}
+
+/** Where the recovery code was sent (masked) and until when it is valid. */
+export interface MfaEmailSent {
+	emailHint: string;
+	expiresAt: string;
+}
+
+/** Material to register the authenticator app. */
+export interface MfaSetup {
+	secret: string;
+	otpauthUrl: string;
+	qrPngBase64: string;
+}
+
 export interface ConnectionPort {
 	setToken(token: string | null): void;
 	setLocale(locale: Locale): void;
@@ -42,12 +60,27 @@ export interface ConnectionPort {
 
 export interface AuthPort {
 	login(username: string, password: string): Promise<LoginResult | MfaChallenge>;
+	/** Second login step: the authenticator code. */
+	loginMfa(mfaToken: string, code: string): Promise<MfaLoginResult>;
+	/** Emails the recovery code of a pending 2FA login. */
+	sendMfaEmail(mfaToken: string): Promise<MfaEmailSent>;
+	/** Logs in with the emailed code; the server disables 2FA. */
+	recoverMfa(mfaToken: string, code: string): Promise<MfaLoginResult>;
 	/** Renews the token (requires a not yet expired one). */
 	refresh(): Promise<SessionGrant>;
 	/** Revokes the session on the server. */
 	logout(): Promise<void>;
 	/** The signed-in user of the current token. */
 	me(): Promise<User>;
+}
+
+/** Email and two-step verification of the signed-in user; every call answers the updated user. */
+export interface SecurityPort {
+	setEmail(email: string): Promise<User>;
+	verifyEmail(code: string): Promise<User>;
+	mfaSetup(): Promise<MfaSetup>;
+	mfaEnable(code: string): Promise<User>;
+	mfaDisable(password: string, code: string): Promise<User>;
 }
 
 export interface UserPort {
@@ -138,6 +171,7 @@ export interface DocumentPort {
 
 export type Api = ConnectionPort &
 	AuthPort &
+	SecurityPort &
 	UserPort &
 	AccountPort &
 	ClientPort &

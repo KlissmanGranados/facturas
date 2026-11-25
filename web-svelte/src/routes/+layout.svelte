@@ -31,7 +31,7 @@
 	$effect(() => {
 		if (!store.ready) return;
 		if (!store.signedIn && !onLogin) void goto(paths.login, { replaceState: true });
-		else if (store.signedIn && onLogin) void goto(paths.home, { replaceState: true });
+		else if (store.signedIn && onLogin) void goto(store.takeLanding(), { replaceState: true });
 	});
 
 	// Leaving the editor with unsaved changes asks first (closing the tab too).

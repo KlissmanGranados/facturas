@@ -6,6 +6,7 @@
 	import { currencyName, localeName } from '../labels';
 	import PageHeader from '../components/PageHeader.svelte';
 	import TextField from '../components/TextField.svelte';
+	import SecuritySection from './SecuritySection.svelte';
 	import { sameSettings } from './parts/forms';
 
 	const PREVIEW_AMOUNT = 1234.56;
@@ -70,6 +71,8 @@
 			{/each}
 		</div>
 	</section>
+
+	<SecuritySection />
 
 	<fieldset class="stack" disabled={!store.canWrite}>
 		<section class="card">

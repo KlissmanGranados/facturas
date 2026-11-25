@@ -36,6 +36,20 @@ export interface UserSummaryDto {
 export interface UserDto extends UserSummaryDto {
 	role?: string;
 	created_at?: string;
+	email?: string | null;
+	email_verified?: boolean;
+	mfa_enabled?: boolean;
+}
+
+export interface MfaEmailResponse {
+	email_hint?: string;
+	expires_at?: string;
+}
+
+export interface MfaSetupResponse {
+	secret: string;
+	otpauth_url: string;
+	qr_png_base64: string;
 }
 
 /** The body also carries `refresh_token`, deliberately not modelled: the HttpOnly cookie is its only store. */
@@ -46,6 +60,7 @@ export interface LoginResponse {
 	mfa_required?: boolean;
 	mfa_token?: string;
 	mfa_expires_at?: string;
+	mfa_reset?: boolean;
 }
 
 export interface AccountDto {
@@ -147,7 +162,10 @@ export const toUserSummary = (dto: UserSummaryDto): UserSummary => ({
 export const toUser = (dto: UserDto): User => ({
 	...toUserSummary(dto),
 	role: parseRole(dto.role ?? ''),
-	createdAt: dto.created_at ?? ''
+	createdAt: dto.created_at ?? '',
+	email: dto.email ?? null,
+	emailVerified: dto.email_verified ?? false,
+	mfaEnabled: dto.mfa_enabled ?? false
 });
 
 export const fromNewUser = (user: NewUser) => ({

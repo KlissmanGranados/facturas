@@ -17,6 +17,9 @@ function build(overrides: Partial<AuthPort> = {}) {
 		me: async () => user,
 		refresh: async () => ({ token: 'new', expiresAt: '2099-02-01T00:00:00Z' }),
 		logout: async () => void log.push('logout'),
+		loginMfa: async () => ({ token: 'jwt', expiresAt: '2099-01-01T00:00:00Z', user, mfaReset: false }),
+		sendMfaEmail: async () => ({ emailHint: 'a***@x.co', expiresAt: '' }),
+		recoverMfa: async () => ({ token: 'jwt', expiresAt: '2099-01-01T00:00:00Z', user, mfaReset: true }),
 		...overrides
 	};
 	const accounts = { accounts: async () => [] } as unknown as AccountPort;
@@ -31,11 +34,42 @@ describe('AuthService', () => {
 		expect(session.expiresAt).toBe('2099-01-01T00:00:00Z');
 	});
 
-	it('rejects an MFA challenge for now with a generic error', async () => {
+	it('returns the MFA challenge without installing any token', async () => {
 		const { service, tokens } = build({
 			login: async () => ({ mfaRequired: true, mfaToken: 'm', mfaExpiresAt: '' })
 		});
-		await expect(service.login('a', 'b', 'es')).rejects.toBeInstanceOf(AppError);
+		const outcome = await service.login('a', 'b', 'es');
+		expect(outcome).toEqual({ mfaRequired: true, mfaToken: 'm', mfaExpiresAt: '' });
+		expect(tokens.filter((t) => t !== null)).toEqual([]);
+	});
+
+	it('completes the MFA step like a normal login and keeps no refresh token', async () => {
+		const { service, tokens } = build({
+			loginMfa: async () => ({ token: 'jwt2', expiresAt: '2099-01-01T00:00:00Z', user, mfaReset: false })
+		});
+		const done = await service.loginMfa('m', '123456', 'es');
+		expect(done.token).toBe('jwt2');
+		expect(done.mfaReset).toBe(false);
+		expect(tokens.at(-1)).toBe('jwt2');
+		expect(JSON.stringify(done)).not.toContain('refresh');
+	});
+
+	it('recovery reports the reset', async () => {
+		const { service, tokens } = build({
+			recoverMfa: async () => ({ token: 'jwt3', expiresAt: '2099-01-01T00:00:00Z', user, mfaReset: true })
+		});
+		const done = await service.recoverMfa('m', '123456', 'es');
+		expect(done.mfaReset).toBe(true);
+		expect(tokens.at(-1)).toBe('jwt3');
+	});
+
+	it('forgets the token when the MFA step fails', async () => {
+		const { service, tokens } = build({
+			loginMfa: async () => {
+				throw new AppError({ kind: 'unauthorized', message: 'x', code: 'mfa.token_invalid' });
+			}
+		});
+		await expect(service.loginMfa('m', '1', 'es')).rejects.toBeInstanceOf(AppError);
 		expect(tokens.at(-1)).toBeNull();
 	});
 

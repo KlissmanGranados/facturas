@@ -44,7 +44,8 @@ import {
 	WithholdingService,
 	UserService
 } from '#lib/application/services';
-import { AuthService, Session } from '#lib/application/session';
+import { AuthService, Session, type Granted } from '#lib/application/session';
+import { LOGIN_START, afterError, backToCode, challenged, emailSent, lostFactor, type LoginState } from '#lib/application/login-flow';
 import { ExpiryWatcher } from '#lib/application/expiry';
 import { SessionSync, TokenStore, type SessionMessage } from '#lib/application/session-sync';
 import type { DocumentPort } from '#lib/application/ports';
@@ -159,6 +160,11 @@ export class AppStore {
 
 	loginLocale = $state<Locale>(DEFAULT_LOCALE);
 	loginError = $state<string | null>(null);
+	/** Step of the sign-in form (password, 2FA code, email recovery). */
+	loginState = $state<LoginState>(LOGIN_START);
+	/** Set after an email recovery switched 2FA off: Settings > Security asks to set it up again. */
+	mfaResetNotice = $state(false);
+	private landing: string | null = null;
 
 	ownSettings = $state<AppSettings>(defaultSettings());
 	/** Settings of the active account (currency, issuer). */
@@ -351,15 +357,110 @@ export class AppStore {
 		const locale = this.loginLocale;
 		this.applyLocale(locale);
 		try {
-			const { session, settings, token, expiresAt } = await this.auth.login(username, password, locale);
-			this.tokens.save(token, expiresAt);
-			this.sync.broadcast({ type: 'token', token, expiresAt });
-			this.loginError = null;
-			this.startSession(session, settings);
+			const outcome = await this.auth.login(username, password, locale);
+			if ('mfaRequired' in outcome) {
+				this.loginError = null;
+				this.loginState = challenged(outcome);
+				return false;
+			}
+			this.finishLogin(outcome);
 			return true;
 		} catch (error) {
 			this.loginError = errorText(error);
 			return false;
+		}
+	}
+
+	/** Second step: the authenticator code (or the emailed one while recovering). */
+	async submitCode(code: string): Promise<boolean> {
+		const state = this.loginState;
+		if (state.step === 'password') return false;
+		return this.secondStep(
+			state.step === 'recovery'
+				? this.auth.recoverMfa(state.token, code, this.loginLocale)
+				: this.auth.loginMfa(state.token, code, this.loginLocale)
+		);
+	}
+
+	/** "Perdí mi segundo factor": show the recovery step (nothing is sent yet). */
+	lostSecondFactor(): void {
+		this.loginError = null;
+		this.loginState = lostFactor(this.loginState);
+	}
+
+	backToCode(): void {
+		this.loginError = null;
+		this.loginState = backToCode(this.loginState);
+	}
+
+	/** Cancels the second step and shows the password form again. */
+	backToPassword(): void {
+		this.loginError = null;
+		this.loginState = LOGIN_START;
+	}
+
+	async sendRecoveryEmail(): Promise<boolean> {
+		const state = this.loginState;
+		if (state.step !== 'recovery') return false;
+		try {
+			const sent = await this.auth.sendMfaEmail(state.token);
+			this.loginError = null;
+			this.loginState = emailSent(this.loginState, sent.emailHint);
+			return true;
+		} catch (error) {
+			return this.failSecondStep(error);
+		}
+	}
+
+	private async secondStep(work: Promise<Granted>): Promise<boolean> {
+		try {
+			this.finishLogin(await work);
+			return true;
+		} catch (error) {
+			return this.failSecondStep(error);
+		}
+	}
+
+	/** An expired MFA token returns to the password step with a message; other errors keep the step. */
+	private failSecondStep(error: unknown): false {
+		const appError = toAppError(error);
+		this.loginState = afterError(this.loginState, appError);
+		this.loginError = errorText(appError);
+		return false;
+	}
+
+	/** Adopts a granted session exactly as a password-only login does. */
+	private finishLogin(granted: Granted): void {
+		const { session, settings, token, expiresAt, mfaReset } = granted;
+		this.tokens.save(token, expiresAt);
+		this.sync.broadcast({ type: 'token', token, expiresAt });
+		this.loginError = null;
+		this.loginState = LOGIN_START;
+		this.mfaResetNotice = mfaReset;
+		this.landing = mfaReset ? `${paths.settings}#security` : null;
+		this.startSession(session, settings);
+	}
+
+	/** Where to go right after signing in (consumed once). */
+	takeLanding(): string {
+		const to = this.landing ?? paths.home;
+		this.landing = null;
+		return to;
+	}
+
+	/** Replaces the signed-in user with the one the server just returned (email/2FA changes). */
+	applyUser(user: User): void {
+		if (!this.session) return;
+		this.session.user = user;
+		this.syncSession();
+	}
+
+	/** Runs a security call: the updated value, or the text to show (null when the session ended). */
+	async attempt<T>(work: Promise<T>): Promise<{ value: T } | { error: string | null }> {
+		try {
+			return { value: await work };
+		} catch (error) {
+			return { error: this.fail(error) };
 		}
 	}
 
@@ -445,6 +546,7 @@ export class AppStore {
 	}
 
 	private endSession(): void {
+		this.mfaResetNotice = false;
 		this.expiry.stop();
 		this.expiryRemainingMs = null;
 		this.tokens.clear();

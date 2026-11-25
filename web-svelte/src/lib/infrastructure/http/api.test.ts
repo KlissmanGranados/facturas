@@ -228,6 +228,32 @@ describe('HttpApi', () => {
 			expect(await api.login('a', 'p')).toEqual({ mfaRequired: true, mfaToken: 'm', mfaExpiresAt: '2099-01-01T00:00:00Z' });
 		});
 
+		it('completes the MFA login with the code and never exposes the refresh token', async () => {
+			const { calls, api } = fakeServer(200, grant);
+			const result = await api.loginMfa('m1', '123456');
+			expect(calls[0].url).toBe('http://h:8080/api/v1/auth/login/mfa');
+			expect(calls[0].method).toBe('POST');
+			expect(calls[0].body).toEqual({ mfa_token: 'm1', code: '123456' });
+			expect(result).toMatchObject({ token: 'new', mfaReset: false });
+			expect(JSON.stringify(result)).not.toContain('SECRET');
+		});
+
+		it('asks for the recovery email and returns the masked address', async () => {
+			const { calls, api } = fakeServer(200, { email_hint: 'a***@example.com', expires_at: '2099-01-01T00:00:00Z' });
+			expect(await api.sendMfaEmail('m1')).toEqual({ emailHint: 'a***@example.com', expiresAt: '2099-01-01T00:00:00Z' });
+			expect(calls[0].url).toBe('http://h:8080/api/v1/auth/login/mfa/email');
+			expect(calls[0].body).toEqual({ mfa_token: 'm1' });
+		});
+
+		it('recovers with the email code and reports that MFA was reset', async () => {
+			const { calls, api } = fakeServer(200, { ...grant, mfa_reset: true });
+			const result = await api.recoverMfa('m1', '654321');
+			expect(calls[0].url).toBe('http://h:8080/api/v1/auth/login/mfa/recover');
+			expect(calls[0].body).toEqual({ mfa_token: 'm1', code: '654321' });
+			expect(result.mfaReset).toBe(true);
+			expect(JSON.stringify(result)).not.toContain('SECRET');
+		});
+
 		it('posts the logout with the bearer token', async () => {
 			const { calls, api } = fakeServer(204, '');
 			api.setToken('old');
@@ -248,5 +274,55 @@ describe('HttpApi', () => {
 			const error = mapError(429, JSON.stringify({ error: { code: 'auth.rate_limited', message: 'Too many' } }));
 			expect(error.serverMessage()).toBe('Too many');
 		});
+	});
+});
+
+describe('HttpApi security', () => {
+	const userDto = { id: 1, username: 'ana', email: 'a@b.co', email_verified: true, mfa_enabled: true };
+
+	it('maps email and mfa flags on the user', async () => {
+		const { api } = fakeServer(200, userDto);
+		expect(await api.me()).toMatchObject({ email: 'a@b.co', emailVerified: true, mfaEnabled: true });
+	});
+
+	it('defaults missing flags', async () => {
+		const { api } = fakeServer(200, { id: 1, username: 'ana' });
+		expect(await api.me()).toMatchObject({ email: null, emailVerified: false, mfaEnabled: false });
+	});
+
+	it('sets the email', async () => {
+		const { calls, api } = fakeServer(200, userDto);
+		api.setToken('t');
+		await api.setEmail('a@b.co');
+		expect(calls[0].url).toBe('http://h:8080/api/v1/me/email');
+		expect(calls[0].method).toBe('PUT');
+		expect(calls[0].body).toEqual({ email: 'a@b.co' });
+		expect(calls[0].headers.Authorization).toBe('Bearer t');
+	});
+
+	it('verifies the email code', async () => {
+		const { calls, api } = fakeServer(200, userDto);
+		expect((await api.verifyEmail('123456')).emailVerified).toBe(true);
+		expect(calls[0].url).toBe('http://h:8080/api/v1/me/email/verify');
+		expect(calls[0].method).toBe('POST');
+		expect(calls[0].body).toEqual({ code: '123456' });
+	});
+
+	it('starts the MFA setup without a body and maps the material', async () => {
+		const { calls, api } = fakeServer(200, { secret: 'S', otpauth_url: 'otpauth://totp/x', qr_png_base64: 'QR' });
+		expect(await api.mfaSetup()).toEqual({ secret: 'S', otpauthUrl: 'otpauth://totp/x', qrPngBase64: 'QR' });
+		expect(calls[0].url).toBe('http://h:8080/api/v1/me/mfa/setup');
+		expect(calls[0].method).toBe('POST');
+		expect(calls[0].body).toBeUndefined();
+	});
+
+	it('enables and disables MFA', async () => {
+		const { calls, api } = fakeServer(200, userDto);
+		await api.mfaEnable('111111');
+		await api.mfaDisable('pw', '222222');
+		expect(calls[0].url).toBe('http://h:8080/api/v1/me/mfa/enable');
+		expect(calls[0].body).toEqual({ code: '111111' });
+		expect(calls[1].url).toBe('http://h:8080/api/v1/me/mfa/disable');
+		expect(calls[1].body).toEqual({ password: 'pw', code: '222222' });
 	});
 });

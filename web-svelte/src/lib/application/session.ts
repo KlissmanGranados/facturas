@@ -8,8 +8,27 @@ import {
 	type Locale,
 	type User
 } from '#lib/domain';
-import { AppError } from './errors';
-import type { AccountPort, AuthPort, ConnectionPort, SessionGrant, SettingsPort } from './ports';
+import type {
+	AccountPort,
+	AuthPort,
+	ConnectionPort,
+	LoginResult,
+	MfaChallenge,
+	MfaEmailSent,
+	SessionGrant,
+	SettingsPort
+} from './ports';
+
+/** A signed-in session ready to be installed; `mfaReset` is set after an email recovery. */
+export interface Granted {
+	session: Session;
+	settings: AppSettings;
+	token: string;
+	expiresAt: string;
+	mfaReset: boolean;
+}
+
+export type LoginOutcome = Granted | MfaChallenge;
 
 /** The signed-in user, the accounts they can open and the active one. */
 export class Session {
@@ -17,7 +36,7 @@ export class Session {
 	private activeIndex = 0;
 
 	constructor(
-		readonly user: User,
+		public user: User,
 		public expiresAt: string,
 		accounts: AccountAccess[]
 	) {
@@ -89,21 +108,38 @@ export class AuthService {
 		private readonly settings: SettingsPort
 	) {}
 
-	async login(
-		username: string,
-		password: string,
-		locale: Locale
-	): Promise<{ session: Session; settings: AppSettings; token: string; expiresAt: string }> {
+	/** First step: a session, or the challenge of an account with 2FA (no token is installed then). */
+	async login(username: string, password: string, locale: Locale): Promise<LoginOutcome> {
 		this.connection.setLocale(locale);
 		this.connection.setToken(null);
 		const login = await this.auth.login(username.trim(), password);
-		// The second login step arrives with the 2FA phase; until then it is not a usable answer.
-		if ('mfaRequired' in login) throw new AppError({ kind: 'unexpected_response', status: 200 });
+		if ('mfaRequired' in login) return login;
+		return this.open(login, locale);
+	}
+
+	/** Second step with the authenticator code. */
+	async loginMfa(mfaToken: string, code: string, locale: Locale): Promise<Granted> {
+		this.connection.setToken(null);
+		return this.open(await this.auth.loginMfa(mfaToken, code), locale);
+	}
+
+	/** Emails the recovery code of the pending login. */
+	sendMfaEmail(mfaToken: string): Promise<MfaEmailSent> {
+		return this.auth.sendMfaEmail(mfaToken);
+	}
+
+	/** Second step with the emailed code; `mfaReset` tells 2FA was switched off. */
+	async recoverMfa(mfaToken: string, code: string, locale: Locale): Promise<Granted> {
+		this.connection.setToken(null);
+		return this.open(await this.auth.recoverMfa(mfaToken, code), locale);
+	}
+
+	private async open(login: LoginResult & { mfaReset?: boolean }, locale: Locale): Promise<Granted> {
 		this.connection.setToken(login.token);
 		try {
 			const { session, settings } = await this.load(login.user, login.expiresAt);
 			this.connection.setLocale(effectiveLocale(locale, settings));
-			return { session, settings, token: login.token, expiresAt: login.expiresAt };
+			return { session, settings, token: login.token, expiresAt: login.expiresAt, mfaReset: login.mfaReset === true };
 		} catch (error) {
 			this.connection.setToken(null);
 			throw error;

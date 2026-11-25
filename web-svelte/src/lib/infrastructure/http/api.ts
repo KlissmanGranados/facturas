@@ -17,7 +17,7 @@ import type {
 } from '#lib/domain';
 import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
-import type { Api, LoginResult, MfaChallenge, SessionGrant } from '#lib/application/ports';
+import type { Api, LoginResult, MfaChallenge, MfaEmailSent, MfaLoginResult, MfaSetup, SessionGrant } from '#lib/application/ports';
 import * as dto from './dto';
 import * as routes from './routes';
 
@@ -126,6 +126,51 @@ export class HttpApi implements Api {
 			return { mfaRequired: true, mfaToken: response.mfa_token ?? '', mfaExpiresAt: response.mfa_expires_at ?? '' };
 		}
 		return { token: response.token, expiresAt: response.expires_at ?? '', user: dto.toUser(response.user) };
+	}
+
+	async loginMfa(mfaToken: string, code: string): Promise<MfaLoginResult> {
+		return this.mfaLogin(routes.AUTH_MFA, mfaToken, code);
+	}
+
+	async sendMfaEmail(mfaToken: string): Promise<MfaEmailSent> {
+		const response = await this.write<dto.MfaEmailResponse>('POST', routes.AUTH_MFA_EMAIL, { mfa_token: mfaToken });
+		return { emailHint: response.email_hint ?? '', expiresAt: response.expires_at ?? '' };
+	}
+
+	async recoverMfa(mfaToken: string, code: string): Promise<MfaLoginResult> {
+		return this.mfaLogin(routes.AUTH_MFA_RECOVER, mfaToken, code);
+	}
+
+	/** Both second-step endpoints answer a normal login; the refresh token stays in the cookie. */
+	private async mfaLogin(path: string, mfaToken: string, code: string): Promise<MfaLoginResult> {
+		const response = await this.write<dto.LoginResponse>('POST', path, { mfa_token: mfaToken, code });
+		return {
+			token: response.token,
+			expiresAt: response.expires_at ?? '',
+			user: dto.toUser(response.user),
+			mfaReset: response.mfa_reset === true
+		};
+	}
+
+	async setEmail(email: string): Promise<User> {
+		return dto.toUser(await this.write<dto.UserDto>('PUT', routes.ME_EMAIL, { email }));
+	}
+
+	async verifyEmail(code: string): Promise<User> {
+		return dto.toUser(await this.write<dto.UserDto>('POST', routes.ME_EMAIL_VERIFY, { code }));
+	}
+
+	async mfaSetup(): Promise<MfaSetup> {
+		const setup = await this.json<dto.MfaSetupResponse>(await this.send('POST', routes.ME_MFA_SETUP));
+		return { secret: setup.secret, otpauthUrl: setup.otpauth_url, qrPngBase64: setup.qr_png_base64 };
+	}
+
+	async mfaEnable(code: string): Promise<User> {
+		return dto.toUser(await this.write<dto.UserDto>('POST', routes.ME_MFA_ENABLE, { code }));
+	}
+
+	async mfaDisable(password: string, code: string): Promise<User> {
+		return dto.toUser(await this.write<dto.UserDto>('POST', routes.ME_MFA_DISABLE, { password, code }));
 	}
 
 	/** Renews the token; the refresh token travels in the HttpOnly cookie, the body stays empty. */
