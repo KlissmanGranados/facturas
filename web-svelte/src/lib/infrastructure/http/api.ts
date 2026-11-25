@@ -12,6 +12,7 @@ import type {
 	Locale,
 	NewUser,
 	Tax,
+	Withholding,
 	User
 } from '#lib/domain';
 import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE } from '#lib/domain';
@@ -188,6 +189,25 @@ export class HttpApi implements Api {
 
 	deleteTax(accountId: number, taxId: number): Promise<void> {
 		return this.remove(routes.accountItem(accountId, routes.TAXES, taxId));
+	}
+
+	async listWithholdings(accountId: number): Promise<Withholding[]> {
+		return (await this.get<dto.WithholdingDto[]>(routes.account(accountId, routes.WITHHOLDINGS))).map(dto.toWithholding);
+	}
+
+	async createWithholding(accountId: number, withholding: Withholding): Promise<Withholding> {
+		const path = routes.account(accountId, routes.WITHHOLDINGS);
+		return dto.toWithholding(await this.write<dto.WithholdingDto>('POST', path, dto.fromWithholding(withholding)));
+	}
+
+	async updateWithholding(accountId: number, withholding: Withholding): Promise<Withholding> {
+		if (withholding.id === null) throw new AppError({ kind: 'unexpected_response', status: 0 });
+		const path = routes.accountItem(accountId, routes.WITHHOLDINGS, withholding.id);
+		return dto.toWithholding(await this.write<dto.WithholdingDto>('PUT', path, dto.fromWithholding(withholding)));
+	}
+
+	deleteWithholding(accountId: number, withholdingId: number): Promise<void> {
+		return this.remove(routes.accountItem(accountId, routes.WITHHOLDINGS, withholdingId));
 	}
 
 	async searchInvoices(

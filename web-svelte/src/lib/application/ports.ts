@@ -12,6 +12,7 @@ import type {
 	Locale,
 	NewUser,
 	Tax,
+	Withholding,
 	User
 } from '#lib/domain';
 
@@ -56,6 +57,13 @@ export interface TaxPort {
 	createTax(accountId: number, tax: Tax): Promise<Tax>;
 	updateTax(accountId: number, tax: Tax): Promise<Tax>;
 	deleteTax(accountId: number, taxId: number): Promise<void>;
+}
+
+export interface WithholdingPort {
+	listWithholdings(accountId: number): Promise<Withholding[]>;
+	createWithholding(accountId: number, withholding: Withholding): Promise<Withholding>;
+	updateWithholding(accountId: number, withholding: Withholding): Promise<Withholding>;
+	deleteWithholding(accountId: number, withholdingId: number): Promise<void>;
 }
 
 export interface InvoicePort {
@@ -117,6 +125,7 @@ export type Api = ConnectionPort &
 	AccountPort &
 	ClientPort &
 	TaxPort &
+	WithholdingPort &
 	InvoicePort &
 	ExportPort &
 	AttachmentPort &

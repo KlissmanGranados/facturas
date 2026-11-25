@@ -17,6 +17,12 @@ export function deleteTaxMessage(name: string, usage: number, t: (key: string, p
 	return usage > 0 ? `${message} ${t('confirm.delete_tax_used', { count: usage })}` : message;
 }
 
+/** The delete confirmation; when invoices use the withholding it says how many. */
+export function deleteWithholdingMessage(name: string, usage: number, t: (key: string, params?: Params) => string): string {
+	const message = t('confirm.delete_withholding_message', { name });
+	return usage > 0 ? `${message} ${t('confirm.delete_withholding_used', { count: usage })}` : message;
+}
+
 const SETTINGS_FIELDS: (keyof AppSettings)[] = [
 	'currencyCode',
 	'currencySymbol',

@@ -2,6 +2,7 @@ import { DEFAULT_CURRENCY_CODE, DEFAULT_CURRENCY_SYMBOL } from './currency';
 import { isoDate } from './format';
 import { roundMoney } from './money';
 import { taxAmount, type InvoiceTax } from './tax';
+import { withholdingAmount, type InvoiceWithholding } from './withholding';
 
 /** Payment status; the wire values are the backend contract. */
 export const INVOICE_STATUSES = ['PENDIENTE', 'PAGADA', 'ANULADA'] as const;
@@ -60,6 +61,7 @@ export interface Invoice {
 	rateCurrencySymbol: string;
 	items: InvoiceItem[];
 	taxes: InvoiceTax[];
+	withholdings: InvoiceWithholding[];
 	status: InvoiceStatus;
 }
 
@@ -78,6 +80,7 @@ export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTI
 		rateCurrencySymbol: DEFAULT_CURRENCY_SYMBOL,
 		items: [],
 		taxes: [],
+		withholdings: [],
 		status: DEFAULT_INVOICE_STATUS
 	};
 }
@@ -105,6 +108,21 @@ export function totalInRateCurrency(invoice: Invoice): number {
 	return invoice.exchangeRate > 0 ? roundMoney(total(invoice) / invoice.exchangeRate) : 0;
 }
 
+export function withholdingsTotal(invoice: Invoice): number {
+	const base = subtotal(invoice);
+	const taxes = taxesTotal(invoice);
+	return roundMoney(invoice.withholdings.reduce((acc, item) => acc + withholdingAmount(item, base, taxes), 0));
+}
+
+/** What is actually owed: the total minus the withholdings. */
+export function amountDue(invoice: Invoice): number {
+	return roundMoney(total(invoice) - withholdingsTotal(invoice));
+}
+
+export function amountDueInRateCurrency(invoice: Invoice): number {
+	return invoice.exchangeRate > 0 ? roundMoney(amountDue(invoice) / invoice.exchangeRate) : 0;
+}
+
 const sameCode = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
 
 export function needsExchangeRate(invoice: Invoice): boolean {
@@ -114,6 +132,13 @@ export function needsExchangeRate(invoice: Invoice): boolean {
 export function totalIn(invoice: Invoice, code: string): number | null {
 	if (sameCode(invoice.currencyCode, code)) return total(invoice);
 	if (sameCode(invoice.rateCurrencyCode, code)) return totalInRateCurrency(invoice);
+	return null;
+}
+
+/** The net due in `code`, or null when the invoice cannot be converted exactly. */
+export function amountDueIn(invoice: Invoice, code: string): number | null {
+	if (sameCode(invoice.currencyCode, code)) return amountDue(invoice);
+	if (sameCode(invoice.rateCurrencyCode, code)) return amountDueInRateCurrency(invoice);
 	return null;
 }
 
@@ -128,19 +153,19 @@ export interface DisplayTotals {
 	others: CurrencyAmount[];
 }
 
-/** Sums in `code` what can be converted exactly; the rest stays per currency. */
+/** Sums in `code` the net due of what can be converted exactly; the rest stays per currency. */
 export function displayTotals(invoices: Iterable<Invoice>, code: string): DisplayTotals {
 	const totals: DisplayTotals = { converted: 0, others: [] };
 	for (const invoice of invoices) {
-		const known = totalIn(invoice, code);
+		const known = amountDueIn(invoice, code);
 		if (known !== null) {
 			totals.converted = roundMoney(totals.converted + known);
 			continue;
 		}
 		const key = invoice.currencyCode.trim().toUpperCase();
 		const other = totals.others.find((o) => o.code === key);
-		if (other) other.amount = roundMoney(other.amount + total(invoice));
-		else totals.others.push({ code: key, symbol: invoice.currencySymbol, amount: total(invoice) });
+		if (other) other.amount = roundMoney(other.amount + amountDue(invoice));
+		else totals.others.push({ code: key, symbol: invoice.currencySymbol, amount: amountDue(invoice) });
 	}
 	totals.others.sort((a, b) => a.code.localeCompare(b.code));
 	return totals;

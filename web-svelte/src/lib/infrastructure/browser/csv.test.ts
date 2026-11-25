@@ -27,11 +27,21 @@ describe('CSV export', () => {
 		expect(rows).toHaveLength(3);
 		expect(rows[0]).toContain('Total en USD');
 		expect(rows[1]).toBe(
-			'0001,2026-11-21,"ACME, C.A.",RIF J-1,a,2,50.00,100.00,200.00,IVA 16%: 32.00,32.00,232.00,USD,1,USD,232.00,"Dijo ""gracias"""'
+			'0001,2026-11-21,"ACME, C.A.",RIF J-1,a,2,50.00,100.00,200.00,IVA 16%: 32.00,32.00,232.00,0.00,232.00,USD,1,USD,232.00,"Dijo ""gracias"""'
 		);
 		const english = invoicesCsv([invoice], [client], 'EUR', (key, params) => text('en', key, params));
 		expect(english).toContain('Total in EUR');
 		expect(english.split('\r\n')[1].split(',').at(-2)).toBe('');
+	});
+
+	it('adds the withholdings total and the net due after the total', () => {
+		const withheld = { ...invoice, withholdings: [{ id: null, withholdingId: 1, name: 'ISLR', rate: 2, base: 'subtotal' as const }] };
+		const es = (key: string, params?: Record<string, string>) => text('es', key, params);
+		const en = (key: string, params?: Record<string, string>) => text('en', key, params);
+		const row = invoicesCsv([withheld], [client], 'USD', es).replace('\u{feff}', '').split('\r\n')[1];
+		expect(row).toContain('232.00,4.00,228.00,USD');
+		expect(invoicesCsv([withheld], [client], 'USD', es)).toContain('Total retenciones,Neto a pagar');
+		expect(invoicesCsv([withheld], [client], 'USD', en)).toContain('Withholdings total,Net due');
 	});
 
 	it('keeps the Cliente header for issued and uses Proveedor / Supplier for received', () => {

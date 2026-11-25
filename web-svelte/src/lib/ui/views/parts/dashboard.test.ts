@@ -83,3 +83,14 @@ describe('dashboard per direction', () => {
 		expect(summarizeDirection([], '2026-11', 'USD')).toMatchObject({ monthCount: 0, month: { converted: 0 }, pending: { converted: 0 } });
 	});
 });
+
+describe('dashboard with withholdings', () => {
+	const withheld = (price: number) =>
+		invoice('2026-11-02', price, { withholdings: [{ id: null, withholdingId: 1, name: 'ISLR', rate: 10, base: 'subtotal' }] });
+
+	it('sums and charts the net due, not the total', () => {
+		const summary = summarizeDirection([withheld(100)], '2026-11', 'USD');
+		expect(summary.total.converted).toBe(90);
+		expect(monthlyTotals([withheld(100)], lastMonths(new Date(2026, 10, 21), 1), 'USD')).toEqual([90]);
+	});
+});

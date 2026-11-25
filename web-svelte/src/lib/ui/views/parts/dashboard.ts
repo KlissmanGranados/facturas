@@ -1,4 +1,4 @@
-import { displayTotals, isoDate, roundMoney, totalIn, type DisplayTotals, type Invoice } from '#lib/domain';
+import { amountDueIn, displayTotals, isoDate, roundMoney, type DisplayTotals, type Invoice } from '#lib/domain';
 
 export interface ChartMonth {
 	year: number;
@@ -35,7 +35,7 @@ export function inMonth(invoices: Invoice[], prefix: string): Invoice[] {
 export function monthlyTotals(invoices: Invoice[], months: ChartMonth[], code: string): number[] {
 	return months.map((month) =>
 		inMonth(invoices, month.prefix).reduce((acc, invoice) => {
-			const value = totalIn(invoice, code);
+			const value = amountDueIn(invoice, code);
 			return value === null ? acc : roundMoney(acc + value);
 		}, 0)
 	);
@@ -43,7 +43,7 @@ export function monthlyTotals(invoices: Invoice[], months: ChartMonth[], code: s
 
 /** Chart caption: every amount is in `code`, or only part of them. */
 export function amountsCaptionKey(invoices: Invoice[], code: string): string {
-	return invoices.every((invoice) => totalIn(invoice, code) !== null) ? 'dashboard.amounts_in' : 'dashboard.amounts_partial';
+	return invoices.every((invoice) => amountDueIn(invoice, code) !== null) ? 'dashboard.amounts_in' : 'dashboard.amounts_partial';
 }
 
 export interface DirectionSummary {

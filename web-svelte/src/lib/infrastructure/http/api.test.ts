@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyFilter, newClient, newInvoice } from '#lib/domain';
+import { emptyFilter, newClient, newInvoice, type Withholding } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
 import { HttpApi, mapError } from './api';
 import { baseUrl } from './routes';
@@ -161,6 +161,39 @@ describe('HttpApi', () => {
 			expect(calls[0].body).toMatchObject({ direction: 'received', invoice_number: 'F-9' });
 			await api.createInvoice(2, newInvoice());
 			expect(calls[1].body).toMatchObject({ direction: 'issued' });
+		});
+	});
+
+	describe('withholdings', () => {
+		const wire = { id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', is_default: true, active: true };
+		const item: Withholding = { id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', isDefault: true, active: true };
+
+		it('lists, creates, updates and deletes catalog withholdings', async () => {
+			const list = fakeServer(200, [wire]);
+			expect(await list.api.listWithholdings(2)).toEqual([item]);
+			expect(list.calls[0]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/withholdings', method: 'GET' });
+			const { calls, api } = fakeServer(200, wire);
+			await api.createWithholding(2, { ...item, id: null });
+			await api.updateWithholding(2, item);
+			await api.deleteWithholding(2, 4);
+			const body = { name: 'Ret. IVA', rate: 75, base: 'taxes', is_default: true, active: true };
+			expect(calls[0]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/withholdings', method: 'POST', body });
+			expect(calls[1]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/withholdings/4', method: 'PUT', body });
+			expect(calls[2]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/withholdings/4', method: 'DELETE' });
+		});
+
+		it('sends the invoice withholdings snapshot and reads it back', async () => {
+			const snapshot = { id: 9, withholding_id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', amount: 12 };
+			const { calls, api } = fakeServer(200, {
+				id: 1, invoice_number: '1', date: '2026-11-21', client_id: 3, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD',
+				withholdings: [snapshot]
+			});
+			const saved = await api.createInvoice(2, {
+				...newInvoice(),
+				withholdings: [{ id: null, withholdingId: 4, name: 'Ret. IVA', rate: 75, base: 'taxes' }]
+			});
+			expect(calls[0].body).toMatchObject({ withholdings: [{ withholding_id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes' }] });
+			expect(saved.withholdings).toEqual([{ id: 9, withholdingId: 4, name: 'Ret. IVA', rate: 75, base: 'taxes' }]);
 		});
 	});
 });

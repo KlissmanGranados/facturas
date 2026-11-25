@@ -15,6 +15,8 @@ import {
 	type Invoice,
 	type NewUser,
 	type Tax,
+	type Withholding,
+	parseWithholdingBase,
 	type User,
 	type UserSummary
 } from '#lib/domain';
@@ -83,6 +85,15 @@ export interface TaxDto {
 	active?: boolean;
 }
 
+export interface WithholdingDto {
+	id: number;
+	name: string;
+	rate: number;
+	base?: string;
+	is_default?: boolean;
+	active?: boolean;
+}
+
 export interface InvoiceDto {
 	id: number;
 	direction?: string;
@@ -97,6 +108,7 @@ export interface InvoiceDto {
 	rate_currency_symbol?: string;
 	items?: { id?: number | null; description: string; quantity: number; unit_price: number }[];
 	taxes?: { id?: number | null; tax_id?: number | null; name: string; rate: number }[];
+	withholdings?: { id?: number | null; withholding_id?: number | null; name: string; rate: number; base?: string }[];
 	status?: string;
 }
 
@@ -211,6 +223,23 @@ export const fromTax = (tax: Tax) => ({
 	active: tax.active
 });
 
+export const toWithholding = (dto: WithholdingDto): Withholding => ({
+	id: dto.id,
+	name: dto.name,
+	rate: dto.rate,
+	base: parseWithholdingBase(dto.base ?? ''),
+	isDefault: dto.is_default ?? false,
+	active: dto.active ?? false
+});
+
+export const fromWithholding = (withholding: Withholding) => ({
+	name: withholding.name,
+	rate: withholding.rate,
+	base: withholding.base,
+	is_default: withholding.isDefault,
+	active: withholding.active
+});
+
 export const toInvoice = (dto: InvoiceDto): Invoice => ({
 	id: dto.id,
 	direction: parseInvoiceDirection(dto.direction ?? ''),
@@ -236,6 +265,13 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 		name: tax.name,
 		rate: tax.rate
 	})),
+	withholdings: (dto.withholdings ?? []).map((item) => ({
+		id: item.id ?? null,
+		withholdingId: item.withholding_id ?? null,
+		name: item.name,
+		rate: item.rate,
+		base: parseWithholdingBase(item.base ?? '')
+	})),
 	status: parseInvoiceStatus(dto.status ?? '')
 });
 
@@ -255,7 +291,13 @@ export const fromInvoice = (invoice: Invoice) => ({
 		quantity: item.quantity,
 		unit_price: item.unitPrice
 	})),
-	taxes: invoice.taxes.map((tax) => ({ tax_id: tax.taxId, name: tax.name, rate: tax.rate }))
+	taxes: invoice.taxes.map((tax) => ({ tax_id: tax.taxId, name: tax.name, rate: tax.rate })),
+	withholdings: invoice.withholdings.map((item) => ({
+		withholding_id: item.withholdingId,
+		name: item.name,
+		rate: item.rate,
+		base: item.base
+	}))
 });
 
 export const toExport = (dto: ExportDto): Export => ({

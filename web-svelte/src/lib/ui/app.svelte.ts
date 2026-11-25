@@ -9,6 +9,7 @@ import {
 	money,
 	newClient,
 	newTax,
+	newWithholding,
 	newUser,
 	parseLocale,
 	toInvoiceTax,
@@ -28,6 +29,7 @@ import {
 	type Locale,
 	type NewUser,
 	type Tax,
+	type Withholding,
 	type ThemeMode,
 	type User
 } from '#lib/domain';
@@ -39,6 +41,7 @@ import {
 	InvoiceService,
 	SettingsService,
 	TaxService,
+	WithholdingService,
 	UserService
 } from '#lib/application/services';
 import { AuthService, Session } from '#lib/application/session';
@@ -80,6 +83,11 @@ export interface ClientFormState {
 	error: string | null;
 	/** Opened from the editor's quick-add: the new client is picked on save. */
 	fromEditor: boolean;
+}
+
+export interface WithholdingFormState {
+	withholding: Withholding;
+	error: string | null;
 }
 
 export interface TaxFormState {
@@ -125,6 +133,7 @@ export class AppStore {
 	readonly exportService: ExportService;
 	readonly settingsService: SettingsService;
 	readonly taxService: TaxService;
+	readonly withholdingService: WithholdingService;
 	readonly accountService: AccountService;
 	readonly userService: UserService;
 
@@ -150,6 +159,7 @@ export class AppStore {
 	/** Pagar: every received invoice of the account. */
 	receivedInvoices = $state<Invoice[]>([]);
 	taxes = $state<Tax[]>([]);
+	withholdings = $state<Withholding[]>([]);
 	nextNumber = $state('');
 
 	/** The direction the history list (filters, results, selection, exports) is showing. */
@@ -169,6 +179,7 @@ export class AppStore {
 
 	clientForm = $state<ClientFormState | null>(null);
 	taxForm = $state<TaxFormState | null>(null);
+	withholdingForm = $state<WithholdingFormState | null>(null);
 	detail = $state<DetailState | null>(null);
 	confirmRequest = $state<ConfirmRequest | null>(null);
 
@@ -183,6 +194,11 @@ export class AppStore {
 	/** Clients by id, invoice count per client and invoices per catalog tax. */
 	readonly clientIndex = $derived(new Map(this.clients.filter((c) => c.id !== null).map((c) => [c.id as number, c])));
 	readonly invoiceCounts = $derived(countBy(this.allInvoices(), (invoice) => [invoice.clientId]));
+	readonly withholdingUsage = $derived(
+		countBy(this.allInvoices(), (invoice) =>
+			invoice.withholdings.flatMap((item) => (item.withholdingId === null ? [] : [item.withholdingId]))
+		)
+	);
 	readonly taxUsage = $derived(
 		countBy(this.allInvoices(), (invoice) => invoice.taxes.flatMap((tax) => (tax.taxId === null ? [] : [tax.taxId])))
 	);
@@ -196,6 +212,7 @@ export class AppStore {
 		this.exportService = new ExportService(api, documents);
 		this.settingsService = new SettingsService(api);
 		this.taxService = new TaxService(api);
+		this.withholdingService = new WithholdingService(api);
 		this.accountService = new AccountService(api);
 		this.userService = new UserService(api);
 		const stored = parseLocale(storage()?.getItem(LOCALE_KEY) ?? '');
@@ -371,6 +388,7 @@ export class AppStore {
 		this.invoices = [];
 		this.receivedInvoices = [];
 		this.taxes = [];
+		this.withholdings = [];
 		this.nextNumber = '';
 		this.invoiceFilter = emptyFilter();
 		this.invoiceResults = [];
@@ -382,6 +400,7 @@ export class AppStore {
 		this.clientPage = 0;
 		this.clientForm = null;
 		this.taxForm = null;
+		this.withholdingForm = null;
 		this.detail = null;
 		this.exports = { list: [], loadedAt: null };
 	}
@@ -426,11 +445,12 @@ export class AppStore {
 		const account = this.account;
 		if (!account) return;
 		try {
-			const [clients, invoices, received, taxes, next] = await Promise.all([
+			const [clients, invoices, received, taxes, withholdings, next] = await Promise.all([
 				this.clientService.all(account),
 				this.invoiceService.all(account, 'issued'),
 				this.invoiceService.all(account, 'received'),
 				this.taxService.all(account),
+				this.withholdingService.all(account),
 				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account) : Promise.resolve('')
 			]);
 			if (this.account !== account) return;
@@ -438,6 +458,7 @@ export class AppStore {
 			this.invoices = invoices;
 			this.receivedInvoices = received;
 			this.taxes = taxes;
+			this.withholdings = withholdings;
 			this.nextNumber = next;
 		} catch (error) {
 			this.report(error);
@@ -451,7 +472,7 @@ export class AppStore {
 
 	/** A new invoice of the direction; only issued ones start with the suggested number. */
 	blankInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): Invoice {
-		return draftInvoice(direction, this.settings, this.taxes, this.nextNumber);
+		return draftInvoice(direction, this.settings, this.taxes, this.nextNumber, this.withholdings);
 	}
 
 	async runInvoiceSearch(): Promise<void> {
@@ -590,6 +611,14 @@ export class AppStore {
 	openTaxForm(tax: Tax | null): void {
 		if (!this.canWrite) return;
 		this.taxForm = { tax: structuredClone(tax ? $state.snapshot(tax) : newTax()), error: null };
+	}
+
+	openWithholdingForm(withholding: Withholding | null): void {
+		if (!this.canWrite) return;
+		this.withholdingForm = {
+			withholding: structuredClone(withholding ? $state.snapshot(withholding) : newWithholding()),
+			error: null
+		};
 	}
 
 	/* Editor */

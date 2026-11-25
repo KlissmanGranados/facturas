@@ -1,12 +1,29 @@
 <script lang="ts">
-	import { money, needsExchangeRate, percent, rate, subtotal, taxAmount, total, totalInRateCurrency, type Invoice } from '#lib/domain';
+	import {
+		amountDue,
+		amountDueInRateCurrency,
+		money,
+		needsExchangeRate,
+		percent,
+		rate,
+		subtotal,
+		taxAmount,
+		taxesTotal,
+		total,
+		totalInRateCurrency,
+		withholdingAmount,
+		type Invoice
+	} from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
+	import { withholdingLabel } from './rules';
 
 	/** Subtotal, taxes, total and the rate-currency equivalent of the editor draft. */
 	let { invoice }: { invoice: Invoice } = $props();
 
 	const cash = (value: number) => money(value, invoice.currencySymbol);
 	const base = $derived(subtotal(invoice));
+	const taxesBase = $derived(taxesTotal(invoice));
+	const withheld = $derived(invoice.withholdings.length > 0);
 </script>
 
 <div class="totals">
@@ -20,14 +37,26 @@
 			<span class="num">{cash(taxAmount(tax, base))}</span>
 		</div>
 	{/each}
-	<div class="line grand">
+	<div class="line" class:grand={!withheld}>
 		<strong>{t('totals.total', { code: invoice.currencyCode })}</strong>
 		<strong class="num">{cash(total(invoice))}</strong>
 	</div>
+	{#if withheld}
+		{#each invoice.withholdings as item, i (i)}
+			<div class="line">
+				<span class="muted">{withholdingLabel(item, t)}</span>
+				<span class="num">-{cash(withholdingAmount(item, base, taxesBase))}</span>
+			</div>
+		{/each}
+		<div class="line grand">
+			<strong>{t('totals.net_due', { code: invoice.currencyCode })}</strong>
+			<strong class="num">{cash(amountDue(invoice))}</strong>
+		</div>
+	{/if}
 	{#if needsExchangeRate(invoice) && invoice.exchangeRate > 0}
 		<div class="line muted">
 			<span class="small">{t('totals.approx_in', { code: invoice.rateCurrencyCode, from: invoice.currencyCode, rate: rate(invoice.exchangeRate) })}</span>
-			<span class="num">{money(totalInRateCurrency(invoice), invoice.rateCurrencySymbol)}</span>
+			<span class="num">{money(withheld ? amountDueInRateCurrency(invoice) : totalInRateCurrency(invoice), invoice.rateCurrencySymbol)}</span>
 		</div>
 	{/if}
 </div>

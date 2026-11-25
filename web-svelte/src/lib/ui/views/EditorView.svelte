@@ -15,6 +15,7 @@
 	import EditorExtras from './invoice/EditorExtras.svelte';
 	import EditorItemsCard from './invoice/EditorItemsCard.svelte';
 	import EditorTaxesCard from './invoice/EditorTaxesCard.svelte';
+	import EditorWithholdingsCard from './invoice/EditorWithholdingsCard.svelte';
 	import InvoiceSheet from './invoice/InvoiceSheet.svelte';
 	import { contactLine, editorDocument, numberMissing } from './invoice/rules';
 
@@ -167,6 +168,7 @@
 				<EditorDetailsCard />
 				<EditorItemsCard />
 				<EditorTaxesCard />
+				<EditorWithholdingsCard />
 				<EditorExtras />
 			</div>
 		{/if}

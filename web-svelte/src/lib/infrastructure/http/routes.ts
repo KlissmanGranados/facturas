@@ -7,6 +7,7 @@ export const ME_GRANTS = '/me/grants';
 export const SETTINGS = '/settings';
 export const CLIENTS = '/clients';
 export const TAXES = '/taxes';
+export const WITHHOLDINGS = '/withholdings';
 export const INVOICES = '/invoices';
 export const EXPORTS = '/exports';
 export const MULTIPART_FILE_FIELD = 'file';

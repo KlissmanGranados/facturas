@@ -19,6 +19,7 @@ import {
 	type InvoiceStatus,
 	type NewUser,
 	type Tax,
+	type Withholding,
 	type User
 } from '#lib/domain';
 import { AppError, toAppError } from './errors';
@@ -31,6 +32,7 @@ import type {
 	InvoicePort,
 	SettingsPort,
 	TaxPort,
+	WithholdingPort,
 	UserPort
 } from './ports';
 
@@ -55,6 +57,26 @@ export class ClientService {
 	async delete(account: AccountAccess, clientId: number): Promise<void> {
 		ensureWritable(account);
 		await this.port.deleteClient(accountId(account), clientId);
+	}
+}
+
+export class WithholdingService {
+	constructor(private readonly port: WithholdingPort) {}
+
+	all(account: AccountAccess): Promise<Withholding[]> {
+		return this.port.listWithholdings(accountId(account));
+	}
+
+	save(account: AccountAccess, withholding: Withholding): Promise<Withholding> {
+		ensureWritable(account);
+		return withholding.id === null
+			? this.port.createWithholding(accountId(account), withholding)
+			: this.port.updateWithholding(accountId(account), withholding);
+	}
+
+	async delete(account: AccountAccess, withholdingId: number): Promise<void> {
+		ensureWritable(account);
+		await this.port.deleteWithholding(accountId(account), withholdingId);
 	}
 }
 

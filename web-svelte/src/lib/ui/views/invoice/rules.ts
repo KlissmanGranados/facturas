@@ -2,16 +2,21 @@ import {
 	billableItems,
 	newInvoice,
 	parseDate,
+	percent,
 	PRESET_CURRENCIES,
 	toInvoiceTax,
+	toInvoiceWithholding,
 	type AppSettings,
 	type Client,
 	type Invoice,
 	type InvoiceDirection,
 	type InvoiceItem,
 	type InvoiceTax,
-	type Tax
+	type InvoiceWithholding,
+	type Tax,
+	type Withholding
 } from '#lib/domain';
+import type { Params } from '#lib/i18n/catalog';
 
 /** Separator of the contact fields under the picked client. */
 export const LIST_SEPARATOR = '  ·  ';
@@ -36,7 +41,8 @@ export function draftInvoice(
 	direction: InvoiceDirection,
 	settings: Pick<AppSettings, 'currencyCode' | 'currencySymbol'>,
 	taxes: Tax[],
-	suggestedNumber: string
+	suggestedNumber: string,
+	withholdings: Withholding[] = []
 ): Invoice {
 	return {
 		...newInvoice(direction),
@@ -46,7 +52,8 @@ export function draftInvoice(
 		exchangeRate: 1,
 		rateCurrencyCode: settings.currencyCode,
 		rateCurrencySymbol: settings.currencySymbol,
-		taxes: taxes.filter((tax) => tax.active && tax.isDefault).map(toInvoiceTax)
+		taxes: taxes.filter((tax) => tax.active && tax.isDefault).map(toInvoiceTax),
+		withholdings: withholdings.filter((item) => item.active && item.isDefault).map(toInvoiceWithholding)
 	};
 }
 
@@ -206,4 +213,52 @@ export function addPendingFiles(pending: File[], files: Iterable<File>): File[] 
 export function clampAmount(value: number | null | undefined, max: number): number {
 	if (value === null || value === undefined || !Number.isFinite(value)) return 0;
 	return Math.min(Math.max(value, 0), max);
+}
+
+export interface CatalogWithholdingChoice {
+	withholding: Withholding;
+	on: boolean;
+	rate: number;
+	/** The invoice copy carries another rate than the catalog now does. */
+	changed: boolean;
+}
+
+export interface ExtraWithholdingChoice {
+	withholding: InvoiceWithholding;
+	/** Position in the applied withholdings. */
+	index: number;
+}
+
+/** Active catalog withholdings to tick, and applied ones no longer in the active catalog. */
+export function withholdingChoices(
+	catalog: Withholding[],
+	applied: InvoiceWithholding[]
+): { catalog: CatalogWithholdingChoice[]; extra: ExtraWithholdingChoice[] } {
+	const active = catalog.filter((item) => item.active);
+	const choices = active.map((withholding) => {
+		const found = applied.find((item) => item.withholdingId === withholding.id);
+		const rate = found ? found.rate : withholding.rate;
+		return { withholding, on: found !== undefined, rate, changed: found !== undefined && Math.abs(rate - withholding.rate) > Number.EPSILON };
+	});
+	const extra = applied.flatMap((withholding, index) =>
+		active.some((item) => item.id !== null && item.id === withholding.withholdingId) ? [] : [{ withholding, index }]
+	);
+	return { catalog: choices, extra };
+}
+
+/** Removes the catalog withholding from the applied ones, or applies it with the catalog values. */
+export function toggleWithholding(applied: InvoiceWithholding[], withholding: Withholding): InvoiceWithholding[] {
+	const position = applied.findIndex((item) => item.withholdingId === withholding.id);
+	return position >= 0 ? applied.filter((_, i) => i !== position) : [...applied, toInvoiceWithholding(withholding)];
+}
+
+/** Row label of a withholding in the totals: `Ret. ISLR (2 %)`, or `... (75 % de impuestos)` on taxes. */
+export function withholdingLabel(
+	withholding: Pick<InvoiceWithholding, 'name' | 'rate' | 'base'>,
+	t: (key: string, params?: Params) => string
+): string {
+	return t(withholding.base === 'taxes' ? 'totals.withholding_taxes' : 'totals.withholding', {
+		name: withholding.name,
+		percent: percent(withholding.rate)
+	});
 }

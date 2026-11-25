@@ -13,6 +13,7 @@
 	import ClientFormModal from '#lib/ui/views/ClientFormModal.svelte';
 	import InvoiceDetailModal from '#lib/ui/views/InvoiceDetailModal.svelte';
 	import TaxFormModal from '#lib/ui/views/TaxFormModal.svelte';
+	import WithholdingFormModal from '#lib/ui/views/WithholdingFormModal.svelte';
 
 	let { children }: LayoutProps = $props();
 	const store = app();
@@ -62,6 +63,8 @@
 			<ClientFormModal />
 		{:else if store.taxForm}
 			<TaxFormModal />
+		{:else if store.withholdingForm}
+			<WithholdingFormModal />
 		{:else if store.detail}
 			<InvoiceDetailModal />
 		{/if}

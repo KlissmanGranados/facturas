@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultSettings, newClient, newInvoice, newInvoiceItem, newTax, type Invoice, type InvoiceTax, type Tax } from '#lib/domain';
+import { defaultSettings, newClient, newInvoice, newInvoiceItem, newTax, type Invoice, type InvoiceTax, type Tax, type Withholding } from '#lib/domain';
 import {
 	addPendingFiles,
 	clampAmount,
@@ -17,6 +17,9 @@ import {
 	sameCurrency,
 	taxChoices,
 	toggleTax,
+	toggleWithholding,
+	withholdingChoices,
+	withholdingLabel,
 	validOrEmpty
 } from './rules';
 
@@ -207,5 +210,34 @@ describe('sheetParties (who is in the header and who is billed)', () => {
 			billTo: { name: null, lines: ['J-1', '555'] }
 		});
 		expect(sheetParties('issued', { ...settings, issuerName: '' }, undefined).header.name).toBeNull();
+	});
+});
+
+describe('withholdings in the editor', () => {
+	const settings = { currencyCode: 'VES', currencySymbol: 'Bs' };
+	const withholding = (fields: Partial<Withholding> = {}): Withholding => ({
+		id: 1, name: 'Ret. IVA', rate: 75, base: 'taxes', isDefault: true, active: true, ...fields
+	});
+
+	it('preselects only active default withholdings on new invoices', () => {
+		const catalog = [withholding(), withholding({ id: 2, isDefault: false }), withholding({ id: 3, active: false })];
+		const draft = draftInvoice('issued', settings, [], '1', catalog);
+		expect(draft.withholdings.map((item) => item.withholdingId)).toEqual([1]);
+		expect(draftInvoice('issued', settings, [], '1').withholdings).toEqual([]);
+	});
+
+	it('toggles a withholding keeping its base and flags inactive applied ones', () => {
+		const on = toggleWithholding([], withholding());
+		expect(on).toEqual([{ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'taxes' }]);
+		expect(toggleWithholding(on, withholding())).toEqual([]);
+		const choices = withholdingChoices([withholding({ active: false })], on);
+		expect(choices.catalog).toEqual([]);
+		expect(choices.extra.map((item) => item.index)).toEqual([0]);
+	});
+
+	it('labels the base of a withholding on taxes', () => {
+		const t = (key: string, params?: Record<string, string | number>) => `${key}:${params?.percent}`;
+		expect(withholdingLabel({ name: 'X', rate: 2, base: 'subtotal' }, t)).toBe('totals.withholding:2 %');
+		expect(withholdingLabel({ name: 'X', rate: 75, base: 'taxes' }, t)).toBe('totals.withholding_taxes:75 %');
 	});
 });

@@ -13,6 +13,10 @@ import {
 	total,
 	totalIn,
 	totalInRateCurrency,
+	amountDue,
+	amountDueIn,
+	amountDueInRateCurrency,
+	withholdingsTotal,
 	type Invoice
 } from './invoice';
 import { roundMoney } from './money';
@@ -139,5 +143,40 @@ describe('invoice direction', () => {
 		expect(parseInvoiceDirection(' RECEIVED ')).toBe('received');
 		expect(parseInvoiceDirection('')).toBe('issued');
 		expect(parseInvoiceDirection('nonsense')).toBe('issued');
+	});
+});
+
+describe('withholdings and net due', () => {
+	const withheld: Invoice = {
+		...priced(['VES', 'Bs'], 40, 'USD', 1000),
+		taxes: [{ id: null, taxId: 1, name: 'IVA', rate: 16 }],
+		withholdings: [
+			{ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'taxes' },
+			{ id: null, withholdingId: 2, name: 'Ret. ISLR', rate: 2, base: 'subtotal' }
+		]
+	};
+
+	it('computes each withholding on its base and rounds the sum', () => {
+		expect(withholdingsTotal(withheld)).toBe(140); // 75% of 160 + 2% of 1000
+	});
+
+	it('keeps total and subtracts the withholdings for the amount due', () => {
+		expect(total(withheld)).toBe(1160);
+		expect(amountDue(withheld)).toBe(1020);
+		expect(amountDueInRateCurrency(withheld)).toBe(25.5);
+	});
+
+	it('without withholdings the amount due is the total', () => {
+		const plain = priced(['USD', '$'], 1, 'USD', 10);
+		expect(withholdingsTotal(plain)).toBe(0);
+		expect(amountDue(plain)).toBe(total(plain));
+	});
+
+	it('balances use the net due', () => {
+		expect(amountDueIn(withheld, 'VES')).toBe(1020);
+		expect(amountDueIn(withheld, 'USD')).toBe(25.5);
+		expect(amountDueIn(withheld, 'EUR')).toBeNull();
+		const totals = displayTotals([withheld, priced(['VES', 'Bs'], 1, 'VES', 100)], 'VES');
+		expect(totals.converted).toBe(1120);
 	});
 });

@@ -1,6 +1,8 @@
 <script lang="ts">
 	import {
 		amount,
+		amountDue,
+		amountDueInRateCurrency,
 		displayDate,
 		itemSubtotal,
 		money,
@@ -9,14 +11,16 @@
 		rate,
 		subtotal,
 		taxAmount,
+		taxesTotal,
 		total,
 		totalInRateCurrency,
+		withholdingAmount,
 		type AppSettings,
 		type Client,
 		type Invoice
 	} from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { sheetParties } from './rules';
+	import { sheetParties, withholdingLabel } from './rules';
 
 	interface Props {
 		invoice: Invoice;
@@ -29,6 +33,8 @@
 
 	const cash = (value: number) => money(value, invoice.currencySymbol);
 	const base = $derived(subtotal(invoice));
+	const taxesBase = $derived(taxesTotal(invoice));
+	const withheld = $derived(invoice.withholdings.length > 0);
 	const received = $derived(invoice.direction === 'received');
 	const number = $derived(invoice.invoiceNumber.trim());
 	const notes = $derived(invoice.notes.trim());
@@ -125,14 +131,31 @@
 			</div>
 		{/each}
 		<hr />
-		<div class="total-row grand">
-			<strong>{t('totals.total', { code: invoice.currencyCode })}</strong>
-			<strong class="num accent">{cash(total(invoice))}</strong>
-		</div>
+		{#if withheld}
+			<div class="total-row">
+				<strong>{t('totals.total', { code: invoice.currencyCode })}</strong>
+				<strong class="num">{cash(total(invoice))}</strong>
+			</div>
+			{#each invoice.withholdings as item, i (i)}
+				<div class="total-row">
+					<span class="paper-muted">{withholdingLabel(item, t)}</span>
+					<span class="num">-{cash(withholdingAmount(item, base, taxesBase))}</span>
+				</div>
+			{/each}
+			<div class="total-row grand">
+				<strong>{t('totals.net_due', { code: invoice.currencyCode })}</strong>
+				<strong class="num accent">{cash(amountDue(invoice))}</strong>
+			</div>
+		{:else}
+			<div class="total-row grand">
+				<strong>{t('totals.total', { code: invoice.currencyCode })}</strong>
+				<strong class="num accent">{cash(total(invoice))}</strong>
+			</div>
+		{/if}
 		{#if withRate && invoice.exchangeRate > 0}
 			<div class="total-row paper-muted">
 				<span>{t('sheet.equivalent_in', { code: invoice.rateCurrencyCode })}</span>
-				<span class="num">{money(totalInRateCurrency(invoice), invoice.rateCurrencySymbol)}</span>
+				<span class="num">{money(withheld ? amountDueInRateCurrency(invoice) : totalInRateCurrency(invoice), invoice.rateCurrencySymbol)}</span>
 			</div>
 		{/if}
 	</div>

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { newClient, newInvoice, newInvoiceItem, type AccountAccess, type User } from '#lib/domain';
+import { newClient, newInvoice, newInvoiceItem, newWithholding, type AccountAccess, type User } from '#lib/domain';
 import { AppError } from './errors';
 import type { AttachmentPort, DocumentPort, ExportPort, InvoicePort } from './ports';
-import { ClientService, ExportService, InvoiceService } from './services';
+import { ClientService, ExportService, InvoiceService, WithholdingService } from './services';
 import { Session } from './session';
 
 const owner: AccountAccess = { owner: { id: 1, username: 'ana', displayName: 'Ana' }, permission: 'owner' };
@@ -76,5 +76,25 @@ describe('session', () => {
 		expect(session.active.owner.id).toBe(1);
 		expect(session.select(99)).toBe(false);
 		expect(session.sharedWithMe()).toEqual([]);
+	});
+});
+
+describe('withholding service', () => {
+	it('rejects writes on read-only accounts and routes create or update by id', async () => {
+		const port = {
+			listWithholdings: vi.fn(),
+			createWithholding: vi.fn().mockResolvedValue({}),
+			updateWithholding: vi.fn().mockResolvedValue({}),
+			deleteWithholding: vi.fn()
+		};
+		const service = new WithholdingService(port);
+		const item = { ...newWithholding(), name: 'ISLR' };
+		expect(() => service.save(reader, item)).toThrow(AppError);
+		await expect(service.delete(reader, 3)).rejects.toSatisfy((e: AppError) => e.detail.kind === 'read_only');
+		await service.save(owner, item);
+		await service.save(owner, { ...item, id: 4 });
+		expect(port.createWithholding).toHaveBeenCalledWith(1, item);
+		expect(port.updateWithholding).toHaveBeenCalledTimes(1);
+		expect(port.deleteWithholding).not.toHaveBeenCalled();
 	});
 });

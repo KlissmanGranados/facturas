@@ -1,11 +1,13 @@
 import {
 	DEFAULT_INVOICE_DIRECTION,
+	amountDue,
 	itemSubtotal,
 	subtotal,
 	taxAmount,
 	taxesTotal,
 	total,
 	totalIn,
+	withholdingsTotal,
 	type Client,
 	type Invoice,
 	type InvoiceDirection
@@ -28,6 +30,8 @@ const HEADER_KEYS_AFTER = [
 	'csv.taxes',
 	'csv.taxes_total',
 	'csv.invoice_total',
+	'csv.withholdings_total',
+	'csv.net_due',
 	'csv.currency',
 	'csv.exchange_rate',
 	'csv.rate_currency'
@@ -72,6 +76,8 @@ export function invoicesCsv(
 			taxes,
 			fixed2(taxesTotal(invoice)),
 			fixed2(total(invoice)),
+			fixed2(withholdingsTotal(invoice)),
+			fixed2(amountDue(invoice)),
 			invoice.currencyCode,
 			String(invoice.exchangeRate),
 			invoice.rateCurrencyCode,

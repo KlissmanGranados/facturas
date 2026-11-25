@@ -10,3 +10,4 @@ export * from './locale';
 export * from './money';
 export * from './settings';
 export * from './tax';
+export * from './withholding';

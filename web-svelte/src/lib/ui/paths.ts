@@ -12,6 +12,7 @@ export const paths = {
 	exports: '/exports',
 	clients: '/clients',
 	taxes: '/taxes',
+	withholdings: '/withholdings',
 	sharing: '/sharing',
 	users: '/users',
 	settings: '/settings'

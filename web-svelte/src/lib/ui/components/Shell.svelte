@@ -39,6 +39,7 @@
 			{ href: paths.exports, label: t('nav.exports') },
 			{ href: paths.clients, label: t('nav.clients') },
 			{ href: paths.taxes, label: t('nav.taxes') },
+			{ href: paths.withholdings, label: t('nav.withholdings') },
 			{ href: paths.sharing, label: t('nav.sharing') }
 		];
 		if (store.isAdmin) list.push({ href: paths.users, label: t('nav.users') });
