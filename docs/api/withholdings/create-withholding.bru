@@ -23,6 +23,7 @@ body:json {
     "name": "Ret. IVA",
     "rate": 75.0,
     "base": "taxes",
+    "subtrahend": null,
     "is_default": true,
     "active": true
   }
@@ -37,6 +38,7 @@ script:post-response {
 docs {
   Creates a catalog withholding. Owner only.
 
+  - `subtrahend` is optional (number or `null`, VES): finite and >= 0 (`422 withholding.subtrahend_invalid`); `0` is stored as `null`. Invoices subtract it, converted to the invoice currency, from the withholding amount.
   - `base` is `subtotal` (default) or `taxes`: the rate applies to the invoice subtotal or to its taxes total.
   - Trimmed name required (`422 withholding.name_required`); rate finite within 0..=100 (`422 withholding.rate_invalid`).
   - An inactive withholding is stored with `is_default = false`.

@@ -49,7 +49,8 @@ body:json {
         "withholding_id": null,
         "name": "Ret. IVA",
         "rate": 75.0,
-        "base": "taxes"
+        "base": "taxes",
+        "subtrahend": null
       }
     ]
   }
@@ -75,6 +76,8 @@ docs {
   9. Number unique in the account for `issued` invoices; for `received` invoices unique per supplier (`client_id`), so two suppliers may share a number and an issued and a received invoice may share one (`409 invoice.number_duplicated`).
 
   `withholdings` is optional (absent or empty means none). Every withholding needs a name and a rate within 0..=100 (`422 invoice.withholding_invalid`); `base` is `subtotal` (default) or `taxes`. Each amount is `rate`% of the subtotal or of the taxes total, and `amount_due = total - withholdings_total`.
+
+  Each withholding may carry an optional `subtrahend` (VES, number or `null`; finite and >= 0, else `422 invoice.withholding_invalid`; `0` is stored as `null`). It is converted with the invoice's own rate (invoice currency VES: as is; rate currency VES: `subtrahend * exchange_rate`) and subtracted: `amount = max(0, round(base * rate / 100 - subtrahend_converted))`. If neither the invoice currency nor the rate currency is VES, a withholding with a subtrahend is rejected with `422 invoice.subtrahend_needs_ves_rate` (message names the withholding); the same applies on update. In the response each withholding adds `subtrahend` and `subtrahend_converted` (invoice currency, rounded; `null` when there is no subtrahend) next to `amount`.
 
   A `tax_id` that is not a tax of the account is stored as `null`; the same applies to `withholding_id`.
 

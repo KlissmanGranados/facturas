@@ -2,13 +2,14 @@
 //! items table that continues on new pages, totals, notes and page footers.
 
 use crate::application::invoices::InvoiceDocument;
-use crate::domain::invoice::{Invoice, InvoiceDirection, InvoiceItem};
-use crate::domain::withholding::WithholdingBase;
+use crate::domain::invoice::{Invoice, InvoiceDirection, InvoiceItem, InvoiceWithholding};
+use crate::domain::withholding::{SUBTRAHEND_CURRENCY, WithholdingBase};
 
 use super::document::{Color, Page, PdfDocument};
 use super::fonts::Font;
 use super::labels::{DirectionTexts, Labels, fill};
 
+const SUBTRAHEND_SYMBOL: &str = "Bs";
 const PAGE_WIDTH: f32 = 612.0;
 const PAGE_HEIGHT: f32 = 792.0;
 const MARGIN: f32 = 48.0;
@@ -50,6 +51,7 @@ const DESCRIPTION_WIDTH: f32 = QUANTITY_RIGHT - 52.0 - DESCRIPTION_X;
 const TOTALS_WIDTH: f32 = 240.0;
 const TOTALS_X: f32 = RIGHT - TOTALS_WIDTH;
 const TOTALS_ROW: f32 = 18.0;
+const LONG_LABEL_GAP: f32 = 14.0;
 const TOTAL_BAND: f32 = 28.0;
 const SECTION_GAP: f32 = 22.0;
 const ELLIPSIS: &str = "…";
@@ -213,6 +215,33 @@ impl InvoiceLayout<'_> {
 
     fn money(&self, value: f64) -> String {
         self.labels.money(value, &self.currency_symbol())
+    }
+
+    fn subtrahend_label(
+        &self,
+        invoice: &Invoice,
+        withholding: &InvoiceWithholding,
+        label: String,
+    ) -> String {
+        let Some(subtrahend) = withholding.subtrahend else {
+            return label;
+        };
+        let mut label = label;
+        label.pop();
+        label.push_str(&format!(
+            " - {} {}",
+            self.labels.subtrahend,
+            self.labels.money(subtrahend, SUBTRAHEND_SYMBOL)
+        ));
+        if !invoice
+            .currency_code
+            .eq_ignore_ascii_case(SUBTRAHEND_CURRENCY)
+            && let Some(converted) = invoice.subtrahend_converted(withholding)
+        {
+            label.push_str(&format!(" ~ {}", self.money(converted)));
+        }
+        label.push(')');
+        label
     }
 
     fn texts(&self) -> DirectionTexts {
@@ -589,7 +618,8 @@ impl InvoiceLayout<'_> {
                         &[("name", &withholding.name), ("percent", &percent)],
                     ),
                 };
-                let amount = withholding.amount(totals.subtotal, totals.taxes_total);
+                let label = self.subtrahend_label(&invoice, withholding, label);
+                let amount = invoice.withholding_amount(withholding, &totals);
                 bold_rows.push((label, format!("-{}", self.money(amount))));
             }
         }
@@ -623,10 +653,16 @@ impl InvoiceLayout<'_> {
             } else {
                 Font::Regular
             };
-            let label = fit(&label, font, BODY_SIZE, TOTALS_WIDTH - 110.0);
             let (label_color, value_color) = if index == 0 { (INK, INK) } else { (MUTED, INK) };
-            self.writer
-                .text(label_x, top, font, BODY_SIZE, label_color, &label);
+            if font.width(&label, BODY_SIZE) <= TOTALS_WIDTH - 110.0 {
+                self.writer
+                    .text(label_x, top, font, BODY_SIZE, label_color, &label);
+            } else {
+                let right = AMOUNT_RIGHT - font.width(&value, BODY_SIZE) - LONG_LABEL_GAP;
+                let label = fit(&label, font, BODY_SIZE, right - MARGIN);
+                self.writer
+                    .text_right(right, top, font, BODY_SIZE, label_color, &label);
+            }
             self.writer
                 .text_right(AMOUNT_RIGHT, top, font, BODY_SIZE, value_color, &value);
             self.writer.top += TOTALS_ROW;
@@ -804,7 +840,7 @@ mod tests {
     use super::*;
     use crate::application::ports::InvoiceView;
     use crate::domain::client::Client;
-    use crate::domain::invoice::{InvoiceStatus, InvoiceTax, InvoiceWithholding};
+    use crate::domain::invoice::{InvoiceStatus, InvoiceTax};
     use crate::domain::settings::{Language, Settings};
     use crate::domain::withholding::WithholdingBase;
 
@@ -935,6 +971,56 @@ mod tests {
         for expected in ["(Ret. IVA \\(75% of taxes\\))", "(NET DUE VES)", "(Total)"] {
             assert!(english.contains(expected), "missing {expected}");
         }
+    }
+
+    fn with_subtrahend(mut document: InvoiceDocument) -> InvoiceDocument {
+        document.view.invoice.withholdings = vec![
+            InvoiceWithholding::new(None, "Ret. ISLR", 3.0, WithholdingBase::Subtotal)
+                .with_subtrahend(Some(400.0)),
+            InvoiceWithholding::new(None, "Ret. IVA", 75.0, WithholdingBase::Taxes)
+                .with_subtrahend(Some(100.0)),
+        ];
+        document
+    }
+
+    #[test]
+    fn subtrahend_rows_name_the_bolivar_amount_in_both_locales() {
+        let es = text(&render(&with_subtrahend(sample(2, Language::Es))));
+        for expected in [
+            "(Ret. ISLR \\(3\u{a0}% - sustraendo Bs 400,00\\))",
+            "(Ret. IVA \\(75\u{a0}% de impuestos - sustraendo Bs 100,00\\))",
+            "(-Bs 0,00)",
+        ] {
+            assert!(es.contains(expected), "missing {expected}");
+        }
+        assert!(!es.contains("~"));
+        let en = text(&render(&with_subtrahend(sample(2, Language::En))));
+        for expected in [
+            "(Ret. ISLR \\(3% - subtrahend Bs 400.00\\))",
+            "(Ret. IVA \\(75% of taxes - subtrahend Bs 100.00\\))",
+        ] {
+            assert!(en.contains(expected), "missing {expected}");
+        }
+    }
+
+    #[test]
+    fn subtrahend_rows_show_the_converted_amount_when_the_invoice_is_not_in_ves() {
+        let mut document = with_subtrahend(sample(2, Language::Es));
+        let invoice = &mut document.view.invoice;
+        invoice.currency_code = "USD".into();
+        invoice.currency_symbol = "$".into();
+        invoice.rate_currency_code = "VES".into();
+        invoice.rate_currency_symbol = "Bs".into();
+        invoice.exchange_rate = 0.025;
+        invoice.items = vec![InvoiceItem::new("x", 1.0, 1000.0)];
+        invoice.taxes = vec![];
+        invoice.withholdings.truncate(1);
+        let content = text(&render(&document));
+        assert!(
+            content.contains("(Ret. ISLR \\(3\u{a0}% - sustraendo Bs 400,00 ~ $10,00\\))"),
+            "{content}"
+        );
+        assert!(content.contains("(-$20,00)"));
     }
 
     #[test]

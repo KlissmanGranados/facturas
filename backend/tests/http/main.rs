@@ -728,7 +728,7 @@ async fn withholdings_follow_the_tax_rules_and_reduce_the_amount_due() {
     let withholding_id = created.json()["id"].as_i64().unwrap();
     assert_eq!(
         created.json(),
-        json!({ "id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "is_default": true, "active": true })
+        json!({ "id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "subtrahend": null, "is_default": true, "active": true })
     );
     let defaulted = app
         .send(
@@ -815,6 +815,11 @@ async fn withholdings_follow_the_tax_rules_and_reduce_the_amount_due() {
     assert_eq!(invoice["withholdings"][0]["withholding_id"], withholding_id);
     assert_eq!(invoice["withholdings"][0]["base"], "taxes");
     assert_eq!(invoice["withholdings"][0]["amount"], 12.0);
+    assert_eq!(invoice["withholdings"][0]["subtrahend"], Value::Null);
+    assert_eq!(
+        invoice["withholdings"][0]["subtrahend_converted"],
+        Value::Null
+    );
     assert_eq!(invoice["withholdings"][1]["base"], "subtotal");
     assert_eq!(invoice["withholdings"][1]["amount"], 2.0);
     assert_eq!(invoice["total"], 116.0);
@@ -887,6 +892,157 @@ async fn withholdings_follow_the_tax_rules_and_reduce_the_amount_due() {
         .await
         .json();
     assert_eq!(listed_invoices[0]["withholdings_total"], 8.0);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn withholding_subtrahend_round_trips_converts_and_needs_a_ves_currency() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let path = format!("/accounts/{owner_id}/withholdings");
+    let created = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&token),
+            None,
+            Some(json!({ "name": "Ret. ISLR", "rate": 3.0, "subtrahend": 400.0 })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    assert_eq!(created.json()["subtrahend"], 400.0);
+    let id = created.json()["id"].as_i64().unwrap();
+    let plain = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&token),
+            None,
+            Some(json!({ "name": "Ret. IVA", "rate": 75.0, "subtrahend": 0.0 })),
+        )
+        .await;
+    assert_eq!(plain.json()["subtrahend"], Value::Null);
+    let listed = app
+        .send(Method::GET, &path, Some(&token), None, None)
+        .await
+        .json();
+    assert_eq!(listed[0]["subtrahend"], 400.0);
+    assert_eq!(listed[1]["subtrahend"], Value::Null);
+    for bad in [json!(-1.0), json!("x")] {
+        let reply = app
+            .send(
+                Method::PUT,
+                &format!("{path}/{id}"),
+                Some(&token),
+                Some("en"),
+                Some(json!({ "name": "Ret. ISLR", "rate": 3.0, "subtrahend": bad })),
+            )
+            .await;
+        assert!(reply.status.is_client_error(), "{:?}", reply.json());
+    }
+    let negative = app
+        .send(
+            Method::PUT,
+            &format!("{path}/{id}"),
+            Some(&token),
+            Some("en"),
+            Some(json!({ "name": "Ret. ISLR", "rate": 3.0, "subtrahend": -1.0 })),
+        )
+        .await;
+    assert_eq!(negative.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(negative.code(), "withholding.subtrahend_invalid");
+    let cleared = app
+        .send(
+            Method::PUT,
+            &format!("{path}/{id}"),
+            Some(&token),
+            None,
+            Some(json!({ "name": "Ret. ISLR", "rate": 3.0, "subtrahend": null })),
+        )
+        .await;
+    assert_eq!(cleared.json()["subtrahend"], Value::Null);
+
+    let invoices = format!("/accounts/{owner_id}/invoices");
+    let mut body = invoice_body("1", "2026-01-01", client_id);
+    body["taxes"] = json!([]);
+    body["items"] = json!([{ "description": "Service", "quantity": 1.0, "unit_price": 1000.0 }]);
+    body["withholdings"] = json!([
+        { "withholding_id": id, "name": "Ret. ISLR", "rate": 3.0, "base": "subtotal", "subtrahend": 400.0 },
+        { "withholding_id": null, "name": "Ret. X", "rate": 1.0, "base": "subtotal" }
+    ]);
+    let invoice = app
+        .send(
+            Method::POST,
+            &invoices,
+            Some(&token),
+            None,
+            Some(body.clone()),
+        )
+        .await
+        .json();
+    assert_eq!(invoice["withholdings"][0]["subtrahend"], 400.0);
+    assert_eq!(invoice["withholdings"][0]["subtrahend_converted"], 10.0);
+    assert_eq!(invoice["withholdings"][0]["amount"], 20.0);
+    assert_eq!(invoice["withholdings"][1]["subtrahend"], Value::Null);
+    assert_eq!(
+        invoice["withholdings"][1]["subtrahend_converted"],
+        Value::Null
+    );
+    assert_eq!(invoice["withholdings"][1]["amount"], 10.0);
+    assert_eq!(invoice["withholdings_total"], 30.0);
+    assert_eq!(invoice["amount_due"], 970.0);
+    let invoice_path = format!("{invoices}/{}", invoice["id"]);
+
+    let mut repriced = body.clone();
+    repriced["exchange_rate"] = json!(0.02);
+    let repriced = app
+        .send(
+            Method::PUT,
+            &invoice_path,
+            Some(&token),
+            None,
+            Some(repriced),
+        )
+        .await
+        .json();
+    assert_eq!(repriced["withholdings"][0]["subtrahend"], 400.0);
+    assert_eq!(repriced["withholdings"][0]["subtrahend_converted"], 8.0);
+    assert_eq!(repriced["withholdings"][0]["amount"], 22.0);
+
+    let mut euro = body.clone();
+    euro["currency_code"] = json!("USD");
+    euro["rate_currency_code"] = json!("EUR");
+    for (method, target) in [
+        (Method::POST, invoices.clone()),
+        (Method::PUT, invoice_path.clone()),
+    ] {
+        let rejected = app
+            .send(
+                method,
+                &target,
+                Some(&token),
+                Some("en"),
+                Some(euro.clone()),
+            )
+            .await;
+        assert_eq!(rejected.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(rejected.code(), "invoice.subtrahend_needs_ves_rate");
+        assert!(rejected.message().contains("Ret. ISLR"));
+    }
+    let stored = app
+        .send(Method::GET, &invoice_path, Some(&token), None, None)
+        .await
+        .json();
+    assert_eq!(stored["withholdings"][0]["subtrahend_converted"], 8.0);
+
+    let mut negative = body.clone();
+    negative["withholdings"][0]["subtrahend"] = json!(-5.0);
+    let rejected = app
+        .send(Method::POST, &invoices, Some(&token), None, Some(negative))
+        .await;
+    assert_eq!(rejected.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(rejected.code(), "invoice.withholding_invalid");
     app.cleanup().await;
 }
 

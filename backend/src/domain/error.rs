@@ -66,6 +66,7 @@ pub enum ErrorCode {
     TaxRateInvalid,
     WithholdingNameRequired,
     WithholdingRateInvalid,
+    WithholdingSubtrahendInvalid,
     InvoiceNumberRequired,
     InvoiceDateInvalid,
     InvoiceClientInvalid,
@@ -74,6 +75,7 @@ pub enum ErrorCode {
     InvoiceExchangeRateInvalid,
     InvoiceTaxInvalid,
     InvoiceWithholdingInvalid,
+    InvoiceSubtrahendNeedsVesRate,
     InvoiceItemsRequired,
     InvoiceQuantityInvalid,
     InvoiceUnitPriceInvalid,
@@ -157,6 +159,7 @@ impl ErrorCode {
             Self::TaxRateInvalid => "tax.rate_invalid",
             Self::WithholdingNameRequired => "withholding.name_required",
             Self::WithholdingRateInvalid => "withholding.rate_invalid",
+            Self::WithholdingSubtrahendInvalid => "withholding.subtrahend_invalid",
             Self::InvoiceNumberRequired => "invoice.number_required",
             Self::InvoiceDateInvalid => "invoice.date_invalid",
             Self::InvoiceClientInvalid => "invoice.client_invalid",
@@ -165,6 +168,7 @@ impl ErrorCode {
             Self::InvoiceExchangeRateInvalid => "invoice.exchange_rate_invalid",
             Self::InvoiceTaxInvalid => "invoice.tax_invalid",
             Self::InvoiceWithholdingInvalid => "invoice.withholding_invalid",
+            Self::InvoiceSubtrahendNeedsVesRate => "invoice.subtrahend_needs_ves_rate",
             Self::InvoiceItemsRequired => "invoice.items_required",
             Self::InvoiceQuantityInvalid => "invoice.quantity_invalid",
             Self::InvoiceUnitPriceInvalid => "invoice.unit_price_invalid",
@@ -263,6 +267,7 @@ impl ErrorCode {
             | Self::TaxRateInvalid
             | Self::WithholdingNameRequired
             | Self::WithholdingRateInvalid
+            | Self::WithholdingSubtrahendInvalid
             | Self::InvoiceNumberRequired
             | Self::InvoiceDateInvalid
             | Self::InvoiceClientInvalid
@@ -271,6 +276,7 @@ impl ErrorCode {
             | Self::InvoiceExchangeRateInvalid
             | Self::InvoiceTaxInvalid
             | Self::InvoiceWithholdingInvalid
+            | Self::InvoiceSubtrahendNeedsVesRate
             | Self::InvoiceItemsRequired
             | Self::InvoiceQuantityInvalid
             | Self::InvoiceUnitPriceInvalid

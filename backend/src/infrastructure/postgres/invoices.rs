@@ -64,7 +64,7 @@ impl PgInvoiceRepository {
         .await
         .map_err(failure)?;
         let withholding_rows = sqlx::query(
-            "SELECT id, invoice_id, withholding_id, name, rate, base FROM invoice_withholdings \
+            "SELECT id, invoice_id, withholding_id, name, rate, base, subtrahend FROM invoice_withholdings \
              WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY id",
         )
         .bind(owner_id)
@@ -105,6 +105,7 @@ impl PgInvoiceRepository {
                     rate: row.try_get("rate").map_err(failure)?,
                     base: WithholdingBase::parse(row.try_get("base").map_err(failure)?)
                         .ok_or_else(|| Failure::internal("unknown withholding base in storage"))?,
+                    subtrahend: row.try_get("subtrahend").map_err(failure)?,
                 });
         }
         for view in views.iter_mut() {
@@ -189,8 +190,8 @@ async fn insert_lines(
     }
     for withholding in &draft.withholdings {
         sqlx::query(
-            "INSERT INTO invoice_withholdings (owner_id, invoice_id, withholding_id, name, rate, base) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO invoice_withholdings (owner_id, invoice_id, withholding_id, name, rate, base, subtrahend) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(owner_id)
         .bind(invoice_id)
@@ -198,6 +199,7 @@ async fn insert_lines(
         .bind(&withholding.name)
         .bind(withholding.rate)
         .bind(withholding.base.as_str())
+        .bind(withholding.subtrahend)
         .execute(&mut **transaction)
         .await
         .map_err(failure)?;

@@ -21,7 +21,7 @@ auth:bearer {
 docs {
   Withholding catalog of the account ordered by name. Readers allowed.
 
-  - `200 [Withholding]`.
+  - `200 [Withholding]`; each has `subtrahend` (VES number or `null`).
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

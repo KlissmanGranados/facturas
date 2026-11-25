@@ -411,6 +411,7 @@ pub struct WithholdingDto {
     pub name: String,
     pub rate: f64,
     pub base: WithholdingBase,
+    pub subtrahend: Option<f64>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -422,6 +423,7 @@ impl From<Withholding> for WithholdingDto {
             name: withholding.name,
             rate: withholding.rate,
             base: withholding.base,
+            subtrahend: withholding.subtrahend,
             is_default: withholding.is_default,
             active: withholding.active,
         }
@@ -437,6 +439,8 @@ pub struct WithholdingRequest {
     #[serde(default)]
     pub base: WithholdingBase,
     #[serde(default)]
+    pub subtrahend: Option<f64>,
+    #[serde(default)]
     pub is_default: bool,
     #[serde(default = "active_by_default")]
     pub active: bool,
@@ -448,6 +452,7 @@ impl From<WithholdingRequest> for WithholdingInput {
             name: request.name,
             rate: request.rate,
             base: request.base,
+            subtrahend: request.subtrahend,
             is_default: request.is_default,
             active: request.active,
         }
@@ -479,6 +484,8 @@ pub struct InvoiceWithholdingDto {
     pub name: String,
     pub rate: f64,
     pub base: WithholdingBase,
+    pub subtrahend: Option<f64>,
+    pub subtrahend_converted: Option<f64>,
     pub amount: f64,
 }
 
@@ -567,6 +574,16 @@ impl From<InvoiceView> for InvoiceDto {
     fn from(view: InvoiceView) -> Self {
         let totals = view.invoice.totals();
         let invoice = view.invoice;
+        let withholding_figures: Vec<(f64, Option<f64>)> = invoice
+            .withholdings
+            .iter()
+            .map(|withholding| {
+                (
+                    invoice.withholding_amount(withholding, &totals),
+                    invoice.subtrahend_converted(withholding),
+                )
+            })
+            .collect();
         Self {
             id: invoice.id,
             direction: invoice.direction,
@@ -607,14 +624,19 @@ impl From<InvoiceView> for InvoiceDto {
             withholdings: invoice
                 .withholdings
                 .into_iter()
-                .map(|withholding| InvoiceWithholdingDto {
-                    id: withholding.id,
-                    amount: withholding.amount(totals.subtotal, totals.taxes_total),
-                    withholding_id: withholding.withholding_id,
-                    name: withholding.name,
-                    rate: withholding.rate,
-                    base: withholding.base,
-                })
+                .zip(withholding_figures)
+                .map(
+                    |(withholding, (amount, subtrahend_converted))| InvoiceWithholdingDto {
+                        id: withholding.id,
+                        amount,
+                        subtrahend_converted,
+                        subtrahend: withholding.subtrahend,
+                        withholding_id: withholding.withholding_id,
+                        name: withholding.name,
+                        rate: withholding.rate,
+                        base: withholding.base,
+                    },
+                )
                 .collect(),
             subtotal: totals.subtotal,
             taxes_total: totals.taxes_total,
@@ -652,6 +674,7 @@ pub struct InvoiceWithholdingRequest {
     pub name: String,
     pub rate: f64,
     pub base: WithholdingBase,
+    pub subtrahend: Option<f64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -712,6 +735,7 @@ impl From<InvoiceRequest> for InvoiceInput {
                     name: withholding.name,
                     rate: withholding.rate,
                     base: withholding.base,
+                    subtrahend: withholding.subtrahend,
                 })
                 .collect(),
         }

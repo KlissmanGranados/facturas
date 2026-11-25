@@ -23,6 +23,7 @@ body:json {
     "name": "Ret. IVA",
     "rate": 75.0,
     "base": "taxes",
+    "subtrahend": null,
     "is_default": true,
     "active": true
   }
@@ -32,6 +33,8 @@ docs {
   Updates a catalog withholding. Owner only. Same rules as create (`base` included).
 
   - `200 Withholding`; `404 withholding.not_found`.
+
+  `subtrahend` is optional (number or `null`, VES): finite and >= 0 (`422 withholding.subtrahend_invalid`); `0` is stored as `null`.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

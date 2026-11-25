@@ -800,6 +800,7 @@ impl WithholdingRepository for Memory {
             name: draft.name.clone(),
             rate: draft.rate,
             base: draft.base,
+            subtrahend: draft.subtrahend,
             is_default: draft.is_default,
             active: draft.active,
         };
@@ -826,6 +827,7 @@ impl WithholdingRepository for Memory {
             name: draft.name.clone(),
             rate: draft.rate,
             base: draft.base,
+            subtrahend: draft.subtrahend,
             is_default: draft.is_default,
             active: draft.active,
         };
