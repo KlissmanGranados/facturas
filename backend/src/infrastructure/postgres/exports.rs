@@ -6,6 +6,7 @@ use sqlx::{PgPool, Row};
 use crate::application::ports::ExportRepository;
 use crate::domain::error::{DomainResult, ErrorCode, Failure};
 use crate::domain::export::{Export, ExportState, MAX_EXPORT_ATTEMPTS, NewExport};
+use crate::domain::invoice::InvoiceDirection;
 
 use super::errors::failure;
 
@@ -16,7 +17,7 @@ const ENQUEUE_ROUNDS: usize = 3;
 
 macro_rules! columns {
     () => {
-        "id, owner_id, requested_by, state, invoice_ids, file_name, stamp, size_bytes, \
+        "id, owner_id, requested_by, direction, state, invoice_ids, file_name, stamp, size_bytes, \
          error_code, attempts, created_at, finished_at"
     };
 }
@@ -37,6 +38,11 @@ fn map_export(row: &PgRow) -> DomainResult<Export> {
         id: row.try_get("id").map_err(failure)?,
         owner_id: row.try_get("owner_id").map_err(failure)?,
         requested_by: row.try_get("requested_by").map_err(failure)?,
+        direction: {
+            let direction: String = row.try_get("direction").map_err(failure)?;
+            InvoiceDirection::parse(&direction)
+                .ok_or_else(|| Failure::internal(format!("unknown export direction {direction}")))?
+        },
         state: ExportState::parse(&state)
             .ok_or_else(|| Failure::internal(format!("unknown export state {state}")))?,
         invoice_ids: row.try_get("invoice_ids").map_err(failure)?,
@@ -56,8 +62,8 @@ impl ExportRepository for PgExportRepository {
         for _ in 0..ENQUEUE_ROUNDS {
             let row = sqlx::query(concat!(
                 "WITH inserted AS (",
-                "INSERT INTO invoice_exports (owner_id, requested_by, invoice_ids, dedupe_key, file_name, stamp) ",
-                "VALUES ($1, $2, $3, md5($4), $5, $6) ",
+                "INSERT INTO invoice_exports (owner_id, requested_by, invoice_ids, dedupe_key, file_name, stamp, direction) ",
+                "VALUES ($1, $2, $3, md5($4), $5, $6, $7) ",
                 "ON CONFLICT (owner_id, requested_by, dedupe_key) WHERE state IN ('queued', 'running') ",
                 "DO NOTHING RETURNING ",
                 columns!(),
@@ -75,6 +81,7 @@ impl ExportRepository for PgExportRepository {
             .bind(&request.dedupe_key)
             .bind(&request.file_name)
             .bind(request.stamp)
+            .bind(request.direction.as_str())
             .fetch_optional(&self.pool)
             .await
             .map_err(failure)?;

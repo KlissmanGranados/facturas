@@ -12,6 +12,7 @@ use crate::domain::export::retention;
 use crate::domain::client::Client;
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::export::{Export, ExportStatus, NewExport, distinct, export_stamp};
+use crate::domain::invoice::InvoiceDirection;
 use crate::domain::user::User;
 
 use super::access::AccessService;
@@ -30,6 +31,7 @@ pub struct ExportService {
     access: Arc<AccessService>,
     invoices: Arc<dyn InvoiceRepository>,
     exports: Arc<dyn ExportRepository>,
+    settings: Arc<dyn SettingsRepository>,
     archiver: Arc<dyn ExportArchiver>,
     queue: Arc<dyn ExportQueue>,
 }
@@ -39,6 +41,7 @@ impl ExportService {
         access: Arc<AccessService>,
         invoices: Arc<dyn InvoiceRepository>,
         exports: Arc<dyn ExportRepository>,
+        settings: Arc<dyn SettingsRepository>,
         archiver: Arc<dyn ExportArchiver>,
         queue: Arc<dyn ExportQueue>,
     ) -> Self {
@@ -46,6 +49,7 @@ impl ExportService {
             access,
             invoices,
             exports,
+            settings,
             archiver,
             queue,
         }
@@ -59,6 +63,7 @@ impl ExportService {
         actor: &User,
         account_id: i64,
         invoice_ids: &[i64],
+        direction: InvoiceDirection,
         local_timestamp: Option<&str>,
     ) -> DomainResult<Export> {
         self.access.require_read(actor, account_id).await?;
@@ -72,12 +77,21 @@ impl ExportService {
         }
         let stamp = export_stamp(local_timestamp, Utc::now().naive_utc())?;
         let found = self.invoices.find_many(account_id, &ids).await?;
-        if found.len() != ids.len() {
+        if found.len() != ids.len() || found.iter().any(|view| view.invoice.direction != direction)
+        {
             return Err(ErrorCode::InvoiceNotFound.into());
         }
+        let language = self
+            .settings
+            .find(account_id)
+            .await?
+            .unwrap_or_default()
+            .locale;
         let export = self
             .exports
-            .enqueue(&NewExport::new(account_id, actor.id, &ids, stamp))
+            .enqueue(&NewExport::new(
+                account_id, actor.id, direction, &ids, language, stamp,
+            ))
             .await?;
         self.queue.wake();
         Ok(export)
@@ -236,6 +250,7 @@ impl ExportWorker {
         Ok(Some(ExportBundle {
             export_id: job.id,
             attempt: job.attempts,
+            direction: job.direction,
             settings,
             stamp: job.stamp,
             invoices,

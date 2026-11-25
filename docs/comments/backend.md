@@ -79,7 +79,7 @@ All tables live in one migration. Every business table has `owner_id BIGINT REFE
 | `settings` | One row per owner (`owner_id` primary key); absent row means defaults |
 | `clients` | `(owner_id, document_type, document_number)` unique |
 | `taxes` | Unique index on `(owner_id, lower(name))`; rate checked 0..100 |
-| `invoices` | `(owner_id, invoice_number)` unique; `(client_id, owner_id)` references `clients (id, owner_id)` with `ON DELETE RESTRICT` |
+| `invoices` | `direction IN ('issued','received')` (default `issued`); partial unique indexes: issued `(owner_id, invoice_number)`, received `(owner_id, client_id, invoice_number)`; `(client_id, owner_id)` references `clients (id, owner_id)` with `ON DELETE RESTRICT` |
 | `invoice_items`, `invoice_taxes`, `invoice_attachments` | `(invoice_id, owner_id)` references `invoices (id, owner_id)` with `ON DELETE CASCADE` |
 | `invoice_taxes.tax_id` | Nullable; `(tax_id, owner_id)` references `taxes` with `ON DELETE SET NULL (tax_id)` (PostgreSQL 15+) |
 
@@ -159,6 +159,15 @@ The language is the account `locale`, not `Accept-Language`, so the document rea
 ## Invoice status
 
 `InvoiceStatus` (`domain/invoice.rs`) stores and serializes the exact strings `PENDIENTE`, `PAGADA`, `ANULADA`. Migration `0003_invoice_status` adds `invoices.status` with default `PENDIENTE` and a `CHECK` on the three values. `InvoiceDraft` has no status, so create and update never touch it; `InvoiceService::set_status` (owner only) is the only writer.
+
+## Invoice direction
+
+`InvoiceDirection` (`domain/invoice.rs`, serde lowercase `issued` / `received`, default `issued`) separates receivables (Cobrar, the existing invoices) from payables (Pagar, invoices suppliers sent to the account) in one `invoices` table. Migration `0006_invoice_direction` adds `invoices.direction` and `invoice_exports.direction` (both default `issued`, so existing rows stay valid), replaces the `invoices_number_key` constraint with partial unique indexes (same name kept for issued, `invoices_received_number_key` for received, both mapped to `invoice.number_duplicated` in `postgres/errors.rs`) and adds an `(owner_id, direction, date)` index.
+
+- The counterparty of both directions is a `clients` row; `invoice_number` of a received invoice is the supplier's own and is required (`invoice.number_required`, already enforced by `InvoiceInput::prepare` for every invoice).
+- `InvoiceRepository::number_exists` takes the direction and client: issued ignores the client (per-account uniqueness), received checks the same supplier. `numbers` (feeds `next-number`, issued only), `last_exchange_rate` and `list` are scoped by direction; `InvoiceFilterInput` defaults to `issued`.
+- Direction is immutable: `InvoiceService::update` loads the stored invoice and overrides the input direction with the stored one; the `UPDATE` statement never writes the column.
+- Exports: `ExportService::request` takes a direction and answers `404 invoice.not_found` when any id is missing or of another direction. `dedupe_key` is `<direction>:<sorted ids>` (md5 of it in the table), so the same ids never dedupe across directions; `Export` and its JSON carry `direction`. Labels and file names depend on the direction (`DirectionTexts` in `pdf/labels.rs`, `ReceivedExportLabels` in `export/archive.rs`): a received PDF is titled "Factura recibida" / "Received invoice", swaps the parties (header block = supplier from the client row, labelled "PROVEEDOR" / "SUPPLIER"; second block = account settings, labelled "FACTURADO A" / "BILLED TO") and keeps the same layout, footer "Factura recibida {number} · …" and file name `factura-recibida-<number>.pdf` / `received-invoice-<number>.pdf`. Received archives and their workbook are named `facturador-pagar-<ts>` (es) / `facturador-payables-<ts>` (en) by `domain::export::base_name`; `NewExport::new` takes the account language and stores that name in `invoice_exports.file_name` at request time (`ExportService` reads the account settings for it), while the worker writes the workbook name from `ExportBundle.direction` and the settings locale. Inside it the counterparty column is "Proveedor" / "Supplier", an unnamed supplier folder is `proveedor-<id>` / `supplier-<id>` and the PDF suffix is `_factura.pdf` / `_invoice.pdf`. Issued names and labels are unchanged. The issued PDF draws no label on the header block and is unchanged.
 
 ## Invoice exports (queue)
 

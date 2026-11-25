@@ -9,6 +9,7 @@ use facturas_backend::domain::attachment::UploadedFile;
 use facturas_backend::domain::client::ClientInput;
 use facturas_backend::domain::error::{ErrorCode, ErrorParam, Failure};
 use facturas_backend::domain::export::{ExportStatus, MAX_EXPORT_ATTEMPTS};
+use facturas_backend::domain::invoice::InvoiceDirection::{self, Issued, Received};
 use facturas_backend::domain::invoice::{
     InvoiceFilterInput, InvoiceInput, InvoiceItemInput, InvoiceStatus, InvoiceTaxInput,
 };
@@ -581,7 +582,7 @@ async fn invoice_rules_are_scoped_per_account() {
     );
     assert_eq!(
         invoices
-            .last_exchange_rate(&w.owner, w.owner.id, "usd", "ves")
+            .last_exchange_rate(&w.owner, w.owner.id, Issued, "usd", "ves")
             .await
             .unwrap(),
         Some(40.0)
@@ -934,12 +935,12 @@ async fn export_requests_are_validated_queued_and_idempotent() {
     let exports = &w.services.exports;
     let owner = w.owner.id;
     assert_eq!(
-        code(exports.request(&w.owner, owner, &[], None).await),
+        code(exports.request(&w.owner, owner, &[], Issued, None).await),
         ErrorCode::InvoiceExportEmpty
     );
     let too_many: Vec<i64> = (1..=i64::try_from(MAX_EXPORT_INVOICES).unwrap() + 1).collect();
     let failure = exports
-        .request(&w.owner, owner, &too_many, None)
+        .request(&w.owner, owner, &too_many, Issued, None)
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::InvoiceExportTooMany);
@@ -948,17 +949,25 @@ async fn export_requests_are_validated_queued_and_idempotent() {
         Some(MAX_EXPORT_INVOICES.to_string().as_str())
     );
     assert_eq!(
-        code(exports.request(&w.owner, owner, &[first, 999], None).await),
+        code(
+            exports
+                .request(&w.owner, owner, &[first, 999], Issued, None)
+                .await
+        ),
         ErrorCode::InvoiceNotFound
     );
     assert_eq!(
-        code(exports.request(&w.stranger, owner, &[first], None).await),
+        code(
+            exports
+                .request(&w.stranger, owner, &[first], Issued, None)
+                .await
+        ),
         ErrorCode::AccessDenied
     );
     assert_eq!(
         code(
             exports
-                .request(&w.owner, owner, &[first], Some("21/11/2026"))
+                .request(&w.owner, owner, &[first], Issued, Some("21/11/2026"))
                 .await
         ),
         ErrorCode::ExportTimestampInvalid
@@ -971,6 +980,7 @@ async fn export_requests_are_validated_queued_and_idempotent() {
             &w.reader,
             owner,
             &[second, first, second],
+            Issued,
             Some("2026-11-21T08:05:09"),
         )
         .await
@@ -980,12 +990,12 @@ async fn export_requests_are_validated_queued_and_idempotent() {
     assert_eq!(queued.file_name, "facturador-20261121T080509.zip");
     assert_eq!(w.memory.wakes(), 1);
     let again = exports
-        .request(&w.reader, owner, &[first, second], None)
+        .request(&w.reader, owner, &[first, second], Issued, None)
         .await
         .unwrap();
     assert_eq!(again.id, queued.id, "same selection while processing");
     let owners = exports
-        .request(&w.owner, owner, &[first, second], None)
+        .request(&w.owner, owner, &[first, second], Issued, None)
         .await
         .unwrap();
     assert_ne!(owners.id, queued.id, "each requester has their own exports");
@@ -1015,7 +1025,7 @@ async fn the_worker_archives_queued_exports_in_request_order() {
     let exports = &w.services.exports;
     let owner = w.owner.id;
     let queued = exports
-        .request(&w.reader, owner, &[second, first], None)
+        .request(&w.reader, owner, &[second, first], Issued, None)
         .await
         .unwrap();
     assert!(w.services.export_worker.run_once().await.unwrap());
@@ -1049,7 +1059,7 @@ async fn the_worker_archives_queued_exports_in_request_order() {
     assert_eq!(bundle.stamp, done.stamp);
 
     let fresh = exports
-        .request(&w.reader, owner, &[first, second], None)
+        .request(&w.reader, owner, &[first, second], Issued, None)
         .await
         .unwrap();
     assert_ne!(fresh.id, queued.id, "a finished export is not reused");
@@ -1063,7 +1073,7 @@ async fn internal_failures_are_retried_and_then_marked_failed() {
     let worker = &w.services.export_worker;
 
     let flaky = exports
-        .request(&w.owner, owner, &[first], None)
+        .request(&w.owner, owner, &[first], Issued, None)
         .await
         .unwrap();
     w.memory
@@ -1085,7 +1095,7 @@ async fn internal_failures_are_retried_and_then_marked_failed() {
     assert_eq!(recovered.error_code, None);
 
     let broken = exports
-        .request(&w.owner, owner, &[first], None)
+        .request(&w.owner, owner, &[first], Issued, None)
         .await
         .unwrap();
     let attempts = usize::try_from(MAX_EXPORT_ATTEMPTS).unwrap();
@@ -1104,7 +1114,7 @@ async fn internal_failures_are_retried_and_then_marked_failed() {
     );
 
     let huge = exports
-        .request(&w.reader, owner, &[first], None)
+        .request(&w.reader, owner, &[first], Issued, None)
         .await
         .unwrap();
     w.memory
@@ -1127,7 +1137,7 @@ async fn crashed_attempts_are_taken_over_until_attempts_run_out() {
     let worker = &w.services.export_worker;
 
     let job = exports
-        .request(&w.owner, owner, &[first], None)
+        .request(&w.owner, owner, &[first], Issued, None)
         .await
         .unwrap();
     let crashed = ExportRepository::claim(&w.memory, 600)
@@ -1149,7 +1159,7 @@ async fn crashed_attempts_are_taken_over_until_attempts_run_out() {
     );
 
     let doomed = exports
-        .request(&w.owner, owner, &[second], None)
+        .request(&w.owner, owner, &[second], Issued, None)
         .await
         .unwrap();
     for _ in 0..MAX_EXPORT_ATTEMPTS {
@@ -1176,7 +1186,7 @@ async fn deleting_an_export_removes_its_file_and_vanished_invoices_fail_the_job(
     let worker = &w.services.export_worker;
 
     let job = exports
-        .request(&w.reader, owner, &[first, second], None)
+        .request(&w.reader, owner, &[first, second], Issued, None)
         .await
         .unwrap();
     worker.run_once().await.unwrap();
@@ -1198,7 +1208,7 @@ async fn deleting_an_export_removes_its_file_and_vanished_invoices_fail_the_job(
     );
 
     let orphan = exports
-        .request(&w.owner, owner, &[second], None)
+        .request(&w.owner, owner, &[second], Issued, None)
         .await
         .unwrap();
     w.services
@@ -1223,15 +1233,15 @@ async fn finished_exports_expire_after_48_hours_and_lose_their_file() {
     let worker = &w.services.export_worker;
 
     let old = exports
-        .request(&w.reader, owner, &[first], None)
+        .request(&w.reader, owner, &[first], Issued, None)
         .await
         .unwrap();
     let recent = exports
-        .request(&w.reader, owner, &[second], None)
+        .request(&w.reader, owner, &[second], Issued, None)
         .await
         .unwrap();
     let failed = exports
-        .request(&w.reader, owner, &[first, second], None)
+        .request(&w.reader, owner, &[first, second], Issued, None)
         .await
         .unwrap();
     worker.run_once().await.unwrap();
@@ -1240,7 +1250,7 @@ async fn finished_exports_expire_after_48_hours_and_lose_their_file() {
         .fail_next_archives(vec![ErrorCode::ExportArchiveTooLarge.into()]);
     worker.run_once().await.unwrap();
     let pending = exports
-        .request(&w.owner, owner, &[first], None)
+        .request(&w.owner, owner, &[first], Issued, None)
         .await
         .unwrap();
 
@@ -1305,7 +1315,7 @@ async fn a_late_attempt_never_replaces_the_winning_file() {
     let exports = &w.services.exports;
     let owner = w.owner.id;
     let job = exports
-        .request(&w.owner, owner, &[first], None)
+        .request(&w.owner, owner, &[first], Issued, None)
         .await
         .unwrap();
     let crashed = ExportRepository::claim(&w.memory, 600)
@@ -1328,4 +1338,293 @@ async fn a_late_attempt_never_replaces_the_winning_file() {
         .await
         .unwrap();
     assert_eq!(w.memory.archive(job.id).map(|b| b.attempt), Some(2));
+}
+
+fn received_input(number: &str, client_id: i64) -> InvoiceInput {
+    InvoiceInput {
+        direction: Received,
+        ..invoice_input(number, client_id)
+    }
+}
+
+async fn supplier_world() -> (World, i64, i64) {
+    let w = shared_world().await;
+    let clients = &w.services.clients;
+    let first = clients
+        .create(&w.owner, w.owner.id, &client_input("Supplier One", "J-10"))
+        .await
+        .unwrap();
+    let second = clients
+        .create(&w.owner, w.owner.id, &client_input("Supplier Two", "J-20"))
+        .await
+        .unwrap();
+    (w, first.id, second.id)
+}
+
+#[tokio::test]
+async fn received_numbers_are_unique_per_supplier_and_independent_of_issued() {
+    let (w, one, two) = supplier_world().await;
+    let invoices = &w.services.invoices;
+    let owner = &w.owner;
+    let issued = invoices
+        .create(owner, owner.id, invoice_input("A-1", one))
+        .await
+        .unwrap();
+    assert_eq!(issued.invoice.direction, Issued);
+    let received = invoices
+        .create(owner, owner.id, received_input("A-1", one))
+        .await
+        .unwrap();
+    assert_eq!(received.invoice.direction, Received);
+    let duplicate = invoices
+        .create(owner, owner.id, received_input("A-1", one))
+        .await
+        .unwrap_err();
+    assert_eq!(duplicate.code, ErrorCode::InvoiceNumberDuplicated);
+    assert_eq!(duplicate.param(ErrorParam::Number), Some("A-1"));
+    invoices
+        .create(owner, owner.id, received_input("A-1", two))
+        .await
+        .expect("same number from another supplier");
+    assert_eq!(
+        code(
+            invoices
+                .create(owner, owner.id, received_input("  ", one))
+                .await
+        ),
+        ErrorCode::InvoiceNumberRequired
+    );
+    assert_eq!(
+        code(
+            invoices
+                .create(owner, owner.id, invoice_input("A-1", two))
+                .await
+        ),
+        ErrorCode::InvoiceNumberDuplicated,
+        "issued numbers stay unique per account"
+    );
+    let other = invoices
+        .create(owner, owner.id, received_input("A-2", two))
+        .await
+        .unwrap();
+    assert_eq!(
+        code(
+            invoices
+                .update(
+                    owner,
+                    owner.id,
+                    other.invoice.id,
+                    received_input("A-1", two)
+                )
+                .await
+        ),
+        ErrorCode::InvoiceNumberDuplicated
+    );
+    invoices
+        .update(
+            owner,
+            owner.id,
+            other.invoice.id,
+            received_input("A-2", one),
+        )
+        .await
+        .expect("A-2 is free for supplier one");
+}
+
+async fn listed(w: &World, direction: Option<InvoiceDirection>) -> Vec<String> {
+    let filter = InvoiceFilterInput {
+        direction: direction.unwrap_or_default(),
+        ..InvoiceFilterInput::default()
+    };
+    w.services
+        .invoices
+        .list(&w.reader, w.owner.id, &filter)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|view| view.invoice.invoice_number)
+        .collect()
+}
+
+async fn last_rate(w: &World, direction: InvoiceDirection) -> Option<f64> {
+    w.services
+        .invoices
+        .last_exchange_rate(&w.reader, w.owner.id, direction, "USD", "VES")
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn lists_and_last_rate_are_scoped_by_direction_defaulting_to_issued() {
+    let (w, one, _) = supplier_world().await;
+    let invoices = &w.services.invoices;
+    let owner = &w.owner;
+    invoices
+        .create(owner, owner.id, invoice_input("000001", one))
+        .await
+        .unwrap();
+    invoices
+        .create(
+            owner,
+            owner.id,
+            InvoiceInput {
+                exchange_rate: 55.0,
+                ..received_input("R-1", one)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed(&w, None).await, ["000001"]);
+    assert_eq!(listed(&w, Some(Issued)).await, ["000001"]);
+    assert_eq!(listed(&w, Some(Received)).await, ["R-1"]);
+    assert_eq!(last_rate(&w, Issued).await, Some(40.0));
+    assert_eq!(last_rate(&w, Received).await, Some(55.0));
+}
+
+#[tokio::test]
+async fn next_number_ignores_received_invoices_and_issued_behaviour_is_unchanged() {
+    let (w, one, _) = supplier_world().await;
+    let invoices = &w.services.invoices;
+    let owner = &w.owner;
+    assert_eq!(
+        invoices.next_number(owner, owner.id).await.unwrap(),
+        "000001"
+    );
+    invoices
+        .create(owner, owner.id, received_input("999999", one))
+        .await
+        .unwrap();
+    assert_eq!(
+        invoices.next_number(owner, owner.id).await.unwrap(),
+        "000001"
+    );
+    invoices
+        .create(owner, owner.id, invoice_input("000001", one))
+        .await
+        .unwrap();
+    assert_eq!(
+        invoices.next_number(owner, owner.id).await.unwrap(),
+        "000002"
+    );
+    assert_eq!(
+        code(
+            invoices
+                .create(owner, owner.id, invoice_input("000001", one))
+                .await
+        ),
+        ErrorCode::InvoiceNumberDuplicated
+    );
+}
+
+#[tokio::test]
+async fn direction_is_immutable_on_update() {
+    let (w, one, _) = supplier_world().await;
+    let invoices = &w.services.invoices;
+    let owner = &w.owner;
+    let received = invoices
+        .create(owner, owner.id, received_input("R-1", one))
+        .await
+        .unwrap();
+    let updated = invoices
+        .update(
+            owner,
+            owner.id,
+            received.invoice.id,
+            InvoiceInput {
+                notes: "changed".into(),
+                ..invoice_input("R-1", one)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.invoice.direction, Received);
+    assert_eq!(updated.invoice.notes, "changed");
+    let issued = invoices
+        .create(owner, owner.id, invoice_input("000001", one))
+        .await
+        .unwrap();
+    let updated = invoices
+        .update(
+            owner,
+            owner.id,
+            issued.invoice.id,
+            received_input("000001", one),
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.invoice.direction, Issued);
+}
+
+#[tokio::test]
+async fn exports_only_accept_invoices_of_their_direction() {
+    let (w, one, _) = supplier_world().await;
+    let owner = w.owner.id;
+    let issued = w
+        .services
+        .invoices
+        .create(&w.owner, owner, invoice_input("000001", one))
+        .await
+        .unwrap()
+        .invoice
+        .id;
+    let received = w
+        .services
+        .invoices
+        .create(&w.owner, owner, received_input("R-1", one))
+        .await
+        .unwrap()
+        .invoice
+        .id;
+    let exports = &w.services.exports;
+    assert_eq!(
+        code(
+            exports
+                .request(&w.owner, owner, &[issued, received], Issued, None)
+                .await
+        ),
+        ErrorCode::InvoiceNotFound
+    );
+    assert_eq!(
+        code(
+            exports
+                .request(&w.owner, owner, &[received], Issued, None)
+                .await
+        ),
+        ErrorCode::InvoiceNotFound
+    );
+    assert_eq!(
+        code(
+            exports
+                .request(&w.owner, owner, &[issued], Received, None)
+                .await
+        ),
+        ErrorCode::InvoiceNotFound
+    );
+    assert_eq!(w.memory.export_count(), 0);
+    let queued = exports
+        .request(&w.owner, owner, &[received], Received, None)
+        .await
+        .unwrap();
+    assert_eq!(queued.direction, Received);
+    assert!(
+        queued.file_name.starts_with("facturador-pagar-") && queued.file_name.ends_with(".zip"),
+        "{}",
+        queued.file_name
+    );
+    let again = exports
+        .request(&w.owner, owner, &[received], Received, None)
+        .await
+        .unwrap();
+    assert_eq!(again.id, queued.id);
+    let issued_export = exports
+        .request(&w.owner, owner, &[issued], Issued, None)
+        .await
+        .unwrap();
+    assert_eq!(issued_export.direction, Issued);
+    assert!(
+        issued_export.file_name.starts_with("facturador-2"),
+        "{}",
+        issued_export.file_name
+    );
+    assert_ne!(issued_export.id, queued.id);
 }

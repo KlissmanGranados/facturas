@@ -20,6 +20,7 @@ auth:bearer {
 
 body:json {
   {
+    "direction": "issued",
     "invoice_number": "000001",
     "date": "2026-11-20",
     "client_id": {{clientId}},
@@ -53,7 +54,7 @@ script:post-response {
 }
 
 docs {
-  Creates an invoice. Owner only. Rules in order:
+  Creates an invoice. Owner only. `direction` is optional: `issued` (default, Cobrar) or `received` (Pagar, an invoice a supplier issued to the account; `client_id` is the supplier and `invoice_number` is the supplier's own number). Rules in order:
 
   1. Number and notes trimmed; number required (`422 invoice.number_required`).
   2. Date `YYYY-MM-DD` (`422 invoice.date_invalid`).
@@ -63,7 +64,7 @@ docs {
   6. Same currency and rate currency forces the rate to `1`; rate finite and > 0 (`422 invoice.exchange_rate_invalid`).
   7. Every tax needs a name and a rate within 0..=100 (`422 invoice.tax_invalid`).
   8. Items without description are dropped; at least one item (`422 invoice.items_required`); quantity > 0 (`422 invoice.quantity_invalid`); unit price >= 0 (`422 invoice.unit_price_invalid`).
-  9. Number unique in the account (`409 invoice.number_duplicated`).
+  9. Number unique in the account for `issued` invoices; for `received` invoices unique per supplier (`client_id`), so two suppliers may share a number and an issued and a received invoice may share one (`409 invoice.number_duplicated`).
 
   A `tax_id` that is not a tax of the account is stored as `null`.
 

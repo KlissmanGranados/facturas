@@ -21,7 +21,7 @@ auth:bearer {
 docs {
   One export of the current user; poll it until `status` leaves `processing`.
 
-  - `200 Export`.
+  - `200 Export` (includes `direction`: `issued` or `received`).
   - `404 export.not_found` (also for another user's export).
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).

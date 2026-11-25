@@ -4,6 +4,8 @@
 use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 
 use super::error::{DomainResult, ErrorCode, Failure};
+use super::invoice::InvoiceDirection;
+use super::settings::Language;
 
 /// Attempts before a job that keeps failing (or keeps losing its lease) is
 /// marked failed for good.
@@ -11,9 +13,12 @@ pub const MAX_EXPORT_ATTEMPTS: i32 = 3;
 /// How long a finished archive stays downloadable before it is deleted.
 pub const EXPORT_RETENTION_HOURS: i64 = 48;
 pub const EXPORT_FILE_PREFIX: &str = "facturador-";
+pub const EXPORT_PAYABLES_PREFIX_ES: &str = "facturador-pagar-";
+pub const EXPORT_PAYABLES_PREFIX_EN: &str = "facturador-payables-";
 pub const EXPORT_STAMP_FORMAT: &str = "%Y%m%dT%H%M%S";
 const LOCAL_TIMESTAMP_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 const KEY_SEPARATOR: &str = ",";
+const DIRECTION_SEPARATOR: &str = ":";
 
 /// Internal queue state, as stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +93,7 @@ pub struct Export {
     pub id: i64,
     pub owner_id: i64,
     pub requested_by: i64,
+    pub direction: InvoiceDirection,
     pub state: ExportState,
     /// Invoices in request order, without duplicates.
     pub invoice_ids: Vec<i64>,
@@ -122,22 +128,31 @@ impl Export {
 pub struct NewExport {
     pub owner_id: i64,
     pub requested_by: i64,
+    pub direction: InvoiceDirection,
     pub invoice_ids: Vec<i64>,
-    /// Same selection, whatever the order or duplicates => same key.
+    /// Same direction and selection, whatever the order or duplicates => same key.
     pub dedupe_key: String,
     pub file_name: String,
     pub stamp: NaiveDateTime,
 }
 
 impl NewExport {
-    pub fn new(owner_id: i64, requested_by: i64, ids: &[i64], stamp: NaiveDateTime) -> Self {
+    pub fn new(
+        owner_id: i64,
+        requested_by: i64,
+        direction: InvoiceDirection,
+        ids: &[i64],
+        language: Language,
+        stamp: NaiveDateTime,
+    ) -> Self {
         let invoice_ids = distinct(ids);
         Self {
             owner_id,
             requested_by,
-            dedupe_key: dedupe_key(&invoice_ids),
+            direction,
+            dedupe_key: dedupe_key(&invoice_ids, direction),
             invoice_ids,
-            file_name: file_name(stamp),
+            file_name: file_name(stamp, direction, language),
             stamp,
         }
     }
@@ -149,22 +164,31 @@ pub fn distinct(ids: &[i64]) -> Vec<i64> {
     ids.iter().copied().filter(|id| seen.insert(*id)).collect()
 }
 
-pub fn dedupe_key(ids: &[i64]) -> String {
+pub fn dedupe_key(ids: &[i64], direction: InvoiceDirection) -> String {
     let mut sorted = distinct(ids);
     sorted.sort_unstable();
-    sorted
+    let ids = sorted
         .iter()
         .map(i64::to_string)
         .collect::<Vec<_>>()
-        .join(KEY_SEPARATOR)
+        .join(KEY_SEPARATOR);
+    format!("{}{DIRECTION_SEPARATOR}{ids}", direction.as_str())
+}
+
+/// `facturador-20261120T153000` for issued invoices; received ones use
+/// `facturador-pagar-…` (Spanish) or `facturador-payables-…` (English).
+pub fn base_name(stamp: NaiveDateTime, direction: InvoiceDirection, language: Language) -> String {
+    let prefix = match (direction, language) {
+        (InvoiceDirection::Issued, _) => EXPORT_FILE_PREFIX,
+        (InvoiceDirection::Received, Language::Es) => EXPORT_PAYABLES_PREFIX_ES,
+        (InvoiceDirection::Received, Language::En) => EXPORT_PAYABLES_PREFIX_EN,
+    };
+    format!("{prefix}{}", stamp.format(EXPORT_STAMP_FORMAT))
 }
 
 /// `facturador-20261120T153000.zip`
-pub fn file_name(stamp: NaiveDateTime) -> String {
-    format!(
-        "{EXPORT_FILE_PREFIX}{}.zip",
-        stamp.format(EXPORT_STAMP_FORMAT)
-    )
+pub fn file_name(stamp: NaiveDateTime, direction: InvoiceDirection, language: Language) -> String {
+    format!("{}.zip", base_name(stamp, direction, language))
 }
 
 /// The client's wall clock (`YYYY-MM-DDTHH:MM:SS`), or `now` when absent.
@@ -209,9 +233,10 @@ mod tests {
             id: 1,
             owner_id: 1,
             requested_by: 1,
+            direction: InvoiceDirection::Issued,
             state: ExportState::Finished,
             invoice_ids: vec![1],
-            file_name: file_name(at()),
+            file_name: file_name(at(), InvoiceDirection::Issued, Language::Es),
             stamp: at(),
             size_bytes: Some(10),
             error_code: None,
@@ -236,12 +261,33 @@ mod tests {
 
     #[test]
     fn the_same_selection_gets_the_same_key_and_keeps_request_order() {
-        let request = NewExport::new(1, 2, &[5, 3, 5, 9], at());
+        let issued = InvoiceDirection::Issued;
+        let request = NewExport::new(1, 2, issued, &[5, 3, 5, 9], Language::Es, at());
         assert_eq!(request.invoice_ids, [5, 3, 9]);
-        assert_eq!(request.dedupe_key, "3,5,9");
-        assert_eq!(dedupe_key(&[9, 3, 5, 3]), request.dedupe_key);
-        assert_ne!(dedupe_key(&[3, 5]), request.dedupe_key);
+        assert_eq!(request.dedupe_key, "issued:3,5,9");
+        assert_eq!(dedupe_key(&[9, 3, 5, 3], issued), request.dedupe_key);
+        assert_ne!(dedupe_key(&[3, 5], issued), request.dedupe_key);
+        assert_ne!(
+            dedupe_key(&[9, 3, 5], InvoiceDirection::Received),
+            request.dedupe_key
+        );
+        assert_eq!(request.direction, issued);
         assert_eq!(request.file_name, "facturador-20261120T153000.zip");
+    }
+
+    #[test]
+    fn received_exports_are_named_after_payables_in_the_account_language() {
+        let received = InvoiceDirection::Received;
+        let es = NewExport::new(1, 2, received, &[1], Language::Es, at());
+        assert_eq!(es.file_name, "facturador-pagar-20261120T153000.zip");
+        let en = NewExport::new(1, 2, received, &[1], Language::En, at());
+        assert_eq!(en.file_name, "facturador-payables-20261120T153000.zip");
+        let issued = NewExport::new(1, 2, InvoiceDirection::Issued, &[1], Language::En, at());
+        assert_eq!(issued.file_name, "facturador-20261120T153000.zip");
+        assert_eq!(
+            base_name(at(), received, Language::En),
+            "facturador-payables-20261120T153000"
+        );
     }
 
     #[test]
@@ -250,7 +296,11 @@ mod tests {
         assert_eq!(export_stamp(None, now), Ok(now));
         assert_eq!(export_stamp(Some(" "), now), Ok(now));
         assert_eq!(
-            export_stamp(Some("2026-11-21T08:05:09"), now).map(file_name),
+            export_stamp(Some("2026-11-21T08:05:09"), now).map(|stamp| file_name(
+                stamp,
+                InvoiceDirection::Issued,
+                Language::Es
+            )),
             Ok("facturador-20261121T080509.zip".to_string())
         );
         for bad in ["2026-11-21", "21/11/2026 08:05:09", "2026-13-01T00:00:00"] {

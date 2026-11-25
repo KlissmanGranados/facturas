@@ -21,7 +21,7 @@ auth:bearer {
 docs {
   Exports requested by the current user on this account, newest first. Readers allowed.
 
-  - `200 [Export]`: `{ id, status: processing | finished | failed | expired, file_name, invoice_count, size_bytes, created_at, finished_at, expires_at, error_code }`. Finished exports can be downloaded for 48 hours (`expires_at`); then the file is deleted and the status becomes `expired`.
+  - `200 [Export]`: `{ id, direction: issued | received, status: processing | finished | failed | expired, file_name, invoice_count, size_bytes, created_at, finished_at, expires_at, error_code }`. Finished exports can be downloaded for 48 hours (`expires_at`); then the file is deleted and the status becomes `expired`.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

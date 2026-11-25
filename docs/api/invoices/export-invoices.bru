@@ -21,6 +21,7 @@ auth:bearer {
 body:json {
   {
     "invoice_ids": [{{invoiceId}}],
+    "direction": "issued",
     "local_timestamp": "2026-11-21T15:30:00"
   }
 }
@@ -28,6 +29,7 @@ body:json {
 docs {
   Queues the selected invoices for a ZIP export and answers at once. Readers allowed. Follow it in the `exports` folder (get, download, delete).
 
+  - `direction` (optional, `issued` default or `received`): every id must be an invoice of that direction, otherwise `404 invoice.not_found`. The returned `Export` carries the same `direction`, and the in-flight deduplication includes it.
   - `202 Export` with `status: "processing"`. While an export of the same ids by the same user is still processing, that export is returned again (same `id`).
   - `local_timestamp` (optional, `YYYY-MM-DDTHH:MM:SS`, client wall clock) names `facturador-<timestamp>.zip` and the matrix inside; absent = server UTC.
   - The archive (names in the account language): root `facturador-<timestamp>.xlsx`; one folder per invoice `<number>_<date>_<client>` with `<folder>_recibo.pdf` / `_receipt.pdf` and `<folder>_adjunto-<n>_<name>.<ext>` / `_attachment-<n>_…`.

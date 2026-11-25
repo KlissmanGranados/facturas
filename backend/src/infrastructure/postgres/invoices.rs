@@ -7,7 +7,7 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use crate::application::ports::{InvoiceRepository, InvoiceView};
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::invoice::{
-    Invoice, InvoiceDraft, InvoiceFilter, InvoiceItem, InvoiceStatus, InvoiceTax,
+    Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceItem, InvoiceStatus, InvoiceTax,
 };
 
 use super::errors::{failure, with_conflict_detail};
@@ -17,7 +17,7 @@ use super::errors::{failure, with_conflict_detail};
 macro_rules! view_query {
     ($tail:literal) => {
         concat!(
-            "SELECT i.id, i.invoice_number, i.date, i.client_id, i.notes, i.currency_code, \
+            "SELECT i.id, i.direction, i.invoice_number, i.date, i.client_id, i.notes, i.currency_code, \
              i.currency_symbol, i.exchange_rate, i.rate_currency_code, i.rate_currency_symbol, \
              i.status, c.name AS client_name, c.document_type AS client_document_type, \
              c.document_number AS client_document_number, \
@@ -93,6 +93,8 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
     Ok(InvoiceView {
         invoice: Invoice {
             id: row.try_get("id").map_err(failure)?,
+            direction: InvoiceDirection::parse(row.try_get("direction").map_err(failure)?)
+                .ok_or_else(|| Failure::internal("unknown invoice direction in storage"))?,
             invoice_number: row.try_get("invoice_number").map_err(failure)?,
             date: row.try_get("date").map_err(failure)?,
             client_id: row.try_get("client_id").map_err(failure)?,
@@ -165,7 +167,7 @@ impl InvoiceRepository for PgInvoiceRepository {
     async fn list(&self, owner_id: i64, filter: &InvoiceFilter) -> DomainResult<Vec<InvoiceView>> {
         let rows = sqlx::query(
             view_query!(
-                "WHERE i.owner_id = $1 \
+                "WHERE i.owner_id = $1 AND i.direction = $6 \
              AND ($2::TEXT IS NULL OR strpos(i.invoice_number, $2) > 0) \
              AND ($3::TEXT IS NULL OR strpos(upper(replace(replace(replace(c.document_number, '-', ''), ' ', ''), '.', '')), $3) > 0) \
              AND ($4::DATE IS NULL OR i.date >= $4) \
@@ -178,6 +180,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         .bind(filter.client_document.as_deref())
         .bind(filter.date_from)
         .bind(filter.date_to)
+        .bind(filter.direction.as_str())
         .fetch_all(&self.pool)
         .await
         .map_err(failure)?;
@@ -230,11 +233,16 @@ impl InvoiceRepository for PgInvoiceRepository {
         .map_err(failure)
     }
 
-    async fn numbers(&self, owner_id: i64) -> DomainResult<Vec<String>> {
+    async fn numbers(
+        &self,
+        owner_id: i64,
+        direction: InvoiceDirection,
+    ) -> DomainResult<Vec<String>> {
         sqlx::query_scalar::<_, String>(
-            "SELECT invoice_number FROM invoices WHERE owner_id = $1 ORDER BY id",
+            "SELECT invoice_number FROM invoices WHERE owner_id = $1 AND direction = $2 ORDER BY id",
         )
         .bind(owner_id)
+        .bind(direction.as_str())
         .fetch_all(&self.pool)
         .await
         .map_err(failure)
@@ -243,16 +251,19 @@ impl InvoiceRepository for PgInvoiceRepository {
     async fn last_exchange_rate(
         &self,
         owner_id: i64,
+        direction: InvoiceDirection,
         currency_code: &str,
         rate_currency_code: &str,
     ) -> DomainResult<Option<f64>> {
         sqlx::query_scalar::<_, f64>(
-            "SELECT exchange_rate FROM invoices WHERE owner_id = $1 AND upper(currency_code) = upper($2) \
+            "SELECT exchange_rate FROM invoices WHERE owner_id = $1 AND direction = $4 \
+             AND upper(currency_code) = upper($2) \
              AND upper(rate_currency_code) = upper($3) ORDER BY date DESC, id DESC LIMIT 1",
         )
         .bind(owner_id)
         .bind(currency_code)
         .bind(rate_currency_code)
+        .bind(direction.as_str())
         .fetch_optional(&self.pool)
         .await
         .map_err(failure)
@@ -261,15 +272,20 @@ impl InvoiceRepository for PgInvoiceRepository {
     async fn number_exists(
         &self,
         owner_id: i64,
+        direction: InvoiceDirection,
+        client_id: i64,
         number: &str,
         exclude_id: Option<i64>,
     ) -> DomainResult<bool> {
         sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM invoices WHERE owner_id = $1 AND invoice_number = $2 \
-             AND ($3::BIGINT IS NULL OR id <> $3))",
+             AND direction = $3 AND ($3 = 'issued' OR client_id = $4) \
+             AND ($5::BIGINT IS NULL OR id <> $5))",
         )
         .bind(owner_id)
         .bind(number)
+        .bind(direction.as_str())
+        .bind(client_id)
         .bind(exclude_id)
         .fetch_one(&self.pool)
         .await
@@ -280,8 +296,8 @@ impl InvoiceRepository for PgInvoiceRepository {
         let mut transaction = self.pool.begin().await.map_err(failure)?;
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO invoices (owner_id, invoice_number, date, client_id, notes, currency_code, currency_symbol, \
-             exchange_rate, rate_currency_code, rate_currency_symbol) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+             exchange_rate, rate_currency_code, rate_currency_symbol, direction) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
         )
         .bind(owner_id)
         .bind(&draft.invoice_number)
@@ -293,6 +309,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         .bind(draft.exchange_rate)
         .bind(&draft.rate_currency_code)
         .bind(&draft.rate_currency_symbol)
+        .bind(draft.direction.as_str())
         .fetch_one(&mut *transaction)
         .await
         .map_err(|error| with_conflict_detail(error, duplicated(draft)))?;

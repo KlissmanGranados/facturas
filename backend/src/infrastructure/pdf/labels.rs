@@ -3,6 +3,7 @@
 
 use chrono::NaiveDate;
 
+use crate::domain::invoice::InvoiceDirection;
 use crate::domain::settings::Language;
 
 const MONEY_DECIMALS: usize = 2;
@@ -12,6 +13,16 @@ const QUANTITY_MAX_DECIMALS: usize = 4;
 const PERCENT_MAX_DECIMALS: usize = 2;
 const DIGIT_GROUP: usize = 3;
 const MINUS: char = '-';
+
+#[derive(Clone, Copy)]
+pub struct DirectionTexts {
+    pub title: &'static str,
+    pub supplier: Option<&'static str>,
+    pub recipient: &'static str,
+    pub unknown_counterparty: &'static str,
+    pub footer: &'static str,
+    pub file_name: &'static str,
+}
 
 pub struct Labels {
     pub title: &'static str,
@@ -38,6 +49,7 @@ pub struct Labels {
     pub footer: &'static str,
     pub footer_unnumbered: &'static str,
     pub file_name: &'static str,
+    received: DirectionTexts,
     decimal: char,
     group: char,
     percent_suffix: &'static str,
@@ -69,6 +81,14 @@ const SPANISH: Labels = Labels {
     footer: "Recibo de pago {number} · Generado con Facturador",
     footer_unnumbered: "Generado con Facturador",
     file_name: "factura-{number}.pdf",
+    received: DirectionTexts {
+        title: "Factura recibida",
+        supplier: Some("PROVEEDOR"),
+        recipient: "FACTURADO A",
+        unknown_counterparty: "Proveedor #{id}",
+        footer: "Factura recibida {number} · Generado con Facturador",
+        file_name: "factura-recibida-{number}.pdf",
+    },
     decimal: ',',
     group: '.',
     percent_suffix: "\u{a0}%",
@@ -100,6 +120,14 @@ const ENGLISH: Labels = Labels {
     footer: "Payment receipt {number} · Generated with Facturador",
     footer_unnumbered: "Generated with Facturador",
     file_name: "invoice-{number}.pdf",
+    received: DirectionTexts {
+        title: "Received invoice",
+        supplier: Some("SUPPLIER"),
+        recipient: "BILLED TO",
+        unknown_counterparty: "Supplier #{id}",
+        footer: "Received invoice {number} · Generated with Facturador",
+        file_name: "received-invoice-{number}.pdf",
+    },
     decimal: '.',
     group: ',',
     percent_suffix: "%",
@@ -119,6 +147,20 @@ impl Labels {
         match language {
             Language::Es => &SPANISH,
             Language::En => &ENGLISH,
+        }
+    }
+
+    pub fn direction(&self, direction: InvoiceDirection) -> DirectionTexts {
+        match direction {
+            InvoiceDirection::Issued => DirectionTexts {
+                title: self.title,
+                supplier: None,
+                recipient: self.bill_to,
+                unknown_counterparty: self.unknown_client,
+                footer: self.footer,
+                file_name: self.file_name,
+            },
+            InvoiceDirection::Received => self.received,
         }
     }
 

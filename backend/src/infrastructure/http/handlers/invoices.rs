@@ -59,6 +59,7 @@ pub async fn last_rate(
         .last_exchange_rate(
             &actor,
             path.account_id,
+            query.direction,
             &query.currency_code,
             &query.rate_currency_code,
         )

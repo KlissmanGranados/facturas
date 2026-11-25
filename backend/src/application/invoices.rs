@@ -4,7 +4,8 @@ use std::sync::Arc;
 use crate::domain::client::Client;
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::invoice::{
-    InvoiceDraft, InvoiceFilterInput, InvoiceInput, InvoiceStatus, next_invoice_number,
+    InvoiceDirection, InvoiceDraft, InvoiceFilterInput, InvoiceInput, InvoiceStatus,
+    next_invoice_number,
 };
 use crate::domain::settings::Settings;
 use crate::domain::user::User;
@@ -64,7 +65,10 @@ impl InvoiceService {
 
     pub async fn next_number(&self, actor: &User, account_id: i64) -> DomainResult<String> {
         self.access.require_read(actor, account_id).await?;
-        let numbers = self.invoices.numbers(account_id).await?;
+        let numbers = self
+            .invoices
+            .numbers(account_id, InvoiceDirection::Issued)
+            .await?;
         Ok(next_invoice_number(&numbers))
     }
 
@@ -72,12 +76,18 @@ impl InvoiceService {
         &self,
         actor: &User,
         account_id: i64,
+        direction: InvoiceDirection,
         currency_code: &str,
         rate_currency_code: &str,
     ) -> DomainResult<Option<f64>> {
         self.access.require_read(actor, account_id).await?;
         self.invoices
-            .last_exchange_rate(account_id, currency_code.trim(), rate_currency_code.trim())
+            .last_exchange_rate(
+                account_id,
+                direction,
+                currency_code.trim(),
+                rate_currency_code.trim(),
+            )
             .await
     }
 
@@ -128,9 +138,11 @@ impl InvoiceService {
         input: InvoiceInput,
     ) -> DomainResult<InvoiceView> {
         self.access.require_owner(actor, account_id).await?;
-        if !self.invoices.exists(account_id, id).await? {
-            return Err(ErrorCode::InvoiceNotFound.into());
-        }
+        let stored = self.find(account_id, id).await?;
+        let input = InvoiceInput {
+            direction: stored.invoice.direction,
+            ..input
+        };
         let draft = self.prepare(account_id, input, Some(id)).await?;
         if !self.invoices.update(account_id, id, &draft).await? {
             return Err(ErrorCode::InvoiceNotFound.into());
@@ -201,7 +213,13 @@ impl InvoiceService {
         }
         if self
             .invoices
-            .number_exists(account_id, &draft.invoice_number, exclude_id)
+            .number_exists(
+                account_id,
+                draft.direction,
+                draft.client_id,
+                &draft.invoice_number,
+                exclude_id,
+            )
             .await?
         {
             return Err(Failure::new(ErrorCode::InvoiceNumberDuplicated)

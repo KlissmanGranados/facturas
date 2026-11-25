@@ -47,7 +47,7 @@ body:json {
 }
 
 docs {
-  Replaces an invoice, its items and its taxes. Owner only. Same rules as create.
+  Replaces an invoice, its items and its taxes. Owner only. Same rules as create. `direction` is immutable: the stored value is kept whatever the body says.
 
   - `200 Invoice`; `404 invoice.not_found`.
 

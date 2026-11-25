@@ -133,7 +133,7 @@ Rules: trimmed name required (422); rate finite and within 0..=100 (422); an ina
 
 ```json
 {
-  "id": 1, "invoice_number": "000001", "date": "2026-11-20",
+  "id": 1, "direction": "issued", "invoice_number": "000001", "date": "2026-11-20",
   "client_id": 1, "client_name": "Acme", "client_document_type": "RIF", "client_document_number": "J-123",
   "notes": "",
   "currency_code": "VES", "currency_symbol": "Bs", "exchange_rate": 40.0,
@@ -145,23 +145,25 @@ Rules: trimmed name required (422); rate finite and within 0..=100 (422); an ina
 }
 ```
 
+`direction` is `issued` (receivable, Cobrar: the invoices the account sends) or `received` (payable, Pagar: invoices a supplier sent to the account; `client_id` is then the supplier, a row of `clients`). Create accepts an optional `direction` (default `issued`); it is immutable, so `PUT /invoices/{id}` keeps the stored value whatever the body says. Every invoice that existed before migration `0006_invoice_direction` is `issued`. An unknown value is rejected as a malformed body / invalid query.
+
 `status` is `PENDIENTE` (every new invoice, and every invoice that existed before migration `0003_invoice_status`), `PAGADA` or `ANULADA`. The request body of create/update has no status: create starts `PENDIENTE`, update keeps the current one. Only `PUT /invoices/{id}/status` changes it, and any status may follow any other.
 
 `exchange_rate` is the number of invoice-currency units worth 1 unit of the rate currency: `1 USD = 40.00 VES` above. `total_in_rate_currency = total / exchange_rate`. Databases created before migration `0002_invert_exchange_rate` stored the inverse; that migration inverts every stored rate so converted totals do not change.
 
-Request body (`InvoiceInput`): `invoice_number`, `date`, `client_id`, `notes`, `currency_code`, `currency_symbol`, `exchange_rate`, `rate_currency_code`, `rate_currency_symbol`, `items: [{ description, quantity, unit_price }]`, `taxes: [{ tax_id | null, name, rate }]`.
+Request body (`InvoiceInput`): `direction` (optional), `invoice_number`, `date`, `client_id`, `notes`, `currency_code`, `currency_symbol`, `exchange_rate`, `rate_currency_code`, `rate_currency_symbol`, `items: [{ description, quantity, unit_price }]`, `taxes: [{ tax_id | null, name, rate }]`.
 
 | Method | Path | Response |
 | --- | --- | --- |
-| GET | `/invoices?number=&client_document=&date_from=&date_to=` | `200 [Invoice]` ordered by date desc, id desc. Empty parameters are ignored |
-| GET | `/invoices/next-number` | `200 { "invoice_number": "000008" }` |
-| GET | `/invoices/last-rate?currency_code=VES&rate_currency_code=USD` | `200 { "exchange_rate": 40.0 }` or `{ "exchange_rate": null }` |
+| GET | `/invoices?direction=&number=&client_document=&date_from=&date_to=` | `200 [Invoice]` of that `direction` (`issued` default, or `received`) ordered by date desc, id desc. Empty parameters are ignored |
+| GET | `/invoices/next-number` | `200 { "invoice_number": "000008" }`. Issued invoices only: received numbers are typed by the user and never suggested |
+| GET | `/invoices/last-rate?currency_code=VES&rate_currency_code=USD&direction=` | Scoped by `direction` (`issued` default). `200 { "exchange_rate": 40.0 }` or `{ "exchange_rate": null }` |
 | GET | `/invoices/{id}` | `200 Invoice` |
-| GET | `/invoices/{id}/pdf` | `200 application/pdf` download (`Content-Disposition: attachment; filename="factura-000001.pdf"`, `invoice-…` in English). Readers allowed. Titled "Recibo de pago" ("Payment receipt" in English). Layout: issuer header, bill-to and currency blocks, items table that continues on new pages, totals with the rate-currency equivalent, notes and page footers. Labels and number formats follow the account `locale` |
+| GET | `/invoices/{id}/pdf` | `200 application/pdf` download (`Content-Disposition: attachment; filename="factura-000001.pdf"`, `invoice-…` in English). Readers allowed. Titled "Recibo de pago" ("Payment receipt" in English); a received invoice is titled "Factura recibida" ("Received invoice"), shows the supplier (client row) in the header block labelled "PROVEEDOR" ("SUPPLIER") and the account settings in the second block labelled "FACTURADO A" ("BILLED TO") instead of "FACTURAR A" ("BILL TO") and downloads as `factura-recibida-<number>.pdf` (`received-invoice-<number>.pdf`). Layout: issuer header, bill-to and currency blocks, items table that continues on new pages, totals with the rate-currency equivalent, notes and page footers. Labels and number formats follow the account `locale` |
 | POST | `/invoices` | `201 Invoice` |
 | PUT | `/invoices/{id}` | `200 Invoice` (items and taxes are replaced) |
 | PUT | `/invoices/{id}/status` | Body `{ "status": "PAGADA" }`. `200 Invoice`. Owner only (`403 access.read_only` for readers); a value other than the three exact strings: `422 invoice.status_invalid` |
-| POST | `/invoices/export` | Body `{ "invoice_ids": [1, 2], "local_timestamp": "2026-11-20T15:30:00" }` (`local_timestamp` optional: the client's wall clock, names the files; absent = server UTC). Queues an export and returns `202 Export` at once (see Exports). Readers allowed. Duplicate ids count once; empty list: `422 invoice.export_empty`; more than 500 ids: `422 invoice.export_too_many` (param `max`); any id outside the account: `404 invoice.not_found`; bad `local_timestamp`: `422 export.timestamp_invalid`. While an export of the same ids by the same user is still `processing`, the same export is returned instead of queueing another |
+| POST | `/invoices/export` | Body `{ "invoice_ids": [1, 2], "direction": "issued", "local_timestamp": "2026-11-20T15:30:00" }` (`direction` optional, default `issued`: every id must be an invoice of that direction, otherwise `404 invoice.not_found`; `local_timestamp` optional: the client's wall clock, names the files; absent = server UTC). Queues an export and returns `202 Export` at once (see Exports). Readers allowed. Duplicate ids count once; empty list: `422 invoice.export_empty`; more than 500 ids: `422 invoice.export_too_many` (param `max`); any id outside the account: `404 invoice.not_found`; bad `local_timestamp`: `422 export.timestamp_invalid`. While an export of the same ids and direction by the same user is still `processing`, the same export is returned instead of queueing another |
 | DELETE | `/invoices/{id}` | `204` (deletes items, taxes, attachments and their stored files) |
 
 Export archive layout, ids in request order. Names inside the archive follow the account `locale` (`es` shown first, `en` second); `facturador` is the product name and is not translated:
@@ -173,7 +175,7 @@ facturador-20261120T153000.xlsx                 matrix: sheets Facturas, Concept
   000001_20-11-2026_Empresa-anonima_adjunto-1_Comprobante-pago.png    en: …_attachment-1_Comprobante-pago.png
 ```
 
-Folder names are `<number>_<date>_<client name>` (`dd-mm-yyyy` in Spanish, `mm-dd-yyyy` in English), each part reduced to ASCII letters, digits and `-` (accents folded, spaces and `/ \ | + & _ -` become one `-`, other punctuation dropped, at most 60 characters); a client without a usable name becomes `cliente-<id>` / `client-<id>`. A repeated folder name gets `-2`, `-3`… Attachments keep their upload order and original extension; one whose stored file is missing is left out.
+Folder names are `<number>_<date>_<client name>` (`dd-mm-yyyy` in Spanish, `mm-dd-yyyy` in English), each part reduced to ASCII letters, digits and `-` (accents folded, spaces and `/ \ | + & _ -` become one `-`, other punctuation dropped, at most 60 characters); a client without a usable name becomes `cliente-<id>` / `client-<id>`. A repeated folder name gets `-2`, `-3`… Received exports (`direction: "received"`) keep the same structure with these names: archive and workbook `facturador-pagar-<ts>` (es) / `facturador-payables-<ts>` (en), counterparty column "Proveedor" / "Supplier", folder `<number>_<date>_<supplier name>` with `proveedor-<id>` / `supplier-<id>` for an unnamed supplier, and PDF suffix `_factura.pdf` / `_invoice.pdf`. The stored `file_name` already carries the received prefix. Attachments keep their upload order and original extension; one whose stored file is missing is left out.
 
 Filter rules: `number` matches as a substring; `client_document` is normalized (uppercase, `-`, ` ` and `.` removed) and matched as a substring of the normalized client document; `date_from` / `date_to` are inclusive and must be valid dates (422); `date_from` after `date_to`: 422.
 
@@ -181,7 +183,7 @@ Numbering rule (`next-number`): take every invoice number of the account that en
 
 Save rules (ported from `desktop/src/services/invoice_service.rs::prepare`), in this order:
 
-1. Trim number and notes. Number required (422).
+1. Trim number and notes. Number required (422 `invoice.number_required`), for both directions.
 2. Date must be a valid `YYYY-MM-DD` (422).
 3. `client_id` must be a client of the same account (422).
 4. Currency code trimmed and uppercased, required (422); empty symbol becomes the code.
@@ -189,7 +191,7 @@ Save rules (ported from `desktop/src/services/invoice_service.rs::prepare`), in 
 6. When currency and rate currency are equal (case-insensitive) the rate is forced to `1`. The rate must be finite and > 0 (422).
 7. Every tax needs a non-empty name and a finite rate within 0..=100 (422).
 8. Items without description are dropped; descriptions are trimmed. At least one item (422). Quantity finite and > 0 (422). Unit price finite and >= 0 (422).
-9. Number unique inside the account (409).
+9. Number unique inside the account for `issued`; for `received` unique per account and supplier (`client_id`), and the two directions never clash (409 `invoice.number_duplicated`).
 
 ### Exports
 
@@ -199,7 +201,7 @@ Exports are processed in the background (see `POST /invoices/export`). Each expo
 
 ```json
 {
-  "id": 7, "status": "processing", "file_name": "facturador-20261121T153000.zip",
+  "id": 7, "direction": "issued", "status": "processing", "file_name": "facturador-20261121T153000.zip",
   "invoice_count": 2, "size_bytes": null, "created_at": "2026-11-21T19:30:00Z",
   "finished_at": null, "expires_at": null, "error_code": null
 }

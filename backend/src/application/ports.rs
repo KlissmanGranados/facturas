@@ -6,7 +6,9 @@ use crate::domain::attachment::{Attachment, NewAttachment, StoredAttachment, Upl
 use crate::domain::client::{Client, ClientDraft};
 use crate::domain::error::{DomainResult, ErrorCode};
 use crate::domain::export::{Export, NewExport};
-use crate::domain::invoice::{Invoice, InvoiceDraft, InvoiceFilter, InvoiceStatus};
+use crate::domain::invoice::{
+    Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceStatus,
+};
 use crate::domain::settings::Settings;
 use crate::domain::tax::{Tax, TaxDraft};
 use crate::domain::user::{Role, User, UserSummary};
@@ -47,6 +49,7 @@ pub struct ExportBundle {
     pub export_id: i64,
     /// Attempt that writes it; each attempt writes its own file.
     pub attempt: i32,
+    pub direction: InvoiceDirection,
     pub settings: Settings,
     pub stamp: NaiveDateTime,
     pub invoices: Vec<ExportedInvoice>,
@@ -122,16 +125,25 @@ pub trait InvoiceRepository: Send + Sync {
     /// or foreign ids are simply absent.
     async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<InvoiceView>>;
     async fn exists(&self, owner_id: i64, id: i64) -> DomainResult<bool>;
-    async fn numbers(&self, owner_id: i64) -> DomainResult<Vec<String>>;
+    async fn numbers(
+        &self,
+        owner_id: i64,
+        direction: InvoiceDirection,
+    ) -> DomainResult<Vec<String>>;
     async fn last_exchange_rate(
         &self,
         owner_id: i64,
+        direction: InvoiceDirection,
         currency_code: &str,
         rate_currency_code: &str,
     ) -> DomainResult<Option<f64>>;
+    /// Issued numbers are unique per account; received numbers are unique per
+    /// supplier (`client_id`), and the two directions never clash.
     async fn number_exists(
         &self,
         owner_id: i64,
+        direction: InvoiceDirection,
+        client_id: i64,
         number: &str,
         exclude_id: Option<i64>,
     ) -> DomainResult<bool>;

@@ -7,8 +7,8 @@ use std::io::{Read, Write};
 
 use crate::application::ports::{ExportBundle, ExportedInvoice};
 use crate::domain::attachment::StoredAttachment;
-use crate::domain::export::{EXPORT_FILE_PREFIX, EXPORT_STAMP_FORMAT};
-use crate::domain::invoice::InvoiceStatus;
+use crate::domain::export::base_name;
+use crate::domain::invoice::{InvoiceDirection, InvoiceStatus};
 use crate::domain::settings::Language;
 use crate::infrastructure::pdf;
 
@@ -20,6 +20,12 @@ const MAX_SEGMENT: usize = 60;
 const SEPARATOR: char = '-';
 /// Characters that separate words (become `-`); other punctuation is dropped.
 const WORD_BREAKS: [char; 7] = ['-', '_', '/', '\\', '|', '+', '&'];
+
+struct ReceivedExportLabels {
+    counterparty: &'static str,
+    unknown_counterparty: &'static str,
+    receipt_suffix: &'static str,
+}
 
 struct ExportLabels {
     invoices_sheet: &'static str,
@@ -52,6 +58,7 @@ struct ExportLabels {
     paid: &'static str,
     voided: &'static str,
     unknown_client: &'static str,
+    received: ReceivedExportLabels,
     date_format: &'static str,
     folder_date_format: &'static str,
     receipt_suffix: &'static str,
@@ -89,6 +96,11 @@ const SPANISH: ExportLabels = ExportLabels {
     paid: "Pagada",
     voided: "Anulada",
     unknown_client: "cliente",
+    received: ReceivedExportLabels {
+        counterparty: "Proveedor",
+        unknown_counterparty: "proveedor",
+        receipt_suffix: "_factura.pdf",
+    },
     date_format: "dd/mm/yyyy",
     folder_date_format: "%d-%m-%Y",
     receipt_suffix: "_recibo.pdf",
@@ -126,6 +138,11 @@ const ENGLISH: ExportLabels = ExportLabels {
     paid: "Paid",
     voided: "Void",
     unknown_client: "client",
+    received: ReceivedExportLabels {
+        counterparty: "Supplier",
+        unknown_counterparty: "supplier",
+        receipt_suffix: "_invoice.pdf",
+    },
     date_format: "mm/dd/yyyy",
     folder_date_format: "%m-%d-%Y",
     receipt_suffix: "_receipt.pdf",
@@ -140,6 +157,27 @@ impl ExportLabels {
         }
     }
 
+    fn counterparty(&self, direction: InvoiceDirection) -> &'static str {
+        match direction {
+            InvoiceDirection::Issued => self.client,
+            InvoiceDirection::Received => self.received.counterparty,
+        }
+    }
+
+    fn unknown_counterparty(&self, direction: InvoiceDirection) -> &'static str {
+        match direction {
+            InvoiceDirection::Issued => self.unknown_client,
+            InvoiceDirection::Received => self.received.unknown_counterparty,
+        }
+    }
+
+    fn receipt_suffix(&self, direction: InvoiceDirection) -> &'static str {
+        match direction {
+            InvoiceDirection::Issued => self.receipt_suffix,
+            InvoiceDirection::Received => self.received.receipt_suffix,
+        }
+    }
+
     fn status(&self, status: InvoiceStatus) -> &'static str {
         match status {
             InvoiceStatus::Pending => self.pending,
@@ -151,8 +189,8 @@ impl ExportLabels {
 
 fn workbook_name(bundle: &ExportBundle) -> String {
     format!(
-        "{EXPORT_FILE_PREFIX}{}.xlsx",
-        bundle.stamp.format(EXPORT_STAMP_FORMAT)
+        "{}.xlsx",
+        base_name(bundle.stamp, bundle.direction, bundle.settings.locale)
     )
 }
 
@@ -216,7 +254,11 @@ fn base_folder_name(entry: &ExportedInvoice, labels: &ExportLabels) -> String {
     };
     let client = segment(&view.client_name);
     let client = if client.is_empty() {
-        format!("{}-{}", labels.unknown_client, view.invoice.client_id)
+        format!(
+            "{}-{}",
+            labels.unknown_counterparty(view.invoice.direction),
+            view.invoice.client_id
+        )
     } else {
         client
     };
@@ -341,7 +383,7 @@ fn workbook(export: &ExportBundle, folders: &[String], labels: &ExportLabels) ->
                 columns: columns(&[
                     (l.number, 12.0),
                     (l.date, 12.0),
-                    (l.client, 28.0),
+                    (l.counterparty(export.direction), 28.0),
                     (l.document, 16.0),
                     (l.status, 12.0),
                     (l.currency, 9.0),
@@ -362,7 +404,7 @@ fn workbook(export: &ExportBundle, folders: &[String], labels: &ExportLabels) ->
                 columns: columns(&[
                     (l.number, 12.0),
                     (l.date, 12.0),
-                    (l.client, 28.0),
+                    (l.counterparty(export.direction), 28.0),
                     (l.line, 7.0),
                     (l.description, 48.0),
                     (l.quantity, 10.0),
@@ -377,7 +419,7 @@ fn workbook(export: &ExportBundle, folders: &[String], labels: &ExportLabels) ->
                 columns: columns(&[
                     (l.number, 12.0),
                     (l.date, 12.0),
-                    (l.client, 28.0),
+                    (l.counterparty(export.direction), 28.0),
                     (l.tax, 18.0),
                     (l.rate_percent, 10.0),
                     (l.base, 14.0),
@@ -412,7 +454,10 @@ pub fn write<W: Write>(
     for (entry, folder) in bundle.invoices.iter().zip(&folders) {
         zip.add_folder(folder)?;
         zip.add_file(
-            &format!("{folder}/{folder}{}", labels.receipt_suffix),
+            &format!(
+                "{folder}/{folder}{}",
+                labels.receipt_suffix(bundle.direction)
+            ),
             &pdf::invoice::render(&entry.document),
         )?;
         for (index, stored) in entry.attachments.iter().enumerate() {
@@ -440,7 +485,7 @@ mod tests {
     use crate::application::invoices::InvoiceDocument;
     use crate::application::ports::InvoiceView;
     use crate::domain::attachment::Attachment;
-    use crate::domain::invoice::{Invoice, InvoiceItem, InvoiceTax};
+    use crate::domain::invoice::{Invoice, InvoiceDirection, InvoiceItem, InvoiceTax};
     use crate::domain::settings::Settings;
     use crate::infrastructure::export::zip::read_entries;
 
@@ -457,6 +502,7 @@ mod tests {
                 view: InvoiceView {
                     invoice: Invoice {
                         id,
+                        direction: InvoiceDirection::Issued,
                         invoice_number: number.into(),
                         date: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
                         client_id: 7,
@@ -510,6 +556,7 @@ mod tests {
         ExportBundle {
             export_id: 1,
             attempt: 1,
+            direction: InvoiceDirection::Issued,
             settings,
             stamp: at(),
             invoices,
@@ -717,5 +764,94 @@ mod tests {
         .unwrap();
         assert!(book.contains("name=\"Invoices\""));
         assert!(book.contains("name=\"Line items\""));
+    }
+
+    fn received_bundle(mut invoices: Vec<ExportedInvoice>, locale: Language) -> ExportBundle {
+        for invoice in &mut invoices {
+            invoice.document.view.invoice.direction = InvoiceDirection::Received;
+        }
+        ExportBundle {
+            direction: InvoiceDirection::Received,
+            ..bundle(invoices, locale)
+        }
+    }
+
+    fn sheet_xml(entries: &[(String, Vec<u8>)], n: usize) -> String {
+        let workbook = read_entries(&entries[0].1);
+        String::from_utf8(
+            workbook
+                .iter()
+                .find(|(name, _)| name == &format!("xl/worksheets/sheet{n}.xml"))
+                .unwrap()
+                .1
+                .clone(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn received_spanish_archives_are_named_after_payables_and_suppliers() {
+        let data = received_bundle(
+            vec![
+                entry(1, "F-9", "Proveedor Uno", &["factura.pdf"]),
+                entry(2, "F-10", "¿?", &[]),
+            ],
+            Language::Es,
+        );
+        let files = HashMap::from([("1-factura.pdf".to_string(), b"pdf".to_vec())]);
+        let entries = archive(&data, &files);
+        let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "facturador-pagar-20261120T153000.xlsx",
+                "F-9_20-11-2026_Proveedor-Uno/",
+                "F-9_20-11-2026_Proveedor-Uno/F-9_20-11-2026_Proveedor-Uno_factura.pdf",
+                "F-9_20-11-2026_Proveedor-Uno/F-9_20-11-2026_Proveedor-Uno_adjunto-1_factura.pdf",
+                "F-10_20-11-2026_proveedor-7/",
+                "F-10_20-11-2026_proveedor-7/F-10_20-11-2026_proveedor-7_factura.pdf",
+            ]
+        );
+        assert!(entries[2].1.windows(18).any(|w| w == b"(Factura recibida)"));
+        for n in 1..=3 {
+            let xml = sheet_xml(&entries, n);
+            assert!(xml.contains(">Proveedor<"), "sheet {n}");
+            assert!(!xml.contains(">Cliente<"), "sheet {n}");
+        }
+    }
+
+    #[test]
+    fn received_english_archives_are_named_after_payables_and_suppliers() {
+        let data = received_bundle(
+            vec![entry(1, "F-9", "Acme", &[]), entry(2, "F-10", "¿?", &[])],
+            Language::En,
+        );
+        let entries = archive(&data, &HashMap::new());
+        let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "facturador-payables-20261120T153000.xlsx",
+                "F-9_11-20-2026_Acme/",
+                "F-9_11-20-2026_Acme/F-9_11-20-2026_Acme_invoice.pdf",
+                "F-10_11-20-2026_supplier-7/",
+                "F-10_11-20-2026_supplier-7/F-10_11-20-2026_supplier-7_invoice.pdf",
+            ]
+        );
+        assert!(entries[2].1.windows(18).any(|w| w == b"(Received invoice)"));
+        let xml = sheet_xml(&entries, 1);
+        assert!(xml.contains(">Supplier<") && !xml.contains(">Client<"));
+    }
+
+    #[test]
+    fn issued_archives_keep_the_client_names() {
+        let data = bundle(vec![entry(1, "1", "¿?", &[])], Language::En);
+        let entries = archive(&data, &HashMap::new());
+        assert_eq!(entries[0].0, "facturador-20261120T153000.xlsx");
+        assert_eq!(
+            entries[2].0,
+            "1_11-20-2026_client-7/1_11-20-2026_client-7_receipt.pdf"
+        );
+        assert!(sheet_xml(&entries, 1).contains(">Client<"));
     }
 }

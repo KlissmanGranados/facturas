@@ -5,7 +5,7 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/accounts/{{accountId}}/invoices/last-rate?currency_code=VES&rate_currency_code=USD
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/last-rate?currency_code=VES&rate_currency_code=USD&direction=issued
   body: none
   auth: bearer
 }
@@ -13,6 +13,7 @@ get {
 params:query {
   currency_code: USD
   rate_currency_code: VES
+  direction: issued
 }
 
 headers {
@@ -24,7 +25,7 @@ auth:bearer {
 }
 
 docs {
-  Rate of the most recent invoice of the account for that currency pair (case-insensitive).
+  Rate of the most recent invoice of the account and direction for that currency pair (case-insensitive). `direction` is optional: `issued` (default) or `received`.
 
   - `200 { "exchange_rate": 40.0 }` or `{ "exchange_rate": null }`.
   - `400 request.invalid_query` when a parameter is missing.

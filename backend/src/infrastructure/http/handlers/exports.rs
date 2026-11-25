@@ -36,6 +36,7 @@ pub async fn request(
             &actor,
             path.account_id,
             &request.invoice_ids,
+            request.direction,
             request.local_timestamp.as_deref(),
         )
         .await?;

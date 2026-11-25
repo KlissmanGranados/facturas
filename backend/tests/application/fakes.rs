@@ -18,7 +18,9 @@ use facturas_backend::domain::attachment::{
 use facturas_backend::domain::client::{Client, ClientDraft};
 use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
 use facturas_backend::domain::export::{Export, ExportState, MAX_EXPORT_ATTEMPTS, NewExport};
-use facturas_backend::domain::invoice::{Invoice, InvoiceDraft, InvoiceFilter, InvoiceStatus};
+use facturas_backend::domain::invoice::{
+    Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceStatus,
+};
 use facturas_backend::domain::settings::Settings;
 use facturas_backend::domain::tax::{Tax, TaxDraft};
 use facturas_backend::domain::user::{Role, User, UserSummary};
@@ -160,7 +162,7 @@ impl ExportRepository for Memory {
             e.owner_id == request.owner_id
                 && e.requested_by == request.requested_by
                 && e.status() == facturas_backend::domain::export::ExportStatus::Processing
-                && facturas_backend::domain::export::dedupe_key(&e.invoice_ids) == key
+                && facturas_backend::domain::export::dedupe_key(&e.invoice_ids, e.direction) == key
         }) {
             return Ok(existing.clone());
         }
@@ -168,6 +170,7 @@ impl ExportRepository for Memory {
             id: state.id(),
             owner_id: request.owner_id,
             requested_by: request.requested_by,
+            direction: request.direction,
             state: ExportState::Queued,
             invoice_ids: request.invoice_ids.clone(),
             file_name: request.file_name.clone(),
@@ -376,6 +379,7 @@ fn view(state: &State, owner: i64, invoice: &Invoice) -> InvoiceView {
 fn invoice_from(id: i64, draft: &InvoiceDraft) -> Invoice {
     Invoice {
         id,
+        direction: draft.direction,
         invoice_number: draft.invoice_number.clone(),
         date: draft.date,
         client_id: draft.client_id,
@@ -718,6 +722,7 @@ impl InvoiceRepository for Memory {
             .invoices
             .iter()
             .filter(|(o, _)| *o == owner_id)
+            .filter(|(_, invoice)| invoice.direction == filter.direction)
             .filter(|(_, invoice)| {
                 filter
                     .number
@@ -757,12 +762,16 @@ impl InvoiceRepository for Memory {
             .any(|(o, invoice)| *o == owner_id && invoice.id == id))
     }
 
-    async fn numbers(&self, owner_id: i64) -> DomainResult<Vec<String>> {
+    async fn numbers(
+        &self,
+        owner_id: i64,
+        direction: InvoiceDirection,
+    ) -> DomainResult<Vec<String>> {
         let state = self.state.lock().unwrap();
         Ok(state
             .invoices
             .iter()
-            .filter(|(o, _)| *o == owner_id)
+            .filter(|(o, invoice)| *o == owner_id && invoice.direction == direction)
             .map(|(_, invoice)| invoice.invoice_number.clone())
             .collect())
     }
@@ -770,6 +779,7 @@ impl InvoiceRepository for Memory {
     async fn last_exchange_rate(
         &self,
         owner_id: i64,
+        direction: InvoiceDirection,
         currency_code: &str,
         rate_currency_code: &str,
     ) -> DomainResult<Option<f64>> {
@@ -779,6 +789,7 @@ impl InvoiceRepository for Memory {
             .iter()
             .filter(|(o, invoice)| {
                 *o == owner_id
+                    && invoice.direction == direction
                     && invoice.currency_code.eq_ignore_ascii_case(currency_code)
                     && invoice
                         .rate_currency_code
@@ -791,12 +802,18 @@ impl InvoiceRepository for Memory {
     async fn number_exists(
         &self,
         owner_id: i64,
+        direction: InvoiceDirection,
+        client_id: i64,
         number: &str,
         exclude_id: Option<i64>,
     ) -> DomainResult<bool> {
         let state = self.state.lock().unwrap();
         Ok(state.invoices.iter().any(|(o, invoice)| {
-            *o == owner_id && invoice.invoice_number == number && Some(invoice.id) != exclude_id
+            *o == owner_id
+                && invoice.direction == direction
+                && invoice.invoice_number == number
+                && (direction == InvoiceDirection::Issued || invoice.client_id == client_id)
+                && Some(invoice.id) != exclude_id
         }))
     }
 
@@ -817,10 +834,12 @@ impl InvoiceRepository for Memory {
             return Ok(false);
         };
         let status = state.invoices[position].1.status;
+        let direction = state.invoices[position].1.direction;
         state.invoices[position] = (
             owner_id,
             Invoice {
                 status,
+                direction,
                 ..invoice_from(id, draft)
             },
         );

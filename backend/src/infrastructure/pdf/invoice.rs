@@ -2,11 +2,11 @@
 //! items table that continues on new pages, totals, notes and page footers.
 
 use crate::application::invoices::InvoiceDocument;
-use crate::domain::invoice::{Invoice, InvoiceItem};
+use crate::domain::invoice::{Invoice, InvoiceDirection, InvoiceItem};
 
 use super::document::{Color, Page, PdfDocument};
 use super::fonts::Font;
-use super::labels::{Labels, fill};
+use super::labels::{DirectionTexts, Labels, fill};
 
 const PAGE_WIDTH: f32 = 612.0;
 const PAGE_HEIGHT: f32 = 792.0;
@@ -214,6 +214,10 @@ impl InvoiceLayout<'_> {
         self.labels.money(value, &self.currency_symbol())
     }
 
+    fn texts(&self) -> DirectionTexts {
+        self.labels.direction(self.invoice().direction)
+    }
+
     fn rate_text(&self) -> String {
         let invoice = self.invoice();
         fill(
@@ -228,48 +232,49 @@ impl InvoiceLayout<'_> {
 
     fn header(&mut self) {
         let labels = self.labels;
-        let settings = &self.document.settings;
+        let texts = self.texts();
         let top = self.writer.top;
 
         let mut left = top;
-        if settings.issuer_name.trim().is_empty() {
-            self.writer.text(
-                MARGIN,
-                left,
-                Font::Bold,
-                BODY_SIZE,
-                MUTED,
-                labels.issuer_missing,
-            );
-            left += LINE;
-        } else {
-            let name = fit(
-                settings.issuer_name.trim(),
-                Font::Bold,
-                ISSUER_SIZE,
-                PARTY_WIDTH + 40.0,
-            );
+        let party = match self.invoice().direction {
+            InvoiceDirection::Issued => self.account_party(),
+            InvoiceDirection::Received => Some(self.client_lines()),
+        };
+        if let Some(label) = texts.supplier {
             self.writer
-                .text(MARGIN, left, Font::Bold, ISSUER_SIZE, INK, &name);
-            left += ISSUER_SIZE + 6.0;
-            let details = non_blank([
-                settings.issuer_document.clone(),
-                settings.issuer_address.clone(),
-                settings.issuer_phone.clone(),
-                settings.issuer_email.clone(),
-            ]);
-            for detail in details {
-                for line in wrap(&detail, Font::Regular, BODY_SIZE, PARTY_WIDTH + 40.0) {
-                    self.writer
-                        .text(MARGIN, left, Font::Regular, BODY_SIZE, MUTED, &line);
-                    left += LINE;
+                .text(MARGIN, left, Font::Bold, CAPTION_SIZE, MUTED, label);
+            left += CAPTION_SIZE + 8.0;
+        }
+        match party {
+            None => {
+                self.writer.text(
+                    MARGIN,
+                    left,
+                    Font::Bold,
+                    BODY_SIZE,
+                    MUTED,
+                    labels.issuer_missing,
+                );
+                left += LINE;
+            }
+            Some((name, details)) => {
+                let name = fit(name.trim(), Font::Bold, ISSUER_SIZE, PARTY_WIDTH + 40.0);
+                self.writer
+                    .text(MARGIN, left, Font::Bold, ISSUER_SIZE, INK, &name);
+                left += ISSUER_SIZE + 6.0;
+                for detail in details {
+                    for line in wrap(&detail, Font::Regular, BODY_SIZE, PARTY_WIDTH + 40.0) {
+                        self.writer
+                            .text(MARGIN, left, Font::Regular, BODY_SIZE, MUTED, &line);
+                        left += LINE;
+                    }
                 }
             }
         }
 
         let mut right = top;
         self.writer
-            .text_right(RIGHT, right, Font::Bold, TITLE_SIZE, ACCENT, labels.title);
+            .text_right(RIGHT, right, Font::Bold, TITLE_SIZE, ACCENT, texts.title);
         right += TITLE_SIZE + 6.0;
         let number = self.invoice().invoice_number.trim().to_string();
         let number = if number.is_empty() {
@@ -300,6 +305,23 @@ impl InvoiceLayout<'_> {
         self.writer.top += SECTION_GAP;
     }
 
+    /// The account's own details; `None` while the issuer is not configured.
+    fn account_party(&self) -> Option<(String, Vec<String>)> {
+        let settings = &self.document.settings;
+        if settings.issuer_name.trim().is_empty() {
+            return None;
+        }
+        Some((
+            settings.issuer_name.clone(),
+            non_blank([
+                settings.issuer_document.clone(),
+                settings.issuer_address.clone(),
+                settings.issuer_phone.clone(),
+                settings.issuer_email.clone(),
+            ]),
+        ))
+    }
+
     fn client_lines(&self) -> (String, Vec<String>) {
         let invoice = self.invoice();
         let view = &self.document.view;
@@ -325,7 +347,7 @@ impl InvoiceLayout<'_> {
             ),
             None => (
                 fill(
-                    self.labels.unknown_client,
+                    self.texts().unknown_counterparty,
                     &[("id", &invoice.client_id.to_string())],
                 ),
                 Vec::new(),
@@ -335,6 +357,7 @@ impl InvoiceLayout<'_> {
 
     fn parties(&mut self) {
         let labels = self.labels;
+        let texts = self.texts();
         let top = self.writer.top;
 
         let mut left = top;
@@ -344,10 +367,15 @@ impl InvoiceLayout<'_> {
             Font::Bold,
             CAPTION_SIZE,
             MUTED,
-            labels.bill_to,
+            texts.recipient,
         );
         left += CAPTION_SIZE + 8.0;
-        let (name, details) = self.client_lines();
+        let (name, details) = match self.invoice().direction {
+            InvoiceDirection::Issued => self.client_lines(),
+            InvoiceDirection::Received => self
+                .account_party()
+                .unwrap_or_else(|| (labels.issuer_missing.to_string(), Vec::new())),
+        };
         for line in wrap(&name, Font::Bold, 11.0, PARTY_WIDTH) {
             self.writer.text(MARGIN, left, Font::Bold, 11.0, INK, &line);
             left += 15.0;
@@ -645,7 +673,7 @@ impl InvoiceLayout<'_> {
         let footer = if number.is_empty() {
             self.labels.footer_unnumbered.to_string()
         } else {
-            fill(self.labels.footer, &[("number", &number)])
+            fill(self.texts().footer, &[("number", &number)])
         };
         let pages = self.writer.document.pages_mut().len();
         for index in 0..pages {
@@ -689,13 +717,19 @@ pub fn file_name(document: &InvoiceDocument) -> String {
     } else {
         number
     };
-    fill(labels.file_name, &[("number", &number)])
+    fill(
+        labels.direction(document.view.invoice.direction).file_name,
+        &[("number", &number)],
+    )
 }
 
 pub fn render(document: &InvoiceDocument) -> Vec<u8> {
     let labels = Labels::of(document.settings.locale);
     let number = document.view.invoice.invoice_number.trim();
-    let title = format!("{} {number}", labels.title);
+    let title = format!(
+        "{} {number}",
+        labels.direction(document.view.invoice.direction).title
+    );
     let mut layout = InvoiceLayout {
         labels,
         document,
@@ -721,7 +755,7 @@ mod tests {
     use super::*;
     use crate::application::ports::InvoiceView;
     use crate::domain::client::Client;
-    use crate::domain::invoice::{InvoiceItem, InvoiceStatus, InvoiceTax};
+    use crate::domain::invoice::{InvoiceStatus, InvoiceTax};
     use crate::domain::settings::{Language, Settings};
 
     fn sample(items: usize, locale: Language) -> InvoiceDocument {
@@ -729,6 +763,7 @@ mod tests {
             view: InvoiceView {
                 invoice: Invoice {
                     id: 9,
+                    direction: InvoiceDirection::Issued,
                     invoice_number: "000123".into(),
                     date: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
                     client_id: 4,
@@ -910,5 +945,92 @@ mod tests {
         document.settings.locale = Language::En;
         document.view.invoice.invoice_number = "A/1 2".into();
         assert_eq!(file_name(&document), "invoice-A_1_2.pdf");
+    }
+
+    fn received(locale: Language) -> InvoiceDocument {
+        let mut document = sample(1, locale);
+        document.view.invoice.direction = InvoiceDirection::Received;
+        document.view.invoice.invoice_number = "F-77".into();
+        document
+    }
+
+    #[test]
+    fn received_invoices_are_titled_and_labelled_as_from_a_supplier() {
+        let es = text(&render(&received(Language::Es)));
+        for expected in [
+            "(Factura recibida)",
+            "(PROVEEDOR)",
+            "(FACTURADO A)",
+            "(Acme, C.A.)",
+            "(Mi Empresa, C.A.)",
+            "(Factura recibida F-77 · Generado con Facturador)",
+        ] {
+            assert!(es.contains(expected), "missing {expected}");
+        }
+        for unexpected in ["(Recibo de pago)", "(FACTURAR A)", "(Recibo de pago F-77"] {
+            assert!(!es.contains(unexpected), "unexpected {unexpected}");
+        }
+        let en = text(&render(&received(Language::En)));
+        for expected in [
+            "(Received invoice)",
+            "(SUPPLIER)",
+            "(BILLED TO)",
+            "(Received invoice F-77 · Generated with Facturador)",
+        ] {
+            assert!(en.contains(expected), "missing {expected}");
+        }
+        for unexpected in ["(Payment receipt)", "(BILL TO)"] {
+            assert!(!en.contains(unexpected), "unexpected {unexpected}");
+        }
+    }
+
+    fn first_at(content: &str, needle: &str) -> usize {
+        content
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing {needle}"))
+    }
+
+    #[test]
+    fn received_invoices_put_the_supplier_first_and_bill_the_account() {
+        for (locale, supplier, billed) in [
+            (Language::Es, "(PROVEEDOR)", "(FACTURADO A)"),
+            (Language::En, "(SUPPLIER)", "(BILLED TO)"),
+        ] {
+            let content = text(&render(&received(locale)));
+            let supplier_label = first_at(&content, supplier);
+            let billed_label = first_at(&content, billed);
+            let supplier_name = first_at(&content, "(Acme, C.A.)");
+            let account_name = first_at(&content, "(Mi Empresa, C.A.)");
+            assert!(supplier_label < supplier_name && supplier_name < billed_label);
+            assert!(billed_label < account_name);
+            assert!(content.contains("(RIF J-12345678-9)"));
+            assert!(content.contains("(J-98765432-1)"));
+        }
+    }
+
+    #[test]
+    fn received_invoices_without_a_known_supplier_name_it_by_id() {
+        let mut document = received(Language::Es);
+        document.client = None;
+        document.view.client_name = String::new();
+        assert!(text(&render(&document)).contains("(Proveedor #4)"));
+        document.settings.locale = Language::En;
+        assert!(text(&render(&document)).contains("(Supplier #4)"));
+    }
+
+    #[test]
+    fn issued_invoices_keep_their_labels() {
+        let content = text(&render(&sample(1, Language::Es)));
+        assert!(content.contains("(Recibo de pago)") && content.contains("(FACTURAR A)"));
+        assert!(!content.contains("PROVEEDOR") && !content.contains("Factura recibida"));
+    }
+
+    #[test]
+    fn received_file_names_are_localized_and_safe() {
+        let mut document = received(Language::Es);
+        assert_eq!(file_name(&document), "factura-recibida-F-77.pdf");
+        document.settings.locale = Language::En;
+        document.view.invoice.invoice_number = "A/1 2".into();
+        assert_eq!(file_name(&document), "received-invoice-A_1_2.pdf");
     }
 }

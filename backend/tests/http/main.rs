@@ -2143,3 +2143,155 @@ async fn concurrent_requests_and_workers_never_duplicate_work() {
     assert_eq!(files, 0, "no partial files left behind");
     app.cleanup().await;
 }
+
+async fn get(app: &TestApp, token: &str, path: &str) -> support::Reply {
+    app.send(Method::GET, path, Some(token), None, None).await
+}
+
+#[tokio::test]
+async fn invoice_direction_scopes_lists_numbers_rates_and_exports() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let invoices = format!("/accounts/{owner_id}/invoices");
+    let post = |body: Value| app.send(Method::POST, &invoices, Some(&token), None, Some(body));
+
+    let issued = post(invoice_body("000001", "2026-11-20", client_id)).await;
+    assert_eq!(issued.status, StatusCode::CREATED, "{:?}", issued.json());
+    assert_eq!(issued.json()["direction"], "issued", "default direction");
+    let issued_id = issued.json()["id"].as_i64().unwrap();
+
+    let mut received_body = invoice_body("A-1", "2026-11-21", client_id);
+    received_body["direction"] = json!("received");
+    received_body["exchange_rate"] = json!(0.05);
+    let received = post(received_body.clone()).await;
+    assert_eq!(
+        received.status,
+        StatusCode::CREATED,
+        "{:?}",
+        received.json()
+    );
+    assert_eq!(received.json()["direction"], "received");
+    let received_id = received.json()["id"].as_i64().unwrap();
+
+    let duplicate = post(received_body.clone()).await;
+    assert_eq!(duplicate.code(), "invoice.number_duplicated");
+    let mut same_as_issued = invoice_body("000001", "2026-11-22", client_id);
+    same_as_issued["direction"] = json!("received");
+    same_as_issued["exchange_rate"] = json!(0.05);
+    assert_eq!(post(same_as_issued).await.status, StatusCode::CREATED);
+    let mut no_number = invoice_body(" ", "2026-11-22", client_id);
+    no_number["direction"] = json!("received");
+    assert_eq!(post(no_number).await.code(), "invoice.number_required");
+    let mut unknown = invoice_body("X-1", "2026-11-22", client_id);
+    unknown["direction"] = json!("sideways");
+    let rejected = post(unknown).await;
+    assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
+    assert_eq!(rejected.code(), "request.malformed_json");
+
+    let numbers = |reply: &support::Reply| -> Vec<String> {
+        reply
+            .json()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|invoice| invoice["invoice_number"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(numbers(&get(&app, &token, &invoices).await), ["000001"]);
+    assert_eq!(
+        numbers(&get(&app, &token, &format!("{invoices}?direction=issued")).await),
+        ["000001"]
+    );
+    assert_eq!(
+        numbers(&get(&app, &token, &format!("{invoices}?direction=received")).await),
+        ["000001", "A-1"]
+    );
+
+    assert_eq!(
+        get(
+            &app,
+            &token,
+            &format!("{invoices}/last-rate?currency_code=USD&rate_currency_code=VES")
+        )
+        .await
+        .json()["exchange_rate"],
+        0.025
+    );
+    assert_eq!(
+        get(
+            &app,
+            &token,
+            &format!(
+                "{invoices}/last-rate?currency_code=USD&rate_currency_code=VES&direction=received"
+            )
+        )
+        .await
+        .json()["exchange_rate"],
+        0.05
+    );
+    let next = app
+        .send(
+            Method::GET,
+            &format!("{invoices}/next-number"),
+            Some(&token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(next.json()["invoice_number"], "000002");
+
+    let mut changed = invoice_body("A-1", "2026-11-21", client_id);
+    changed["notes"] = json!("changed");
+    let updated = app
+        .send(
+            Method::PUT,
+            &format!("{invoices}/{received_id}"),
+            Some(&token),
+            None,
+            Some(changed),
+        )
+        .await;
+    assert_eq!(updated.status, StatusCode::OK, "{:?}", updated.json());
+    assert_eq!(
+        updated.json()["direction"],
+        "received",
+        "direction is immutable"
+    );
+
+    let export = format!("{invoices}/export");
+    let wrong = app
+        .send(
+            Method::POST,
+            &export,
+            Some(&token),
+            None,
+            Some(json!({ "invoice_ids": [issued_id, received_id] })),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::NOT_FOUND);
+    assert_eq!(wrong.code(), "invoice.not_found");
+    let queued = app
+        .send(
+            Method::POST,
+            &export,
+            Some(&token),
+            None,
+            Some(json!({ "invoice_ids": [received_id], "direction": "received" })),
+        )
+        .await;
+    assert_eq!(queued.status, StatusCode::ACCEPTED, "{:?}", queued.json());
+    assert_eq!(queued.json()["direction"], "received");
+    let default_export = app
+        .send(
+            Method::POST,
+            &export,
+            Some(&token),
+            None,
+            Some(json!({ "invoice_ids": [issued_id] })),
+        )
+        .await;
+    assert_eq!(default_export.status, StatusCode::ACCEPTED);
+    assert_eq!(default_export.json()["direction"], "issued");
+    app.cleanup().await;
+}

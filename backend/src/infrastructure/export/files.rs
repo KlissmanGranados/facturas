@@ -165,6 +165,7 @@ mod tests {
     use chrono::NaiveDate;
 
     use super::*;
+    use crate::domain::invoice::InvoiceDirection;
     use crate::domain::settings::Settings;
 
     #[tokio::test]
@@ -181,6 +182,7 @@ mod tests {
         let bundle = ExportBundle {
             export_id: 42,
             attempt: 1,
+            direction: InvoiceDirection::Issued,
             settings: Settings::default(),
             stamp: NaiveDate::from_ymd_opt(2026, 11, 20)
                 .unwrap()

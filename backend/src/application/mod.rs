@@ -91,6 +91,7 @@ impl Services {
                 access.clone(),
                 ports.invoices.clone(),
                 ports.exports.clone(),
+                ports.settings.clone(),
                 ports.archiver.clone(),
                 ports.queue.clone(),
             ),

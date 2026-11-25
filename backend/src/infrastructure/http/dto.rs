@@ -8,7 +8,8 @@ use crate::domain::attachment::Attachment;
 use crate::domain::client::{Client, ClientInput};
 use crate::domain::export::Export;
 use crate::domain::invoice::{
-    DATE_FORMAT, InvoiceFilterInput, InvoiceInput, InvoiceItemInput, InvoiceTaxInput,
+    DATE_FORMAT, InvoiceDirection, InvoiceFilterInput, InvoiceInput, InvoiceItemInput,
+    InvoiceTaxInput,
 };
 use crate::domain::settings::{Settings, SettingsInput};
 use crate::domain::tax::{Tax, TaxInput};
@@ -324,6 +325,7 @@ pub struct InvoiceTaxDto {
 #[derive(Serialize)]
 pub struct InvoiceDto {
     pub id: i64,
+    pub direction: InvoiceDirection,
     pub invoice_number: String,
     pub date: String,
     pub client_id: i64,
@@ -357,6 +359,8 @@ pub struct InvoiceStatusRequest {
 #[serde(default)]
 pub struct InvoiceExportRequest {
     pub invoice_ids: Vec<i64>,
+    /// Direction of every invoice in the selection; defaults to `issued`.
+    pub direction: InvoiceDirection,
     /// Client wall clock, `YYYY-MM-DDTHH:MM:SS`; names the archive.
     pub local_timestamp: Option<String>,
 }
@@ -364,6 +368,7 @@ pub struct InvoiceExportRequest {
 #[derive(Serialize)]
 pub struct ExportDto {
     pub id: i64,
+    pub direction: InvoiceDirection,
     /// `processing`, `finished` or `failed`.
     pub status: &'static str,
     pub file_name: String,
@@ -381,6 +386,7 @@ impl From<Export> for ExportDto {
         let expires_at = export.expires_at().map(timestamp);
         Self {
             id: export.id,
+            direction: export.direction,
             status: export.status().as_str(),
             file_name: export.file_name,
             invoice_count: export.invoice_ids.len(),
@@ -399,6 +405,7 @@ impl From<InvoiceView> for InvoiceDto {
         let invoice = view.invoice;
         Self {
             id: invoice.id,
+            direction: invoice.direction,
             invoice_number: invoice.invoice_number,
             date: invoice.date.format(DATE_FORMAT).to_string(),
             client_id: invoice.client_id,
@@ -462,6 +469,8 @@ pub struct InvoiceTaxRequest {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct InvoiceRequest {
+    /// `issued` (default) or `received`; ignored on update.
+    pub direction: InvoiceDirection,
     pub invoice_number: String,
     pub date: String,
     pub client_id: i64,
@@ -478,6 +487,7 @@ pub struct InvoiceRequest {
 impl From<InvoiceRequest> for InvoiceInput {
     fn from(request: InvoiceRequest) -> Self {
         Self {
+            direction: request.direction,
             invoice_number: request.invoice_number,
             date: request.date,
             client_id: request.client_id,
@@ -512,6 +522,7 @@ impl From<InvoiceRequest> for InvoiceInput {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct InvoiceQuery {
+    pub direction: InvoiceDirection,
     pub number: String,
     pub client_document: String,
     pub date_from: String,
@@ -521,6 +532,7 @@ pub struct InvoiceQuery {
 impl From<InvoiceQuery> for InvoiceFilterInput {
     fn from(query: InvoiceQuery) -> Self {
         Self {
+            direction: query.direction,
             number: query.number,
             client_document: query.client_document,
             date_from: query.date_from,
@@ -531,6 +543,8 @@ impl From<InvoiceQuery> for InvoiceFilterInput {
 
 #[derive(Deserialize)]
 pub struct LastRateQuery {
+    #[serde(default)]
+    pub direction: InvoiceDirection,
     pub currency_code: String,
     pub rate_currency_code: String,
 }

@@ -1,4 +1,5 @@
 use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
 
 use super::client::normalize_document;
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
@@ -121,9 +122,37 @@ impl InvoiceStatus {
     }
 }
 
+/// Which side of the business an invoice belongs to: `issued` invoices are
+/// receivables (Cobrar), `received` invoices are payables (Pagar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InvoiceDirection {
+    #[default]
+    Issued,
+    Received,
+}
+
+impl InvoiceDirection {
+    pub const ALL: [Self; 2] = [Self::Issued, Self::Received];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Issued => "issued",
+            Self::Received => "received",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|direction| direction.as_str() == value)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Invoice {
     pub id: i64,
+    pub direction: InvoiceDirection,
     pub invoice_number: String,
     pub date: NaiveDate,
     pub client_id: i64,
@@ -217,6 +246,7 @@ pub struct InvoiceTaxInput {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct InvoiceInput {
+    pub direction: InvoiceDirection,
     pub invoice_number: String,
     pub date: String,
     pub client_id: i64,
@@ -232,6 +262,7 @@ pub struct InvoiceInput {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InvoiceDraft {
+    pub direction: InvoiceDirection,
     pub invoice_number: String,
     pub date: NaiveDate,
     pub client_id: i64,
@@ -332,6 +363,7 @@ impl InvoiceInput {
             .map(|tax| InvoiceTax::new(tax.tax_id, tax.name, tax.rate))
             .collect();
         Ok(InvoiceDraft {
+            direction: self.direction,
             invoice_number,
             date,
             client_id: self.client_id,
@@ -349,6 +381,7 @@ impl InvoiceInput {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct InvoiceFilter {
+    pub direction: InvoiceDirection,
     pub number: Option<String>,
     pub client_document: Option<String>,
     pub date_from: Option<NaiveDate>,
@@ -357,6 +390,7 @@ pub struct InvoiceFilter {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct InvoiceFilterInput {
+    pub direction: InvoiceDirection,
     pub number: String,
     pub client_document: String,
     pub date_from: String,
@@ -384,6 +418,7 @@ impl InvoiceFilterInput {
             return Err(ErrorCode::InvoiceFilterDateRangeInvalid.into());
         }
         Ok(InvoiceFilter {
+            direction: self.direction,
             number: non_empty(self.number.trim().to_string()),
             client_document: non_empty(normalize_document(&self.client_document)),
             date_from,
@@ -427,6 +462,7 @@ mod tests {
     ) -> Invoice {
         Invoice {
             id: 1,
+            direction: InvoiceDirection::Issued,
             invoice_number: FIRST_INVOICE_NUMBER.into(),
             date: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
             client_id: 1,
@@ -652,6 +688,7 @@ mod tests {
 
     fn valid_input() -> InvoiceInput {
         InvoiceInput {
+            direction: InvoiceDirection::Issued,
             invoice_number: "  000001 ".into(),
             date: "2026-11-20".into(),
             client_id: 7,
@@ -695,6 +732,47 @@ mod tests {
         assert_eq!(draft.rate_currency_code, "VES");
         assert_eq!(draft.items, vec![InvoiceItem::new("Service", 2.0, 50.0)]);
         assert_eq!(draft.totals().total_in_rate_currency, 4640.0);
+    }
+
+    #[test]
+    fn direction_defaults_to_issued_and_round_trips_lowercase() {
+        assert_eq!(InvoiceDirection::default(), InvoiceDirection::Issued);
+        assert_eq!(InvoiceFilter::default().direction, InvoiceDirection::Issued);
+        assert_eq!(
+            valid_input().prepare(true).unwrap().direction,
+            InvoiceDirection::Issued
+        );
+        for direction in InvoiceDirection::ALL {
+            assert_eq!(InvoiceDirection::parse(direction.as_str()), Some(direction));
+            let json = serde_json::to_string(&direction).unwrap();
+            assert_eq!(json, format!("\"{}\"", direction.as_str()));
+            assert_eq!(
+                serde_json::from_str::<InvoiceDirection>(&json).unwrap(),
+                direction
+            );
+        }
+        assert_eq!(InvoiceDirection::parse("Issued"), None);
+        assert!(serde_json::from_str::<InvoiceDirection>("\"other\"").is_err());
+    }
+
+    #[test]
+    fn received_invoices_require_the_supplier_number() {
+        let received = InvoiceInput {
+            direction: InvoiceDirection::Received,
+            ..valid_input()
+        };
+        let draft = received.clone().prepare(true).unwrap();
+        assert_eq!(draft.direction, InvoiceDirection::Received);
+        assert_eq!(
+            code(
+                InvoiceInput {
+                    invoice_number: "  ".into(),
+                    ..received
+                },
+                true
+            ),
+            ErrorCode::InvoiceNumberRequired
+        );
     }
 
     #[test]
@@ -842,6 +920,7 @@ mod tests {
     #[test]
     fn filter_ignores_empty_values_and_normalizes_the_document() {
         let filter = InvoiceFilterInput {
+            direction: InvoiceDirection::Received,
             number: " 0001 ".into(),
             client_document: "j-12.345 678".into(),
             date_from: "".into(),
@@ -849,6 +928,7 @@ mod tests {
         }
         .prepare()
         .unwrap();
+        assert_eq!(filter.direction, InvoiceDirection::Received);
         assert_eq!(filter.number.as_deref(), Some("0001"));
         assert_eq!(filter.client_document.as_deref(), Some("J12345678"));
         assert_eq!(filter.date_from, None);

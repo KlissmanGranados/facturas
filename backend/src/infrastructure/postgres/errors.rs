@@ -5,6 +5,7 @@ pub const ACCOUNT_GRANTS_PAIR_KEY: &str = "account_grants_pair_key";
 pub const CLIENTS_DOCUMENT_KEY: &str = "clients_document_key";
 pub const TAXES_NAME_KEY: &str = "taxes_name_key";
 pub const INVOICES_NUMBER_KEY: &str = "invoices_number_key";
+pub const INVOICES_RECEIVED_NUMBER_KEY: &str = "invoices_received_number_key";
 pub const INVOICES_CLIENT_FKEY: &str = "invoices_client_fkey";
 
 fn constraint_code(constraint: &str) -> Option<ErrorCode> {
@@ -13,7 +14,9 @@ fn constraint_code(constraint: &str) -> Option<ErrorCode> {
         ACCOUNT_GRANTS_PAIR_KEY => Some(ErrorCode::GrantDuplicated),
         CLIENTS_DOCUMENT_KEY => Some(ErrorCode::ClientDocumentDuplicated),
         TAXES_NAME_KEY => Some(ErrorCode::TaxNameDuplicated),
-        INVOICES_NUMBER_KEY => Some(ErrorCode::InvoiceNumberDuplicated),
+        INVOICES_NUMBER_KEY | INVOICES_RECEIVED_NUMBER_KEY => {
+            Some(ErrorCode::InvoiceNumberDuplicated)
+        }
         INVOICES_CLIENT_FKEY => Some(ErrorCode::ClientHasInvoices),
         _ => None,
     }

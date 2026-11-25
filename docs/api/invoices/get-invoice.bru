@@ -19,7 +19,7 @@ auth:bearer {
 }
 
 docs {
-  One invoice with items, taxes and computed totals (every line rounded to cents before summing).
+  One invoice with items, taxes and computed totals (every line rounded to cents before summing). The response includes `direction` (`issued` or `received`).
 
   - `200 Invoice`; `404 invoice.not_found`.
 
