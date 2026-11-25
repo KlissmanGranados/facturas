@@ -262,6 +262,7 @@ fn create_invoice_sends_withholdings_in_the_body() {
             name: "Ret IVA".into(),
             rate: 75.0,
             base: crate::domain::WithholdingBase::Taxes,
+            subtrahend: None,
         }],
         ..Invoice::new()
     };
@@ -1033,4 +1034,78 @@ fn asking_for_the_disable_code_posts_without_a_body_and_reads_the_hint() {
     assert_eq!(request.target, "/api/v1/me/mfa/disable/email");
     assert_eq!(bearer(&request), Some("Bearer tok"));
     assert!(request.body.is_empty());
+}
+
+#[test]
+fn withholding_subtrahend_round_trips_and_defaults_to_none() {
+    use crate::domain::Withholding;
+    let (address, requests) = serve(vec![
+        json(
+            200,
+            r#"[{"id":3,"name":"ISLR","rate":3,"base":"subtotal","subtrahend":400,"is_default":false,"active":true},{"id":4,"name":"IVA","rate":75,"base":"taxes","subtrahend":null,"is_default":false,"active":true},{"id":5,"name":"Old","rate":1,"base":"subtotal","is_default":false,"active":true}]"#,
+        ),
+        json(
+            201,
+            r#"{"id":6,"name":"ISLR","rate":3,"base":"subtotal","subtrahend":400,"is_default":false,"active":true}"#,
+        ),
+        json(
+            201,
+            r#"{"id":7,"name":"X","rate":3,"base":"subtotal","subtrahend":null,"is_default":false,"active":true}"#,
+        ),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    let all = client.list_withholdings(9).unwrap();
+    assert_eq!(all[0].subtrahend, Some(400.0));
+    assert_eq!(all[1].subtrahend, None);
+    assert_eq!(all[2].subtrahend, None);
+    let with = Withholding {
+        name: "ISLR".into(),
+        rate: 3.0,
+        subtrahend: Some(400.0),
+        ..Withholding::new()
+    };
+    assert_eq!(
+        client.create_withholding(9, &with).unwrap().subtrahend,
+        Some(400.0)
+    );
+    let without = Withholding {
+        name: "X".into(),
+        ..Withholding::new()
+    };
+    client.create_withholding(9, &without).unwrap();
+    let _list = requests.recv().unwrap();
+    let first: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert_eq!(first["subtrahend"], 400.0);
+    let second: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert!(second["subtrahend"].is_null());
+}
+
+#[test]
+fn invoice_withholding_subtrahend_is_read_and_sent() {
+    let (address, requests) = serve(vec![
+        json(
+            200,
+            r#"[{"id":1,"invoice_number":"1","date":"2026-11-20","client_id":4,"currency_code":"USD","exchange_rate":0.025,"rate_currency_code":"VES","items":[{"description":"x","quantity":1,"unit_price":1000}],"withholdings":[{"id":7,"withholding_id":3,"name":"ISLR","rate":3,"base":"subtotal","subtrahend":400,"subtrahend_converted":10,"amount":20}]}]"#,
+        ),
+        json(
+            201,
+            r#"{"id":5,"invoice_number":"F1","date":"2026-11-20","client_id":2,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD"}"#,
+        ),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    let invoices = client
+        .search_invoices(9, &InvoiceFilter::default())
+        .unwrap();
+    assert_eq!(invoices[0].withholdings[0].subtrahend, Some(400.0));
+    assert_eq!(invoices[0].withholdings_total(), 20.0);
+    let _search = requests.recv().unwrap();
+    let invoice = Invoice {
+        invoice_number: "F1".into(),
+        client_id: 2,
+        withholdings: invoices[0].withholdings.clone(),
+        ..Invoice::new()
+    };
+    client.create_invoice(9, &invoice).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert_eq!(body["withholdings"][0]["subtrahend"], 400.0);
 }

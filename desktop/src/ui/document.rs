@@ -408,12 +408,13 @@ fn totals(ui: &mut Ui, p: &Palette, invoice: &Invoice, width: f32) {
                     RichText::new(money(invoice.total())).strong(),
                     block,
                 );
+                let ctx = invoice.rate_context();
                 for w in &invoice.withholdings {
                     total_row(
                         ui,
                         p,
-                        &labels::withholding_label(w),
-                        RichText::new(money(-w.amount(subtotal, taxes_total))),
+                        &labels::withholding_label(w, &ctx, &invoice.currency_symbol),
+                        RichText::new(money(-w.amount(subtotal, taxes_total, &ctx))),
                         block,
                     );
                 }

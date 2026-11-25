@@ -2,8 +2,8 @@ use crate::domain::client::{
     DOCUMENT_TYPE_ID_CARD, DOCUMENT_TYPE_NIT, DOCUMENT_TYPE_PASSPORT, DOCUMENT_TYPE_RIF,
 };
 use crate::domain::{
-    ExportStatus, InvoiceDirection, InvoiceStatus, InvoiceWithholding, Locale, Role,
-    WithholdingBase, format,
+    ExportStatus, InvoiceDirection, InvoiceStatus, InvoiceWithholding, Locale, RateContext, Role,
+    SUBTRAHEND_CURRENCY, SUBTRAHEND_SYMBOL, WithholdingBase, format,
 };
 use crate::i18n::{keys, t, t_with};
 
@@ -31,15 +31,49 @@ pub fn withholding_base_name(base: WithholdingBase) -> String {
 }
 
 /// `{name} ({percent})`, or `{name} ({percent} of taxes)` for a taxes base.
-pub fn withholding_label(w: &InvoiceWithholding) -> String {
+/// With a subtrahend: `{name} ({percent} - subtrahend Bs 400,00)`, plus
+/// ` ≈ {converted}` (in `symbol`) when the invoice currency is not VES.
+pub fn withholding_label(w: &InvoiceWithholding, ctx: &RateContext, symbol: &str) -> String {
     let percent = format::percent(w.rate);
-    match w.base {
-        WithholdingBase::Subtotal => format!("{} ({percent})", w.name),
+    let Some(subtrahend) = w.effective_subtrahend() else {
+        return match w.base {
+            WithholdingBase::Subtotal => format!("{} ({percent})", w.name),
+            WithholdingBase::Taxes => t_with(
+                keys::TOTALS_WITHHOLDING_TAXES,
+                &[(keys::P_NAME, &w.name), (keys::P_PERCENT, &percent)],
+            ),
+        };
+    };
+    let rate = match w.base {
+        WithholdingBase::Subtotal => percent,
         WithholdingBase::Taxes => t_with(
-            keys::TOTALS_WITHHOLDING_TAXES,
-            &[(keys::P_NAME, &w.name), (keys::P_PERCENT, &percent)],
+            keys::TOTALS_WITHHOLDING_TAXES_RATE,
+            &[(keys::P_PERCENT, &percent)],
         ),
-    }
+    };
+    let converted = match w.converted_subtrahend(ctx) {
+        Some(value)
+            if !ctx
+                .currency
+                .trim()
+                .eq_ignore_ascii_case(SUBTRAHEND_CURRENCY) =>
+        {
+            format!(" \u{2248} {}", format::money(value, symbol))
+        }
+        _ => String::new(),
+    };
+    t_with(
+        keys::TOTALS_WITHHOLDING_SUBTRAHEND,
+        &[
+            (keys::P_NAME, &w.name),
+            (keys::P_RATE, &rate),
+            (
+                keys::P_SUBTRAHEND,
+                &format::money(subtrahend, SUBTRAHEND_SYMBOL),
+            ),
+            (keys::P_CONVERTED, &converted),
+        ],
+    )
 }
 
 pub fn currency_name(code: &str) -> String {
@@ -117,7 +151,55 @@ pub fn locale_name(locale: Locale) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::PRESET_CURRENCIES;
+    use crate::domain::{PRESET_CURRENCIES, RateContext};
+
+    fn islr(subtrahend: Option<f64>, base: WithholdingBase) -> InvoiceWithholding {
+        InvoiceWithholding {
+            id: None,
+            withholding_id: None,
+            name: "Ret. ISLR".into(),
+            rate: 3.0,
+            base,
+            subtrahend,
+        }
+    }
+
+    #[test]
+    fn withholding_label_shows_the_subtrahend_in_both_languages() {
+        let ves = RateContext {
+            currency: "VES",
+            rate_currency: "USD",
+            exchange_rate: 40.0,
+        };
+        let usd = RateContext {
+            currency: "USD",
+            rate_currency: "VES",
+            exchange_rate: 0.025,
+        };
+        let plain = islr(None, WithholdingBase::Subtotal);
+        let with = islr(Some(400.0), WithholdingBase::Subtotal);
+        crate::i18n::set_locale(Locale::Es);
+        assert_eq!(withholding_label(&plain, &usd, "$"), "Ret. ISLR (3 %)");
+        assert_eq!(
+            withholding_label(&with, &ves, "Bs"),
+            "Ret. ISLR (3 % \u{2212} sustraendo Bs 400,00)"
+        );
+        assert_eq!(
+            withholding_label(&with, &usd, "$"),
+            "Ret. ISLR (3 % \u{2212} sustraendo Bs 400,00 \u{2248} $10,00)"
+        );
+        let taxes = islr(Some(400.0), WithholdingBase::Taxes);
+        assert_eq!(
+            withholding_label(&taxes, &ves, "Bs"),
+            "Ret. ISLR (3 % de impuestos \u{2212} sustraendo Bs 400,00)"
+        );
+        crate::i18n::set_locale(Locale::En);
+        assert_eq!(
+            withholding_label(&with, &usd, "$"),
+            "Ret. ISLR (3 % \u{2212} subtrahend Bs 400,00 \u{2248} $10,00)"
+        );
+        crate::i18n::set_locale(Locale::Es);
+    }
 
     #[test]
     fn every_preset_currency_and_document_type_has_a_name() {

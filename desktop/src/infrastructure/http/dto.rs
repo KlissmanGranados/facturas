@@ -388,6 +388,8 @@ pub struct WithholdingDto {
     #[serde(default)]
     pub base: String,
     #[serde(default)]
+    pub subtrahend: Option<f64>,
+    #[serde(default)]
     pub is_default: bool,
     #[serde(default)]
     pub active: bool,
@@ -400,6 +402,7 @@ impl From<WithholdingDto> for Withholding {
             name: dto.name,
             rate: dto.rate,
             base: WithholdingBase::parse(&dto.base),
+            subtrahend: dto.subtrahend,
             is_default: dto.is_default,
             active: dto.active,
         }
@@ -411,6 +414,7 @@ pub struct WithholdingInput<'a> {
     pub name: &'a str,
     pub rate: f64,
     pub base: &'static str,
+    pub subtrahend: Option<f64>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -421,6 +425,7 @@ impl<'a> From<&'a Withholding> for WithholdingInput<'a> {
             name: &w.name,
             rate: w.rate,
             base: w.base.as_str(),
+            subtrahend: w.effective_subtrahend(),
             is_default: w.is_default,
             active: w.active,
         }
@@ -446,6 +451,8 @@ pub struct InvoiceWithholdingDto {
     pub rate: f64,
     #[serde(default)]
     pub base: String,
+    #[serde(default)]
+    pub subtrahend: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -531,6 +538,7 @@ impl From<InvoiceDto> for Invoice {
                     name: w.name,
                     rate: w.rate,
                     base: WithholdingBase::parse(&w.base),
+                    subtrahend: w.subtrahend,
                 })
                 .collect(),
             status: InvoiceStatus::parse(&dto.status),
@@ -614,6 +622,7 @@ pub struct InvoiceWithholdingInput<'a> {
     pub name: &'a str,
     pub rate: f64,
     pub base: &'static str,
+    pub subtrahend: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -674,6 +683,7 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
                     name: &w.name,
                     rate: w.rate,
                     base: w.base.as_str(),
+                    subtrahend: w.effective_subtrahend(),
                 })
                 .collect(),
         }

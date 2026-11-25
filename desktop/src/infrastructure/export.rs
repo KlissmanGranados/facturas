@@ -250,6 +250,7 @@ mod tests {
             name: "Ret".into(),
             rate: 2.0,
             base: crate::domain::WithholdingBase::Subtotal,
+            subtrahend: None,
         }];
         let render = |locale: Locale| {
             crate::i18n::set_locale(locale);

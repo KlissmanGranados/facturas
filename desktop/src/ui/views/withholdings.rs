@@ -1,7 +1,7 @@
 use egui::{DragValue, Margin, RichText, Ui};
 
 use crate::domain::format;
-use crate::domain::{Withholding, WithholdingBase};
+use crate::domain::{SUBTRAHEND_SYMBOL, Withholding, WithholdingBase};
 use crate::i18n::{keys, t, t_with};
 use crate::ui::app::{Confirm, ConfirmAction, FacturadorApp, WithholdingFormState};
 use crate::ui::theme::{SPACE_LG, SPACE_MD, SPACE_SM};
@@ -75,7 +75,7 @@ impl FacturadorApp {
             }
 
             egui::Grid::new(ids::WITHHOLDINGS_TABLE)
-                .num_columns(7)
+                .num_columns(8)
                 .striped(true)
                 .spacing([18.0, 10.0])
                 .min_col_width(60.0)
@@ -84,6 +84,7 @@ impl FacturadorApp {
                         keys::WITHHOLDINGS_COL_WITHHOLDING,
                         keys::WITHHOLDINGS_COL_RATE,
                         keys::WITHHOLDINGS_COL_BASE,
+                        keys::WITHHOLDINGS_COL_SUBTRAHEND,
                         keys::WITHHOLDINGS_COL_DEFAULT,
                         keys::COL_STATUS,
                         keys::WITHHOLDINGS_COL_USED_IN,
@@ -98,6 +99,14 @@ impl FacturadorApp {
                         ui.label(RichText::new(&withholding.name).strong());
                         ui.label(format::percent(withholding.rate));
                         ui.label(labels::withholding_base_name(withholding.base));
+                        match withholding.effective_subtrahend() {
+                            Some(value) => {
+                                ui.label(format::money(value, SUBTRAHEND_SYMBOL));
+                            }
+                            None => {
+                                ui.label(icons::EMPTY_CELL);
+                            }
+                        }
                         if withholding.is_default {
                             ui.label(t(keys::YES));
                         } else {
@@ -290,6 +299,17 @@ impl FacturadorApp {
                             );
                         }
                     });
+                ui.add_space(SPACE_SM);
+                widgets::field_label(ui, &p, &t(keys::WITHHOLDINGS_FIELD_SUBTRAHEND), false);
+                let mut subtrahend = withholding.subtrahend.unwrap_or(0.0);
+                ui.add_sized(
+                    [140.0, 32.0],
+                    DragValue::new(&mut subtrahend)
+                        .speed(1.0)
+                        .range(0.0..=f64::MAX)
+                        .max_decimals(2),
+                );
+                withholding.subtrahend = (subtrahend > 0.0).then_some(subtrahend);
                 ui.add_space(SPACE_MD);
                 ui.checkbox(&mut withholding.active, t(keys::WITHHOLDINGS_ACTIVE_CHECK));
                 ui.add_enabled_ui(withholding.active, |ui| {

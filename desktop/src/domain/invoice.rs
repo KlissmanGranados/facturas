@@ -1,6 +1,6 @@
 use super::currency::{DEFAULT_CURRENCY_CODE, DEFAULT_CURRENCY_SYMBOL};
 use super::format::ISO_DATE_FORMAT;
-use super::{InvoiceItem, InvoiceTax, InvoiceWithholding};
+use super::{InvoiceItem, InvoiceTax, InvoiceWithholding, RateContext};
 
 pub fn billable_items(items: &[InvoiceItem]) -> Vec<InvoiceItem> {
     items
@@ -145,14 +145,33 @@ impl Invoice {
         super::round_money(self.subtotal() + self.taxes_total())
     }
 
+    pub fn rate_context(&self) -> RateContext<'_> {
+        RateContext {
+            currency: &self.currency_code,
+            rate_currency: &self.rate_currency_code,
+            exchange_rate: self.exchange_rate,
+        }
+    }
+
     pub fn withholdings_total(&self) -> f64 {
         let subtotal = self.subtotal();
         let taxes = self.taxes_total();
+        let ctx = self.rate_context();
         super::round_money(
             self.withholdings
                 .iter()
-                .fold(0.0, |acc, w| acc + w.amount(subtotal, taxes)),
+                .fold(0.0, |acc, w| acc + w.amount(subtotal, taxes, &ctx)),
         )
+    }
+
+    /// Withholdings whose VES subtrahend cannot be converted: neither the
+    /// invoice currency nor the rate currency is VES.
+    pub fn unconvertible_withholdings(&self) -> Vec<&InvoiceWithholding> {
+        let ctx = self.rate_context();
+        self.withholdings
+            .iter()
+            .filter(|w| w.subtrahend_needs_ves(&ctx))
+            .collect()
     }
 
     /// Net amount to collect or pay: total minus withholdings.
@@ -551,6 +570,7 @@ mod tests {
             name: "Ret".into(),
             rate,
             base,
+            subtrahend: None,
         }
     }
 

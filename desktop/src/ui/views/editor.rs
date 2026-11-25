@@ -67,7 +67,9 @@ impl FacturadorApp {
         });
         let two_panes = ui.available_width() >= TWO_PANE_MIN_WIDTH;
 
+        let blocked = !self.editor.invoice.unconvertible_withholdings().is_empty();
         let mut save = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
+        save &= !blocked;
         let mut cancel = false;
         let mut pane = self.editor_pane;
         widgets::page_header_with_status(
@@ -78,8 +80,12 @@ impl FacturadorApp {
             &subtitle,
             |ui| {
                 save |= ui
-                    .add(widgets::primary_button(&p, &t(keys::EDITOR_SAVE)))
-                    .on_hover_text(t(keys::EDITOR_SAVE_SHORTCUT))
+                    .add_enabled(!blocked, widgets::primary_button(&p, &t(keys::EDITOR_SAVE)))
+                    .on_hover_text(t(if blocked {
+                        keys::EDITOR_WITHHOLDING_SUBTRAHEND_NEEDS_VES
+                    } else {
+                        keys::EDITOR_SAVE_SHORTCUT
+                    }))
                     .clicked();
                 cancel = ui
                     .add(widgets::secondary_button(&p, &t(keys::ACTION_CANCEL)))
@@ -514,6 +520,13 @@ impl FacturadorApp {
         let subtotal = document.subtotal();
         let taxes_total = document.taxes_total();
         let symbol = self.editor.invoice.currency_symbol.clone();
+        let currency = self.editor.invoice.currency_code.clone();
+        let rate_currency = self.editor.invoice.rate_currency_code.clone();
+        let ctx = crate::domain::RateContext {
+            currency: &currency,
+            rate_currency: &rate_currency,
+            exchange_rate: self.editor.invoice.exchange_rate,
+        };
         widgets::card(&p).show(ui, |ui| {
             ui.set_width(ui.available_width());
             egui::Sides::new().show(
@@ -544,14 +557,18 @@ impl FacturadorApp {
                             .map(|i| applied[i].clone())
                             .unwrap_or_else(|| w.to_invoice_withholding());
                         let amount = crate::domain::format::money(
-                            current.amount(subtotal, taxes_total),
+                            current.amount(subtotal, taxes_total, &ctx),
                             &symbol,
                         );
-                        let label = format!("{}  ·  {amount}", labels::withholding_label(&current));
+                        let label = format!(
+                            "{}  ·  {amount}",
+                            labels::withholding_label(&current, &ctx, &symbol)
+                        );
                         let response = ui.checkbox(&mut on, label);
                         let changed_in_catalog = position.is_some()
                             && ((current.rate - w.rate).abs() > f64::EPSILON
-                                || current.base != w.base);
+                                || current.base != w.base
+                                || current.subtrahend != w.subtrahend);
                         if changed_in_catalog {
                             response.clone().on_hover_text(t_with(
                                 keys::EDITOR_WITHHOLDING_RATE_CHANGED,
@@ -581,8 +598,11 @@ impl FacturadorApp {
                         let mut on = true;
                         let label = format!(
                             "{}  ·  {}",
-                            labels::withholding_label(w),
-                            crate::domain::format::money(w.amount(subtotal, taxes_total), &symbol)
+                            labels::withholding_label(w, &ctx, &symbol),
+                            crate::domain::format::money(
+                                w.amount(subtotal, taxes_total, &ctx),
+                                &symbol
+                            )
                         );
                         if ui
                             .checkbox(&mut on, label)
@@ -597,6 +617,30 @@ impl FacturadorApp {
                     }
                 },
             );
+            for w in applied.iter().filter(|w| w.subtrahend_needs_ves(&ctx)) {
+                ui.add_space(SPACE_SM);
+                ui.label(
+                    RichText::new(format!(
+                        "{}: {}",
+                        w.name,
+                        t(keys::EDITOR_WITHHOLDING_SUBTRAHEND_NEEDS_VES)
+                    ))
+                    .size(12.5)
+                    .color(p.danger),
+                );
+            }
+            for w in applied.iter().filter(|w| w.subtrahend_needs_ves(&ctx)) {
+                ui.add_space(SPACE_SM);
+                ui.label(
+                    RichText::new(format!(
+                        "{}: {}",
+                        w.name,
+                        t(keys::EDITOR_WITHHOLDING_SUBTRAHEND_NEEDS_VES)
+                    ))
+                    .size(12.5)
+                    .color(p.danger),
+                );
+            }
         });
         if manage {
             self.navigate(View::Withholdings);
@@ -1085,11 +1129,13 @@ pub(crate) fn totals_panel(ui: &mut Ui, p: &Palette, invoice: &Invoice) {
                     RichText::new(money(invoice.total())).strong(),
                     22.0,
                 );
+                let ctx = invoice.rate_context();
                 for w in &invoice.withholdings {
                     row(
                         ui,
-                        RichText::new(labels::withholding_label(w)).color(p.text_muted),
-                        RichText::new(money(-w.amount(subtotal, taxes_total))),
+                        RichText::new(labels::withholding_label(w, &ctx, &invoice.currency_symbol))
+                            .color(p.text_muted),
+                        RichText::new(money(-w.amount(subtotal, taxes_total, &ctx))),
                         20.0,
                     );
                 }
