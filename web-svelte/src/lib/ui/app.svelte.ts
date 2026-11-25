@@ -45,6 +45,8 @@ import {
 	UserService
 } from '#lib/application/services';
 import { AuthService, Session } from '#lib/application/session';
+import { ExpiryWatcher } from '#lib/application/expiry';
+import { SessionSync, TokenStore, type SessionMessage } from '#lib/application/session-sync';
 import type { DocumentPort } from '#lib/application/ports';
 import { invoicesCsv } from '#lib/infrastructure/browser/csv';
 import { BrowserFiles, pdfFileName } from '#lib/infrastructure/browser/files';
@@ -60,7 +62,6 @@ export const PAGE_SIZE = 25;
 const MAX_TOASTS = 4;
 const TOAST_OK_MS = 4_000;
 const TOAST_ERROR_MS = 7_000;
-const TOKEN_KEY = 'facturador.token';
 const LOCALE_KEY = 'facturador.locale';
 
 export interface Toast {
@@ -104,6 +105,14 @@ export type EditorPane = 'edit' | 'preview';
 
 function storage(): Storage | null {
 	try {
+		return typeof localStorage === 'undefined' ? null : localStorage;
+	} catch {
+		return null;
+	}
+}
+
+function legacyStorage(): Storage | null {
+	try {
 		return typeof sessionStorage === 'undefined' ? null : sessionStorage;
 	} catch {
 		return null;
@@ -128,6 +137,9 @@ export class AppStore {
 	readonly api: HttpApi;
 	readonly documents: DocumentPort;
 	readonly auth: AuthService;
+	private readonly tokens: TokenStore;
+	private readonly sync: SessionSync;
+	private readonly expiry: ExpiryWatcher;
 	readonly clientService: ClientService;
 	readonly invoiceService: InvoiceService;
 	readonly exportService: ExportService;
@@ -182,6 +194,9 @@ export class AppStore {
 	withholdingForm = $state<WithholdingFormState | null>(null);
 	detail = $state<DetailState | null>(null);
 	confirmRequest = $state<ConfirmRequest | null>(null);
+	/** Remaining milliseconds while the expiry warning is open, otherwise null. */
+	expiryRemainingMs = $state<number | null>(null);
+	expiryBusy = $state(false);
 
 	sharing = $state<{ grants: Grant[]; username: string; error: string | null }>({ grants: [], username: '', error: null });
 	users = $state<{ list: User[]; form: NewUser; error: string | null }>({ list: [], form: newUser(), error: null });
@@ -207,6 +222,14 @@ export class AppStore {
 		this.api = api;
 		this.documents = documents;
 		this.auth = new AuthService(api, api, api, api);
+		this.tokens = new TokenStore(storage(), legacyStorage());
+		this.sync = new SessionSync(this.tokens);
+		this.expiry = new ExpiryWatcher({
+			onWarn: (ms) => (this.expiryRemainingMs = ms),
+			onTick: (ms) => (this.expiryRemainingMs = ms),
+			onExpire: () => this.expire()
+		});
+		this.sync.listen((message) => this.onPeer(message));
 		this.clientService = new ClientService(api);
 		this.invoiceService = new InvoiceService(api, api, documents);
 		this.exportService = new ExportService(api, documents);
@@ -257,7 +280,7 @@ export class AppStore {
 	fail(error: unknown): string | null {
 		const appError = toAppError(error);
 		if (appError.isUnauthorized) {
-			this.auth.logout();
+			this.auth.forget();
 			this.expireSession();
 			return null;
 		}
@@ -306,18 +329,18 @@ export class AppStore {
 		storage()?.setItem(LOCALE_KEY, locale);
 	}
 
-	/** Restores the session of the token kept in this tab, if any. */
+	/** Restores the session of the stored token while it has not expired. */
 	async restore(): Promise<void> {
-		const token = storage()?.getItem(TOKEN_KEY);
-		if (!token) {
+		const stored = this.tokens.resumable();
+		if (!stored) {
 			this.ready = true;
 			return;
 		}
 		try {
-			const { session, settings } = await this.auth.resume(token, this.loginLocale);
+			const { session, settings } = await this.auth.resume(stored.token, stored.expiresAt, this.loginLocale);
 			this.startSession(session, settings);
 		} catch (error) {
-			storage()?.removeItem(TOKEN_KEY);
+			this.tokens.clear();
 			if (!toAppError(error).isUnauthorized) this.loginError = errorText(error);
 		} finally {
 			this.ready = true;
@@ -328,8 +351,9 @@ export class AppStore {
 		const locale = this.loginLocale;
 		this.applyLocale(locale);
 		try {
-			const { session, settings, token } = await this.auth.login(username, password, locale);
-			storage()?.setItem(TOKEN_KEY, token);
+			const { session, settings, token, expiresAt } = await this.auth.login(username, password, locale);
+			this.tokens.save(token, expiresAt);
+			this.sync.broadcast({ type: 'token', token, expiresAt });
 			this.loginError = null;
 			this.startSession(session, settings);
 			return true;
@@ -348,6 +372,7 @@ export class AppStore {
 		this.syncSession();
 		this.clearAccountState();
 		this.resetEditor();
+		this.expiry.start(session.expiresAt);
 		void this.reload();
 	}
 
@@ -356,23 +381,73 @@ export class AppStore {
 			this.askDiscard(() => this.signOut());
 			return;
 		}
-		this.signOut();
+		void this.signOut();
 	}
 
-	private signOut(): void {
-		this.auth.logout();
+	/** Revokes the session on the server (errors ignored), then forgets it here and in other tabs. */
+	async signOut(): Promise<void> {
+		await this.auth.logout();
+		this.sync.broadcast({ type: 'logout' });
 		this.endSession();
 		void goto(paths.login);
 	}
 
-	private expireSession(): void {
+	/** The token ran out: revoke best effort (the server accepts an expired-but-signed one) and show why. */
+	private expire(): void {
+		void this.auth.logout();
+		this.sync.broadcast({ type: 'logout' });
+		this.expireSession();
+	}
+
+	/** "Mantener sesión": renews the token once across tabs; any failure ends the session. */
+	async keepSession(): Promise<void> {
+		const session = this.session;
+		if (!session || this.expiryBusy) return;
+		this.expiryBusy = true;
+		try {
+			const grant = await this.sync.refresh(() => this.auth.refresh(), session.expiresAt);
+			this.adoptGrant(grant.token, grant.expiresAt);
+		} catch (error) {
+			const text = toAppError(error).isUnauthorized ? t('err.session_expired') : errorText(error);
+			this.auth.forget();
+			this.sync.broadcast({ type: 'logout' });
+			this.expireSession(text);
+		} finally {
+			this.expiryBusy = false;
+		}
+	}
+
+	/** Installs a renewed token (from this tab or another) and reschedules the warning. */
+	private adoptGrant(token: string, expiresAt: string): void {
+		if (!this.session) return;
+		this.auth.adopt(token);
+		this.session.expiresAt = expiresAt;
+		this.tokens.save(token, expiresAt);
+		this.expiryRemainingMs = null;
+		this.expiry.start(expiresAt);
+	}
+
+	private onPeer(message: SessionMessage): void {
+		if (!this.session) return;
+		if (message.type === 'token') {
+			this.adoptGrant(message.token, message.expiresAt);
+			return;
+		}
+		this.auth.forget();
 		this.endSession();
-		this.loginError = t('err.session_expired');
+		void goto(paths.login);
+	}
+
+	private expireSession(message: string = t('err.session_expired')): void {
+		this.endSession();
+		this.loginError = message;
 		void goto(paths.login);
 	}
 
 	private endSession(): void {
-		storage()?.removeItem(TOKEN_KEY);
+		this.expiry.stop();
+		this.expiryRemainingMs = null;
+		this.tokens.clear();
 		this.session = null;
 		this.syncSession();
 		this.clearAccountState();

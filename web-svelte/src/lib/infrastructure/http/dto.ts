@@ -38,10 +38,14 @@ export interface UserDto extends UserSummaryDto {
 	created_at?: string;
 }
 
+/** The body also carries `refresh_token`, deliberately not modelled: the HttpOnly cookie is its only store. */
 export interface LoginResponse {
 	token: string;
 	expires_at?: string;
 	user: UserDto;
+	mfa_required?: boolean;
+	mfa_token?: string;
+	mfa_expires_at?: string;
 }
 
 export interface AccountDto {

@@ -1,5 +1,7 @@
 export const API_PREFIX = '/api/v1';
 export const AUTH_LOGIN = '/auth/login';
+export const AUTH_REFRESH = '/auth/refresh';
+export const AUTH_LOGOUT = '/auth/logout';
 export const ME = '/me';
 export const USERS = '/users';
 export const ACCOUNTS = '/accounts';

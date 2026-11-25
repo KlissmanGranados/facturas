@@ -21,7 +21,7 @@ function fakeServer(status: number, body: unknown) {
 			body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body
 		});
 		const text = typeof body === 'string' ? body : JSON.stringify(body);
-		return new Response(text, { status });
+		return new Response(status === 204 ? null : text, { status });
 	}) as typeof fetch;
 	return { calls, api: new HttpApi('http://h:8080', fetcher) };
 }
@@ -194,6 +194,59 @@ describe('HttpApi', () => {
 			});
 			expect(calls[0].body).toMatchObject({ withholdings: [{ withholding_id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes' }] });
 			expect(saved.withholdings).toEqual([{ id: 9, withholdingId: 4, name: 'Ret. IVA', rate: 75, base: 'taxes' }]);
+		});
+	});
+	describe('session', () => {
+		const grant = {
+			token: 'new',
+			expires_at: '2099-01-01T00:00:00Z',
+			refresh_token: 'SECRET',
+			user: { id: 1, username: 'a' }
+		};
+
+		it('refreshes with the bearer token and an empty body, never reading the refresh token', async () => {
+			const { calls, api } = fakeServer(200, grant);
+			api.setToken('old');
+			const result = await api.refresh();
+			expect(calls[0].url).toBe('http://h:8080/api/v1/auth/refresh');
+			expect(calls[0].method).toBe('POST');
+			expect(calls[0].headers.Authorization).toBe('Bearer old');
+			expect(calls[0].body).toEqual({});
+			expect(result).toEqual({ token: 'new', expiresAt: '2099-01-01T00:00:00Z' });
+			expect(JSON.stringify(result)).not.toContain('SECRET');
+		});
+
+		it('logs in without exposing the refresh token', async () => {
+			const { api } = fakeServer(200, grant);
+			const result = await api.login('a', 'p');
+			expect(JSON.stringify(result)).not.toContain('SECRET');
+			expect(result).toMatchObject({ token: 'new', expiresAt: '2099-01-01T00:00:00Z' });
+		});
+
+		it('surfaces an MFA challenge as a typed result', async () => {
+			const { api } = fakeServer(200, { mfa_required: true, mfa_token: 'm', mfa_expires_at: '2099-01-01T00:00:00Z' });
+			expect(await api.login('a', 'p')).toEqual({ mfaRequired: true, mfaToken: 'm', mfaExpiresAt: '2099-01-01T00:00:00Z' });
+		});
+
+		it('posts the logout with the bearer token', async () => {
+			const { calls, api } = fakeServer(204, '');
+			api.setToken('old');
+			await api.logout();
+			expect(calls[0].url).toBe('http://h:8080/api/v1/auth/logout');
+			expect(calls[0].method).toBe('POST');
+			expect(calls[0].headers.Authorization).toBe('Bearer old');
+		});
+
+		it('keeps the error code of a 401 and tells expired from invalid', () => {
+			const expired = mapError(401, JSON.stringify({ error: { code: 'auth.token_expired', message: 'x' } }));
+			expect(expired.isUnauthorized).toBe(true);
+			expect(expired.hasCode('auth.token_expired')).toBe(true);
+			expect(expired.hasCode('auth.token_invalid')).toBe(false);
+		});
+
+		it('shows the server message of a 429', () => {
+			const error = mapError(429, JSON.stringify({ error: { code: 'auth.rate_limited', message: 'Too many' } }));
+			expect(error.serverMessage()).toBe('Too many');
 		});
 	});
 });

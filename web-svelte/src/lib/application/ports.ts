@@ -22,13 +22,30 @@ export interface LoginResult {
 	user: User;
 }
 
+/** A renewed token and when it expires. */
+export interface SessionGrant {
+	token: string;
+	expiresAt: string;
+}
+
+/** Login answer of an account with 2FA: a second step is needed before a session exists. */
+export interface MfaChallenge {
+	mfaRequired: true;
+	mfaToken: string;
+	mfaExpiresAt: string;
+}
+
 export interface ConnectionPort {
 	setToken(token: string | null): void;
 	setLocale(locale: Locale): void;
 }
 
 export interface AuthPort {
-	login(username: string, password: string): Promise<LoginResult>;
+	login(username: string, password: string): Promise<LoginResult | MfaChallenge>;
+	/** Renews the token (requires a not yet expired one). */
+	refresh(): Promise<SessionGrant>;
+	/** Revokes the session on the server. */
+	logout(): Promise<void>;
 	/** The signed-in user of the current token. */
 	me(): Promise<User>;
 }

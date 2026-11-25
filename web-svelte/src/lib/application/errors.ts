@@ -2,7 +2,7 @@ import type { Params } from '#lib/i18n/catalog';
 
 export type AppErrorKind =
 	| { kind: 'server'; status: number; code: string; message: string }
-	| { kind: 'unauthorized'; message: string }
+	| { kind: 'unauthorized'; message: string; code?: string }
 	| { kind: 'transport'; detail: string }
 	| { kind: 'read_only' }
 	| { kind: 'no_session' }
@@ -22,7 +22,7 @@ export class AppError extends Error {
 
 	/** True when the server answered with this error code. */
 	hasCode(code: string): boolean {
-		return this.detail.kind === 'server' && this.detail.code === code;
+		return (this.detail.kind === 'server' || this.detail.kind === 'unauthorized') && this.detail.code === code;
 	}
 
 	serverMessage(): string | null {

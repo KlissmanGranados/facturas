@@ -8,7 +8,8 @@ import {
 	type Locale,
 	type User
 } from '#lib/domain';
-import type { AccountPort, AuthPort, ConnectionPort, SettingsPort } from './ports';
+import { AppError } from './errors';
+import type { AccountPort, AuthPort, ConnectionPort, SessionGrant, SettingsPort } from './ports';
 
 /** The signed-in user, the accounts they can open and the active one. */
 export class Session {
@@ -17,7 +18,7 @@ export class Session {
 
 	constructor(
 		readonly user: User,
-		readonly expiresAt: string,
+		public expiresAt: string,
 		accounts: AccountAccess[]
 	) {
 		this.setAccounts(accounts);
@@ -88,15 +89,21 @@ export class AuthService {
 		private readonly settings: SettingsPort
 	) {}
 
-	async login(username: string, password: string, locale: Locale): Promise<{ session: Session; settings: AppSettings; token: string }> {
+	async login(
+		username: string,
+		password: string,
+		locale: Locale
+	): Promise<{ session: Session; settings: AppSettings; token: string; expiresAt: string }> {
 		this.connection.setLocale(locale);
 		this.connection.setToken(null);
 		const login = await this.auth.login(username.trim(), password);
+		// The second login step arrives with the 2FA phase; until then it is not a usable answer.
+		if ('mfaRequired' in login) throw new AppError({ kind: 'unexpected_response', status: 200 });
 		this.connection.setToken(login.token);
 		try {
 			const { session, settings } = await this.load(login.user, login.expiresAt);
 			this.connection.setLocale(effectiveLocale(locale, settings));
-			return { session, settings, token: login.token };
+			return { session, settings, token: login.token, expiresAt: login.expiresAt };
 		} catch (error) {
 			this.connection.setToken(null);
 			throw error;
@@ -104,12 +111,12 @@ export class AuthService {
 	}
 
 	/** Rebuilds the session of a stored token (after a page reload). */
-	async resume(token: string, locale: Locale): Promise<{ session: Session; settings: AppSettings }> {
+	async resume(token: string, expiresAt: string, locale: Locale): Promise<{ session: Session; settings: AppSettings }> {
 		this.connection.setLocale(locale);
 		this.connection.setToken(token);
 		try {
 			const user = await this.auth.me();
-			const loaded = await this.load(user, '');
+			const loaded = await this.load(user, expiresAt);
 			this.connection.setLocale(effectiveLocale(locale, loaded.settings));
 			return loaded;
 		} catch (error) {
@@ -132,7 +139,30 @@ export class AuthService {
 		this.connection.setLocale(locale);
 	}
 
-	logout(): void {
+	/** Renews the token and installs it for the next requests. */
+	async refresh(): Promise<SessionGrant> {
+		const grant = await this.auth.refresh();
+		this.connection.setToken(grant.token);
+		return grant;
+	}
+
+	/** Installs a token another tab renewed. */
+	adopt(token: string): void {
+		this.connection.setToken(token);
+	}
+
+	/** Revokes the session on the server (best effort) and forgets the token. */
+	async logout(): Promise<void> {
+		try {
+			await this.auth.logout();
+		} catch {
+			/* offline or already revoked: the client forgets the token anyway */
+		}
+		this.forget();
+	}
+
+	/** Forgets the token without telling the server (it already refused it). */
+	forget(): void {
 		this.connection.setToken(null);
 	}
 }

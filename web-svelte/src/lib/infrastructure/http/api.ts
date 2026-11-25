@@ -17,7 +17,7 @@ import type {
 } from '#lib/domain';
 import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
-import type { Api, LoginResult } from '#lib/application/ports';
+import type { Api, LoginResult, MfaChallenge, SessionGrant } from '#lib/application/ports';
 import * as dto from './dto';
 import * as routes from './routes';
 
@@ -41,7 +41,7 @@ export function mapError(status: number, body: string): AppError {
 		envelope = null;
 	}
 	const message = envelope?.error?.message ?? '';
-	if (status === UNAUTHORIZED) return new AppError({ kind: 'unauthorized', message });
+	if (status === UNAUTHORIZED) return new AppError({ kind: 'unauthorized', message, code: envelope?.error?.code });
 	if (message) return new AppError({ kind: 'server', status, code: envelope?.error?.code ?? '', message });
 	return new AppError({ kind: 'unexpected_response', status });
 }
@@ -120,9 +120,22 @@ export class HttpApi implements Api {
 		await this.send('DELETE', path);
 	}
 
-	async login(username: string, password: string): Promise<LoginResult> {
+	async login(username: string, password: string): Promise<LoginResult | MfaChallenge> {
 		const response = await this.write<dto.LoginResponse>('POST', routes.AUTH_LOGIN, { username, password });
+		if (response.mfa_required) {
+			return { mfaRequired: true, mfaToken: response.mfa_token ?? '', mfaExpiresAt: response.mfa_expires_at ?? '' };
+		}
 		return { token: response.token, expiresAt: response.expires_at ?? '', user: dto.toUser(response.user) };
+	}
+
+	/** Renews the token; the refresh token travels in the HttpOnly cookie, the body stays empty. */
+	async refresh(): Promise<SessionGrant> {
+		const response = await this.write<dto.LoginResponse>('POST', routes.AUTH_REFRESH, {});
+		return { token: response.token, expiresAt: response.expires_at ?? '' };
+	}
+
+	async logout(): Promise<void> {
+		await this.send('POST', routes.AUTH_LOGOUT);
 	}
 
 	async me(): Promise<User> {
