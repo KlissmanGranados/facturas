@@ -1,4 +1,4 @@
-import type { ExportStatus, InvoiceDirection, InvoiceStatus, Locale, Role } from '#lib/domain';
+import type { BackupKind, BackupStatus, ExportStatus, InvoiceDirection, InvoiceStatus, Locale, Role } from '#lib/domain';
 import { t } from '#lib/i18n/index.svelte';
 
 const CURRENCY_KEYS: Record<string, string> = {
@@ -28,6 +28,29 @@ const EXPORT_STATUS_KEYS: Record<ExportStatus, string> = {
 	finished: 'export_status.finished',
 	failed: 'export_status.failed',
 	expired: 'export_status.expired'
+};
+
+const BACKUP_STATUS_KEYS: Record<BackupStatus, string> = {
+	pending: 'backups.status_pending',
+	running: 'backups.status_running',
+	succeeded: 'backups.status_succeeded',
+	failed: 'backups.status_failed'
+};
+
+export function backupStatusLabel(status: BackupStatus): string {
+	return t(BACKUP_STATUS_KEYS[status]);
+}
+
+export function backupKindLabel(kind: BackupKind): string {
+	return t(kind === 'scheduled' ? 'backups.kind_scheduled' : 'backups.kind_manual');
+}
+
+/** Badge tone class of each backup status. */
+export const BACKUP_STATUS_TONE: Record<BackupStatus, 'warning' | 'success' | 'danger'> = {
+	pending: 'warning',
+	running: 'warning',
+	succeeded: 'success',
+	failed: 'danger'
 };
 
 export function currencyName(code: string): string {

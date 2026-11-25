@@ -21,6 +21,8 @@ export const TAXES = '/taxes';
 export const WITHHOLDINGS = '/withholdings';
 export const INVOICES = '/invoices';
 export const EXPORTS = '/exports';
+export const ADMIN_BACKUPS = '/admin/backups';
+export const ADMIN_BACKUP_SETTINGS = '/admin/backups/settings';
 export const MULTIPART_FILE_FIELD = 'file';
 
 export const grant = (readerId: number) => `${ME_GRANTS}/${readerId}`;
@@ -38,6 +40,8 @@ export const invoiceStatus = (accountId: number, invoiceId: number) =>
 	`${accountItem(accountId, INVOICES, invoiceId)}/status`;
 export const exportDownload = (accountId: number, exportId: number) =>
 	`${accountItem(accountId, EXPORTS, exportId)}/download`;
+export const backupItem = (backupId: number) => `${ADMIN_BACKUPS}/${backupId}`;
+export const backupDownload = (backupId: number) => `${backupItem(backupId)}/download`;
 
 /** `http://h:8080/` → `http://h:8080/api/v1`; an empty server means same origin. */
 export function baseUrl(server: string): string {

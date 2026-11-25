@@ -351,3 +351,89 @@ describe('HttpApi security', () => {
 		expect(calls[0].body).toEqual({ password: 'pw', email_code: '222222' });
 	});
 });
+
+describe('HttpApi backups', () => {
+	const settingsDto = {
+		enabled: true,
+		frequency: 'weekly',
+		weekday: 'friday',
+		day_of_month: null,
+		time: '03:30',
+		timezone: 'America/Caracas',
+		retention: 14,
+		next_run_at: '2026-11-27T07:30:00Z'
+	};
+	const backupDto = {
+		id: 3,
+		kind: 'scheduled',
+		status: 'succeeded',
+		file_name: 'f.tar.gz',
+		size_bytes: 2048,
+		sha256: 'ab',
+		error: null,
+		created_by: null,
+		created_at: '2026-11-25T00:00:00Z',
+		started_at: '2026-11-25T00:00:01Z',
+		finished_at: '2026-11-25T00:00:09Z'
+	};
+
+	it('reads and writes the settings without sending next_run_at', async () => {
+		const { calls, api } = fakeServer(200, settingsDto);
+		const loaded = await api.getBackupSettings();
+		expect(calls[0].url).toBe('http://h:8080/api/v1/admin/backups/settings');
+		expect(loaded).toEqual({
+			enabled: true,
+			frequency: 'weekly',
+			weekday: 'friday',
+			dayOfMonth: null,
+			time: '03:30',
+			timezone: 'America/Caracas',
+			retention: 14,
+			nextRunAt: '2026-11-27T07:30:00Z'
+		});
+		await api.putBackupSettings(loaded);
+		expect(calls[1].method).toBe('PUT');
+		expect(calls[1].url).toBe('http://h:8080/api/v1/admin/backups/settings');
+		const { next_run_at, ...sent } = settingsDto;
+		expect(next_run_at).toBeDefined();
+		expect(calls[1].body).toEqual(sent);
+	});
+
+	it('lists, requests, downloads and deletes backups', async () => {
+		const list = fakeServer(200, [backupDto]);
+		expect(await list.api.listBackups()).toEqual([
+			{
+				id: 3,
+				kind: 'scheduled',
+				status: 'succeeded',
+				fileName: 'f.tar.gz',
+				sizeBytes: 2048,
+				sha256: 'ab',
+				error: null,
+				createdBy: null,
+				createdAt: '2026-11-25T00:00:00Z',
+				startedAt: '2026-11-25T00:00:01Z',
+				finishedAt: '2026-11-25T00:00:09Z'
+			}
+		]);
+		expect(list.calls[0].url).toBe('http://h:8080/api/v1/admin/backups');
+
+		const request = fakeServer(202, { ...backupDto, status: 'pending' });
+		expect((await request.api.requestBackup()).status).toBe('pending');
+		expect(request.calls[0]).toMatchObject({ method: 'POST', url: 'http://h:8080/api/v1/admin/backups' });
+		expect(request.calls[0].body).toBeUndefined();
+
+		const download = fakeServer(200, 'bytes');
+		expect(await (await download.api.downloadBackup(3)).text()).toBe('bytes');
+		expect(download.calls[0].url).toBe('http://h:8080/api/v1/admin/backups/3/download');
+
+		const del = fakeServer(204, '');
+		await del.api.deleteBackup(3);
+		expect(del.calls[0]).toMatchObject({ method: 'DELETE', url: 'http://h:8080/api/v1/admin/backups/3' });
+	});
+
+	it('maps backend error codes', async () => {
+		const { api } = fakeServer(409, { error: { code: 'backup.in_progress', message: 'busy' } });
+		await expect(api.deleteBackup(3)).rejects.toSatisfy((e: AppError) => e.hasCode('backup.in_progress'));
+	});
+});

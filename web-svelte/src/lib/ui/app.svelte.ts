@@ -37,6 +37,7 @@ import { AppError, toAppError } from '#lib/application/errors';
 import {
 	AccountService,
 	ClientService,
+	BackupService,
 	ExportService,
 	InvoiceService,
 	SettingsService,
@@ -144,6 +145,7 @@ export class AppStore {
 	readonly clientService: ClientService;
 	readonly invoiceService: InvoiceService;
 	readonly exportService: ExportService;
+	readonly backupService: BackupService;
 	readonly settingsService: SettingsService;
 	readonly taxService: TaxService;
 	readonly withholdingService: WithholdingService;
@@ -239,6 +241,7 @@ export class AppStore {
 		this.clientService = new ClientService(api);
 		this.invoiceService = new InvoiceService(api, api, documents);
 		this.exportService = new ExportService(api, documents);
+		this.backupService = new BackupService(api, documents);
 		this.settingsService = new SettingsService(api);
 		this.taxService = new TaxService(api);
 		this.withholdingService = new WithholdingService(api);

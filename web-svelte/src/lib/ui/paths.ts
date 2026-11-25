@@ -15,6 +15,7 @@ export const paths = {
 	withholdings: '/withholdings',
 	sharing: '/sharing',
 	users: '/users',
+	backups: '/backups',
 	settings: '/settings'
 } as const;
 

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { newClient, newInvoice, newInvoiceItem, newWithholding, type AccountAccess, type User } from '#lib/domain';
+import { defaultBackupSettings, newClient, newInvoice, newInvoiceItem, newWithholding, type AccountAccess, type User } from '#lib/domain';
 import { AppError } from './errors';
-import type { AttachmentPort, DocumentPort, ExportPort, InvoicePort } from './ports';
-import { ClientService, ExportService, InvoiceService, WithholdingService } from './services';
+import type { AttachmentPort, BackupPort, DocumentPort, ExportPort, InvoicePort } from './ports';
+import { BackupService, ClientService, ExportService, InvoiceService, WithholdingService } from './services';
 import { Session } from './session';
 
 const owner: AccountAccess = { owner: { id: 1, username: 'ana', displayName: 'Ana' }, permission: 'owner' };
@@ -96,5 +96,67 @@ describe('withholding service', () => {
 		expect(port.createWithholding).toHaveBeenCalledWith(1, item);
 		expect(port.updateWithholding).toHaveBeenCalledTimes(1);
 		expect(port.deleteWithholding).not.toHaveBeenCalled();
+	});
+});
+
+describe('backup service', () => {
+	const backup = { id: 7, fileName: 'facturas-7.tar.gz' } as never;
+
+	it('forwards settings and backup calls to the port', async () => {
+		const port = {
+			getBackupSettings: vi.fn().mockResolvedValue({}),
+			putBackupSettings: vi.fn().mockResolvedValue({}),
+			listBackups: vi.fn().mockResolvedValue([]),
+			requestBackup: vi.fn().mockResolvedValue({}),
+			deleteBackup: vi.fn().mockResolvedValue(undefined)
+		} as unknown as BackupPort;
+		const service = new BackupService(port, documents);
+		const settings = defaultBackupSettings();
+		await service.settings();
+		await service.saveSettings(settings);
+		await service.all();
+		await service.request();
+		await service.delete(7);
+		expect(port.getBackupSettings).toHaveBeenCalledOnce();
+		expect(port.putBackupSettings).toHaveBeenCalledWith(settings);
+		expect(port.listBackups).toHaveBeenCalledOnce();
+		expect(port.requestBackup).toHaveBeenCalledOnce();
+		expect(port.deleteBackup).toHaveBeenCalledWith(7);
+	});
+
+	it('saves the downloaded file under its name, and saves nothing when it fails', async () => {
+		const saveFile = vi.fn();
+		const blob = new Blob(['x']);
+		const ok = new BackupService({ downloadBackup: vi.fn().mockResolvedValue(blob) } as unknown as BackupPort, {
+			saveFile,
+			openFile: vi.fn()
+		});
+		await ok.save(backup);
+		expect(saveFile).toHaveBeenCalledWith('facturas-7.tar.gz', blob);
+
+		saveFile.mockClear();
+		const error = new AppError({ kind: 'server', status: 404, code: 'backup.not_found', message: 'x' });
+		const failing = new BackupService({ downloadBackup: vi.fn().mockRejectedValue(error) } as unknown as BackupPort, {
+			saveFile,
+			openFile: vi.fn()
+		});
+		await expect(failing.save(backup)).rejects.toBe(error);
+		expect(saveFile).not.toHaveBeenCalled();
+	});
+
+	it('names the file after the id when the server gave none', async () => {
+		const saveFile = vi.fn();
+		const service = new BackupService({ downloadBackup: vi.fn().mockResolvedValue(new Blob()) } as unknown as BackupPort, {
+			saveFile,
+			openFile: vi.fn()
+		});
+		await service.save({ id: 9, fileName: null } as never);
+		expect(saveFile.mock.calls[0][0]).toBe('backup-9.tar.gz');
+	});
+
+	it('propagates server errors', async () => {
+		const error = new AppError({ kind: 'server', status: 409, code: 'backup.already_running', message: 'busy' });
+		const service = new BackupService({ requestBackup: vi.fn().mockRejectedValue(error) } as unknown as BackupPort, documents);
+		await expect(service.request()).rejects.toBe(error);
 	});
 });

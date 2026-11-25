@@ -9,6 +9,8 @@ import {
 	type AccountAccess,
 	type AppSettings,
 	type Attachment,
+	type Backup,
+	type BackupSettings,
 	type Client,
 	type Export,
 	type Grant,
@@ -26,6 +28,7 @@ import { AppError, toAppError } from './errors';
 import type {
 	AccountPort,
 	AttachmentPort,
+	BackupPort,
 	ClientPort,
 	DocumentPort,
 	ExportPort,
@@ -286,5 +289,39 @@ export class ExportService {
 
 	delete(account: AccountAccess, exportId: number): Promise<void> {
 		return this.exports.deleteExport(accountId(account), exportId);
+	}
+}
+
+/** Server backups: schedule, history, manual runs, download and delete. Administrators only (the server enforces it). */
+export class BackupService {
+	constructor(
+		private readonly port: BackupPort,
+		private readonly documents: DocumentPort
+	) {}
+
+	settings(): Promise<BackupSettings> {
+		return this.port.getBackupSettings();
+	}
+
+	saveSettings(settings: BackupSettings): Promise<BackupSettings> {
+		return this.port.putBackupSettings(settings);
+	}
+
+	all(): Promise<Backup[]> {
+		return this.port.listBackups();
+	}
+
+	request(): Promise<Backup> {
+		return this.port.requestBackup();
+	}
+
+	/** Downloads the archive of a succeeded backup; nothing is saved when it fails. */
+	async save(item: Backup): Promise<void> {
+		const archive = await this.port.downloadBackup(item.id);
+		this.documents.saveFile(item.fileName ?? `backup-${item.id}.tar.gz`, archive);
+	}
+
+	delete(backupId: number): Promise<void> {
+		return this.port.deleteBackup(backupId);
 	}
 }

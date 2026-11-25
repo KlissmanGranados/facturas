@@ -42,7 +42,10 @@
 			{ href: paths.withholdings, label: t('nav.withholdings') },
 			{ href: paths.sharing, label: t('nav.sharing') }
 		];
-		if (store.isAdmin) list.push({ href: paths.users, label: t('nav.users') });
+		if (store.isAdmin) {
+			list.push({ href: paths.users, label: t('nav.users') });
+			list.push({ href: paths.backups, label: t('nav.backups') });
+		}
 		list.push({ href: paths.settings, label: t('nav.settings') });
 		if (showEditorTab) list.splice(3, 0, { href: editorPath(store.editor.invoice.direction), label: editorLabel });
 		return list;

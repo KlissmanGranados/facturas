@@ -2,6 +2,8 @@ import type {
 	AccountAccess,
 	AppSettings,
 	Attachment,
+	Backup,
+	BackupSettings,
 	Client,
 	Export,
 	Grant,
@@ -390,5 +392,30 @@ export class HttpApi implements Api {
 	async putSettings(accountId: number, settings: AppSettings): Promise<AppSettings> {
 		const path = routes.account(accountId, routes.SETTINGS);
 		return dto.toSettings(await this.write<dto.SettingsDto>('PUT', path, dto.fromSettings(settings)));
+	}
+
+	async getBackupSettings(): Promise<BackupSettings> {
+		return dto.toBackupSettings(await this.get<dto.BackupSettingsDto>(routes.ADMIN_BACKUP_SETTINGS));
+	}
+
+	async putBackupSettings(settings: BackupSettings): Promise<BackupSettings> {
+		const body = dto.fromBackupSettings(settings);
+		return dto.toBackupSettings(await this.write<dto.BackupSettingsDto>('PUT', routes.ADMIN_BACKUP_SETTINGS, body));
+	}
+
+	async listBackups(): Promise<Backup[]> {
+		return (await this.get<dto.BackupDto[]>(routes.ADMIN_BACKUPS)).map(dto.toBackup);
+	}
+
+	async requestBackup(): Promise<Backup> {
+		return dto.toBackup(await this.json<dto.BackupDto>(await this.send('POST', routes.ADMIN_BACKUPS)));
+	}
+
+	async downloadBackup(backupId: number): Promise<Blob> {
+		return this.blob(await this.send('GET', routes.backupDownload(backupId)));
+	}
+
+	deleteBackup(backupId: number): Promise<void> {
+		return this.remove(routes.backupItem(backupId));
 	}
 }

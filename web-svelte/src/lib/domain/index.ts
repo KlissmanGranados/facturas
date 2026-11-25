@@ -1,5 +1,6 @@
 export * from './account';
 export * from './attachment';
+export * from './backup';
 export * from './client';
 export * from './currency';
 export * from './export';

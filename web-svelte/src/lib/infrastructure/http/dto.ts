@@ -1,5 +1,9 @@
 import {
+	parseBackupFrequency,
+	parseBackupKind,
+	parseBackupStatus,
 	parseExportStatus,
+	parseWeekday,
 	parseInvoiceDirection,
 	parseInvoiceStatus,
 	parseLocaleOrDefault,
@@ -10,6 +14,8 @@ import {
 	type AppSettings,
 	type Attachment,
 	type Client,
+	type Backup,
+	type BackupSettings,
 	type Export,
 	type Grant,
 	type Invoice,
@@ -357,4 +363,65 @@ export const toAttachment = (dto: AttachmentDto): Attachment => ({
 	contentType: dto.content_type ?? '',
 	sizeBytes: dto.size_bytes ?? 0,
 	createdAt: dto.created_at ?? ''
+});
+
+export interface BackupSettingsDto {
+	enabled: boolean;
+	frequency: string;
+	weekday?: string | null;
+	day_of_month?: number | null;
+	time: string;
+	timezone: string;
+	retention: number;
+	next_run_at?: string | null;
+}
+
+export interface BackupDto {
+	id: number;
+	kind?: string | null;
+	status?: string | null;
+	file_name?: string | null;
+	size_bytes?: number | null;
+	sha256?: string | null;
+	error?: string | null;
+	created_by?: number | null;
+	created_at?: string | null;
+	started_at?: string | null;
+	finished_at?: string | null;
+}
+
+export const toBackupSettings = (dto: BackupSettingsDto): BackupSettings => ({
+	enabled: dto.enabled,
+	frequency: parseBackupFrequency(dto.frequency),
+	weekday: parseWeekday(dto.weekday),
+	dayOfMonth: dto.day_of_month ?? null,
+	time: dto.time,
+	timezone: dto.timezone,
+	retention: dto.retention,
+	nextRunAt: dto.next_run_at ?? null
+});
+
+/** The server derives `next_run_at`; it is never sent. */
+export const fromBackupSettings = (settings: BackupSettings): Omit<BackupSettingsDto, 'next_run_at'> => ({
+	enabled: settings.enabled,
+	frequency: settings.frequency,
+	weekday: settings.frequency === 'weekly' ? settings.weekday : null,
+	day_of_month: settings.frequency === 'monthly' ? settings.dayOfMonth : null,
+	time: settings.time,
+	timezone: settings.timezone.trim(),
+	retention: settings.retention
+});
+
+export const toBackup = (dto: BackupDto): Backup => ({
+	id: dto.id,
+	kind: parseBackupKind(dto.kind ?? ''),
+	status: parseBackupStatus(dto.status ?? ''),
+	fileName: dto.file_name ?? null,
+	sizeBytes: dto.size_bytes ?? null,
+	sha256: dto.sha256 ?? null,
+	error: dto.error ?? null,
+	createdBy: dto.created_by ?? null,
+	createdAt: dto.created_at ?? '',
+	startedAt: dto.started_at ?? null,
+	finishedAt: dto.finished_at ?? null
 });

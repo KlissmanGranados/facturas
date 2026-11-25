@@ -2,6 +2,8 @@ import type {
 	AccountAccess,
 	AppSettings,
 	Attachment,
+	Backup,
+	BackupSettings,
 	Client,
 	Export,
 	Grant,
@@ -153,6 +155,18 @@ export interface ExportPort {
 	deleteExport(accountId: number, exportId: number): Promise<void>;
 }
 
+/** Server backups; administrators only. */
+export interface BackupPort {
+	getBackupSettings(): Promise<BackupSettings>;
+	putBackupSettings(settings: BackupSettings): Promise<BackupSettings>;
+	/** Newest first. */
+	listBackups(): Promise<Backup[]>;
+	/** Queues a manual backup (fails when one is already pending or running). */
+	requestBackup(): Promise<Backup>;
+	downloadBackup(backupId: number): Promise<Blob>;
+	deleteBackup(backupId: number): Promise<void>;
+}
+
 export interface AttachmentPort {
 	listAttachments(accountId: number, invoiceId: number): Promise<Attachment[]>;
 	uploadAttachments(accountId: number, invoiceId: number, files: File[]): Promise<Attachment[]>;
@@ -181,5 +195,6 @@ export type Api = ConnectionPort &
 	WithholdingPort &
 	InvoicePort &
 	ExportPort &
+	BackupPort &
 	AttachmentPort &
 	SettingsPort;
