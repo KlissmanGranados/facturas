@@ -42,6 +42,8 @@ fn csv_header(direction: InvoiceDirection, display_code: &str) -> Vec<String> {
         keys::CSV_TAXES,
         keys::CSV_TAXES_TOTAL,
         keys::CSV_INVOICE_TOTAL,
+        keys::CSV_WITHHOLDINGS_TOTAL,
+        keys::CSV_AMOUNT_DUE,
         keys::CSV_CURRENCY,
         keys::CSV_EXCHANGE_RATE,
         keys::CSV_RATE_CURRENCY,
@@ -85,6 +87,8 @@ fn write_csv<W: Write>(
             taxes,
             format!("{:.2}", invoice.taxes_total()),
             format!("{:.2}", invoice.total()),
+            format!("{:.2}", invoice.withholdings_total()),
+            format!("{:.2}", invoice.amount_due()),
             invoice.currency_code.clone(),
             format!("{}", invoice.exchange_rate),
             invoice.rate_currency_code.clone(),
@@ -181,7 +185,7 @@ mod tests {
         assert!(lines[0].contains("Moneda,Tasa de cambio,Divisa de la tasa,Total en USD,Notas"));
         assert!(
             lines[1].contains(
-                "Tom & <Jerry>,RIF J-1,Diseño,2,1500.00,3000.00,3000.00,,0.00,3000.00,USD,1,USD,3000.00"
+                "Tom & <Jerry>,RIF J-1,Diseño,2,1500.00,3000.00,3000.00,,0.00,3000.00,0.00,3000.00,USD,1,USD,3000.00"
             ),
             "{}",
             lines[1]
@@ -215,7 +219,9 @@ mod tests {
         .unwrap();
         let text = String::from_utf8(buffer).unwrap();
         assert!(
-            text.contains("3000.00,IVA 16%: 480.00,480.00,3480.00,EUR,0.025,VES,139200.00,"),
+            text.contains(
+                "3000.00,IVA 16%: 480.00,480.00,3480.00,0.00,3480.00,EUR,0.025,VES,139200.00,"
+            ),
             "{text}"
         );
         let mut buffer = Vec::new();
@@ -229,7 +235,50 @@ mod tests {
         .unwrap();
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains(",Total en USD,"), "{text}");
-        assert!(text.contains("3480.00,EUR,0.025,VES,,"), "{text}");
+        assert!(
+            text.contains("3480.00,0.00,3480.00,EUR,0.025,VES,,"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn csv_adds_withholdings_total_and_net_due_columns() {
+        let (mut invoice, client) = sample();
+        invoice.withholdings = vec![crate::domain::InvoiceWithholding {
+            id: None,
+            withholding_id: None,
+            name: "Ret".into(),
+            rate: 2.0,
+            base: crate::domain::WithholdingBase::Subtotal,
+        }];
+        let render = |locale: Locale| {
+            crate::i18n::set_locale(locale);
+            let mut buffer = Vec::new();
+            write_csv(
+                &mut buffer,
+                InvoiceDirection::Issued,
+                std::slice::from_ref(&invoice),
+                std::slice::from_ref(&client),
+                "USD",
+            )
+            .unwrap();
+            String::from_utf8(buffer).unwrap()
+        };
+        let text = render(Locale::Es);
+        assert!(
+            text.contains(",Total factura,Total retenciones,Neto a pagar,Moneda,"),
+            "{text}"
+        );
+        assert!(
+            text.contains("3000.00,60.00,2940.00,USD,1,USD,3000.00"),
+            "{text}"
+        );
+        let text = render(Locale::En);
+        assert!(
+            text.contains(",Invoice total,Withholdings total,Net due,Currency,"),
+            "{text}"
+        );
+        crate::i18n::set_locale(Locale::Es);
     }
 
     #[test]

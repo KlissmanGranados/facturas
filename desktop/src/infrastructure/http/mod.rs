@@ -18,16 +18,16 @@ use self::dto::{
     AccountDto, AttachmentDto, ClientDto, ClientInput, ErrorEnvelope, ExportDto, ExportRequest,
     GrantDto, GrantRequest, InvoiceDto, InvoiceInput, InvoiceStatusRequest, LastRateDto,
     LoginRequest, LoginResponse, NewUserRequest, NextNumberDto, SettingsDto, TaxDto, TaxInput,
-    UserDto,
+    UserDto, WithholdingDto, WithholdingInput,
 };
 use crate::application::AppError;
 use crate::application::ports::{
     AccountPort, AppResult, AttachmentPort, AuthPort, ClientPort, ConnectionPort, ExportPort,
-    InvoicePort, LoginResult, SettingsPort, TaxPort, UserPort,
+    InvoicePort, LoginResult, SettingsPort, TaxPort, UserPort, WithholdingPort,
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceDirection,
-    InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User,
+    InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User, Withholding,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -238,6 +238,41 @@ impl ClientPort for HttpApi {
             account_id,
             routes::CLIENTS,
             client_id,
+        ))
+    }
+}
+
+impl WithholdingPort for HttpApi {
+    fn list_withholdings(&self, account_id: i64) -> AppResult<Vec<Withholding>> {
+        let items: Vec<WithholdingDto> =
+            self.get(&routes::account(account_id, routes::WITHHOLDINGS))?;
+        Ok(items.into_iter().map(Withholding::from).collect())
+    }
+
+    fn create_withholding(&self, account_id: i64, w: &Withholding) -> AppResult<Withholding> {
+        self.write::<_, WithholdingDto>(
+            reqwest::Method::POST,
+            &routes::account(account_id, routes::WITHHOLDINGS),
+            &WithholdingInput::from(w),
+        )
+        .map(Withholding::from)
+    }
+
+    fn update_withholding(&self, account_id: i64, w: &Withholding) -> AppResult<Withholding> {
+        let id = w.id.ok_or(AppError::UnexpectedResponse { status: 0 })?;
+        self.write::<_, WithholdingDto>(
+            reqwest::Method::PUT,
+            &routes::account_item(account_id, routes::WITHHOLDINGS, id),
+            &WithholdingInput::from(w),
+        )
+        .map(Withholding::from)
+    }
+
+    fn delete_withholding(&self, account_id: i64, withholding_id: i64) -> AppResult<()> {
+        self.delete(&routes::account_item(
+            account_id,
+            routes::WITHHOLDINGS,
+            withholding_id,
         ))
     }
 }

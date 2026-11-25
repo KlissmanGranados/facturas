@@ -4,7 +4,7 @@ use crate::domain::format;
 use crate::domain::{AppSettings, Client, Invoice, InvoiceDirection};
 use crate::i18n::{keys, t, t_with};
 use crate::ui::theme::{Palette, SPACE_LG, SPACE_MD, SPACE_SM};
-use crate::ui::widgets;
+use crate::ui::{labels, widgets};
 
 const SHEET_MAX_WIDTH: f32 = 700.0;
 const SHEET_MARGIN: i8 = 36;
@@ -350,6 +350,8 @@ fn items_table(ui: &mut Ui, p: &Palette, invoice: &Invoice, width: f32) {
 fn totals(ui: &mut Ui, p: &Palette, invoice: &Invoice, width: f32) {
     let money = |value: f64| format::money(value, &invoice.currency_symbol);
     let subtotal = invoice.subtotal();
+    let taxes_total = invoice.taxes_total();
+    let has_withholdings = !invoice.withholdings.is_empty();
     let block = TOTALS_WIDTH.min(width);
     ui.horizontal(|ui| {
         ui.add_space(width - block);
@@ -375,28 +377,53 @@ fn totals(ui: &mut Ui, p: &Palette, invoice: &Invoice, width: f32) {
             ui.add_space(SPACE_SM);
             rule(ui, p, block);
             ui.add_space(SPACE_SM);
-            ui.horizontal(|ui| {
-                widgets::left_cell(
+            let highlight = |ui: &mut Ui, label: String, value: f64| {
+                ui.horizontal(|ui| {
+                    widgets::left_cell(
+                        ui,
+                        block - AMOUNT_WIDTH * 1.4 - 8.0,
+                        24.0,
+                        RichText::new(label).size(15.0).strong(),
+                    );
+                    widgets::right_cell(
+                        ui,
+                        AMOUNT_WIDTH * 1.4,
+                        24.0,
+                        RichText::new(money(value))
+                            .size(18.0)
+                            .strong()
+                            .color(p.paper_accent),
+                    );
+                });
+            };
+            let total_text = t_with(
+                keys::TOTALS_TOTAL,
+                &[(keys::P_CODE, &invoice.currency_code)],
+            );
+            if has_withholdings {
+                total_row(
                     ui,
-                    block - AMOUNT_WIDTH * 1.4 - 8.0,
-                    24.0,
-                    RichText::new(t_with(
-                        keys::TOTALS_TOTAL,
-                        &[(keys::P_CODE, &invoice.currency_code)],
-                    ))
-                    .size(15.0)
-                    .strong(),
+                    p,
+                    &total_text,
+                    RichText::new(money(invoice.total())).strong(),
+                    block,
                 );
-                widgets::right_cell(
-                    ui,
-                    AMOUNT_WIDTH * 1.4,
-                    24.0,
-                    RichText::new(money(invoice.total()))
-                        .size(18.0)
-                        .strong()
-                        .color(p.paper_accent),
-                );
-            });
+                for w in &invoice.withholdings {
+                    total_row(
+                        ui,
+                        p,
+                        &labels::withholding_label(w),
+                        RichText::new(money(-w.amount(subtotal, taxes_total))),
+                        block,
+                    );
+                }
+                ui.add_space(SPACE_SM);
+                rule(ui, p, block);
+                ui.add_space(SPACE_SM);
+                highlight(ui, t(keys::TOTALS_AMOUNT_DUE), invoice.amount_due());
+            } else {
+                highlight(ui, total_text, invoice.total());
+            }
             if invoice.needs_exchange_rate() && invoice.exchange_rate > 0.0 {
                 total_row(
                     ui,
@@ -406,7 +433,7 @@ fn totals(ui: &mut Ui, p: &Palette, invoice: &Invoice, width: f32) {
                         &[(keys::P_CODE, &invoice.rate_currency_code)],
                     ),
                     RichText::new(format::money(
-                        invoice.total_in_rate_currency(),
+                        invoice.amount_due_in_rate_currency(),
                         &invoice.rate_currency_symbol,
                     ))
                     .color(p.paper_muted),

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use super::AppError;
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceDirection,
-    InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User,
+    InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User, Withholding,
 };
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -42,6 +42,13 @@ pub trait ClientPort {
     fn create_client(&self, account_id: i64, client: &Client) -> AppResult<Client>;
     fn update_client(&self, account_id: i64, client: &Client) -> AppResult<Client>;
     fn delete_client(&self, account_id: i64, client_id: i64) -> AppResult<()>;
+}
+
+pub trait WithholdingPort {
+    fn list_withholdings(&self, account_id: i64) -> AppResult<Vec<Withholding>>;
+    fn create_withholding(&self, account_id: i64, w: &Withholding) -> AppResult<Withholding>;
+    fn update_withholding(&self, account_id: i64, w: &Withholding) -> AppResult<Withholding>;
+    fn delete_withholding(&self, account_id: i64, withholding_id: i64) -> AppResult<()>;
 }
 
 pub trait TaxPort {

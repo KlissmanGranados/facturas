@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use super::AppError;
 use super::ports::{
     AccountPort, AppResult, AttachmentPort, AuthPort, ClientPort, ConnectionPort, DocumentPort,
-    ExportPort, InvoicePort, LoginResult, SettingsPort, TaxPort, UserPort,
+    ExportPort, InvoicePort, LoginResult, SettingsPort, TaxPort, UserPort, WithholdingPort,
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, ExportStatus, Grant, Invoice,
     InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, Permission, Role, Tax, User,
-    UserSummary,
+    UserSummary, Withholding,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +32,10 @@ pub enum Call {
     CreateTax(i64),
     UpdateTax(i64),
     DeleteTax(i64, i64),
+    ListWithholdings(i64),
+    CreateWithholding(i64),
+    UpdateWithholding(i64),
+    DeleteWithholding(i64, i64),
     SearchInvoices(i64, InvoiceFilter),
     GetInvoice(i64, i64),
     NextNumber(i64),
@@ -234,6 +238,30 @@ impl ClientPort for FakeApi {
 
     fn delete_client(&self, account_id: i64, client_id: i64) -> AppResult<()> {
         self.record(Call::DeleteClient(account_id, client_id))
+    }
+}
+
+impl WithholdingPort for FakeApi {
+    fn list_withholdings(&self, account_id: i64) -> AppResult<Vec<Withholding>> {
+        self.record(Call::ListWithholdings(account_id))?;
+        Ok(Vec::new())
+    }
+
+    fn create_withholding(&self, account_id: i64, w: &Withholding) -> AppResult<Withholding> {
+        self.record(Call::CreateWithholding(account_id))?;
+        Ok(Withholding {
+            id: Some(Self::CREATED_ID),
+            ..w.clone()
+        })
+    }
+
+    fn update_withholding(&self, account_id: i64, w: &Withholding) -> AppResult<Withholding> {
+        self.record(Call::UpdateWithholding(account_id))?;
+        Ok(w.clone())
+    }
+
+    fn delete_withholding(&self, account_id: i64, withholding_id: i64) -> AppResult<()> {
+        self.record(Call::DeleteWithholding(account_id, withholding_id))
     }
 }
 

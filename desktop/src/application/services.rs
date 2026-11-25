@@ -4,12 +4,12 @@ use std::rc::Rc;
 use super::AppError;
 use super::ports::{
     AccountPort, AppResult, AttachmentPort, ClientPort, DocumentPort, ExportPort, InvoicePort,
-    SettingsPort, TaxPort, UserPort,
+    SettingsPort, TaxPort, UserPort, WithholdingPort,
 };
 use crate::domain::invoice::billable_items;
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceDirection,
-    InvoiceFilter, InvoiceItem, InvoiceStatus, NewUser, Tax, User,
+    InvoiceFilter, InvoiceItem, InvoiceStatus, NewUser, Tax, User, Withholding,
 };
 
 /// Wall clock format sent as `local_timestamp` when requesting an export.
@@ -82,6 +82,37 @@ impl TaxService {
     pub fn delete(&self, account: &AccountAccess, tax_id: i64) -> AppResult<()> {
         ensure_writable(account)?;
         self.port.delete_tax(account.id(), tax_id)
+    }
+}
+
+pub struct WithholdingService {
+    port: Rc<dyn WithholdingPort>,
+}
+
+impl WithholdingService {
+    pub fn new(port: Rc<dyn WithholdingPort>) -> Self {
+        Self { port }
+    }
+
+    pub fn all(&self, account: &AccountAccess) -> AppResult<Vec<Withholding>> {
+        self.port.list_withholdings(account.id())
+    }
+
+    pub fn create(&self, account: &AccountAccess, w: &mut Withholding) -> AppResult<()> {
+        ensure_writable(account)?;
+        *w = self.port.create_withholding(account.id(), w)?;
+        Ok(())
+    }
+
+    pub fn update(&self, account: &AccountAccess, w: &mut Withholding) -> AppResult<()> {
+        ensure_writable(account)?;
+        *w = self.port.update_withholding(account.id(), w)?;
+        Ok(())
+    }
+
+    pub fn delete(&self, account: &AccountAccess, withholding_id: i64) -> AppResult<()> {
+        ensure_writable(account)?;
+        self.port.delete_withholding(account.id(), withholding_id)
     }
 }
 
@@ -399,6 +430,7 @@ mod tests {
         let api = Rc::new(FakeApi::default());
         let clients = ClientService::new(api.clone());
         let taxes = TaxService::new(api.clone());
+        let withholdings = WithholdingService::new(api.clone());
         let settings = SettingsService::new(api.clone());
         let invoices = invoice_service(&api);
         let shared = reader();
@@ -416,6 +448,11 @@ mod tests {
             Err(AppError::ReadOnly)
         );
         assert_eq!(taxes.delete(&shared, 1), Err(AppError::ReadOnly));
+        assert_eq!(
+            withholdings.create(&shared, &mut Withholding::new()),
+            Err(AppError::ReadOnly)
+        );
+        assert_eq!(withholdings.delete(&shared, 1), Err(AppError::ReadOnly));
         assert_eq!(
             settings.save(&shared, &AppSettings::default()),
             Err(AppError::ReadOnly)

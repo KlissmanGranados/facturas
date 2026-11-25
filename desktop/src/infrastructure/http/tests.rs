@@ -223,6 +223,112 @@ fn create_invoice_sends_the_contract_body() {
 }
 
 #[test]
+fn invoice_maps_withholdings_and_older_servers_without_them() {
+    use crate::domain::WithholdingBase;
+    let (address, _requests) = serve(vec![json(
+        200,
+        r#"[{"id":1,"invoice_number":"1","date":"2026-11-20","client_id":4,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD","items":[{"description":"x","quantity":1,"unit_price":100}],"taxes":[{"tax_id":1,"name":"IVA","rate":16}],"withholdings":[{"id":7,"withholding_id":3,"name":"Ret IVA","rate":75,"base":"taxes","amount":12},{"name":"ISLR","rate":2,"base":"subtotal","amount":2}],"withholdings_total":14,"amount_due":102},{"id":2,"invoice_number":"2","date":"2026-11-20","client_id":4,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD"}]"#,
+    )]);
+    let invoices = api(&address, Some("t"), Locale::Es)
+        .search_invoices(9, &InvoiceFilter::default())
+        .unwrap();
+    let first = &invoices[0];
+    assert_eq!(first.withholdings.len(), 2);
+    assert_eq!(first.withholdings[0].withholding_id, Some(3));
+    assert_eq!(first.withholdings[0].base, WithholdingBase::Taxes);
+    assert_eq!(first.withholdings[1].withholding_id, None);
+    assert_eq!(first.withholdings[1].base, WithholdingBase::Subtotal);
+    assert_eq!(first.withholdings_total(), 14.0);
+    assert_eq!(first.amount_due(), 102.0);
+    assert!(invoices[1].withholdings.is_empty());
+}
+
+#[test]
+fn create_invoice_sends_withholdings_in_the_body() {
+    let (address, requests) = serve(vec![json(
+        201,
+        r#"{"id":5,"invoice_number":"F1","date":"2026-11-20","client_id":2,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD"}"#,
+    )]);
+    let invoice = Invoice {
+        invoice_number: "F1".into(),
+        client_id: 2,
+        withholdings: vec![crate::domain::InvoiceWithholding {
+            id: None,
+            withholding_id: Some(3),
+            name: "Ret IVA".into(),
+            rate: 75.0,
+            base: crate::domain::WithholdingBase::Taxes,
+        }],
+        ..Invoice::new()
+    };
+    api(&address, Some("t"), Locale::Es)
+        .create_invoice(9, &invoice)
+        .unwrap();
+    let request = requests.recv().unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(body["withholdings"][0]["withholding_id"], 3);
+    assert_eq!(body["withholdings"][0]["name"], "Ret IVA");
+    assert_eq!(body["withholdings"][0]["rate"], 75.0);
+    assert_eq!(body["withholdings"][0]["base"], "taxes");
+}
+
+#[test]
+fn withholding_catalog_uses_its_routes_and_body() {
+    use crate::domain::{Withholding, WithholdingBase};
+    let (address, requests) = serve(vec![
+        json(
+            200,
+            r#"[{"id":3,"name":"Ret IVA","rate":75,"base":"taxes","is_default":true,"active":true}]"#,
+        ),
+        json(
+            201,
+            r#"{"id":4,"name":"ISLR","rate":2,"base":"subtotal","is_default":false,"active":true}"#,
+        ),
+        json(
+            200,
+            r#"{"id":4,"name":"ISLR","rate":3,"base":"subtotal","is_default":false,"active":false}"#,
+        ),
+        json(204, ""),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    let all = client.list_withholdings(9).unwrap();
+    assert_eq!(all[0].base, WithholdingBase::Taxes);
+    assert!(all[0].is_default);
+    let mut w = Withholding {
+        name: "ISLR".into(),
+        rate: 2.0,
+        ..Withholding::new()
+    };
+    let created = client.create_withholding(9, &w).unwrap();
+    assert_eq!(created.id, Some(4));
+    w.id = Some(4);
+    w.rate = 3.0;
+    w.active = false;
+    client.update_withholding(9, &w).unwrap();
+    client.delete_withholding(9, 4).unwrap();
+    let list = requests.recv().unwrap();
+    assert_eq!(
+        (list.method.as_str(), list.target.as_str()),
+        ("GET", "/api/v1/accounts/9/withholdings")
+    );
+    let create = requests.recv().unwrap();
+    assert_eq!(create.method, "POST");
+    let body: serde_json::Value = serde_json::from_slice(&create.body).unwrap();
+    assert_eq!(body["base"], "subtotal");
+    assert_eq!(body["is_default"], false);
+    let update = requests.recv().unwrap();
+    assert_eq!(
+        (update.method.as_str(), update.target.as_str()),
+        ("PUT", "/api/v1/accounts/9/withholdings/4")
+    );
+    let delete = requests.recv().unwrap();
+    assert_eq!(
+        (delete.method.as_str(), delete.target.as_str()),
+        ("DELETE", "/api/v1/accounts/9/withholdings/4")
+    );
+}
+
+#[test]
 fn error_envelope_message_is_returned_as_is() {
     let (address, _requests) = serve(vec![json(
         409,

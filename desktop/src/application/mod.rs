@@ -9,6 +9,6 @@ pub mod fakes;
 pub use error::AppError;
 pub use services::{
     AccountService, ClientService, ExportService, InvoiceService, SettingsService, TaxService,
-    UserService,
+    UserService, WithholdingService,
 };
 pub use session::{AuthService, Session};

@@ -14,13 +14,13 @@ use super::widgets;
 use crate::application::ports::{AppResult, DocumentPort};
 use crate::application::{
     AccountService, AppError, AuthService, ClientService, ExportService, InvoiceService, Session,
-    SettingsService, TaxService, UserService,
+    SettingsService, TaxService, UserService, WithholdingService,
 };
 use crate::domain::export::ReloadOutage;
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, DisplayTotals, Export, Grant, Invoice,
     InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, Locale, NewUser, Tax, ThemeMode,
-    User,
+    User, Withholding,
 };
 use crate::i18n::{self, keys, t, t_with};
 
@@ -39,6 +39,7 @@ pub(crate) enum View {
     Exports,
     Clients,
     Taxes,
+    Withholdings,
     Sharing,
     Users,
     Settings,
@@ -67,6 +68,7 @@ pub(crate) enum ConfirmAction {
     DeleteClient(i64),
     DeleteInvoice(i64),
     DeleteTax(i64),
+    DeleteWithholding(i64),
     DeleteExport(i64),
     RevokeReader(i64),
     DiscardDraft(AfterDiscard),
@@ -165,6 +167,11 @@ pub(crate) struct ClientFormState {
     pub from_editor: bool,
 }
 
+pub(crate) struct WithholdingFormState {
+    pub withholding: Withholding,
+    pub error: Option<String>,
+}
+
 pub(crate) struct TaxFormState {
     pub tax: Tax,
     pub error: Option<String>,
@@ -214,6 +221,7 @@ pub struct Services {
     pub exports: ExportService,
     pub settings: SettingsService,
     pub taxes: TaxService,
+    pub withholdings: WithholdingService,
     pub accounts: AccountService,
     pub users: UserService,
     pub documents: Rc<dyn DocumentPort>,
@@ -226,6 +234,7 @@ pub struct FacturadorApp {
     pub(crate) export_service: ExportService,
     pub(crate) settings_service: SettingsService,
     pub(crate) tax_service: TaxService,
+    pub(crate) withholding_service: WithholdingService,
     pub(crate) account_service: AccountService,
     pub(crate) user_service: UserService,
     pub(crate) documents: Rc<dyn DocumentPort>,
@@ -248,6 +257,8 @@ pub struct FacturadorApp {
     pub(crate) received_invoices: Vec<Invoice>,
     pub(crate) taxes: Vec<Tax>,
     pub(crate) tax_usage: HashMap<i64, i64>,
+    pub(crate) withholdings: Vec<Withholding>,
+    pub(crate) withholding_usage: HashMap<i64, i64>,
     next_number: String,
 
     pub(crate) invoice_filter: InvoiceFilter,
@@ -265,6 +276,7 @@ pub struct FacturadorApp {
     pub(crate) focus_item: Option<usize>,
     pub(crate) client_form: Option<ClientFormState>,
     pub(crate) tax_form: Option<TaxFormState>,
+    pub(crate) withholding_form: Option<WithholdingFormState>,
     pub(crate) detail: Option<DetailState>,
     pub(crate) confirm: Option<Confirm>,
     pub(crate) sharing: SharingState,
@@ -310,6 +322,7 @@ impl FacturadorApp {
             export_service: services.exports,
             settings_service: services.settings,
             tax_service: services.taxes,
+            withholding_service: services.withholdings,
             account_service: services.accounts,
             user_service: services.users,
             documents: services.documents,
@@ -333,6 +346,8 @@ impl FacturadorApp {
             received_invoices: Vec::new(),
             taxes: Vec::new(),
             tax_usage: HashMap::new(),
+            withholdings: Vec::new(),
+            withholding_usage: HashMap::new(),
             next_number: String::new(),
             invoice_filter: InvoiceFilter::default(),
             invoice_results: Vec::new(),
@@ -347,6 +362,7 @@ impl FacturadorApp {
             focus_item: None,
             client_form: None,
             tax_form: None,
+            withholding_form: None,
             detail: None,
             confirm: None,
             sharing: SharingState::default(),
@@ -460,6 +476,8 @@ impl FacturadorApp {
         self.received_invoices.clear();
         self.taxes.clear();
         self.tax_usage.clear();
+        self.withholdings.clear();
+        self.withholding_usage.clear();
         self.next_number.clear();
         self.invoice_filter = InvoiceFilter::default();
         self.invoice_results.clear();
@@ -471,6 +489,7 @@ impl FacturadorApp {
         self.client_page = 0;
         self.client_form = None;
         self.tax_form = None;
+        self.withholding_form = None;
         self.detail = None;
         self.exports = ExportsState::default();
     }
@@ -542,10 +561,14 @@ impl FacturadorApp {
         self.received_invoices = received;
         self.invoice_counts.clear();
         self.tax_usage.clear();
+        self.withholding_usage.clear();
         for invoice in self.invoices.iter().chain(&self.received_invoices) {
             *self.invoice_counts.entry(invoice.client_id).or_default() += 1;
             for tax in invoice.taxes.iter().filter_map(|t| t.tax_id) {
                 *self.tax_usage.entry(tax).or_default() += 1;
+            }
+            for w in invoice.withholdings.iter().filter_map(|w| w.withholding_id) {
+                *self.withholding_usage.entry(w).or_default() += 1;
             }
         }
         let taxes = self.tax_service.all(&account);
@@ -553,6 +576,11 @@ impl FacturadorApp {
             return;
         };
         self.taxes = taxes;
+        let withholdings = self.withholding_service.all(&account);
+        let Some(withholdings) = self.take(withholdings) else {
+            return;
+        };
+        self.withholdings = withholdings;
         if account.is_writable() {
             let next = self
                 .invoice_service
@@ -633,6 +661,12 @@ impl FacturadorApp {
                 .iter()
                 .filter(|t| t.active && t.is_default)
                 .map(Tax::to_invoice_tax)
+                .collect(),
+            withholdings: self
+                .withholdings
+                .iter()
+                .filter(|w| w.active && w.is_default)
+                .map(Withholding::to_invoice_withholding)
                 .collect(),
             ..Invoice::new()
         }
@@ -898,6 +932,14 @@ impl FacturadorApp {
                     self.reload();
                 }
             }
+            ConfirmAction::DeleteWithholding(id) => {
+                let Some(account) = account else { return };
+                let result = self.withholding_service.delete(&account, id);
+                if self.take(result).is_some() {
+                    self.toast_ok(t(keys::TOAST_WITHHOLDING_DELETED));
+                    self.reload();
+                }
+            }
             ConfirmAction::DeleteExport(id) => {
                 let Some(account) = account else { return };
                 let result = self.export_service.delete(&account, id);
@@ -1136,6 +1178,7 @@ impl FacturadorApp {
                     (NavEntry::Tab(View::Exports), t(keys::NAV_EXPORTS)),
                     (NavEntry::Tab(View::Clients), t(keys::NAV_CLIENTS)),
                     (NavEntry::Tab(View::Taxes), t(keys::NAV_TAXES)),
+                    (NavEntry::Tab(View::Withholdings), t(keys::NAV_WITHHOLDINGS)),
                     (NavEntry::Tab(View::Sharing), t(keys::NAV_SHARING)),
                 ];
                 if self.is_admin() {
@@ -1535,6 +1578,7 @@ impl FacturadorApp {
                                     View::Editor => {}
                                     View::Clients => self.clients_view(ui),
                                     View::Taxes => self.taxes_view(ui),
+                                    View::Withholdings => self.withholdings_view(ui),
                                     View::Sharing => self.sharing_view(ui),
                                     View::Users => self.users_view(ui),
                                     View::Settings => self.settings_view(ui),
@@ -1548,7 +1592,11 @@ impl FacturadorApp {
         if self.confirm.is_none() && self.session.is_some() {
             self.client_form_modal(ctx);
             self.tax_form_modal(ctx);
-            if self.client_form.is_none() && self.tax_form.is_none() {
+            self.withholding_form_modal(ctx);
+            if self.client_form.is_none()
+                && self.tax_form.is_none()
+                && self.withholding_form.is_none()
+            {
                 self.detail_modal(ctx);
             }
         }

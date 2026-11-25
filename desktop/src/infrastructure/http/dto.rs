@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, ExportStatus, Grant, Invoice,
-    InvoiceDirection, InvoiceItem, InvoiceStatus, InvoiceTax, Locale, NewUser, Permission, Role,
-    Tax, ThemeMode, User, UserSummary,
+    InvoiceDirection, InvoiceItem, InvoiceStatus, InvoiceTax, InvoiceWithholding, Locale, NewUser,
+    Permission, Role, Tax, ThemeMode, User, UserSummary, Withholding, WithholdingBase,
 };
 
 #[derive(Debug, Deserialize)]
@@ -281,12 +281,71 @@ impl<'a> From<&'a Tax> for TaxInput<'a> {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct WithholdingDto {
+    pub id: i64,
+    pub name: String,
+    pub rate: f64,
+    #[serde(default)]
+    pub base: String,
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default)]
+    pub active: bool,
+}
+
+impl From<WithholdingDto> for Withholding {
+    fn from(dto: WithholdingDto) -> Self {
+        Withholding {
+            id: Some(dto.id),
+            name: dto.name,
+            rate: dto.rate,
+            base: WithholdingBase::parse(&dto.base),
+            is_default: dto.is_default,
+            active: dto.active,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct WithholdingInput<'a> {
+    pub name: &'a str,
+    pub rate: f64,
+    pub base: &'static str,
+    pub is_default: bool,
+    pub active: bool,
+}
+
+impl<'a> From<&'a Withholding> for WithholdingInput<'a> {
+    fn from(w: &'a Withholding) -> Self {
+        WithholdingInput {
+            name: &w.name,
+            rate: w.rate,
+            base: w.base.as_str(),
+            is_default: w.is_default,
+            active: w.active,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
 pub struct InvoiceItemDto {
     #[serde(default)]
     pub id: Option<i64>,
     pub description: String,
     pub quantity: f64,
     pub unit_price: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InvoiceWithholdingDto {
+    #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
+    pub withholding_id: Option<i64>,
+    pub name: String,
+    pub rate: f64,
+    #[serde(default)]
+    pub base: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -321,6 +380,8 @@ pub struct InvoiceDto {
     pub items: Vec<InvoiceItemDto>,
     #[serde(default)]
     pub taxes: Vec<InvoiceTaxDto>,
+    #[serde(default)]
+    pub withholdings: Vec<InvoiceWithholdingDto>,
     #[serde(default)]
     pub status: String,
 }
@@ -359,6 +420,17 @@ impl From<InvoiceDto> for Invoice {
                     tax_id: tax.tax_id,
                     name: tax.name,
                     rate: tax.rate,
+                })
+                .collect(),
+            withholdings: dto
+                .withholdings
+                .into_iter()
+                .map(|w| InvoiceWithholding {
+                    id: w.id,
+                    withholding_id: w.withholding_id,
+                    name: w.name,
+                    rate: w.rate,
+                    base: WithholdingBase::parse(&w.base),
                 })
                 .collect(),
             status: InvoiceStatus::parse(&dto.status),
@@ -437,6 +509,14 @@ pub struct InvoiceTaxInput<'a> {
 }
 
 #[derive(Debug, Serialize)]
+pub struct InvoiceWithholdingInput<'a> {
+    pub withholding_id: Option<i64>,
+    pub name: &'a str,
+    pub rate: f64,
+    pub base: &'static str,
+}
+
+#[derive(Debug, Serialize)]
 pub struct InvoiceInput<'a> {
     /// Omitted for issued invoices (the server default); immutable on update.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -452,6 +532,7 @@ pub struct InvoiceInput<'a> {
     pub rate_currency_symbol: &'a str,
     pub items: Vec<InvoiceItemInput<'a>>,
     pub taxes: Vec<InvoiceTaxInput<'a>>,
+    pub withholdings: Vec<InvoiceWithholdingInput<'a>>,
 }
 
 impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
@@ -483,6 +564,16 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
                     tax_id: tax.tax_id,
                     name: &tax.name,
                     rate: tax.rate,
+                })
+                .collect(),
+            withholdings: invoice
+                .withholdings
+                .iter()
+                .map(|w| InvoiceWithholdingInput {
+                    withholding_id: w.withholding_id,
+                    name: &w.name,
+                    rate: w.rate,
+                    base: w.base.as_str(),
                 })
                 .collect(),
         }

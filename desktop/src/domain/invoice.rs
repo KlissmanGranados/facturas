@@ -1,6 +1,6 @@
 use super::currency::{DEFAULT_CURRENCY_CODE, DEFAULT_CURRENCY_SYMBOL};
 use super::format::ISO_DATE_FORMAT;
-use super::{InvoiceItem, InvoiceTax};
+use super::{InvoiceItem, InvoiceTax, InvoiceWithholding};
 
 pub fn billable_items(items: &[InvoiceItem]) -> Vec<InvoiceItem> {
     items
@@ -103,6 +103,7 @@ pub struct Invoice {
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItem>,
     pub taxes: Vec<InvoiceTax>,
+    pub withholdings: Vec<InvoiceWithholding>,
     pub status: InvoiceStatus,
 }
 
@@ -122,6 +123,7 @@ impl Invoice {
             rate_currency_symbol: DEFAULT_CURRENCY_SYMBOL.to_string(),
             items: Vec::new(),
             taxes: Vec::new(),
+            withholdings: Vec::new(),
             status: InvoiceStatus::default(),
         }
     }
@@ -141,6 +143,39 @@ impl Invoice {
 
     pub fn total(&self) -> f64 {
         super::round_money(self.subtotal() + self.taxes_total())
+    }
+
+    pub fn withholdings_total(&self) -> f64 {
+        let subtotal = self.subtotal();
+        let taxes = self.taxes_total();
+        super::round_money(
+            self.withholdings
+                .iter()
+                .fold(0.0, |acc, w| acc + w.amount(subtotal, taxes)),
+        )
+    }
+
+    /// Net amount to collect or pay: total minus withholdings.
+    pub fn amount_due(&self) -> f64 {
+        super::round_money(self.total() - self.withholdings_total())
+    }
+
+    pub fn amount_due_in_rate_currency(&self) -> f64 {
+        if self.exchange_rate > 0.0 {
+            super::round_money(self.amount_due() / self.exchange_rate)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn amount_due_in(&self, code: &str) -> Option<f64> {
+        if self.currency_code.eq_ignore_ascii_case(code) {
+            Some(self.amount_due())
+        } else if self.rate_currency_code.eq_ignore_ascii_case(code) {
+            Some(self.amount_due_in_rate_currency())
+        } else {
+            None
+        }
     }
 
     /// `exchange_rate` is invoice-currency units per 1 rate-currency unit
@@ -187,18 +222,18 @@ impl DisplayTotals {
     pub fn of<'a>(invoices: impl IntoIterator<Item = &'a Invoice>, code: &str) -> Self {
         let mut totals = Self::default();
         for invoice in invoices {
-            match invoice.total_in(code) {
+            match invoice.amount_due_in(code) {
                 Some(amount) => totals.converted = super::round_money(totals.converted + amount),
                 None => {
                     let key = invoice.currency_code.trim().to_uppercase();
                     match totals.others.iter_mut().find(|o| o.code == key) {
                         Some(other) => {
-                            other.amount = super::round_money(other.amount + invoice.total())
+                            other.amount = super::round_money(other.amount + invoice.amount_due())
                         }
                         None => totals.others.push(CurrencyAmount {
                             code: key,
                             symbol: invoice.currency_symbol.clone(),
-                            amount: invoice.total(),
+                            amount: invoice.amount_due(),
                         }),
                     }
                 }
@@ -507,6 +542,71 @@ mod tests {
             }
             .needs_exchange_rate()
         );
+    }
+
+    fn withholding(rate: f64, base: super::super::WithholdingBase) -> InvoiceWithholding {
+        InvoiceWithholding {
+            id: None,
+            withholding_id: None,
+            name: "Ret".into(),
+            rate,
+            base,
+        }
+    }
+
+    #[test]
+    fn withholdings_use_subtotal_or_taxes_base_and_reduce_amount_due() {
+        use super::super::WithholdingBase::{Subtotal, Taxes};
+        let invoice = Invoice {
+            taxes: vec![InvoiceTax {
+                id: None,
+                tax_id: None,
+                name: "IVA".into(),
+                rate: 16.0,
+            }],
+            withholdings: vec![withholding(2.0, Subtotal), withholding(75.0, Taxes)],
+            currency_code: "USD".into(),
+            exchange_rate: 1.0 / 40.0,
+            rate_currency_code: "VES".into(),
+            items: vec![InvoiceItem {
+                description: "a".into(),
+                quantity: 1.0,
+                unit_price: 100.0,
+                ..InvoiceItem::new()
+            }],
+            ..Invoice::new()
+        };
+        // 2% of 100 = 2.00; 75% of 16 = 12.00
+        assert_eq!(invoice.total(), 116.0);
+        assert_eq!(invoice.withholdings_total(), 14.0);
+        assert_eq!(invoice.amount_due(), 102.0);
+        assert_eq!(invoice.amount_due_in_rate_currency(), 4080.0);
+        assert_eq!(invoice.total_in_rate_currency(), 4640.0);
+        assert_eq!(invoice.amount_due_in("VES"), Some(4080.0));
+        assert_eq!(invoice.amount_due_in("usd"), Some(102.0));
+        assert_eq!(invoice.amount_due_in("EUR"), None);
+    }
+
+    #[test]
+    fn without_withholdings_amount_due_equals_total() {
+        let invoice = priced(("USD", "$"), 1.0, "USD", 50.0);
+        assert_eq!(invoice.withholdings_total(), 0.0);
+        assert_eq!(invoice.amount_due(), invoice.total());
+    }
+
+    #[test]
+    fn balances_use_the_net_amount_due() {
+        use super::super::WithholdingBase::Subtotal;
+        let mut invoice = priced(("USD", "$"), 1.0 / 40.0, "VES", 100.0);
+        invoice.withholdings = vec![withholding(10.0, Subtotal)];
+        let mut other = priced(("EUR", "€"), 1.0 / 45.0, "VES", 100.0);
+        other.withholdings = vec![withholding(10.0, Subtotal)];
+        let in_rate = DisplayTotals::of([&invoice], "VES");
+        assert_eq!(in_rate.converted, 3600.0);
+        let own = DisplayTotals::of([&invoice], "USD");
+        assert_eq!(own.converted, 90.0);
+        let unknown = DisplayTotals::of([&other], "USD");
+        assert_eq!(unknown.others[0].amount, 90.0);
     }
 
     fn priced(currency: (&str, &str), rate: f64, rate_currency: &str, price: f64) -> Invoice {

@@ -10,6 +10,7 @@ pub mod invoice_item;
 pub mod locale;
 pub mod settings;
 pub mod tax;
+pub mod withholding;
 
 pub use account::{AccountAccess, Grant, NewUser, Permission, Role, User, UserSummary};
 pub use attachment::Attachment;
@@ -25,6 +26,7 @@ pub use invoice_item::InvoiceItem;
 pub use locale::Locale;
 pub use settings::{AppSettings, ThemeMode};
 pub use tax::{InvoiceTax, Tax};
+pub use withholding::{InvoiceWithholding, Withholding, WithholdingBase};
 
 const CENTS: f64 = 100.0;
 

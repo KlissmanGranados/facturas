@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use egui::{Button, CornerRadius, DragValue, Frame, Margin, RichText, Stroke, Ui, Vec2};
 
 use crate::domain::invoice::billable_items;
-use crate::domain::{Attachment, Invoice, InvoiceItem, PRESET_CURRENCIES, Tax};
+use crate::domain::{Attachment, Invoice, InvoiceItem, PRESET_CURRENCIES, Tax, Withholding};
 use crate::i18n::{keys, t, t_with};
 use crate::ui::app::{EditorPane, FacturadorApp, View, error_text};
 use crate::ui::date_field::date_field;
@@ -140,6 +140,8 @@ impl FacturadorApp {
                 self.editor_items_card(ui);
                 ui.add_space(SPACE_MD);
                 self.editor_taxes_card(ui);
+                ui.add_space(SPACE_MD);
+                self.editor_withholdings_card(ui);
                 ui.add_space(SPACE_MD);
                 self.editor_extras_card(ui);
                 ui.add_space(SPACE_MD);
@@ -502,6 +504,102 @@ impl FacturadorApp {
         });
         if manage {
             self.navigate(View::Taxes);
+        }
+    }
+
+    fn editor_withholdings_card(&mut self, ui: &mut Ui) {
+        let p = self.palette;
+        let mut manage = false;
+        let document = self.editor_document();
+        let subtotal = document.subtotal();
+        let taxes_total = document.taxes_total();
+        let symbol = self.editor.invoice.currency_symbol.clone();
+        widgets::card(&p).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::Sides::new().show(
+                ui,
+                |ui| widgets::section_title(ui, &p, &t(keys::NAV_WITHHOLDINGS)),
+                |ui| manage = ui.link(t(keys::EDITOR_MANAGE_WITHHOLDINGS)).clicked(),
+            );
+            let applied = &mut self.editor.invoice.withholdings;
+            let active: Vec<&Withholding> = self.withholdings.iter().filter(|w| w.active).collect();
+            if active.is_empty() && applied.is_empty() {
+                ui.label(RichText::new(t(keys::EDITOR_NO_WITHHOLDINGS)).color(p.text_muted));
+                return;
+            }
+            ui.label(
+                RichText::new(t(keys::EDITOR_WITHHOLDINGS_HINT))
+                    .size(12.5)
+                    .color(p.text_muted),
+            );
+            ui.add_space(SPACE_SM);
+            ui.with_layout(
+                egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+                |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(SPACE_LG, SPACE_SM);
+                    for w in &active {
+                        let position = applied.iter().position(|a| a.withholding_id == w.id);
+                        let mut on = position.is_some();
+                        let current = position
+                            .map(|i| applied[i].clone())
+                            .unwrap_or_else(|| w.to_invoice_withholding());
+                        let amount = crate::domain::format::money(
+                            current.amount(subtotal, taxes_total),
+                            &symbol,
+                        );
+                        let label = format!("{}  ·  {amount}", labels::withholding_label(&current));
+                        let response = ui.checkbox(&mut on, label);
+                        let changed_in_catalog = position.is_some()
+                            && ((current.rate - w.rate).abs() > f64::EPSILON
+                                || current.base != w.base);
+                        if changed_in_catalog {
+                            response.clone().on_hover_text(t_with(
+                                keys::EDITOR_WITHHOLDING_RATE_CHANGED,
+                                &[
+                                    (keys::P_RATE, &crate::domain::format::percent(current.rate)),
+                                    (keys::P_CATALOG, &crate::domain::format::percent(w.rate)),
+                                ],
+                            ));
+                        }
+                        if response.changed() {
+                            match position {
+                                Some(i) => {
+                                    applied.remove(i);
+                                }
+                                None => applied.push(w.to_invoice_withholding()),
+                            }
+                        }
+                    }
+                    let mut remove = None;
+                    for (i, w) in applied.iter().enumerate() {
+                        let in_catalog = active
+                            .iter()
+                            .any(|c| c.id.is_some() && c.id == w.withholding_id);
+                        if in_catalog {
+                            continue;
+                        }
+                        let mut on = true;
+                        let label = format!(
+                            "{}  ·  {}",
+                            labels::withholding_label(w),
+                            crate::domain::format::money(w.amount(subtotal, taxes_total), &symbol)
+                        );
+                        if ui
+                            .checkbox(&mut on, label)
+                            .on_hover_text(t(keys::EDITOR_WITHHOLDING_INACTIVE))
+                            .changed()
+                        {
+                            remove = Some(i);
+                        }
+                    }
+                    if let Some(i) = remove {
+                        applied.remove(i);
+                    }
+                },
+            );
+        });
+        if manage {
+            self.navigate(View::Withholdings);
         }
     }
 
@@ -935,6 +1033,7 @@ pub(crate) fn totals_panel(ui: &mut Ui, p: &Palette, invoice: &Invoice) {
     const AMOUNT_WIDTH: f32 = 150.0;
     let money = |value: f64| crate::domain::format::money(value, &invoice.currency_symbol);
     let subtotal = invoice.subtotal();
+    let taxes_total = invoice.taxes_total();
     let panel = PANEL_WIDTH.min(ui.available_width());
     let label_width = panel - AMOUNT_WIDTH - 8.0;
     let row = |ui: &mut Ui, label: RichText, value: RichText, height: f32| {
@@ -967,16 +1066,45 @@ pub(crate) fn totals_panel(ui: &mut Ui, p: &Palette, invoice: &Invoice) {
                     20.0,
                 );
             }
-            row(
-                ui,
-                RichText::new(t_with(
-                    keys::TOTALS_TOTAL,
-                    &[(keys::P_CODE, &invoice.currency_code)],
-                ))
-                .strong(),
-                RichText::new(money(invoice.total())).size(20.0).strong(),
-                30.0,
-            );
+            let total_label = RichText::new(t_with(
+                keys::TOTALS_TOTAL,
+                &[(keys::P_CODE, &invoice.currency_code)],
+            ))
+            .strong();
+            if invoice.withholdings.is_empty() {
+                row(
+                    ui,
+                    total_label,
+                    RichText::new(money(invoice.total())).size(20.0).strong(),
+                    30.0,
+                );
+            } else {
+                row(
+                    ui,
+                    total_label,
+                    RichText::new(money(invoice.total())).strong(),
+                    22.0,
+                );
+                for w in &invoice.withholdings {
+                    row(
+                        ui,
+                        RichText::new(labels::withholding_label(w)).color(p.text_muted),
+                        RichText::new(money(-w.amount(subtotal, taxes_total))),
+                        20.0,
+                    );
+                }
+                row(
+                    ui,
+                    RichText::new(t(keys::TOTALS_AMOUNT_DUE))
+                        .strong()
+                        .color(p.accent),
+                    RichText::new(money(invoice.amount_due()))
+                        .size(20.0)
+                        .strong()
+                        .color(p.accent),
+                    30.0,
+                );
+            }
             if invoice.needs_exchange_rate() && invoice.exchange_rate > 0.0 {
                 row(
                     ui,
@@ -994,7 +1122,7 @@ pub(crate) fn totals_panel(ui: &mut Ui, p: &Palette, invoice: &Invoice) {
                     .size(12.5)
                     .color(p.text_muted),
                     RichText::new(crate::domain::format::money(
-                        invoice.total_in_rate_currency(),
+                        invoice.amount_due_in_rate_currency(),
                         &invoice.rate_currency_symbol,
                     ))
                     .color(p.text_muted),

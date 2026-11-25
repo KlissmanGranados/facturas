@@ -1,8 +1,11 @@
 use crate::domain::client::{
     DOCUMENT_TYPE_ID_CARD, DOCUMENT_TYPE_NIT, DOCUMENT_TYPE_PASSPORT, DOCUMENT_TYPE_RIF,
 };
-use crate::domain::{ExportStatus, InvoiceDirection, InvoiceStatus, Locale, Role};
-use crate::i18n::{keys, t};
+use crate::domain::{
+    ExportStatus, InvoiceDirection, InvoiceStatus, InvoiceWithholding, Locale, Role,
+    WithholdingBase, format,
+};
+use crate::i18n::{keys, t, t_with};
 
 const CURRENCY_NAMES: [(&str, &str); 6] = [
     ("USD", keys::CURRENCY_USD),
@@ -19,6 +22,25 @@ const DOCUMENT_TYPE_NAMES: [(&str, &str); 4] = [
     (DOCUMENT_TYPE_NIT, keys::DOCUMENT_TYPE_NIT),
     (DOCUMENT_TYPE_PASSPORT, keys::DOCUMENT_TYPE_PASSPORT),
 ];
+
+pub fn withholding_base_name(base: WithholdingBase) -> String {
+    t(match base {
+        WithholdingBase::Subtotal => keys::WITHHOLDINGS_BASE_SUBTOTAL,
+        WithholdingBase::Taxes => keys::WITHHOLDINGS_BASE_TAXES,
+    })
+}
+
+/// `{name} ({percent})`, or `{name} ({percent} of taxes)` for a taxes base.
+pub fn withholding_label(w: &InvoiceWithholding) -> String {
+    let percent = format::percent(w.rate);
+    match w.base {
+        WithholdingBase::Subtotal => format!("{} ({percent})", w.name),
+        WithholdingBase::Taxes => t_with(
+            keys::TOTALS_WITHHOLDING_TAXES,
+            &[(keys::P_NAME, &w.name), (keys::P_PERCENT, &percent)],
+        ),
+    }
+}
 
 pub fn currency_name(code: &str) -> String {
     CURRENCY_NAMES

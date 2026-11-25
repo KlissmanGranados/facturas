@@ -6,6 +6,7 @@ pub const ME_GRANTS: &str = "/me/grants";
 pub const SETTINGS: &str = "/settings";
 pub const CLIENTS: &str = "/clients";
 pub const TAXES: &str = "/taxes";
+pub const WITHHOLDINGS: &str = "/withholdings";
 pub const INVOICES: &str = "/invoices";
 pub const NEXT_NUMBER: &str = "/next-number";
 pub const LAST_RATE: &str = "/last-rate";
@@ -83,6 +84,10 @@ mod tests {
         assert_eq!(grant(4), "/me/grants/4");
         assert_eq!(account(2, CLIENTS), "/accounts/2/clients");
         assert_eq!(account_item(2, TAXES, 9), "/accounts/2/taxes/9");
+        assert_eq!(
+            account_item(2, WITHHOLDINGS, 4),
+            "/accounts/2/withholdings/4"
+        );
         assert_eq!(
             invoice_action(2, NEXT_NUMBER),
             "/accounts/2/invoices/next-number"

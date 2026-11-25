@@ -9,7 +9,7 @@ use std::rc::Rc;
 use application::ports::DocumentPort;
 use application::{
     AccountService, AuthService, ClientService, ExportService, InvoiceService, SettingsService,
-    TaxService, UserService,
+    TaxService, UserService, WithholdingService,
 };
 use domain::Locale;
 use infrastructure::{HttpApi, LocalFiles};
@@ -37,6 +37,7 @@ fn services() -> Result<ui::Services, String> {
         exports: ExportService::new(api.clone(), documents.clone()),
         settings: SettingsService::new(api.clone()),
         taxes: TaxService::new(api.clone()),
+        withholdings: WithholdingService::new(api.clone()),
         accounts: AccountService::new(api.clone()),
         users: UserService::new(api),
         documents,
