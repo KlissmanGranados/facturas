@@ -6,6 +6,9 @@ COPY src ./src
 RUN cargo build --release --locked --bin facturas-backend
 
 FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 10001 facturas \
     && useradd --system --uid 10001 --gid facturas --no-create-home --shell /usr/sbin/nologin facturas \
     && mkdir -p /data/attachments /data/exports \
