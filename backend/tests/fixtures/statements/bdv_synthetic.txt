@@ -1,0 +1,30 @@
+                         Estado de cuenta moneda nacional
+Cliente:      JOHN DOE SAMPLE
+Dirección:    AV. PRINCIPAL, CASA 1, CIUDAD EJEMPLO
+
+Cuenta                         Período
+0102****0000   01/09/2026 - 30/09/2026
+
+Saldo inicial      Saldo promedio      Saldo final      Total débitos      Total créditos      Total transacciones
+1.000,00           1.500,00            1.690,00         -310,00            1.000,00            3
+Intereses del período:   0.00
+
+Referencia            Descripción                   Fecha Mov         Débito              Crédito                  Saldo
+                      SALDO INICIAL                 01/09/2026        SI                   0,00                0,00               1.000,00
+9000000000001         COM BANCA MOVIL BDV           01/09/2026        ND                 -54,00                 0,00                 946,00
+9000000000002         TRASPASO OTRAS CTAS BDV E     02/09/2026        NC                   0,00             1.000,00               1.946,00
+                                                                                                                              Página: 2/1
+                         Estado de cuenta moneda nacional
+Cliente:      JOHN DOE SAMPLE
+Dirección:    AV. PRINCIPAL, CASA 1, CIUDAD EJEMPLO
+
+Cuenta                         Período
+0102****0000   01/09/2026 - 30/09/2026
+
+Saldo inicial      Saldo promedio      Saldo final      Total débitos      Total créditos      Total transacciones
+1.000,00           1.500,00            1.690,00         -310,00            1.000,00            3
+Intereses del período:   0.00
+
+Referencia            Descripción                   Fecha Mov         Débito              Crédito                  Saldo
+9000000000003         COM BANCA MOVIL BDV           05/09/2026        ND                -256,00                 0,00               1.690,00
+                                                                                                                              Página: 2/1

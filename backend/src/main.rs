@@ -2,13 +2,16 @@ use std::error::Error;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use facturas_backend::application::Services;
 use facturas_backend::application::ports::Mailer;
+use facturas_backend::domain::exchange_rate::CurrencyPair;
 use facturas_backend::infrastructure::backup::files::LocalBackupFiles;
 use facturas_backend::infrastructure::backup::pg_dump::PgDumpArchiver;
 use facturas_backend::infrastructure::backup::queue::{
     BackupNotifyQueue, POLL_INTERVAL as BACKUP_POLL_INTERVAL, spawn_backup_worker,
 };
 use facturas_backend::infrastructure::config::Config;
+use facturas_backend::infrastructure::exchange_rates::job::spawn_rate_refresh_worker;
 use facturas_backend::infrastructure::exchange_rates::{BcvRateProvider, FrankfurterRateProvider};
 use facturas_backend::infrastructure::export::files::LocalExportArchiver;
 use facturas_backend::infrastructure::export::queue::{
@@ -19,6 +22,7 @@ use facturas_backend::infrastructure::http::state::AppState;
 use facturas_backend::infrastructure::i18n::Catalog;
 use facturas_backend::infrastructure::mail::{SmtpMailer, UnavailableMailer};
 use facturas_backend::infrastructure::postgres::{self, DEFAULT_MAX_CONNECTIONS};
+use facturas_backend::infrastructure::statements::pdftotext::PdftotextExtractor;
 use facturas_backend::infrastructure::storage::local::LocalFileStorage;
 use facturas_backend::infrastructure::wiring::{
     BackupAdapters, RateAdapters, SecurityOptions, postgres_services,
@@ -27,6 +31,7 @@ use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 const DEFAULT_LOG_FILTER: &str = "info";
+const RATE_BOOTSTRAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -50,6 +55,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let catalog = Catalog::load(config.default_locale)?;
     let pool = postgres::connect(&config.database_url, DEFAULT_MAX_CONNECTIONS).await?;
     postgres::migrate(&pool).await?;
+    let job_pool = pool.clone();
     let storage = Arc::new(LocalFileStorage::new(config.attachments_dir.clone()).await?);
     let archiver =
         Arc::new(LocalExportArchiver::new(config.exports_dir.clone(), storage.clone()).await?);
@@ -94,6 +100,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             bcv: bcv_rates,
             frankfurter: frankfurter_rates,
         },
+        Arc::new(PdftotextExtractor::new(config.pdftotext_path.clone())),
         &config.jwt_secret,
         config.jwt_ttl_minutes,
         config.session_max_days,
@@ -109,6 +116,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
             Err(failure) => tracing::warn!(code = %failure.code, "bootstrap admin not created"),
         }
     }
+    bootstrap_rates(&services, &config.rate_pairs).await;
+    spawn_rate_refresh_worker(
+        job_pool,
+        services.clone(),
+        config.rate_pairs.clone(),
+        std::time::Duration::from_secs(config.rate_refresh_seconds),
+    );
     spawn_worker(services.export_worker.clone(), queue, DEFAULT_POLL_INTERVAL);
     spawn_backup_worker(
         services.backup_worker.clone(),
@@ -133,6 +147,30 @@ async fn run() -> Result<(), Box<dyn Error>> {
     .with_graceful_shutdown(shutdown_signal())
     .await?;
     Ok(())
+}
+
+/// Loads the rates right away when the history is empty so a suggestion is
+/// available from the first request. It never aborts startup.
+async fn bootstrap_rates(services: &Services, pairs: &[CurrencyPair]) {
+    match services.exchange_rates.is_empty().await {
+        Ok(true) => {
+            match tokio::time::timeout(
+                RATE_BOOTSTRAP_TIMEOUT,
+                services.exchange_rates.refresh_all(pairs),
+            )
+            .await
+            {
+                Ok(summary) => tracing::info!(
+                    ok = summary.ok,
+                    failed = summary.failed,
+                    "initial exchange rates loaded"
+                ),
+                Err(_) => tracing::warn!("initial exchange rate load timed out"),
+            }
+        }
+        Ok(false) => tracing::info!("exchange rate history present, initial load skipped"),
+        Err(failure) => tracing::warn!(code = %failure.code, "exchange rate history unreadable"),
+    }
 }
 
 async fn shutdown_signal() {

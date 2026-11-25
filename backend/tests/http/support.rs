@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use facturas_backend::application::Services;
 use facturas_backend::application::ports::{
     ArchiveSummary, BackupArchiver, EmailMessage, Mailer, NewUserRecord, PasswordHasher,
-    RateProvider, UserRepository,
+    PdfTextExtractor, RateProvider, UserRepository,
 };
 use facturas_backend::domain::error::DomainResult;
 use facturas_backend::domain::exchange_rate::{RateError, RateQuote};
@@ -40,7 +40,7 @@ use facturas_backend::infrastructure::wiring::{
 pub const TEST_DATABASE_URL: &str = "TEST_DATABASE_URL";
 pub const API: &str = "/api/v1";
 pub const PASSWORD: &str = "correct-horse-battery";
-pub const MAX_UPLOAD_BYTES: usize = 1024;
+pub const MAX_UPLOAD_BYTES: usize = 4096;
 pub const BOUNDARY: &str = "facturas-test-boundary";
 pub const JWT_SECRET: &str = "integration-test-secret-0123456789abcdef";
 const JWT_TTL_MINUTES: i64 = 60;
@@ -57,6 +57,10 @@ pub static EXPORT_QUEUE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(
 /// Tests that touch backups share one table and one settings row; each holds
 /// this lock for its whole run.
 pub static BACKUPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Tests that touch the shared exchange-rate history hold this lock for
+/// their whole run and clear the pairs they use first.
+pub static EXCHANGE_RATES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// What the test archiver writes, so downloads can be compared byte for byte.
 pub const FAKE_ARCHIVE: &[u8] = b"fake backup archive bytes";
@@ -192,6 +196,23 @@ impl RateProvider for FakeRates {
     }
 }
 
+/// Stands in for `pdftotext`: a "PDF" is `FAKE_PDF_MAGIC` followed by its text.
+pub struct FakePdf;
+
+pub const FAKE_PDF_MAGIC: &[u8] = b"%PDF-FAKE\n";
+
+#[async_trait]
+impl PdfTextExtractor for FakePdf {
+    async fn extract(&self, pdf: &[u8]) -> DomainResult<String> {
+        let text = pdf.strip_prefix(FAKE_PDF_MAGIC).ok_or(
+            facturas_backend::domain::error::Failure::new(
+                facturas_backend::domain::error::ErrorCode::StatementUnreadable,
+            ),
+        )?;
+        Ok(String::from_utf8_lossy(text).into_owned())
+    }
+}
+
 pub struct TestApp {
     pub bcv: Arc<FakeRates>,
     pub frankfurter: Arc<FakeRates>,
@@ -293,6 +314,7 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
                 bcv: bcv.clone(),
                 frankfurter: frankfurter.clone(),
             },
+            Arc::new(FakePdf),
             JWT_SECRET,
             JWT_TTL_MINUTES,
             SESSION_MAX_DAYS,

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
@@ -6,15 +7,20 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use crate::domain::access::Grant;
 use crate::domain::attachment::{Attachment, NewAttachment, StoredAttachment, UploadedFile};
 use crate::domain::backup::{Backup, BackupSchedule, BackupSettings};
+use crate::domain::bank::{BankAccount, BankAccountDraft};
 use crate::domain::client::{Client, ClientDraft};
 use crate::domain::error::{DomainResult, ErrorCode};
-use crate::domain::exchange_rate::{RateError, RateQuote};
+use crate::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
 use crate::domain::export::{Export, NewExport};
 use crate::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceStatus,
 };
 use crate::domain::mfa::EmailPurpose;
+use crate::domain::reconciliation::{InvoiceBankLink, LinkContext};
 use crate::domain::settings::Settings;
+use crate::domain::statement::{
+    BankMovement, MovementFilter, NewImport, NewMovement, ReconciliationStatus, StatementImport,
+};
 use crate::domain::tax::{Tax, TaxDraft};
 use crate::domain::user::{Role, User, UserSummary};
 use crate::domain::withholding::{Withholding, WithholdingDraft};
@@ -618,4 +624,140 @@ pub trait RateProvider: Send + Sync {
     /// The rate as units of `to` per 1 `from`. `from` and `to` are validated,
     /// uppercase and different.
     async fn fetch(&self, from: &str, to: &str) -> Result<RateQuote, RateError>;
+}
+
+/// The persisted exchange-rate history. Rows are global, not per owner.
+#[async_trait]
+pub trait ExchangeRateRepository: Send + Sync {
+    /// Appends one quote (stamped with `quote.fetched_at`) for `source`.
+    async fn insert(&self, source: RateSource, quote: &RateQuote) -> DomainResult<()>;
+    /// The newest quote of the pair, whatever its source.
+    async fn latest(&self, pair: &CurrencyPair) -> DomainResult<Option<RateQuote>>;
+    /// Whether no rate has ever been stored.
+    async fn is_empty(&self) -> DomainResult<bool>;
+    /// Quotes of the pair fetched in `[from, to]`, oldest first.
+    async fn history(
+        &self,
+        pair: &CurrencyPair,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> DomainResult<Vec<RateQuote>>;
+}
+
+#[async_trait]
+pub trait BankAccountRepository: Send + Sync {
+    async fn list(&self, owner_id: i64) -> DomainResult<Vec<BankAccount>>;
+    async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankAccount>>;
+    async fn create(&self, owner_id: i64, draft: &BankAccountDraft) -> DomainResult<BankAccount>;
+    async fn update(
+        &self,
+        owner_id: i64,
+        id: i64,
+        draft: &BankAccountDraft,
+    ) -> DomainResult<Option<BankAccount>>;
+    /// `false` when the account does not exist. An account with imports
+    /// fails with `bank_account.in_use`.
+    async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<bool>;
+}
+
+/// What deleting a statement left behind for the caller to clean up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeletedImport {
+    pub storage_key: Option<String>,
+}
+
+#[async_trait]
+pub trait StatementRepository: Send + Sync {
+    /// Whether a completed import of these exact bytes exists for the account.
+    async fn completed_import_exists(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        file_sha256: &str,
+    ) -> DomainResult<bool>;
+    /// The fingerprints, among `fingerprints`, already stored for the account.
+    async fn existing_fingerprints(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        fingerprints: &[String],
+    ) -> DomainResult<HashSet<String>>;
+    /// Stores a FAILED attempt: no movements.
+    async fn record_failed(
+        &self,
+        owner_id: i64,
+        import: &NewImport,
+    ) -> DomainResult<StatementImport>;
+    /// One transaction: the import row and its movements, skipping the ones
+    /// whose fingerprint the account already has. The returned row carries
+    /// the inserted and duplicated counts. A concurrent import of the same
+    /// bytes fails with `statement.already_imported`.
+    async fn record_completed(
+        &self,
+        owner_id: i64,
+        import: &NewImport,
+        movements: &[NewMovement],
+    ) -> DomainResult<StatementImport>;
+    async fn list_imports(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+    ) -> DomainResult<Vec<StatementImport>>;
+    async fn find_import(&self, owner_id: i64, id: i64) -> DomainResult<Option<StatementImport>>;
+    /// Deletes the import and its movements; fails with
+    /// `statement.has_matched_movements` when any movement is reconciled.
+    async fn delete_import(&self, owner_id: i64, id: i64) -> DomainResult<Option<DeletedImport>>;
+    async fn list_movements(
+        &self,
+        owner_id: i64,
+        filter: &MovementFilter,
+    ) -> DomainResult<Vec<BankMovement>>;
+    async fn find_movement(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankMovement>>;
+    /// Moves an UNMATCHED or IGNORED movement between those two states;
+    /// `None` when it does not exist or is MATCHED.
+    async fn set_movement_status(
+        &self,
+        owner_id: i64,
+        id: i64,
+        status: ReconciliationStatus,
+    ) -> DomainResult<Option<BankMovement>>;
+}
+
+/// The rules a link must pass, evaluated by the repository under row locks.
+pub type LinkCheck = dyn Fn(&LinkContext) -> DomainResult<()> + Send + Sync;
+
+#[async_trait]
+pub trait ReconciliationRepository: Send + Sync {
+    /// Links of the invoice, oldest first.
+    async fn list_links(
+        &self,
+        owner_id: i64,
+        invoice_id: i64,
+    ) -> DomainResult<Vec<InvoiceBankLink>>;
+    /// One transaction: locks the invoice and the movement, reads the
+    /// context, runs `check`, stores the link, marks the movement MATCHED
+    /// and, with `mark_paid`, moves a PENDIENTE invoice to PAGADA. A missing
+    /// invoice or movement fails with `invoice.not_found` /
+    /// `bank_movement.not_found`; a concurrent link of the same movement
+    /// fails with `reconciliation.movement_already_linked`.
+    async fn link(
+        &self,
+        owner_id: i64,
+        linked_by: i64,
+        invoice_id: i64,
+        movement_id: i64,
+        mark_paid: bool,
+        check: &LinkCheck,
+    ) -> DomainResult<InvoiceBankLink>;
+    /// Removes the link and puts the movement back to UNMATCHED; fails with
+    /// `reconciliation.link_not_found` when the movement is not linked to the
+    /// invoice.
+    async fn unlink(&self, owner_id: i64, invoice_id: i64, movement_id: i64) -> DomainResult<()>;
+}
+
+/// Turns a PDF into its text layer, layout preserved.
+#[async_trait]
+pub trait PdfTextExtractor: Send + Sync {
+    /// A file that is not a readable PDF fails with `statement.unreadable`.
+    async fn extract(&self, pdf: &[u8]) -> DomainResult<String>;
 }

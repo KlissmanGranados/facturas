@@ -1,107 +1,116 @@
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex};
-
-use chrono::Duration;
-use tokio::sync::Mutex;
+use std::sync::Arc;
 
 use crate::domain::error::DomainResult;
 use crate::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
 
-use super::ports::{Clock, RateProvider};
+use super::ports::{Clock, ExchangeRateRepository, RateProvider};
 
-/// How long a fetched rate stays valid.
-pub const RATE_TTL_SECONDS: i64 = 300;
-/// Above this many cache slots, idle slots without a fresh value are dropped.
-const MAX_SLOTS: usize = 1024;
+/// A stored rate older than this many seconds is flagged `stale`.
+pub const STALE_AFTER_SECONDS: i64 = 1800;
 
-/// What the cache holds for one `rate:{SOURCE}:{FROM}:{TO}` key. Holding the
-/// lock while fetching makes concurrent requests for a key share one fetch.
-type Slot = Arc<Mutex<Option<RateQuote>>>;
+/// What one refresh cycle achieved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RefreshSummary {
+    pub ok: usize,
+    pub failed: usize,
+}
 
-/// Suggested exchange rates: routes a pair to its source and caches fresh
-/// quotes for [`RATE_TTL_SECONDS`]. Failures are never cached and an expired
-/// quote is never returned.
+/// Suggested exchange rates: the newest stored quote of a pair. A background
+/// job keeps the history fresh; a pair with no stored quote is fetched live
+/// once and stored. Failures are never stored.
 pub struct ExchangeRateService {
     bcv: Arc<dyn RateProvider>,
     frankfurter: Arc<dyn RateProvider>,
+    rates: Arc<dyn ExchangeRateRepository>,
     clock: Arc<dyn Clock>,
-    slots: StdMutex<HashMap<String, Slot>>,
 }
 
 impl ExchangeRateService {
     pub fn new(
         bcv: Arc<dyn RateProvider>,
         frankfurter: Arc<dyn RateProvider>,
+        rates: Arc<dyn ExchangeRateRepository>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             bcv,
             frankfurter,
+            rates,
             clock,
-            slots: StdMutex::new(HashMap::new()),
         }
     }
 
-    /// The outer error is an invalid query; the inner one means no suggestion
-    /// is available and the rate must be entered by hand. The pair is
-    /// returned normalized.
+    /// The outer error is an invalid query or a storage failure; the inner
+    /// one means no suggestion is available and the rate must be entered by
+    /// hand. The pair is returned normalized.
     pub async fn suggest(
         &self,
         from: &str,
         to: &str,
     ) -> DomainResult<(CurrencyPair, Result<RateQuote, RateError>)> {
         let pair = CurrencyPair::parse(from, to)?;
-        let outcome = self.quote(&pair).await;
+        if let Some(quote) = self.rates.latest(&pair).await? {
+            return Ok((pair, Ok(quote)));
+        }
+        let outcome = self.fetch_and_store(&pair).await;
         Ok((pair, outcome))
     }
 
-    async fn quote(&self, pair: &CurrencyPair) -> Result<RateQuote, RateError> {
-        let slot = self.slot(&pair.cache_key());
-        let mut cached = slot.lock().await;
-        if let Some(quote) = cached.as_ref().filter(|quote| self.is_fresh(quote)) {
-            return Ok(quote.clone());
+    /// Fetches every pair independently and stores the successes; a failing
+    /// pair never stops the others.
+    pub async fn refresh_all(&self, pairs: &[CurrencyPair]) -> RefreshSummary {
+        let mut summary = RefreshSummary::default();
+        for pair in pairs {
+            match self.fetch_and_store(pair).await {
+                Ok(_) => summary.ok += 1,
+                Err(_) => summary.failed += 1,
+            }
         }
-        *cached = None;
-        let provider = match pair.source() {
+        summary
+    }
+
+    pub async fn is_empty(&self) -> DomainResult<bool> {
+        self.rates.is_empty().await
+    }
+
+    /// Seconds since the quote was fetched (never negative) and whether that
+    /// makes it stale.
+    pub fn freshness(&self, quote: &RateQuote) -> (i64, bool) {
+        let age = (self.clock.now() - quote.fetched_at).num_seconds().max(0);
+        (age, age > STALE_AFTER_SECONDS)
+    }
+
+    async fn fetch_and_store(&self, pair: &CurrencyPair) -> Result<RateQuote, RateError> {
+        let source = pair.source();
+        let provider = match source {
             RateSource::Bcv => &self.bcv,
             RateSource::Frankfurter => &self.frankfurter,
         };
         match provider.fetch(pair.from(), pair.to()).await {
             Ok(mut quote) => {
                 quote.fetched_at = self.clock.now();
-                *cached = Some(quote.clone());
+                if let Err(failure) = self.rates.insert(source, &quote).await {
+                    tracing::warn!(
+                        source = source.as_str(),
+                        from = pair.from(),
+                        to = pair.to(),
+                        code = %failure.code,
+                        "exchange rate could not be stored"
+                    );
+                    return Err(RateError::SourceUnavailable);
+                }
                 Ok(quote)
             }
             Err(error) => {
                 tracing::warn!(
-                    source = pair.source().as_str(),
+                    source = source.as_str(),
                     from = pair.from(),
                     to = pair.to(),
                     error = error.as_str(),
-                    "exchange rate suggestion unavailable"
+                    "exchange rate unavailable"
                 );
                 Err(error)
             }
         }
-    }
-
-    fn is_fresh(&self, quote: &RateQuote) -> bool {
-        self.clock.now() - quote.fetched_at < Duration::seconds(RATE_TTL_SECONDS)
-    }
-
-    fn slot(&self, key: &str) -> Slot {
-        let mut slots = self
-            .slots
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if slots.len() >= MAX_SLOTS && !slots.contains_key(key) {
-            slots.retain(|_, slot| {
-                Arc::strong_count(slot) > 1
-                    || slot
-                        .try_lock()
-                        .is_ok_and(|cached| cached.as_ref().is_some_and(|q| self.is_fresh(q)))
-            });
-        }
-        slots.entry(key.to_string()).or_default().clone()
     }
 }

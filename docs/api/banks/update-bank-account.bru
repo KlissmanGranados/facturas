@@ -1,0 +1,39 @@
+meta {
+  name: Update bank account
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-accounts/{{bankAccountId}}
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "bank_code": "0134",
+    "alias": "Main account",
+    "account_mask": "0134****1234",
+    "currency_code": "VES"
+  }
+}
+
+docs {
+  Replaces the bank account's fields. Owner only.
+
+  - `bank_code`: exactly 4 digits (`422 bank_account.code_invalid`). Known codes are returned with `bank_name`: 0102 Banco de Venezuela, 0105 Mercantil, 0108 Provincial, 0134 Banesco (any other 4-digit code is accepted and has `bank_name: null`).
+  - `alias`: required (`422 bank_account.alias_required`). `account_mask`: optional masked number, at most 40 characters (`422 bank_account.mask_invalid`). Never send the full account number.
+  - `currency_code`: 3 letters, uppercased; empty defaults to `VES` (`422 bank_account.currency_invalid`).
+  - `200 BankAccount`; `404 bank_account.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

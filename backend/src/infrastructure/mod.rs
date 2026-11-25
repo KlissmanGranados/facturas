@@ -8,5 +8,6 @@ pub mod mail;
 pub mod pdf;
 pub mod postgres;
 pub mod security;
+pub mod statements;
 pub mod storage;
 pub mod wiring;

@@ -1,0 +1,35 @@
+meta {
+  name: List bank movements
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-movements?status=UNMATCHED&direction=credit
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Bank movements of the account, newest first. Owner or reader. Every filter is optional and they combine with AND.
+
+  - `status`: `UNMATCHED`, `MATCHED` or `IGNORED` (`422 bank_movement.status_invalid`).
+  - `direction`: `credit` (amount >= 0) or `debit` (amount < 0) (`422 bank_movement.direction_invalid`).
+  - `q`: a reference prefix, a reference suffix (the last digits), or a piece of the description (case-insensitive). `%` and `_` are literal.
+  - `amount`: a decimal such as `92072.43`, `92.072,43` or `100`. Without a sign it matches credits and debits of that absolute value; with a sign (`-54`) it matches exactly (`422 bank_movement.amount_invalid`). `amount_cents`: the exact signed amount in cents.
+  - `from`, `to`: `YYYY-MM-DD`, inclusive, on the booking date (`422 bank_movement.date_invalid`).
+  - `bank_account_id`: only that bank account.
+  - `limit` (default 100, at most 500) and `offset` (default 0).
+
+  - `200 [BankMovement]`: `{ id, bank_account_id, import_id, booked_on, reference, description, amount, amount_cents, direction, balance, balance_cents, bank_tx_code, line_no, reconciliation_status, linked_invoice_id }`; `linked_invoice_id` is the invoice a reconciled movement is linked to, otherwise `null`. `amount` is a decimal number; `amount_cents` is exact.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

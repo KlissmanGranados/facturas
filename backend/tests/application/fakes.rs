@@ -4,14 +4,17 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
+use facturas_backend::application::ports::DeletedImport;
 use facturas_backend::application::ports::{
     ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
-    BackupRepository, ClientRepository, EmailCodeRepository, EmailMessage, ExportArchiver,
-    ExportBundle, ExportQueue, ExportRepository, FileStorage, GrantRepository, InvoiceRepository,
-    InvoiceView, IssuedToken, Mailer, MfaTokenClaims, NewEmailCode, NewSession, NewUserRecord,
-    PasswordHasher, RateProvider, SecurityRecord, SecurityRepository, SessionRepository,
-    SettingsRepository, StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService,
-    UploadSource, UserCredentials, UserRepository, WithholdingRepository,
+    BackupRepository, BankAccountRepository, ClientRepository, EmailCodeRepository, EmailMessage,
+    ExchangeRateRepository, ExportArchiver, ExportBundle, ExportQueue, ExportRepository,
+    FileStorage, GrantRepository, InvoiceRepository, InvoiceView, IssuedToken, LinkCheck, Mailer,
+    MfaTokenClaims, NewEmailCode, NewSession, NewUserRecord, PasswordHasher, PdfTextExtractor,
+    RateProvider, ReconciliationRepository, SecurityRecord, SecurityRepository, SessionRepository,
+    SettingsRepository, StatementRepository, StoredEmailCode, StoredSession, TaxRepository,
+    TokenClaims, TokenService, UploadSource, UserCredentials, UserRepository,
+    WithholdingRepository,
 };
 use facturas_backend::application::{Ports, Services};
 use facturas_backend::domain::access::Grant;
@@ -21,15 +24,20 @@ use facturas_backend::domain::attachment::{
 use facturas_backend::domain::backup::{
     Backup, BackupKind, BackupSchedule, BackupSettings, BackupStatus,
 };
+use facturas_backend::domain::bank::{BankAccount, BankAccountDraft};
 use facturas_backend::domain::client::{Client, ClientDraft};
 use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
-use facturas_backend::domain::exchange_rate::{RateError, RateQuote};
+use facturas_backend::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
 use facturas_backend::domain::export::{Export, ExportState, MAX_EXPORT_ATTEMPTS, NewExport};
 use facturas_backend::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceStatus,
 };
 use facturas_backend::domain::mfa::EmailPurpose;
+use facturas_backend::domain::reconciliation::InvoiceBankLink;
 use facturas_backend::domain::settings::Settings;
+use facturas_backend::domain::statement::{
+    BankMovement, MovementFilter, NewImport, NewMovement, ReconciliationStatus, StatementImport,
+};
 use facturas_backend::domain::tax::{Tax, TaxDraft};
 use facturas_backend::domain::user::{Role, User, UserSummary};
 use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
@@ -44,6 +52,179 @@ pub struct NoRates;
 impl RateProvider for NoRates {
     async fn fetch(&self, _from: &str, _to: &str) -> Result<RateQuote, RateError> {
         Err(RateError::SourceUnavailable)
+    }
+}
+
+/// An empty rate history: these tests do not use exchange rates.
+pub struct NoRateHistory;
+
+#[async_trait]
+impl ExchangeRateRepository for NoRateHistory {
+    async fn insert(&self, _source: RateSource, _quote: &RateQuote) -> DomainResult<()> {
+        Ok(())
+    }
+
+    async fn latest(&self, _pair: &CurrencyPair) -> DomainResult<Option<RateQuote>> {
+        Ok(None)
+    }
+
+    async fn is_empty(&self) -> DomainResult<bool> {
+        Ok(true)
+    }
+
+    async fn history(
+        &self,
+        _pair: &CurrencyPair,
+        _from: DateTime<Utc>,
+        _to: DateTime<Utc>,
+    ) -> DomainResult<Vec<RateQuote>> {
+        Ok(Vec::new())
+    }
+}
+
+/// No bank accounts or statements: these tests do not use them (the
+/// statement import runs against Postgres in the HTTP tests).
+pub struct NoBank;
+
+#[async_trait]
+impl BankAccountRepository for NoBank {
+    async fn list(&self, _owner_id: i64) -> DomainResult<Vec<BankAccount>> {
+        Ok(Vec::new())
+    }
+
+    async fn find(&self, _owner_id: i64, _id: i64) -> DomainResult<Option<BankAccount>> {
+        Ok(None)
+    }
+
+    async fn create(&self, _owner_id: i64, _draft: &BankAccountDraft) -> DomainResult<BankAccount> {
+        Err(Failure::internal("bank accounts are not faked"))
+    }
+
+    async fn update(
+        &self,
+        _owner_id: i64,
+        _id: i64,
+        _draft: &BankAccountDraft,
+    ) -> DomainResult<Option<BankAccount>> {
+        Ok(None)
+    }
+
+    async fn delete(&self, _owner_id: i64, _id: i64) -> DomainResult<bool> {
+        Ok(false)
+    }
+}
+
+#[async_trait]
+impl StatementRepository for NoBank {
+    async fn completed_import_exists(
+        &self,
+        _owner_id: i64,
+        _bank_account_id: i64,
+        _file_sha256: &str,
+    ) -> DomainResult<bool> {
+        Ok(false)
+    }
+
+    async fn existing_fingerprints(
+        &self,
+        _owner_id: i64,
+        _bank_account_id: i64,
+        _fingerprints: &[String],
+    ) -> DomainResult<std::collections::HashSet<String>> {
+        Ok(Default::default())
+    }
+
+    async fn record_failed(
+        &self,
+        _owner_id: i64,
+        _import: &NewImport,
+    ) -> DomainResult<StatementImport> {
+        Err(Failure::internal("statements are not faked"))
+    }
+
+    async fn record_completed(
+        &self,
+        _owner_id: i64,
+        _import: &NewImport,
+        _movements: &[NewMovement],
+    ) -> DomainResult<StatementImport> {
+        Err(Failure::internal("statements are not faked"))
+    }
+
+    async fn list_imports(
+        &self,
+        _owner_id: i64,
+        _bank_account_id: i64,
+    ) -> DomainResult<Vec<StatementImport>> {
+        Ok(Vec::new())
+    }
+
+    async fn find_import(&self, _owner_id: i64, _id: i64) -> DomainResult<Option<StatementImport>> {
+        Ok(None)
+    }
+
+    async fn delete_import(&self, _owner_id: i64, _id: i64) -> DomainResult<Option<DeletedImport>> {
+        Ok(None)
+    }
+
+    async fn list_movements(
+        &self,
+        _owner_id: i64,
+        _filter: &MovementFilter,
+    ) -> DomainResult<Vec<BankMovement>> {
+        Ok(Vec::new())
+    }
+
+    async fn find_movement(&self, _owner_id: i64, _id: i64) -> DomainResult<Option<BankMovement>> {
+        Ok(None)
+    }
+
+    async fn set_movement_status(
+        &self,
+        _owner_id: i64,
+        _id: i64,
+        _status: ReconciliationStatus,
+    ) -> DomainResult<Option<BankMovement>> {
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl ReconciliationRepository for NoBank {
+    async fn list_links(
+        &self,
+        _owner_id: i64,
+        _invoice_id: i64,
+    ) -> DomainResult<Vec<InvoiceBankLink>> {
+        Ok(Vec::new())
+    }
+
+    async fn link(
+        &self,
+        _owner_id: i64,
+        _linked_by: i64,
+        _invoice_id: i64,
+        _movement_id: i64,
+        _mark_paid: bool,
+        _check: &LinkCheck,
+    ) -> DomainResult<InvoiceBankLink> {
+        Err(Failure::internal("reconciliation is not faked"))
+    }
+
+    async fn unlink(
+        &self,
+        _owner_id: i64,
+        _invoice_id: i64,
+        _movement_id: i64,
+    ) -> DomainResult<()> {
+        Err(Failure::new(ErrorCode::ReconciliationLinkNotFound))
+    }
+}
+
+#[async_trait]
+impl PdfTextExtractor for NoBank {
+    async fn extract(&self, _pdf: &[u8]) -> DomainResult<String> {
+        Err(Failure::new(ErrorCode::StatementUnreadable))
     }
 }
 
@@ -110,6 +291,11 @@ impl Memory {
             backup_files: backups.files(),
             backup_archiver: backups.archiver(),
             backup_queue: backups.queue(),
+            exchange_rates: Arc::new(NoRateHistory),
+            bank_accounts: Arc::new(NoBank),
+            statements: Arc::new(NoBank),
+            reconciliation: Arc::new(NoBank),
+            pdf_text: Arc::new(NoBank),
             bcv_rates: Arc::new(NoRates),
             frankfurter_rates: Arc::new(NoRates),
             clock: Arc::new(SystemClock),

@@ -5,11 +5,9 @@ use chrono::Utc;
 use scraper::{Html, Selector};
 
 use crate::application::ports::RateProvider;
-use crate::domain::exchange_rate::{RateError, RateQuote, VES};
+use crate::domain::exchange_rate::{RateError, RateQuote, RateSource, VES};
 
 use super::{http_client, read_body, round_rate, valid_rate};
-
-const SOURCE_NAME: &str = "BCV";
 
 /// The BCV serves an incomplete certificate chain (it sends the wrong
 /// intermediate), so the intermediate that signed its leaf certificate is
@@ -106,7 +104,7 @@ impl RateProvider for BcvRateProvider {
             from: from.to_string(),
             to: to.to_string(),
             rate: round_rate(rate),
-            source: SOURCE_NAME.to_string(),
+            source: RateSource::Bcv.display_name().to_string(),
             source_url: self.url.clone(),
             fetched_at: Utc::now(),
         })

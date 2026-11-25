@@ -7,23 +7,25 @@ use axum::http::header::{
 };
 use axum::http::{HeaderValue, Method};
 use axum::middleware::from_fn_with_state;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
 
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
-    accounts, attachments, auth, backups, clients, exchange_rates, exports, health, invoices,
-    security, settings, taxes, users, withholdings,
+    accounts, attachments, auth, backups, banks, clients, exchange_rates, exports, health,
+    invoices, security, settings, taxes, users, withholdings,
 };
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENTS, BACKUP, BACKUP_DOWNLOAD, BACKUPS,
-    BACKUPS_SETTINGS, CLIENT, CLIENTS, EXCHANGE_RATE_SUGGESTION, EXPORT, EXPORT_DOWNLOAD, EXPORTS,
-    HEALTH, INVOICE, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS, INVOICES,
-    INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, ME, MY_EMAIL,
-    MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE,
-    MY_MFA_SETUP, REFRESH, SETTINGS, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
+    BACKUPS_SETTINGS, BANK_ACCOUNT, BANK_ACCOUNT_STATEMENTS, BANK_ACCOUNTS, BANK_MOVEMENT,
+    BANK_MOVEMENTS, CLIENT, CLIENTS, EXCHANGE_RATE_SUGGESTION, EXPORT, EXPORT_DOWNLOAD, EXPORTS,
+    HEALTH, INVOICE, INVOICE_BANK_LINK, INVOICE_BANK_LINKS, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER,
+    INVOICE_PDF, INVOICE_STATUS, INVOICES, INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL,
+    LOGIN_MFA_RECOVER, LOGOUT, ME, MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE,
+    MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP, REFRESH, SETTINGS, STATEMENT, TAX, TAXES,
+    USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -49,6 +51,7 @@ fn cors(origins: &[String]) -> CorsLayer {
             Method::GET,
             Method::POST,
             Method::PUT,
+            Method::PATCH,
             Method::DELETE,
             Method::OPTIONS,
         ])
@@ -120,6 +123,40 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
         .route(
             ATTACHMENT,
             get(attachments::download).delete(attachments::delete),
+        )
+        .route(
+            BANK_ACCOUNTS,
+            get(banks::list_accounts).post(banks::create_account),
+        )
+        .route(
+            BANK_ACCOUNT,
+            get(banks::get_account)
+                .put(banks::update_account)
+                .delete(banks::delete_account),
+        )
+        .route(
+            STATEMENT,
+            get(banks::get_statement).delete(banks::delete_statement),
+        )
+        .route(
+            INVOICE_BANK_LINKS,
+            get(banks::list_links).post(banks::link_movement),
+        )
+        .route(INVOICE_BANK_LINK, delete(banks::unlink_movement))
+        .route(BANK_MOVEMENTS, get(banks::list_movements))
+        .route(BANK_MOVEMENT, patch(banks::set_movement_status))
+        .merge(
+            Router::new()
+                .route(
+                    BANK_ACCOUNT_STATEMENTS,
+                    get(banks::list_statements).post(banks::import_statement),
+                )
+                .layer(DefaultBodyLimit::disable())
+                .layer(RequestBodyLimitLayer::new(
+                    state
+                        .max_upload_bytes
+                        .saturating_add(MULTIPART_OVERHEAD_BYTES),
+                )),
         )
         .merge(
             Router::new()

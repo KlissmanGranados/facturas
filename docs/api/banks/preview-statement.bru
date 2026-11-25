@@ -1,0 +1,32 @@
+meta {
+  name: Preview statement (dry run)
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-accounts/{{bankAccountId}}/statements?dry_run=true
+  body: multipartForm
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:multipart-form {
+  file: @file(statement.txt)
+}
+
+docs {
+  Same request as importing, with `?dry_run=true`: parses and validates the file and reports what an import would do, writing nothing (no import row, no movements, no stored file, not even a `FAILED` record). Owner only.
+
+  - `200`: `{ dry_run: true, format, period_from, period_to, opening_balance(_cents), closing_balance(_cents), rows_total, rows_new, rows_duplicated, total_credits(_cents), total_debits(_cents), rows: [{ line_no, booked_on, reference, description, amount, amount_cents, direction, balance, balance_cents, bank_tx_code, is_duplicate }] }`. `is_duplicate` is true for a row the bank account already has.
+  - The same errors as the import apply (`409 statement.already_imported`, `422 statement.*`).
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

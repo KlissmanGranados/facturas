@@ -1,0 +1,27 @@
+meta {
+  name: List statements
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-accounts/{{bankAccountId}}/statements
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  The import history of a bank account, newest first, `COMPLETED` and `FAILED` attempts. Owner or reader.
+
+  - `200 [StatementImport]`; `404 bank_account.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

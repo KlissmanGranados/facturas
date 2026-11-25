@@ -20,7 +20,10 @@ pub async fn suggestion(
         .suggest(&query.from, &query.to)
         .await?;
     Ok(Json(match outcome {
-        Ok(quote) => RateSuggestionDto::available(quote),
+        Ok(quote) => {
+            let (age_seconds, stale) = state.services.exchange_rates.freshness(&quote);
+            RateSuggestionDto::available(quote, age_seconds, stale)
+        }
         Err(error) => RateSuggestionDto::unavailable(&pair, error),
     }))
 }

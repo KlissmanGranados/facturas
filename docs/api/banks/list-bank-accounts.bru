@@ -1,0 +1,27 @@
+meta {
+  name: List bank accounts
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-accounts
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  The account's bank accounts, ordered by alias. Owner or reader.
+
+  - `200 [BankAccount]`: `{ id, bank_code, bank_name, alias, account_mask, currency_code, created_at }`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

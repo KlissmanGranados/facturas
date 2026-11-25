@@ -5,6 +5,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::application::users::AdminBootstrap;
+use crate::domain::exchange_rate::CurrencyPair;
 use crate::domain::settings::Language;
 use crate::infrastructure::exchange_rates::{
     DEFAULT_BCV_URL, DEFAULT_FRANKFURTER_URL, DEFAULT_TIMEOUT_SECONDS,
@@ -24,10 +25,15 @@ pub const ENV_ATTACHMENTS_DIR: &str = "ATTACHMENTS_DIR";
 pub const ENV_EXPORTS_DIR: &str = "EXPORTS_DIR";
 pub const ENV_BACKUPS_DIR: &str = "BACKUPS_DIR";
 pub const ENV_PG_DUMP_PATH: &str = "PG_DUMP_PATH";
+pub const ENV_PDFTOTEXT_PATH: &str = "PDFTOTEXT_PATH";
 pub const ENV_BACKUP_TIMEOUT_MINUTES: &str = "BACKUP_TIMEOUT_MINUTES";
 pub const ENV_BCV_RATES_URL: &str = "BCV_RATES_URL";
 pub const ENV_FRANKFURTER_URL: &str = "FRANKFURTER_URL";
 pub const ENV_EXCHANGE_RATE_TIMEOUT_SECONDS: &str = "EXCHANGE_RATE_TIMEOUT_SECONDS";
+pub const ENV_RATE_PAIRS: &str = "RATE_PAIRS";
+pub const ENV_RATE_REFRESH_SECONDS: &str = "RATE_REFRESH_SECONDS";
+pub const DEFAULT_RATE_PAIRS: &str = "USD/VES,EUR/VES,USD/EUR";
+pub const DEFAULT_RATE_REFRESH_SECONDS: u64 = 600;
 pub const ENV_MAX_UPLOAD_BYTES: &str = "MAX_UPLOAD_BYTES";
 pub const ENV_DEFAULT_LOCALE: &str = "DEFAULT_LOCALE";
 pub const ENV_MFA_ENCRYPTION_KEY: &str = "MFA_ENCRYPTION_KEY";
@@ -49,6 +55,7 @@ pub const DEFAULT_ATTACHMENTS_DIR: &str = "./storage/attachments";
 pub const DEFAULT_EXPORTS_DIR: &str = "./storage/exports";
 pub const DEFAULT_BACKUPS_DIR: &str = "./storage/backups";
 pub const DEFAULT_PG_DUMP_PATH: &str = "pg_dump";
+pub const DEFAULT_PDFTOTEXT_PATH: &str = "pdftotext";
 pub const DEFAULT_BACKUP_TIMEOUT_MINUTES: u64 = 120;
 pub const DEFAULT_MAX_UPLOAD_BYTES: usize = 10_485_760;
 pub const JWT_SECRET_MIN_BYTES: usize = 32;
@@ -80,6 +87,8 @@ pub struct Config {
     pub backups_dir: PathBuf,
     /// The `pg_dump` binary the backups run (looked up on the PATH when bare).
     pub pg_dump_path: PathBuf,
+    /// The poppler `pdftotext` binary that reads PDF bank statements.
+    pub pdftotext_path: PathBuf,
     /// Longest a backup may run before it is killed and failed.
     pub backup_timeout_minutes: u64,
     /// Page the BCV rates are read from.
@@ -88,6 +97,10 @@ pub struct Config {
     pub frankfurter_url: String,
     /// Longest one exchange-rate request may take.
     pub exchange_rate_timeout_seconds: u64,
+    /// Pairs the background job keeps fresh.
+    pub rate_pairs: Vec<CurrencyPair>,
+    /// Seconds between two refresh cycles.
+    pub rate_refresh_seconds: u64,
     pub max_upload_bytes: usize,
     pub default_locale: Language,
     pub admin: Option<AdminBootstrap>,
@@ -110,6 +123,7 @@ impl std::fmt::Debug for Config {
             .field("exports_dir", &self.exports_dir)
             .field("backups_dir", &self.backups_dir)
             .field("pg_dump_path", &self.pg_dump_path)
+            .field("pdftotext_path", &self.pdftotext_path)
             .field("backup_timeout_minutes", &self.backup_timeout_minutes)
             .field("bcv_rates_url", &self.bcv_rates_url)
             .field("frankfurter_url", &self.frankfurter_url)
@@ -117,6 +131,8 @@ impl std::fmt::Debug for Config {
                 "exchange_rate_timeout_seconds",
                 &self.exchange_rate_timeout_seconds,
             )
+            .field("rate_pairs", &self.rate_pairs)
+            .field("rate_refresh_seconds", &self.rate_refresh_seconds)
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("default_locale", &self.default_locale)
             .field("admin", &self.admin)
@@ -204,6 +220,21 @@ impl Config {
                 .ok_or(ConfigError::Invalid(ENV_EXCHANGE_RATE_TIMEOUT_SECONDS))?,
             None => DEFAULT_TIMEOUT_SECONDS,
         };
+        let rate_pairs = get(ENV_RATE_PAIRS)
+            .unwrap_or(DEFAULT_RATE_PAIRS)
+            .split(',')
+            .map(|pair| CurrencyPair::parse_slash(pair).ok())
+            .collect::<Option<Vec<_>>>()
+            .filter(|pairs| !pairs.is_empty())
+            .ok_or(ConfigError::Invalid(ENV_RATE_PAIRS))?;
+        let rate_refresh_seconds = match get(ENV_RATE_REFRESH_SECONDS) {
+            Some(value) => value
+                .parse::<u64>()
+                .ok()
+                .filter(|seconds| *seconds > 0)
+                .ok_or(ConfigError::Invalid(ENV_RATE_REFRESH_SECONDS))?,
+            None => DEFAULT_RATE_REFRESH_SECONDS,
+        };
         let max_upload_bytes = match get(ENV_MAX_UPLOAD_BYTES) {
             Some(value) => value
                 .parse::<usize>()
@@ -288,10 +319,15 @@ impl Config {
             exports_dir: PathBuf::from(get(ENV_EXPORTS_DIR).unwrap_or(DEFAULT_EXPORTS_DIR)),
             backups_dir: PathBuf::from(get(ENV_BACKUPS_DIR).unwrap_or(DEFAULT_BACKUPS_DIR)),
             pg_dump_path: PathBuf::from(get(ENV_PG_DUMP_PATH).unwrap_or(DEFAULT_PG_DUMP_PATH)),
+            pdftotext_path: PathBuf::from(
+                get(ENV_PDFTOTEXT_PATH).unwrap_or(DEFAULT_PDFTOTEXT_PATH),
+            ),
             backup_timeout_minutes,
             bcv_rates_url,
             frankfurter_url,
             exchange_rate_timeout_seconds,
+            rate_pairs,
+            rate_refresh_seconds,
             max_upload_bytes,
             default_locale,
             admin,
@@ -334,9 +370,17 @@ mod tests {
         assert_eq!(config.exports_dir, PathBuf::from("./storage/exports"));
         assert_eq!(config.backups_dir, PathBuf::from("./storage/backups"));
         assert_eq!(config.pg_dump_path, PathBuf::from("pg_dump"));
+        assert_eq!(config.pdftotext_path, PathBuf::from("pdftotext"));
         assert_eq!(config.bcv_rates_url, "https://www.bcv.org.ve/");
         assert_eq!(config.frankfurter_url, "https://api.frankfurter.dev/v1");
         assert_eq!(config.exchange_rate_timeout_seconds, 8);
+        assert_eq!(config.rate_refresh_seconds, 600);
+        let pairs: Vec<_> = config
+            .rate_pairs
+            .iter()
+            .map(|pair| format!("{}/{}", pair.from(), pair.to()))
+            .collect();
+        assert_eq!(pairs, ["USD/VES", "EUR/VES", "USD/EUR"]);
         assert_eq!(config.max_upload_bytes, 10_485_760);
         assert_eq!(config.default_locale, Language::Es);
         assert!(config.admin.is_none());
@@ -512,6 +556,33 @@ mod tests {
         let admin = config.admin.unwrap();
         assert_eq!(admin.username, "root");
         assert_eq!(admin.display_name, None);
+    }
+
+    #[test]
+    fn rate_pairs_and_refresh_interval_are_configurable_and_validated() {
+        let base = [(ENV_DATABASE_URL, "postgres://x"), (ENV_JWT_SECRET, SECRET)];
+        let with = |extra: &[(&str, &str)]| Config::from_map(&vars(&[&base[..], extra].concat()));
+        let config = with(&[
+            (ENV_RATE_PAIRS, "usd/ves, eur/usd"),
+            (ENV_RATE_REFRESH_SECONDS, "60"),
+        ])
+        .unwrap();
+        assert_eq!(config.rate_pairs.len(), 2);
+        assert_eq!(config.rate_pairs[1].from(), "EUR");
+        assert_eq!(config.rate_refresh_seconds, 60);
+        for (name, value) in [
+            (ENV_RATE_PAIRS, "USDVES"),
+            (ENV_RATE_PAIRS, "USD/USD"),
+            (ENV_RATE_PAIRS, "USD/VES,"),
+            (ENV_RATE_REFRESH_SECONDS, "0"),
+            (ENV_RATE_REFRESH_SECONDS, "soon"),
+        ] {
+            assert_eq!(
+                with(&[(name, value)]).unwrap_err(),
+                ConfigError::Invalid(name),
+                "{name}={value}"
+            );
+        }
     }
 
     #[test]

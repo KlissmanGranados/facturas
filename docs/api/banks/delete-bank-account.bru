@@ -1,0 +1,28 @@
+meta {
+  name: Delete bank account
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-accounts/{{bankAccountId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes a bank account. Owner only.
+
+  - `204` on success; `404 bank_account.not_found`.
+  - `409 bank_account.in_use` when it has statement imports (completed or failed): delete those first.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

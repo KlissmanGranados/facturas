@@ -31,6 +31,44 @@ macro_rules! view_query {
     };
 }
 
+/// Moves an invoice to `status`, optionally only from `only_from`, inside the
+/// caller's transaction; `false` when no row changed. Annulling an invoice
+/// that has bank movements linked is refused, whoever asks (the row is locked
+/// by the update, so a concurrent link waits and then sees it annulled).
+pub(super) async fn apply_status(
+    transaction: &mut Transaction<'_, Postgres>,
+    owner_id: i64,
+    id: i64,
+    status: InvoiceStatus,
+    only_from: Option<InvoiceStatus>,
+) -> DomainResult<bool> {
+    let updated = sqlx::query(
+        "UPDATE invoices SET status = $3 WHERE owner_id = $1 AND id = $2 \
+         AND ($4::text IS NULL OR status = $4)",
+    )
+    .bind(owner_id)
+    .bind(id)
+    .bind(status.as_str())
+    .bind(only_from.map(InvoiceStatus::as_str))
+    .execute(&mut **transaction)
+    .await
+    .map_err(failure)?;
+    if status == InvoiceStatus::Voided && updated.rows_affected() > 0 {
+        let linked = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM invoice_bank_links WHERE owner_id = $1 AND invoice_id = $2)",
+        )
+        .bind(owner_id)
+        .bind(id)
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(failure)?;
+        if linked {
+            return Err(ErrorCode::ReconciliationInvoiceHasLinks.into());
+        }
+    }
+    Ok(updated.rows_affected() > 0)
+}
+
 pub struct PgInvoiceRepository {
     pool: PgPool,
 }
@@ -424,15 +462,10 @@ impl InvoiceRepository for PgInvoiceRepository {
         id: i64,
         status: InvoiceStatus,
     ) -> DomainResult<bool> {
-        let updated =
-            sqlx::query("UPDATE invoices SET status = $3 WHERE owner_id = $1 AND id = $2")
-                .bind(owner_id)
-                .bind(id)
-                .bind(status.as_str())
-                .execute(&self.pool)
-                .await
-                .map_err(failure)?;
-        Ok(updated.rows_affected() > 0)
+        let mut transaction = self.pool.begin().await.map_err(failure)?;
+        let updated = apply_status(&mut transaction, owner_id, id, status, None).await?;
+        transaction.commit().await.map_err(failure)?;
+        Ok(updated)
     }
 
     async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<Option<Vec<String>>> {
@@ -443,6 +476,26 @@ impl InvoiceRepository for PgInvoiceRepository {
         .bind(owner_id)
         .bind(id)
         .fetch_all(&mut *transaction)
+        .await
+        .map_err(failure)?;
+        // Locked first so a concurrent link cannot take one of its movements
+        // while they are being released (same lock order as a link).
+        sqlx::query("SELECT id FROM invoices WHERE owner_id = $1 AND id = $2 FOR UPDATE")
+            .bind(owner_id)
+            .bind(id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(failure)?;
+        // The links go with the invoice (ON DELETE CASCADE); their movements
+        // become available again.
+        sqlx::query(
+            "UPDATE bank_movements SET reconciliation_status = 'UNMATCHED' \
+             WHERE owner_id = $1 AND id IN (SELECT bank_movement_id FROM invoice_bank_links \
+                                            WHERE owner_id = $1 AND invoice_id = $2)",
+        )
+        .bind(owner_id)
+        .bind(id)
+        .execute(&mut *transaction)
         .await
         .map_err(failure)?;
         let deleted = sqlx::query("DELETE FROM invoices WHERE owner_id = $1 AND id = $2")

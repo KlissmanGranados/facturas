@@ -7,11 +7,10 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 
 use crate::application::ports::RateProvider;
-use crate::domain::exchange_rate::{RateError, RateQuote};
+use crate::domain::exchange_rate::{RateError, RateQuote, RateSource};
 
 use super::{http_client, read_body, round_rate, valid_rate};
 
-const SOURCE_NAME: &str = "Frankfurter (ECB)";
 const SOURCE_URL: &str = "https://frankfurter.dev";
 
 #[derive(Deserialize)]
@@ -66,7 +65,7 @@ impl RateProvider for FrankfurterRateProvider {
             from: from.to_string(),
             to: to.to_string(),
             rate: round_rate(rate),
-            source: SOURCE_NAME.to_string(),
+            source: RateSource::Frankfurter.display_name().to_string(),
             source_url: SOURCE_URL.to_string(),
             fetched_at: Utc::now(),
         })

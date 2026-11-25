@@ -1,0 +1,27 @@
+meta {
+  name: Get statement
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/statements/{{statementId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  One statement import. Owner or reader.
+
+  - `200 StatementImport`; `404 statement.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

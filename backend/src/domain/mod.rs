@@ -1,6 +1,7 @@
 pub mod access;
 pub mod attachment;
 pub mod backup;
+pub mod bank;
 pub mod client;
 pub mod error;
 pub mod exchange_rate;
@@ -8,7 +9,9 @@ pub mod export;
 pub mod invoice;
 pub mod mfa;
 pub mod money;
+pub mod reconciliation;
 pub mod settings;
+pub mod statement;
 pub mod tax;
 pub mod user;
 pub mod withholding;

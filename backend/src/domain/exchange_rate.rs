@@ -23,6 +23,22 @@ impl RateSource {
             Self::Frankfurter => "FRANKFURTER",
         }
     }
+
+    /// The name shown to clients as the quote's `source`.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Bcv => "BCV",
+            Self::Frankfurter => "Frankfurter (ECB)",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "BCV" => Some(Self::Bcv),
+            "FRANKFURTER" => Some(Self::Frankfurter),
+            _ => None,
+        }
+    }
 }
 
 /// A validated, uppercase pair. A rate is expressed as units of `to` per
@@ -59,9 +75,12 @@ impl CurrencyPair {
         }
     }
 
-    /// The cache key: `rate:{SOURCE}:{FROM}:{TO}`.
-    pub fn cache_key(&self) -> String {
-        format!("rate:{}:{}:{}", self.source().as_str(), self.from, self.to)
+    /// Parses `USD/VES`.
+    pub fn parse_slash(text: &str) -> DomainResult<Self> {
+        let (from, to) = text
+            .split_once('/')
+            .ok_or_else(|| Failure::new(ErrorCode::ExchangeRateCurrencyInvalid))?;
+        Self::parse(from, to)
     }
 }
 
@@ -150,6 +169,6 @@ mod tests {
         );
         let pair = CurrencyPair::parse("USD", "EUR").unwrap();
         assert_eq!(pair.source(), RateSource::Frankfurter);
-        assert_eq!(pair.cache_key(), "rate:FRANKFURTER:USD:EUR");
+        assert_eq!(pair.source().display_name(), "Frankfurter (ECB)");
     }
 }

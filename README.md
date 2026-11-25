@@ -109,13 +109,23 @@ Verificación en dos pasos y correo (todas opcionales; el backend arranca sin el
 | `SMTP_FROM` | obligatoria si hay `SMTP_HOST` | Remitente, p. ej. `Facturador <no-reply@example.com>`. |
 | `SMTP_TLS` | `starttls` | `starttls`, `tls` (TLS implícito) o `none`. |
 
-Tasas de cambio sugeridas (todas opcionales). `GET /api/v1/exchange-rates/suggestion?from=USD&to=VES` devuelve una tasa **sugerida y referencial** (unidades de `to` por 1 `from`): el BCV (https://www.bcv.org.ve/) para pares con VES y Frankfurter (datos del BCE) para el resto. Cada tasa se guarda 5 minutos en memoria; si la fuente falla, no hay sugerencia y la tasa se ingresa a mano.
+Tasas de cambio sugeridas (todas opcionales). `GET /api/v1/exchange-rates/suggestion?from=USD&to=VES` devuelve una tasa **sugerida y referencial** (unidades de `to` por 1 `from`): el BCV (https://www.bcv.org.ve/) para pares con VES y Frankfurter (datos del BCE) para el resto. Cada consulta de la fuente se guarda como una fila del historial (`exchange_rates`); una tarea en segundo plano la renueva cada `RATE_REFRESH_SECONDS` y, al arrancar con la tabla vacía, se hace una carga inicial (máx. 15 s, nunca impide el arranque). La sugerencia es la fila más reciente del par, con `age_seconds` y `stale` (más de 30 min). Si un par no tiene filas se consulta la fuente en vivo; si falla, no hay sugerencia y la tasa se ingresa a mano. Con varias réplicas solo una ejecuta cada ciclo (bloqueo consultivo de Postgres).
 
 | Variable | Defecto | Descripción |
 | --- | --- | --- |
 | `BCV_RATES_URL` | `https://www.bcv.org.ve/` | Página del BCV de la que se leen las tasas (USD, EUR, CNY, RUB, TRY). |
 | `FRANKFURTER_URL` | `https://api.frankfurter.dev/v1` | URL base de la API Frankfurter. |
 | `EXCHANGE_RATE_TIMEOUT_SECONDS` | `8` | Tiempo máximo de cada consulta a una fuente. Debe ser un entero positivo. |
+| `RATE_PAIRS` | `USD/VES,EUR/VES,USD/EUR` | Pares (`DESDE/HASTA`, separados por coma) que la tarea en segundo plano mantiene al día. |
+| `RATE_REFRESH_SECONDS` | `600` | Segundos entre dos actualizaciones del historial. Debe ser un entero positivo. |
+
+Estados de cuenta bancarios. Cada cuenta bancaria (`/api/v1/accounts/{account_id}/bank-accounts`) recibe estados de cuenta por `POST .../bank-accounts/{id}/statements` (multipart, campo `file`; `?dry_run=true` solo muestra la vista previa y no escribe nada). Formatos: TXT de Banesco y PDF de Banco de Venezuela; cada formato es una estrategia (`StatementParser`) registrada en `ParserRegistry`, así que añadir otro banco o un estándar (camt.053, MT940, OFX) solo requiere una implementación y su registro. Antes de guardar, cada archivo se valida (la cadena de saldos y, en BDV, los totales declarados); si falla se guarda un intento `FAILED` sin movimientos. Los movimientos son idempotentes (huella de fecha, referencia, monto y saldo), por lo que importar archivos que se solapan no duplica nada. Los PDF se leen con `pdftotext` (paquete `poppler-utils`, ya incluido en la imagen Docker del backend).
+
+Conciliación. Un movimiento bancario se vincula a una factura existente (recibo de pago) con `POST /api/v1/accounts/{account_id}/invoices/{id}/bank-links` (`{ movement_id, confirm_amount_mismatch?, mark_paid? }`); `GET` la lista con lo aplicado y lo pendiente y `DELETE .../bank-links/{movement_id}` la deshace. Un crédito paga una factura emitida y un débito una recibida; cada movimiento se usa una sola vez (marcado `MATCHED`, `409 reconciliation.movement_already_linked` si se repite, incluso en concurrencia) y una factura admite varios movimientos (pagos parciales). El monto acumulado se compara con el monto a pagar de la factura (total menos retenciones) en la moneda de la cuenta bancaria con una tolerancia del mayor entre 1,00 y 0,5 %; fuera de ella hace falta `confirm_amount_mismatch`. Una factura con vínculos no se puede anular, y al eliminar la factura sus movimientos quedan libres.
+
+| Variable | Defecto | Descripción |
+| --- | --- | --- |
+| `PDFTOTEXT_PATH` | `pdftotext` | Binario de poppler que extrae el texto de los PDF de estados de cuenta. |
 
 La verificación TLS siempre está activa. El BCV sirve una cadena de certificados incompleta, así que el backend confía además en el intermedio de Sectigo que firma su certificado (`backend/certs/`, válido hasta 2036-03-21); si el BCV cambia de emisor y las consultas fallan, hay que reemplazar ese archivo.
 

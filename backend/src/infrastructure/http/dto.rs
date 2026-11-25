@@ -839,6 +839,13 @@ pub struct ResourcePath {
 }
 
 #[derive(Deserialize)]
+pub struct BankLinkPath {
+    pub account_id: i64,
+    pub id: i64,
+    pub movement_id: i64,
+}
+
+#[derive(Deserialize)]
 pub struct AttachmentPath {
     pub account_id: i64,
     pub id: i64,
@@ -980,6 +987,8 @@ pub enum RateSuggestionDto {
         source: String,
         source_url: String,
         fetched_at: String,
+        age_seconds: i64,
+        stale: bool,
         is_suggested: bool,
         disclaimer: &'static str,
     },
@@ -993,7 +1002,7 @@ pub enum RateSuggestionDto {
 }
 
 impl RateSuggestionDto {
-    pub fn available(quote: RateQuote) -> Self {
+    pub fn available(quote: RateQuote, age_seconds: i64, stale: bool) -> Self {
         Self::Available {
             available: true,
             from: quote.from,
@@ -1004,6 +1013,8 @@ impl RateSuggestionDto {
             fetched_at: quote
                 .fetched_at
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            age_seconds,
+            stale,
             is_suggested: true,
             disclaimer: RATE_DISCLAIMER,
         }

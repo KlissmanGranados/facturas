@@ -1,0 +1,30 @@
+meta {
+  name: Unlink a bank movement from an invoice
+  type: http
+  seq: 15
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}/bank-links/{{movementId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Removes the link and puts the movement back to `UNMATCHED`. Owner only. The invoice status is not reverted.
+
+  - `204`.
+  - `404 invoice.not_found`; `404 reconciliation.link_not_found` when the movement is not linked to this invoice.
+
+  Related rules: annulling an invoice with links (`PUT .../invoices/{id}/status` with `ANULADA`) fails with `409 reconciliation.invoice_has_links`; deleting an invoice removes its links and frees its movements.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

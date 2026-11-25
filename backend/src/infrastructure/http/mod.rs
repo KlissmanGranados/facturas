@@ -1,3 +1,4 @@
+pub mod bank_dto;
 pub mod dto;
 pub mod error;
 pub mod extractors;

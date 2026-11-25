@@ -105,6 +105,34 @@ pub enum ErrorCode {
     BackupRetentionInvalid,
     ExchangeRateCurrencyInvalid,
     ExchangeRateSameCurrency,
+    BankAccountNotFound,
+    StatementNotFound,
+    BankMovementNotFound,
+    BankAccountInUse,
+    StatementAlreadyImported,
+    StatementHasMatchedMovements,
+    BankMovementMatched,
+    ReconciliationInvoiceAnnulled,
+    ReconciliationDirectionMismatch,
+    ReconciliationMovementNotAvailable,
+    ReconciliationMovementAlreadyLinked,
+    ReconciliationAmountMismatch,
+    ReconciliationCurrencyMismatch,
+    ReconciliationInvoiceHasLinks,
+    ReconciliationLinkNotFound,
+    BankAccountCodeInvalid,
+    BankAccountAliasRequired,
+    BankAccountCurrencyInvalid,
+    BankAccountMaskInvalid,
+    BankMovementStatusInvalid,
+    BankMovementDirectionInvalid,
+    BankMovementAmountInvalid,
+    BankMovementDateInvalid,
+    StatementUnsupportedFormat,
+    StatementUnreadable,
+    StatementParseFailed,
+    StatementValidationFailed,
+    StatementTotalsMismatch,
     EmailTaken,
     MfaAlreadyEnabled,
     MfaNotEnabled,
@@ -212,6 +240,34 @@ impl ErrorCode {
             Self::BackupRetentionInvalid => "backup.retention_invalid",
             Self::ExchangeRateCurrencyInvalid => "exchange_rate.currency_invalid",
             Self::ExchangeRateSameCurrency => "exchange_rate.same_currency",
+            Self::BankAccountNotFound => "bank_account.not_found",
+            Self::StatementNotFound => "statement.not_found",
+            Self::BankMovementNotFound => "bank_movement.not_found",
+            Self::BankAccountInUse => "bank_account.in_use",
+            Self::StatementAlreadyImported => "statement.already_imported",
+            Self::StatementHasMatchedMovements => "statement.has_matched_movements",
+            Self::BankMovementMatched => "bank_movement.matched",
+            Self::ReconciliationInvoiceAnnulled => "reconciliation.invoice_annulled",
+            Self::ReconciliationDirectionMismatch => "reconciliation.direction_mismatch",
+            Self::ReconciliationMovementNotAvailable => "reconciliation.movement_not_available",
+            Self::ReconciliationMovementAlreadyLinked => "reconciliation.movement_already_linked",
+            Self::ReconciliationAmountMismatch => "reconciliation.amount_mismatch",
+            Self::ReconciliationCurrencyMismatch => "reconciliation.currency_mismatch",
+            Self::ReconciliationInvoiceHasLinks => "reconciliation.invoice_has_links",
+            Self::ReconciliationLinkNotFound => "reconciliation.link_not_found",
+            Self::BankAccountCodeInvalid => "bank_account.code_invalid",
+            Self::BankAccountAliasRequired => "bank_account.alias_required",
+            Self::BankAccountCurrencyInvalid => "bank_account.currency_invalid",
+            Self::BankAccountMaskInvalid => "bank_account.mask_invalid",
+            Self::BankMovementStatusInvalid => "bank_movement.status_invalid",
+            Self::BankMovementDirectionInvalid => "bank_movement.direction_invalid",
+            Self::BankMovementAmountInvalid => "bank_movement.amount_invalid",
+            Self::BankMovementDateInvalid => "bank_movement.date_invalid",
+            Self::StatementUnsupportedFormat => "statement.unsupported_format",
+            Self::StatementUnreadable => "statement.unreadable",
+            Self::StatementParseFailed => "statement.parse_failed",
+            Self::StatementValidationFailed => "statement.validation_failed",
+            Self::StatementTotalsMismatch => "statement.totals_mismatch",
             Self::EmailTaken => "email.taken",
             Self::MfaAlreadyEnabled => "mfa.already_enabled",
             Self::MfaNotEnabled => "mfa.not_enabled",
@@ -257,7 +313,11 @@ impl ErrorCode {
             | Self::InvoiceNotFound
             | Self::AttachmentNotFound
             | Self::ExportNotFound
-            | Self::BackupNotFound => ErrorCategory::NotFound,
+            | Self::BackupNotFound
+            | Self::BankAccountNotFound
+            | Self::StatementNotFound
+            | Self::BankMovementNotFound
+            | Self::ReconciliationLinkNotFound => ErrorCategory::NotFound,
             Self::UserUsernameTaken
             | Self::GrantDuplicated
             | Self::ClientDocumentDuplicated
@@ -272,7 +332,15 @@ impl ErrorCode {
             | Self::EmailTaken
             | Self::MfaAlreadyEnabled
             | Self::MfaNotEnabled
-            | Self::MfaSetupRequired => ErrorCategory::Conflict,
+            | Self::MfaSetupRequired
+            | Self::BankAccountInUse
+            | Self::StatementAlreadyImported
+            | Self::StatementHasMatchedMovements
+            | Self::BankMovementMatched
+            | Self::ReconciliationInvoiceAnnulled
+            | Self::ReconciliationMovementNotAvailable
+            | Self::ReconciliationMovementAlreadyLinked
+            | Self::ReconciliationInvoiceHasLinks => ErrorCategory::Conflict,
             Self::MfaEmailUnavailable | Self::MfaUnavailable | Self::EmailSendFailed => {
                 ErrorCategory::ServiceUnavailable
             }
@@ -325,12 +393,28 @@ impl ErrorCode {
             | Self::BackupRetentionInvalid
             | Self::ExchangeRateCurrencyInvalid
             | Self::ExchangeRateSameCurrency
+            | Self::ReconciliationDirectionMismatch
+            | Self::ReconciliationAmountMismatch
+            | Self::ReconciliationCurrencyMismatch
             | Self::MfaEmailUnverified
             | Self::MfaEmailLocked
             | Self::EmailInvalid
             | Self::EmailCodeInvalid
             | Self::MfaCodeInvalid
-            | Self::MfaPasswordInvalid => ErrorCategory::Validation,
+            | Self::MfaPasswordInvalid
+            | Self::BankAccountCodeInvalid
+            | Self::BankAccountAliasRequired
+            | Self::BankAccountCurrencyInvalid
+            | Self::BankAccountMaskInvalid
+            | Self::BankMovementStatusInvalid
+            | Self::BankMovementDirectionInvalid
+            | Self::BankMovementAmountInvalid
+            | Self::BankMovementDateInvalid
+            | Self::StatementUnsupportedFormat
+            | Self::StatementUnreadable
+            | Self::StatementParseFailed
+            | Self::StatementValidationFailed
+            | Self::StatementTotalsMismatch => ErrorCategory::Validation,
         }
     }
 }
@@ -354,6 +438,10 @@ pub enum ErrorParam {
     FileName,
     Max,
     Seconds,
+    Line,
+    Check,
+    Expected,
+    Actual,
 }
 
 impl ErrorParam {
@@ -370,6 +458,10 @@ impl ErrorParam {
             Self::FileName => "file_name",
             Self::Max => "max",
             Self::Seconds => "seconds",
+            Self::Line => "line",
+            Self::Check => "check",
+            Self::Expected => "expected",
+            Self::Actual => "actual",
         }
     }
 }

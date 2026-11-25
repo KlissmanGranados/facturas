@@ -10,6 +10,10 @@ pub const INVOICES_NUMBER_KEY: &str = "invoices_number_key";
 pub const INVOICES_RECEIVED_NUMBER_KEY: &str = "invoices_received_number_key";
 pub const INVOICES_CLIENT_FKEY: &str = "invoices_client_fkey";
 pub const BACKUPS_ACTIVE_KEY: &str = "backups_active_key";
+pub const STATEMENT_IMPORTS_FILE_KEY: &str = "statement_imports_file_key";
+pub const STATEMENT_IMPORTS_ACCOUNT_FKEY: &str = "statement_imports_bank_account_fkey";
+pub const BANK_MOVEMENTS_ACCOUNT_FKEY: &str = "bank_movements_account_fkey";
+pub const INVOICE_BANK_LINKS_MOVEMENT_KEY: &str = "invoice_bank_links_movement_key";
 
 fn constraint_code(constraint: &str) -> Option<ErrorCode> {
     match constraint {
@@ -24,6 +28,11 @@ fn constraint_code(constraint: &str) -> Option<ErrorCode> {
         }
         INVOICES_CLIENT_FKEY => Some(ErrorCode::ClientHasInvoices),
         BACKUPS_ACTIVE_KEY => Some(ErrorCode::BackupAlreadyRunning),
+        STATEMENT_IMPORTS_FILE_KEY => Some(ErrorCode::StatementAlreadyImported),
+        STATEMENT_IMPORTS_ACCOUNT_FKEY | BANK_MOVEMENTS_ACCOUNT_FKEY => {
+            Some(ErrorCode::BankAccountInUse)
+        }
+        INVOICE_BANK_LINKS_MOVEMENT_KEY => Some(ErrorCode::ReconciliationMovementAlreadyLinked),
         _ => None,
     }
 }

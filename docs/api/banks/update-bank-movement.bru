@@ -1,0 +1,36 @@
+meta {
+  name: Ignore or restore a bank movement
+  type: http
+  seq: 12
+}
+
+patch {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-movements/{{movementId}}
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "status": "IGNORED"
+  }
+}
+
+docs {
+  Marks a movement as `IGNORED` (not relevant for reconciliation) or puts it back as `UNMATCHED`. Owner only.
+
+  - `200 BankMovement`.
+  - `422 bank_movement.status_invalid`: only `IGNORED` and `UNMATCHED` can be set.
+  - `409 bank_movement.matched`: a reconciled movement is changed only by unlinking it from its invoice.
+  - `404 bank_movement.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

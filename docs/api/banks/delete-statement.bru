@@ -1,0 +1,28 @@
+meta {
+  name: Delete statement
+  type: http
+  seq: 10
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/statements/{{statementId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes the import, its stored file and the movements it inserted. Owner only. Movements that an overlapping import reported as duplicates belong to the import that inserted them and go with it.
+
+  - `204`; `404 statement.not_found`.
+  - `409 statement.has_matched_movements` when any of its movements is reconciled (MATCHED): unlink them first. Nothing is deleted.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

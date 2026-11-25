@@ -5,7 +5,7 @@ use sqlx::PgPool;
 use crate::application::backups::BackupWorker;
 use crate::application::ports::{
     BackupArchiver, BackupFiles, BackupQueue, ExportArchiver, ExportQueue, FileStorage, Mailer,
-    RateProvider,
+    PdfTextExtractor, RateProvider,
 };
 use crate::application::{Ports, Services};
 
@@ -44,6 +44,7 @@ pub fn postgres_services(
     queue: Arc<dyn ExportQueue>,
     backups: BackupAdapters,
     rates: RateAdapters,
+    pdf_text: Arc<dyn PdfTextExtractor>,
     jwt_secret: &str,
     jwt_ttl_minutes: i64,
     session_max_days: i64,
@@ -74,6 +75,11 @@ pub fn postgres_services(
         backup_files: backups.files,
         backup_archiver: backups.archiver,
         backup_queue: backups.queue,
+        exchange_rates: repositories.exchange_rates,
+        bank_accounts: repositories.bank_accounts,
+        statements: repositories.statements,
+        reconciliation: repositories.reconciliation,
+        pdf_text,
         bcv_rates: rates.bcv,
         frankfurter_rates: rates.frankfurter,
         clock: Arc::new(SystemClock),

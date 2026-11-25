@@ -1,0 +1,28 @@
+meta {
+  name: List invoice bank links
+  type: http
+  seq: 13
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}/bank-links
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Bank movements applied to the invoice, oldest first, with what they add up to. Owner or reader.
+
+  - `200 { currency_code, links, applied, applied_cents, amount_due, amount_due_cents, remaining, remaining_cents }`. `links[]` is `{ id, invoice_id, movement_id, linked_by, linked_at, movement }` with `movement` shaped as in "List bank movements". Totals are in `currency_code`, the currency of the linked bank accounts (VES when there are none); `amount_due*` and `remaining*` are `null` when the invoice has no amount due in that currency. `remaining_cents` is negative when the invoice is overpaid.
+  - `404 invoice.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

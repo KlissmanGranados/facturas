@@ -3,6 +3,7 @@
 
 pub mod bcv;
 pub mod frankfurter;
+pub mod job;
 
 use std::time::Duration;
 

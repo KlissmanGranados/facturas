@@ -2,6 +2,8 @@ pub mod access;
 pub mod attachments;
 pub mod auth;
 pub mod backups;
+pub mod bank_accounts;
+pub mod bank_movements;
 pub mod clients;
 pub mod exchange_rates;
 pub mod exports;
@@ -10,7 +12,10 @@ pub mod invoices;
 pub mod mfa;
 pub mod notifications;
 pub mod ports;
+pub mod reconciliation;
 pub mod settings;
+pub mod statement_imports;
+pub mod statements;
 pub mod taxes;
 pub mod users;
 pub mod withholdings;
@@ -21,6 +26,8 @@ use access::AccessService;
 use attachments::AttachmentService;
 use auth::AuthService;
 use backups::{BackupService, BackupWorker};
+use bank_accounts::BankAccountService;
+use bank_movements::BankMovementService;
 use clients::ClientService;
 use exchange_rates::ExchangeRateService;
 use exports::{ExportService, ExportWorker};
@@ -29,12 +36,16 @@ use invoices::InvoiceService;
 use mfa::MfaService;
 use ports::{
     AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue, BackupRepository,
-    ClientRepository, Clock, EmailCodeRepository, ExportArchiver, ExportQueue, ExportRepository,
-    FileStorage, GrantRepository, InvoiceRepository, Mailer, PasswordHasher, RateLimiter,
-    RateProvider, SecurityRepository, SessionRepository, SettingsRepository, TaxRepository,
+    BankAccountRepository, ClientRepository, Clock, EmailCodeRepository, ExchangeRateRepository,
+    ExportArchiver, ExportQueue, ExportRepository, FileStorage, GrantRepository, InvoiceRepository,
+    Mailer, PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider, ReconciliationRepository,
+    SecurityRepository, SessionRepository, SettingsRepository, StatementRepository, TaxRepository,
     TokenService, TotpEngine, UserRepository, WithholdingRepository,
 };
+use reconciliation::ReconciliationService;
 use settings::SettingsService;
+use statement_imports::StatementImportService;
+use statements::ParserRegistry;
 use taxes::TaxService;
 use users::UserService;
 use withholdings::WithholdingService;
@@ -57,6 +68,11 @@ pub struct Ports {
     pub backup_files: Arc<dyn BackupFiles>,
     pub backup_archiver: Arc<dyn BackupArchiver>,
     pub backup_queue: Arc<dyn BackupQueue>,
+    pub exchange_rates: Arc<dyn ExchangeRateRepository>,
+    pub bank_accounts: Arc<dyn BankAccountRepository>,
+    pub statements: Arc<dyn StatementRepository>,
+    pub reconciliation: Arc<dyn ReconciliationRepository>,
+    pub pdf_text: Arc<dyn PdfTextExtractor>,
     pub bcv_rates: Arc<dyn RateProvider>,
     pub frankfurter_rates: Arc<dyn RateProvider>,
     pub clock: Arc<dyn Clock>,
@@ -88,6 +104,10 @@ pub struct Services {
     pub backups: BackupService,
     pub backup_worker: Arc<BackupWorker>,
     pub exchange_rates: ExchangeRateService,
+    pub bank_accounts: BankAccountService,
+    pub statement_imports: StatementImportService,
+    pub bank_movements: BankMovementService,
+    pub reconciliation: ReconciliationService,
 }
 
 impl Services {
@@ -166,7 +186,23 @@ impl Services {
             exchange_rates: ExchangeRateService::new(
                 ports.bcv_rates.clone(),
                 ports.frankfurter_rates.clone(),
+                ports.exchange_rates.clone(),
                 ports.clock.clone(),
+            ),
+            bank_accounts: BankAccountService::new(access.clone(), ports.bank_accounts.clone()),
+            statement_imports: StatementImportService::new(
+                access.clone(),
+                ports.bank_accounts.clone(),
+                ports.statements.clone(),
+                ports.storage.clone(),
+                ports.pdf_text.clone(),
+                ParserRegistry::standard(),
+            ),
+            bank_movements: BankMovementService::new(access.clone(), ports.statements.clone()),
+            reconciliation: ReconciliationService::new(
+                access.clone(),
+                ports.invoices.clone(),
+                ports.reconciliation.clone(),
             ),
             access,
         }

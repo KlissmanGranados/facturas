@@ -1,0 +1,44 @@
+meta {
+  name: Import statement
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-accounts/{{bankAccountId}}/statements
+  body: multipartForm
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:multipart-form {
+  file: @file(statement.txt)
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setEnvVar("statementId", res.body.id);
+  }
+}
+
+docs {
+  Imports a bank statement as `multipart/form-data` with a single part named `file`. Owner only. Pick a real file before sending.
+
+  Supported formats (detected from the content, not the file name): `BANESCO_TXT` (Banesco movements TXT, UTF-8 with or without BOM, or Latin-1) and `BDV_PDF` (Banco de Venezuela PDF with a text layer, read with `pdftotext -layout`). Optional `?format=BANESCO_TXT|BDV_PDF` forces a parser instead of detecting it.
+
+  Every file is validated before anything is stored: the running balance must chain row by row and, for BDV, the declared totals (credits, debits, transactions, opening and closing balance) must match the rows. Amounts are signed cents: credits positive, debits negative. Movements are idempotent: a movement already stored for the bank account (same date, reference, amount and balance) is skipped and counted in `rows_duplicated`, so overlapping statements can be imported safely. The reference is NOT unique (a payment and its commission often share one).
+
+  - `201 StatementImport`: `{ id, bank_account_id, format, file_name, file_sha256, status: "COMPLETED", period_from, period_to, opening_balance, opening_balance_cents, closing_balance, closing_balance_cents, rows_total, rows_inserted, rows_duplicated, error_code, error_line, uploaded_by, uploaded_at }`.
+  - `409 statement.already_imported`: the exact same bytes were already imported into this bank account.
+  - `422 statement.unsupported_format` (not recognized, or an unknown `format`), `422 statement.unreadable` (a PDF that cannot be read), `422 statement.parse_failed` (a row that cannot be read; the message carries its line), `422 statement.validation_failed` (the balance does not chain at that line), `422 statement.totals_mismatch` (a declared total does not match; `check` names it). A failed import leaves a `FAILED` row in the history with its `error_code` and `error_line`, and stores no movements; the same file can be uploaded again later.
+  - `413 attachment.too_large` over `MAX_UPLOAD_BYTES`; `400 attachment.file_missing` with no `file` part; `404 bank_account.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

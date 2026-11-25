@@ -8,14 +8,15 @@ RUN cargo build --release --locked --bin facturas-backend
 
 FROM debian:bookworm-slim AS runtime
 # pg_dump for the backups: bookworm ships PostgreSQL 15 and pg_dump refuses a
-# newer server, so the client comes from the PGDG repository.
+# newer server, so the client comes from the PGDG repository. poppler-utils
+# provides pdftotext, which reads PDF bank statements.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
     && install -d /usr/share/keyrings \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg \
     && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-client-17 \
+    && apt-get install -y --no-install-recommends postgresql-client-17 poppler-utils \
     && apt-get purge -y --auto-remove curl gnupg \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 10001 facturas \
