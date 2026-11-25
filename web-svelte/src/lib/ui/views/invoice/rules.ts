@@ -144,9 +144,14 @@ export function currencyOptions(
 	return options.map((option) => ({ ...option, reference: sameCurrency(option.code, base) }));
 }
 
-/** Rate for a newly picked currency: 1 for the reference one, else the last used (or 0). */
-export function exchangeRateFor(code: string, base: string, lastRate: number | null | undefined): number {
-	return sameCurrency(code, base) ? 1 : (lastRate ?? 0);
+/** Rate for a newly picked currency: 1 for the reference one, else the suggested rate (or 0, to be typed). */
+export function exchangeRateFor(code: string, base: string, suggested: number | null | undefined): number {
+	return sameCurrency(code, base) ? 1 : (suggested ?? 0);
+}
+
+/** The source line and disclaimer show only while the field still holds the suggested rate. */
+export function suggestionShown(rate: number, suggestion: { rate: number } | null): boolean {
+	return suggestion !== null && rate === suggestion.rate;
 }
 
 export function clientMatches(client: Client, query: string): boolean {

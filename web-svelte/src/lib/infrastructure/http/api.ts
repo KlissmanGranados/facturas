@@ -17,7 +17,7 @@ import type {
 	Withholding,
 	User
 } from '#lib/domain';
-import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE } from '#lib/domain';
+import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE, RATE_UNAVAILABLE, type RateSuggestion } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
 import type { Api, LoginResult, MfaChallenge, MfaEmailSent, MfaLoginResult, MfaSetup, SessionGrant } from '#lib/application/ports';
 import * as dto from './dto';
@@ -300,19 +300,17 @@ export class HttpApi implements Api {
 		return (await this.get<{ invoice_number: string }>(routes.invoiceAction(accountId, '/next-number'))).invoice_number;
 	}
 
-	async lastExchangeRate(
-		accountId: number,
-		currencyCode: string,
-		rateCurrencyCode: string,
-		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
-	): Promise<number | null> {
-		const path = routes.invoiceAction(accountId, '/last-rate');
-		const answer = await this.get<{ exchange_rate?: number | null }>(path, {
-			currency_code: currencyCode,
-			rate_currency_code: rateCurrencyCode,
-			...directionQuery(direction)
-		});
-		return answer.exchange_rate ?? null;
+	/** Never throws: any failure (network, HTTP, bad body) means "no suggestion". */
+	async suggestExchangeRate(rateCurrencyCode: string, currencyCode: string): Promise<RateSuggestion> {
+		try {
+			const answer = await this.get<dto.RateSuggestionDto>(routes.EXCHANGE_RATE_SUGGESTION, {
+				from: rateCurrencyCode,
+				to: currencyCode
+			});
+			return dto.toRateSuggestion(answer);
+		} catch {
+			return RATE_UNAVAILABLE;
+		}
 	}
 
 	async createInvoice(accountId: number, invoice: Invoice): Promise<Invoice> {

@@ -21,6 +21,7 @@ export const TAXES = '/taxes';
 export const WITHHOLDINGS = '/withholdings';
 export const INVOICES = '/invoices';
 export const EXPORTS = '/exports';
+export const EXCHANGE_RATE_SUGGESTION = '/exchange-rates/suggestion';
 export const ADMIN_BACKUPS = '/admin/backups';
 export const ADMIN_BACKUP_SETTINGS = '/admin/backups/settings';
 export const MULTIPART_FILE_FIELD = 'file';

@@ -15,7 +15,8 @@ import type {
 	NewUser,
 	Tax,
 	Withholding,
-	User
+	User,
+	RateSuggestion
 } from '#lib/domain';
 
 export interface LoginResult {
@@ -126,18 +127,18 @@ export interface InvoicePort {
 	getInvoice(accountId: number, invoiceId: number): Promise<Invoice>;
 	/** Issued invoices only: received numbers are typed by the user. */
 	nextInvoiceNumber(accountId: number): Promise<string>;
-	lastExchangeRate(
-		accountId: number,
-		currencyCode: string,
-		rateCurrencyCode: string,
-		direction?: InvoiceDirection
-	): Promise<number | null>;
 	createInvoice(accountId: number, invoice: Invoice): Promise<Invoice>;
 	updateInvoice(accountId: number, invoice: Invoice): Promise<Invoice>;
 	deleteInvoice(accountId: number, invoiceId: number): Promise<void>;
 	/** The invoice rendered by the server as a PDF file. */
 	downloadInvoicePdf(accountId: number, invoiceId: number): Promise<Blob>;
 	updateInvoiceStatus(accountId: number, invoiceId: number, status: InvoiceStatus): Promise<Invoice>;
+}
+
+/** Suggested exchange rates; a failure is an unavailable suggestion, never an error. */
+export interface ExchangeRatePort {
+	/** Units of `currencyCode` per 1 `rateCurrencyCode`. */
+	suggestExchangeRate(rateCurrencyCode: string, currencyCode: string): Promise<RateSuggestion>;
 }
 
 /** Queued ZIP exports; each one belongs to the user who asked for it. */
@@ -194,6 +195,7 @@ export type Api = ConnectionPort &
 	TaxPort &
 	WithholdingPort &
 	InvoicePort &
+	ExchangeRatePort &
 	ExportPort &
 	BackupPort &
 	AttachmentPort &

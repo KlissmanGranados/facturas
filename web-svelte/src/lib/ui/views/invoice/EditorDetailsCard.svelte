@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { needsExchangeRate } from '#lib/domain';
+	import { displayLocalTimestamp, needsExchangeRate } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import { icons } from '#lib/ui/icons';
 	import { currencyName } from '#lib/ui/labels';
 	import AmountInput from './AmountInput.svelte';
-	import { currencyOptions, exchangeRateFor, sameCurrency } from './rules';
+	import { currencyOptions, exchangeRateFor, sameCurrency, suggestionShown } from './rules';
 
 	const NUMBER_HINT = '000001';
 	const MAX_RATE = 1_000_000_000;
@@ -18,19 +18,40 @@
 	/** Received numbers are typed by the user: nothing is suggested. */
 	const canReset = $derived(!received && !editor.isEditing && invoice.invoiceNumber !== editor.suggestedNumber);
 
-	/** A new currency takes rate 1 when it is the reference one, else the last rate used for it. */
+	type Lookup = { state: 'loading' } | { state: 'failed' } | { state: 'done'; rate: number; source: string; fetchedAt: string };
+	let lookup = $state<{ editor: unknown; value: Lookup } | null>(null);
+	let request = 0;
+	const current = $derived(lookup && lookup.editor === editor ? lookup.value : null);
+	const suggestion = $derived(current?.state === 'done' ? current : null);
+
+	/**
+	 * A new currency takes rate 1 when it is the reference one; otherwise the rate is
+	 * cleared and an automatic suggestion fills it unless the user types, picks another
+	 * currency or leaves the editor first. A failed lookup leaves it for manual entry.
+	 */
 	async function pickCurrency(code: string) {
 		const option = options.find((item) => item.code === code);
 		const target = editor;
 		if (!option || sameCurrency(code, target.invoice.currencyCode)) return;
 		const base = target.invoice.rateCurrencyCode;
-		const account = store.account;
-		let last: number | null | undefined = null;
-		if (!sameCurrency(code, base) && account) last = await store.take(store.invoiceService.lastExchangeRate(account, code, base, target.invoice.direction));
-		if (store.editor !== target) return;
-		target.invoice.exchangeRate = exchangeRateFor(code, base, last);
+		const mine = ++request;
 		target.invoice.currencyCode = option.code;
 		target.invoice.currencySymbol = option.symbol;
+		lookup = null;
+		if (sameCurrency(code, base)) {
+			target.invoice.exchangeRate = exchangeRateFor(code, base, null);
+			return;
+		}
+		target.invoice.exchangeRate = 0;
+		lookup = { editor: target, value: { state: 'loading' } };
+		const result = await store.exchangeRateService.suggest(base, option.code);
+		if (store.editor !== target || request !== mine || target.invoice.exchangeRate !== 0) return;
+		if (!result.available) {
+			lookup = { editor: target, value: { state: 'failed' } };
+			return;
+		}
+		target.invoice.exchangeRate = exchangeRateFor(code, base, result.rate);
+		lookup = { editor: target, value: { state: 'done', rate: result.rate, source: result.source, fetchedAt: result.fetchedAt } };
 	}
 </script>
 
@@ -96,8 +117,15 @@
 				<AmountInput id="editor-rate" class="input rate-input num" max={MAX_RATE} step="0.0001" bind:value={invoice.exchangeRate} />
 				<strong>{invoice.currencyCode}</strong>
 			</div>
-			{#if invoice.exchangeRate > 0}
+			{#if suggestion && suggestionShown(invoice.exchangeRate, suggestion)}
+				<p class="hint muted">{t('editor.rate_source', { source: suggestion.source, time: displayLocalTimestamp(suggestion.fetchedAt) })}</p>
+				<p class="hint muted">{t('editor.rate_disclaimer')}</p>
+			{:else if current?.state === 'loading'}
+				<p class="hint muted">{t('editor.rate_loading')}</p>
+			{:else if invoice.exchangeRate > 0}
 				<p class="hint muted">{t('editor.rate_hint', { code: invoice.rateCurrencyCode })}</p>
+			{:else if current?.state === 'failed'}
+				<p class="hint danger">{t('editor.rate_manual')}</p>
 			{:else}
 				<p class="hint danger">{t('editor.rate_missing')}</p>
 			{/if}

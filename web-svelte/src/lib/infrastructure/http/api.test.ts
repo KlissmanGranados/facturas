@@ -113,6 +113,52 @@ describe('HttpApi', () => {
 		await expect(api.accounts()).rejects.toSatisfy((error: AppError) => error.detail.kind === 'transport');
 	});
 
+	describe('exchange rate suggestion', () => {
+		const wire = {
+			available: true,
+			from: 'USD',
+			to: 'VES',
+			rate: 36.5012,
+			source: 'BCV',
+			source_url: 'https://www.bcv.org.ve/',
+			fetched_at: '2026-11-25T14:00:00.000Z',
+			is_suggested: true,
+			disclaimer: 'x'
+		};
+
+		it('maps a suggestion, rate currency as from and invoice currency as to', async () => {
+			const { calls, api } = fakeServer(200, wire);
+			const result = await api.suggestExchangeRate('USD', 'VES');
+			expect(calls[0].url).toBe('http://h:8080/api/v1/exchange-rates/suggestion?from=USD&to=VES');
+			expect(result).toEqual({
+				available: true,
+				rate: 36.5012,
+				source: 'BCV',
+				sourceUrl: 'https://www.bcv.org.ve/',
+				fetchedAt: '2026-11-25T14:00:00.000Z'
+			});
+		});
+
+		it('maps an unavailable answer to its reason', async () => {
+			const { api } = fakeServer(200, { available: false, from: 'USD', to: 'XXX', reason: 'unsupported_pair', disclaimer: 'x' });
+			expect(await api.suggestExchangeRate('USD', 'XXX')).toEqual({ available: false, reason: 'unsupported_pair' });
+		});
+
+		it('treats HTTP errors, malformed bodies and non-positive rates as unavailable', async () => {
+			expect((await fakeServer(500, 'oops').api.suggestExchangeRate('USD', 'VES')).available).toBe(false);
+			expect((await fakeServer(422, { error: { code: 'x', message: 'y' } }).api.suggestExchangeRate('USD', 'VES')).available).toBe(false);
+			expect((await fakeServer(200, '<html>').api.suggestExchangeRate('USD', 'VES')).available).toBe(false);
+			expect((await fakeServer(200, { ...wire, rate: 0 }).api.suggestExchangeRate('USD', 'VES')).available).toBe(false);
+		});
+
+		it('treats a network failure as unavailable instead of throwing', async () => {
+			const api = new HttpApi('', (async () => {
+				throw new TypeError('Failed to fetch');
+			}) as typeof fetch);
+			expect((await api.suggestExchangeRate('USD', 'VES')).available).toBe(false);
+		});
+	});
+
 	describe('direction', () => {
 		const wire = { id: 1, invoice_number: 'F-9', date: '2026-11-21', client_id: 3, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
 
@@ -124,16 +170,6 @@ describe('HttpApi', () => {
 			expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/3/invoices');
 			expect(calls[1].url).toBe('http://h:8080/api/v1/accounts/3/invoices');
 			expect(calls[2].url).toBe('http://h:8080/api/v1/accounts/3/invoices?number=7&direction=received');
-		});
-
-		it('scopes the last rate lookup by direction', async () => {
-			const { calls, api } = fakeServer(200, { exchange_rate: 40 });
-			await api.lastExchangeRate(3, 'VES', 'USD');
-			await api.lastExchangeRate(3, 'VES', 'USD', 'received');
-			expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/3/invoices/last-rate?currency_code=VES&rate_currency_code=USD');
-			expect(calls[1].url).toBe(
-				'http://h:8080/api/v1/accounts/3/invoices/last-rate?currency_code=VES&rate_currency_code=USD&direction=received'
-			);
 		});
 
 		it('sends the direction of an export only when it is received', async () => {

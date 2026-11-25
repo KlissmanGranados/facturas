@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { defaultBackupSettings, newClient, newInvoice, newInvoiceItem, newWithholding, type AccountAccess, type User } from '#lib/domain';
 import { AppError } from './errors';
-import type { AttachmentPort, BackupPort, DocumentPort, ExportPort, InvoicePort } from './ports';
-import { BackupService, ClientService, ExportService, InvoiceService, WithholdingService } from './services';
+import type { AttachmentPort, BackupPort, DocumentPort, ExchangeRatePort, ExportPort, InvoicePort } from './ports';
+import { BackupService, ClientService, ExchangeRateService, ExportService, InvoiceService, WithholdingService } from './services';
 import { Session } from './session';
 
 const owner: AccountAccess = { owner: { id: 1, username: 'ana', displayName: 'Ana' }, permission: 'owner' };
@@ -26,6 +26,15 @@ describe('application services', () => {
 			(e: AppError) => e.messageKey()[0] === 'invoices.export_none_selected'
 		);
 		expect(port.requestExport).not.toHaveBeenCalled();
+	});
+
+	it('passes the suggestion through and turns a throwing port into unavailable', async () => {
+		const quote = { available: true as const, rate: 36.5, source: 'BCV', sourceUrl: 'u', fetchedAt: '2026-11-25T14:00:00Z' };
+		const suggestExchangeRate = vi.fn().mockResolvedValueOnce(quote).mockRejectedValueOnce(new Error('down'));
+		const service = new ExchangeRateService({ suggestExchangeRate } as unknown as ExchangeRatePort);
+		expect(await service.suggest('USD', 'VES')).toEqual(quote);
+		expect(suggestExchangeRate).toHaveBeenCalledWith('USD', 'VES');
+		expect((await service.suggest('USD', 'VES')).available).toBe(false);
 	});
 
 	it('requests exports with the local wall clock, readers included', async () => {

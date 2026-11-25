@@ -9,6 +9,7 @@ import {
 	currencyOptions,
 	editorDocument,
 	exchangeRateFor,
+	suggestionShown,
 	locationLine,
 	nextLine,
 	numberMissing,
@@ -84,11 +85,19 @@ describe('currencies', () => {
 		expect(options.filter((option) => option.reference)).toHaveLength(1);
 	});
 
-	it('uses 1 for the reference currency and the last rate (or 0) otherwise', () => {
+	it('uses 1 for the reference currency and the suggested rate (or 0 to type) otherwise', () => {
 		expect(exchangeRateFor('usd', 'USD', 36.5)).toBe(1);
 		expect(exchangeRateFor('VES', 'USD', 36.5)).toBe(36.5);
 		expect(exchangeRateFor('VES', 'USD', null)).toBe(0);
 		expect(exchangeRateFor('VES', 'USD', undefined)).toBe(0);
+	});
+
+	it('shows the suggestion line only while the field holds the suggested rate', () => {
+		const suggestion = { rate: 36.5 };
+		expect(suggestionShown(36.5, suggestion)).toBe(true);
+		expect(suggestionShown(36.6, suggestion)).toBe(false);
+		expect(suggestionShown(0, suggestion)).toBe(false);
+		expect(suggestionShown(36.5, null)).toBe(false);
 	});
 });
 

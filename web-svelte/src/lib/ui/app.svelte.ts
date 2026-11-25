@@ -39,6 +39,7 @@ import {
 	ClientService,
 	BackupService,
 	ExportService,
+	ExchangeRateService,
 	InvoiceService,
 	SettingsService,
 	TaxService,
@@ -144,6 +145,7 @@ export class AppStore {
 	private readonly expiry: ExpiryWatcher;
 	readonly clientService: ClientService;
 	readonly invoiceService: InvoiceService;
+	readonly exchangeRateService: ExchangeRateService;
 	readonly exportService: ExportService;
 	readonly backupService: BackupService;
 	readonly settingsService: SettingsService;
@@ -240,6 +242,7 @@ export class AppStore {
 		this.sync.listen((message) => this.onPeer(message));
 		this.clientService = new ClientService(api);
 		this.invoiceService = new InvoiceService(api, api, documents);
+		this.exchangeRateService = new ExchangeRateService(api);
 		this.exportService = new ExportService(api, documents);
 		this.backupService = new BackupService(api, documents);
 		this.settingsService = new SettingsService(api);

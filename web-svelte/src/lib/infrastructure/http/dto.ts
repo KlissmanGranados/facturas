@@ -17,6 +17,8 @@ import {
 	type Backup,
 	type BackupSettings,
 	type Export,
+	type RateSuggestion,
+	RATE_UNAVAILABLE,
 	type Grant,
 	type Invoice,
 	type NewUser,
@@ -425,3 +427,21 @@ export const toBackup = (dto: BackupDto): Backup => ({
 	startedAt: dto.started_at ?? null,
 	finishedAt: dto.finished_at ?? null
 });
+
+export interface RateSuggestionDto {
+	available?: boolean;
+	rate?: number;
+	source?: string;
+	source_url?: string;
+	fetched_at?: string;
+	reason?: string;
+}
+
+/** Anything but a complete, positive suggestion is "unavailable". */
+export const toRateSuggestion = (dto: RateSuggestionDto): RateSuggestion => {
+	if (dto?.available !== true) return { available: false, reason: dto?.reason ?? 'source_unavailable' };
+	if (typeof dto.rate !== 'number' || !Number.isFinite(dto.rate) || dto.rate <= 0 || !dto.source || !dto.fetched_at) {
+		return RATE_UNAVAILABLE;
+	}
+	return { available: true, rate: dto.rate, source: dto.source, sourceUrl: dto.source_url ?? '', fetchedAt: dto.fetched_at };
+};

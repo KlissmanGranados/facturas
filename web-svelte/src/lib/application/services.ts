@@ -5,6 +5,7 @@ import {
 	emptyFilter,
 	isWritable,
 	localTimestamp,
+	RATE_UNAVAILABLE,
 	needsExchangeRate,
 	type AccountAccess,
 	type AppSettings,
@@ -19,6 +20,7 @@ import {
 	type InvoiceFilter,
 	type InvoiceItem,
 	type InvoiceStatus,
+	type RateSuggestion,
 	type NewUser,
 	type Tax,
 	type Withholding,
@@ -31,6 +33,7 @@ import type {
 	BackupPort,
 	ClientPort,
 	DocumentPort,
+	ExchangeRatePort,
 	ExportPort,
 	InvoicePort,
 	SettingsPort,
@@ -177,15 +180,6 @@ export class InvoiceService {
 		return this.invoices.nextInvoiceNumber(accountId(account));
 	}
 
-	lastExchangeRate(
-		account: AccountAccess,
-		currencyCode: string,
-		rateCurrencyCode: string,
-		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
-	): Promise<number | null> {
-		return this.invoices.lastExchangeRate(accountId(account), currencyCode, rateCurrencyCode, direction);
-	}
-
 	async delete(account: AccountAccess, invoiceId: number): Promise<void> {
 		ensureWritable(account);
 		await this.invoices.deleteInvoice(accountId(account), invoiceId);
@@ -256,6 +250,19 @@ export class InvoiceService {
  * Queued invoice ZIP exports. Every user with access to the account can
  * request, list, download and delete their own exports, readers included.
  */
+/** Looks up an automatic rate; it never throws, so the editor flow cannot break. */
+export class ExchangeRateService {
+	constructor(private readonly port: ExchangeRatePort) {}
+
+	async suggest(rateCurrencyCode: string, currencyCode: string): Promise<RateSuggestion> {
+		try {
+			return await this.port.suggestExchangeRate(rateCurrencyCode, currencyCode);
+		} catch {
+			return RATE_UNAVAILABLE;
+		}
+	}
+}
+
 export class ExportService {
 	constructor(
 		private readonly exports: ExportPort,

@@ -3,6 +3,7 @@ export * from './attachment';
 export * from './backup';
 export * from './client';
 export * from './currency';
+export * from './exchange-rate';
 export * from './export';
 export * from './filter';
 export * from './format';
