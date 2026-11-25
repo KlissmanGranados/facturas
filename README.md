@@ -25,6 +25,15 @@ El código fuente no lleva comentarios. Toda la documentación de diseño, arqui
 | [Web](docs/comments/web.md) | Cliente web vanilla JS — estructura, puertos, rutas, decisiones, pruebas |
 | [Infraestructura](docs/comments/infrastructure.md) | Docker, volúmenes, redes, puertos |
 
+## Cobrar y Pagar
+
+Las facturas tienen dos sentidos y cada uno tiene su propio menú, historial, balances y exportaciones (web y escritorio):
+
+- **Cobrar:** facturas emitidas por la cuenta (dinero que entra). Es el flujo de siempre.
+- **Pagar:** facturas recibidas de proveedores (dinero que sale). El número es el del proveedor y se escribe a mano.
+
+El inicio muestra el resumen de cada sentido y el balance neto (Cobrar − Pagar).
+
 ## Usuarios y permisos
 
 - Un usuario **admin** crea los demás usuarios (rol `admin` o `user`).
