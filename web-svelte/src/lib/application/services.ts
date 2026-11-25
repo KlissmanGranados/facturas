@@ -1,6 +1,7 @@
 import {
 	accountId,
 	billableItems,
+	DEFAULT_INVOICE_DIRECTION,
 	emptyFilter,
 	isWritable,
 	localTimestamp,
@@ -12,6 +13,7 @@ import {
 	type Export,
 	type Grant,
 	type Invoice,
+	type InvoiceDirection,
 	type InvoiceFilter,
 	type InvoiceItem,
 	type InvoiceStatus,
@@ -130,12 +132,16 @@ export class InvoiceService {
 		private readonly documents: DocumentPort
 	) {}
 
-	all(account: AccountAccess): Promise<Invoice[]> {
-		return this.search(account, emptyFilter());
+	all(account: AccountAccess, direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): Promise<Invoice[]> {
+		return this.search(account, emptyFilter(), direction);
 	}
 
-	search(account: AccountAccess, filter: InvoiceFilter): Promise<Invoice[]> {
-		return this.invoices.searchInvoices(accountId(account), filter);
+	search(
+		account: AccountAccess,
+		filter: InvoiceFilter,
+		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
+	): Promise<Invoice[]> {
+		return this.invoices.searchInvoices(accountId(account), filter, direction);
 	}
 
 	get(account: AccountAccess, invoiceId: number): Promise<Invoice> {
@@ -146,8 +152,13 @@ export class InvoiceService {
 		return this.invoices.nextInvoiceNumber(accountId(account));
 	}
 
-	lastExchangeRate(account: AccountAccess, currencyCode: string, rateCurrencyCode: string): Promise<number | null> {
-		return this.invoices.lastExchangeRate(accountId(account), currencyCode, rateCurrencyCode);
+	lastExchangeRate(
+		account: AccountAccess,
+		currencyCode: string,
+		rateCurrencyCode: string,
+		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
+	): Promise<number | null> {
+		return this.invoices.lastExchangeRate(accountId(account), currencyCode, rateCurrencyCode, direction);
 	}
 
 	async delete(account: AccountAccess, invoiceId: number): Promise<void> {
@@ -227,9 +238,14 @@ export class ExportService {
 	) {}
 
 	/** Queues a ZIP of the selected invoices named after the local time `at`. */
-	request(account: AccountAccess, invoiceIds: number[], at: Date): Promise<Export> {
+	request(
+		account: AccountAccess,
+		invoiceIds: number[],
+		at: Date,
+		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
+	): Promise<Export> {
 		if (invoiceIds.length === 0) return Promise.reject(new AppError({ kind: 'nothing_selected' }));
-		return this.exports.requestExport(accountId(account), invoiceIds, localTimestamp(at));
+		return this.exports.requestExport(accountId(account), invoiceIds, localTimestamp(at), direction);
 	}
 
 	all(account: AccountAccess): Promise<Export[]> {

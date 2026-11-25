@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { emptyFilter, isFilterActive } from '#lib/domain';
+	import { emptyFilter, isFilterActive, type InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import { icons } from '#lib/ui/icons';
@@ -7,6 +7,8 @@
 
 	const NUMBER_EXAMPLE = '000123';
 	const DOCUMENT_EXAMPLE = 'J-12345678-9';
+
+	let { direction }: { direction: InvoiceDirection } = $props();
 
 	const store = app();
 	const filter = $derived(store.invoiceFilter);
@@ -36,7 +38,7 @@
 			<input id="filter-number" class="input" bind:value={filter.invoiceNumber} placeholder={t('hint.example', { value: NUMBER_EXAMPLE })} />
 		</div>
 		<div class="field">
-			<label class="field-label" for="filter-document">{t('invoices.filter_document')}</label>
+			<label class="field-label" for="filter-document">{direction === 'received' ? t('received.filter_document') : t('invoices.filter_document')}</label>
 			<input id="filter-document" class="input" bind:value={filter.clientDocument} placeholder={t('hint.example', { value: DOCUMENT_EXAMPLE })} />
 		</div>
 		<div class="field">

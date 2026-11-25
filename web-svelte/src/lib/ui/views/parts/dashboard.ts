@@ -1,4 +1,4 @@
-import { isoDate, roundMoney, totalIn, type Invoice } from '#lib/domain';
+import { displayTotals, isoDate, roundMoney, totalIn, type DisplayTotals, type Invoice } from '#lib/domain';
 
 export interface ChartMonth {
 	year: number;
@@ -44,4 +44,31 @@ export function monthlyTotals(invoices: Invoice[], months: ChartMonth[], code: s
 /** Chart caption: every amount is in `code`, or only part of them. */
 export function amountsCaptionKey(invoices: Invoice[], code: string): string {
 	return invoices.every((invoice) => totalIn(invoice, code) !== null) ? 'dashboard.amounts_in' : 'dashboard.amounts_partial';
+}
+
+export interface DirectionSummary {
+	monthCount: number;
+	month: DisplayTotals;
+	total: DisplayTotals;
+	/** What is still unpaid: invoices with status PENDIENTE. */
+	pending: DisplayTotals;
+}
+
+/** Amounts of one direction (the list of its invoices) shown in `code`, like the single-list dashboard. */
+export function summarizeDirection(invoices: Invoice[], monthPrefixOf: string, code: string): DirectionSummary {
+	const month = inMonth(invoices, monthPrefixOf);
+	return {
+		monthCount: month.length,
+		month: displayTotals(month, code),
+		total: displayTotals(invoices, code),
+		pending: displayTotals(
+			invoices.filter((invoice) => invoice.status === 'PENDIENTE'),
+			code
+		)
+	};
+}
+
+/** Consolidated balance in the display currency: receivable minus payable. */
+export function netBalance(receivable: DisplayTotals, payable: DisplayTotals): number {
+	return roundMoney(receivable.converted - payable.converted);
 }

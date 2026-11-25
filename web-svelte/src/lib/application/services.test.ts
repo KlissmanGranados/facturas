@@ -32,7 +32,9 @@ describe('application services', () => {
 		const requestExport = vi.fn().mockResolvedValue({ id: 1 });
 		const service = new ExportService({ requestExport } as unknown as ExportPort, documents);
 		await service.request(reader, [4, 2], new Date(2026, 10, 21, 15, 30, 0));
-		expect(requestExport).toHaveBeenCalledWith(2, [4, 2], '2026-11-21T15:30:00');
+		expect(requestExport).toHaveBeenCalledWith(2, [4, 2], '2026-11-21T15:30:00', 'issued');
+		await service.request(reader, [4], new Date(2026, 10, 21, 15, 30, 0), 'received');
+		expect(requestExport).toHaveBeenLastCalledWith(2, [4], '2026-11-21T15:30:00', 'received');
 	});
 
 	it('saves billable lines, resets the rate in one currency and reports attachment problems', async () => {

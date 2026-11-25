@@ -1,4 +1,4 @@
-import type { ExportStatus, InvoiceStatus, Locale, Role } from '#lib/domain';
+import type { ExportStatus, InvoiceDirection, InvoiceStatus, Locale, Role } from '#lib/domain';
 import { t } from '#lib/i18n/index.svelte';
 
 const CURRENCY_KEYS: Record<string, string> = {
@@ -44,8 +44,13 @@ export function roleLabel(role: Role): string {
 	return t(role === 'admin' ? 'role.admin' : 'role.user');
 }
 
-export function invoiceStatusLabel(status: InvoiceStatus): string {
-	return t(INVOICE_STATUS_KEYS[status]);
+/** Pending reads "Por pagar" in Pagar (received); every other label is shared. */
+export function invoiceStatusLabel(status: InvoiceStatus, direction: InvoiceDirection = 'issued'): string {
+	return t(status === 'PENDIENTE' && direction === 'received' ? 'status.to_pay' : INVOICE_STATUS_KEYS[status]);
+}
+
+export function directionLabel(direction: InvoiceDirection): string {
+	return t(direction === 'received' ? 'direction.received' : 'direction.issued');
 }
 
 export function exportStatusLabel(status: ExportStatus): string {

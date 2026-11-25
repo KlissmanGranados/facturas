@@ -1,3 +1,5 @@
+import type { InvoiceDirection } from './invoice';
+
 export const EXPORT_STATUSES = ['processing', 'finished', 'failed', 'expired'] as const;
 /**
  * `failed` also stands for any status this client does not know, so an
@@ -19,6 +21,8 @@ export function parseExportStatus(value: string): ExportStatus {
 /** One invoice ZIP export requested by the signed-in user on an account. */
 export interface Export {
 	id: number;
+	/** Which invoices the ZIP holds: receivables (issued) or payables (received). */
+	direction: InvoiceDirection;
 	status: ExportStatus;
 	fileName: string;
 	invoiceCount: number;

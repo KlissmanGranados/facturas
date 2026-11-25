@@ -14,6 +14,20 @@ export function parseInvoiceStatus(value: string): InvoiceStatus {
 	return INVOICE_STATUSES.find((status) => status === upper) ?? DEFAULT_INVOICE_STATUS;
 }
 
+/**
+ * `issued` = Cobrar (invoices the account sends, money in); `received` = Pagar
+ * (invoices a supplier sent to the account, money out). Wire values.
+ */
+export const INVOICE_DIRECTIONS = ['issued', 'received'] as const;
+export type InvoiceDirection = (typeof INVOICE_DIRECTIONS)[number];
+export const DEFAULT_INVOICE_DIRECTION: InvoiceDirection = 'issued';
+
+/** Unknown or missing values (an older server) read as issued. */
+export function parseInvoiceDirection(value: string): InvoiceDirection {
+	const lower = value.trim().toLowerCase();
+	return INVOICE_DIRECTIONS.find((direction) => direction === lower) ?? DEFAULT_INVOICE_DIRECTION;
+}
+
 export interface InvoiceItem {
 	id: number | null;
 	invoiceId: number | null;
@@ -32,6 +46,8 @@ export function itemSubtotal(item: InvoiceItem): number {
 
 export interface Invoice {
 	id: number | null;
+	/** Immutable once saved; the counterparty (`clientId`) is the supplier when received. */
+	direction: InvoiceDirection;
 	invoiceNumber: string;
 	date: string;
 	clientId: number;
@@ -47,9 +63,10 @@ export interface Invoice {
 	status: InvoiceStatus;
 }
 
-export function newInvoice(): Invoice {
+export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): Invoice {
 	return {
 		id: null,
+		direction,
 		invoiceNumber: '',
 		date: isoDate(new Date()),
 		clientId: 0,

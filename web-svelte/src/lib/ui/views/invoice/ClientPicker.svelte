@@ -14,6 +14,7 @@
 
 	const editor = $derived(store.editor);
 	const picked = $derived(store.client(editor.invoice.clientId));
+	const received = $derived(editor.invoice.direction === 'received');
 	const shown = $derived(store.clients.filter((client) => client.id !== null && clientMatches(client, editor.clientQuery)));
 
 	async function toggle() {
@@ -60,9 +61,9 @@
 				aria-label={t('editor.client_search')}
 			/>
 			<hr />
-			<div class="options" role="listbox" aria-label={t('editor.select_client')}>
+			<div class="options" role="listbox" aria-label={received ? t('editor.select_supplier') : t('editor.select_client')}>
 				{#if store.clients.length === 0}
-					<p class="warning">{t('editor.no_clients')}</p>
+					<p class="warning">{received ? t('editor.no_suppliers') : t('editor.no_clients')}</p>
 				{:else}
 					{#each shown as client (client.id)}
 						{@const id = client.id ?? 0}

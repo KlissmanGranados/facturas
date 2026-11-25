@@ -179,3 +179,18 @@ All dynamic text goes through `textContent` or `createTextNode` (the `h()` helpe
 - Reading the download file name from `Content-Disposition` across origins requires the backend to list it in `Access-Control-Expose-Headers`; without it the client falls back to the stored `file_name` (attachments and exports).
 - Lists are loaded whole and paged on the client (the contract has no server pagination).
 - Out of scope by A4: password change, user deactivation, admin access to other users' data.
+
+## Cobrar / Pagar in `web-svelte/` (issued and received invoices)
+
+The SvelteKit client (`web-svelte/`) separates receivables (`direction: "issued"`, menu Cobrar) from payables (`"received"`, menu Pagar). The same components serve both; the direction is a parameter, never a second copy of a view.
+
+| Topic | Decision |
+|-------|----------|
+| Navigation | Inicio, group Cobrar (list `/invoices`, "Crear factura"), group Pagar (list `/payables`, "Registrar factura"), then Exportaciones, Clientes, Impuestos, Compartir, Configuración. `/invoices` keeps its address so existing links work |
+| Editor | `/editor` is issued; `/editor?direction=received` opens a received draft. Editing a saved invoice follows its stored direction (immutable). Received: the number is typed (required, nothing suggested, `next-number` is not called), the counterparty reads "Proveedor", pending reads "Por pagar" (`status.to_pay`) |
+| Requests | The `direction` parameter or body field is sent only for `received`; the server defaults to `issued`, so issued requests are byte-identical to before. Applies to the list, `last-rate` and the export request; create always writes `direction` |
+| Lists | One filter/results/selection state follows `store.listDirection`; entering the other list starts its filters over. The export button sends the direction of the list on screen |
+| Dashboard | Cards per direction (month amount, month count, total, pending = status `PENDIENTE`), net balance = total receivable minus total payable (both converted to the account currency; amounts without a rate stay per currency in each card note), 6-month chart with both series, latest invoices of both directions with a type column, one CSV export per direction. Balances are computed client-side from the per-direction lists (there is no balances endpoint) |
+| CSV | Same columns for both; the counterparty header is `csv.supplier` ("Proveedor" / "Supplier") for received |
+| Exports view | A column shows the direction of each export |
+| i18n | Literal keys only, direction mapped with explicit ternaries/maps. New keys live in `lib/i18n/locales/{es,en}.json`; desktop's catalogs are synced in a later phase |

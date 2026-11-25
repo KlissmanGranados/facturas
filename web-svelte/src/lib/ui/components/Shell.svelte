@@ -5,15 +5,11 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
-	import { paths } from '../paths';
+	import { editorPath, paths } from '../paths';
+	import NavGroup, { type GroupItem } from './NavGroup.svelte';
 
 	let { children }: { children: Snippet } = $props();
 	const store = app();
-
-	interface Entry {
-		href: string;
-		label: string;
-	}
 
 	const editorLabel = $derived.by(() => {
 		const editor = store.editor;
@@ -25,10 +21,21 @@
 		store.canWrite && (page.url.pathname === paths.editor || store.editor.isDirty || store.editor.isEditing)
 	);
 
+	/** One top-bar item: a link, or a group menu (Cobrar / Pagar). */
+	type Entry = { href: string; label: string } | { group: true; label: string; items: GroupItem[]; active: boolean };
+
+	function group(label: string, list: string, create: string, direction: 'issued' | 'received', listLabel: string): Entry {
+		const items: GroupItem[] = [{ label: listLabel, href: list }];
+		if (store.canWrite) items.push({ label: create, onpick: () => store.newInvoice(direction) });
+		const editing = page.url.pathname === paths.editor && store.editor.invoice.direction === direction;
+		return { group: true, label, items, active: isActive(list) || editing };
+	}
+
 	const entries = $derived.by(() => {
 		const list: Entry[] = [
 			{ href: paths.home, label: t('nav.home') },
-			{ href: paths.invoices, label: t('nav.invoices') },
+			group(t('nav.receivables'), paths.invoices, t('action.create_invoice'), 'issued', t('nav.invoices')),
+			group(t('nav.payables'), paths.payables, t('nav.record_invoice'), 'received', t('nav.received_invoices')),
 			{ href: paths.exports, label: t('nav.exports') },
 			{ href: paths.clients, label: t('nav.clients') },
 			{ href: paths.taxes, label: t('nav.taxes') },
@@ -36,7 +43,7 @@
 		];
 		if (store.isAdmin) list.push({ href: paths.users, label: t('nav.users') });
 		list.push({ href: paths.settings, label: t('nav.settings') });
-		if (showEditorTab) list.splice(2, 0, { href: paths.editor, label: editorLabel });
+		if (showEditorTab) list.splice(3, 0, { href: editorPath(store.editor.invoice.direction), label: editorLabel });
 		return list;
 	});
 
@@ -51,7 +58,8 @@
 	}
 
 	function isActive(href: string): boolean {
-		return href === paths.home ? page.url.pathname === href : page.url.pathname.startsWith(href);
+		const path = href.split('?')[0];
+		return path === paths.home ? page.url.pathname === path : page.url.pathname.startsWith(path);
 	}
 </script>
 
@@ -60,8 +68,12 @@
 		<span class="brand" title={brandTip}>{icons.brand}</span>
 		<strong class="app-name">{t('app.name')}</strong>
 		<nav aria-label={t('app.name')}>
-			{#each entries as entry (entry.href)}
-				<a href={entry.href} class="tab" class:active={isActive(entry.href)} aria-current={isActive(entry.href) ? 'page' : undefined}>{entry.label}</a>
+			{#each entries as entry (entry.label)}
+				{#if 'group' in entry}
+					<NavGroup label={entry.label} items={entry.items} active={entry.active} />
+				{:else}
+					<a href={entry.href} class="tab" class:active={isActive(entry.href)} aria-current={isActive(entry.href) ? 'page' : undefined}>{entry.label}</a>
+				{/if}
 			{/each}
 		</nav>
 		<div class="spacer"></div>

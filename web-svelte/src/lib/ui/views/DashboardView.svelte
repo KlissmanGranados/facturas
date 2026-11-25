@@ -1,14 +1,23 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { displayDate, isoDate, total } from '#lib/domain';
+	import { displayDate, isoDate, total, type Invoice } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
+	import { directionLabel } from '../labels';
 	import { paths } from '../paths';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import StatCard from '../components/StatCard.svelte';
-	import { amountsCaptionKey, inMonth, lastMonths, monthKey, monthlyTotals, monthPrefix } from './parts/dashboard';
+	import {
+		amountsCaptionKey,
+		lastMonths,
+		monthKey,
+		monthlyTotals,
+		monthPrefix,
+		netBalance,
+		summarizeDirection
+	} from './parts/dashboard';
 
 	const CHART_MONTHS = 6;
 	const RECENT_COUNT = 6;
@@ -17,15 +26,22 @@
 
 	const store = app();
 	const today = new Date();
+	const prefix = monthPrefix(today);
 
-	const monthInvoices = $derived(inMonth(store.invoices, monthPrefix(today)));
-	const monthTotals = $derived(store.displayTotals(monthInvoices));
-	const grandTotals = $derived(store.displayTotals(store.invoices));
+	const code = $derived(store.settings.currencyCode);
+	const receivable = $derived(summarizeDirection(store.invoices, prefix, code));
+	const payable = $derived(summarizeDirection(store.receivedInvoices, prefix, code));
+	const net = $derived(netBalance(receivable.total, payable.total));
 	const months = lastMonths(today, CHART_MONTHS);
-	const chartTotals = $derived(monthlyTotals(store.invoices, months, store.settings.currencyCode));
-	const chartMax = $derived(Math.max(0, ...chartTotals));
-	const caption = $derived(t(amountsCaptionKey(store.invoices, store.settings.currencyCode), { code: store.settings.currencyCode }));
-	const recent = $derived(store.invoices.slice(0, RECENT_COUNT));
+	const receivableSeries = $derived(monthlyTotals(store.invoices, months, code));
+	const payableSeries = $derived(monthlyTotals(store.receivedInvoices, months, code));
+	const chartMax = $derived(Math.max(0, ...receivableSeries, ...payableSeries));
+	const caption = $derived(t(amountsCaptionKey([...store.invoices, ...store.receivedInvoices], code), { code }));
+	const recent = $derived(
+		[...store.invoices, ...store.receivedInvoices]
+			.sort((a, b) => b.date.localeCompare(a.date) || (b.id ?? 0) - (a.id ?? 0))
+			.slice(0, RECENT_COUNT)
+	);
 
 	let hovered = $state<number | null>(null);
 
@@ -39,6 +55,12 @@
 	function exportAll() {
 		store.exportCsv($state.snapshot(store.invoices), t('file.export_all'));
 	}
+
+	function exportAllReceived() {
+		store.exportCsv($state.snapshot(store.receivedInvoices), t('file.export_received'), 'received');
+	}
+
+	const clientOf = (invoice: Invoice) => store.clientLabel(invoice.clientId, invoice.direction);
 </script>
 
 <div class="page">
@@ -46,41 +68,91 @@
 		{#snippet actions()}
 			{#if store.canWrite}
 				<button type="button" class="btn btn-primary" onclick={() => store.newInvoice()}>{t('action.create_invoice')}</button>
+				<button type="button" class="btn" onclick={() => store.newInvoice('received')}>{t('nav.record_invoice')}</button>
 			{/if}
 		{/snippet}
 	</PageHeader>
 
+	<h2 class="section-title">{t('dashboard.receivable_title')}</h2>
 	<div class="stats">
 		<StatCard
 			icon={icons.money}
 			label={t('dashboard.month_billed')}
-			value={store.money(monthTotals.converted)}
-			note={store.othersText(monthTotals, LINE_SEPARATOR)}
+			value={store.money(receivable.month.converted)}
+			note={store.othersText(receivable.month, LINE_SEPARATOR)}
 		/>
-		<StatCard icon={icons.document} label={t('dashboard.month_count')} value={String(monthInvoices.length)} tone="success" />
+		<StatCard icon={icons.document} label={t('dashboard.month_count')} value={String(receivable.monthCount)} tone="success" />
 		<StatCard
 			icon={icons.chart}
 			label={t('dashboard.total_billed')}
-			value={store.money(grandTotals.converted)}
-			note={store.othersText(grandTotals, LINE_SEPARATOR)}
+			value={store.money(receivable.total.converted)}
+			note={store.othersText(receivable.total, LINE_SEPARATOR)}
 			tone="warning"
+		/>
+		<StatCard
+			icon={icons.money}
+			label={t('dashboard.pending_receivable')}
+			value={store.money(receivable.pending.converted)}
+			note={store.othersText(receivable.pending, LINE_SEPARATOR)}
+		/>
+	</div>
+
+	<h2 class="section-title">{t('dashboard.payable_title')}</h2>
+	<div class="stats">
+		<StatCard
+			icon={icons.money}
+			label={t('dashboard.month_paid_out')}
+			value={store.money(payable.month.converted)}
+			note={store.othersText(payable.month, LINE_SEPARATOR)}
+			tone="danger"
+		/>
+		<StatCard icon={icons.document} label={t('dashboard.month_count')} value={String(payable.monthCount)} tone="success" />
+		<StatCard
+			icon={icons.chart}
+			label={t('dashboard.total_received')}
+			value={store.money(payable.total.converted)}
+			note={store.othersText(payable.total, LINE_SEPARATOR)}
+			tone="warning"
+		/>
+		<StatCard
+			icon={icons.money}
+			label={t('dashboard.pending_payable')}
+			value={store.money(payable.pending.converted)}
+			note={store.othersText(payable.pending, LINE_SEPARATOR)}
+			tone="danger"
+		/>
+	</div>
+
+	<div class="stats">
+		<StatCard
+			icon={icons.chart}
+			label={t('dashboard.net_balance')}
+			value={store.money(net)}
+			note={t('dashboard.net_hint')}
+			tone={net < 0 ? 'danger' : 'success'}
 		/>
 		<StatCard icon={icons.people} label={t('nav.clients')} value={String(store.clients.length)} />
 	</div>
 
 	<div class="panels">
 		<section class="card">
-			<h2 class="section-title">{t('dashboard.chart_title')}</h2>
+			<h2 class="section-title">{t('dashboard.chart_title_both')}</h2>
 			<p class="caption muted">{caption}</p>
-			<div class="chart" role="img" aria-label={t('dashboard.chart_title')} onmouseleave={() => (hovered = null)}>
+			<div class="legend">
+				<span class="key receivable">{t('dashboard.receivable_title')}</span>
+				<span class="key payable">{t('dashboard.payable_title')}</span>
+			</div>
+			<div class="chart" role="img" aria-label={t('dashboard.chart_title_both')} onmouseleave={() => (hovered = null)}>
 				{#each months as month, index (month.prefix)}
-					{@const value = chartTotals[index]}
 					{@const current = index === months.length - 1}
 					{@const showValue = hovered === index || (current && hovered === null)}
 					<div class="slot" role="presentation" onmouseenter={() => (hovered = index)}>
 						<div class="plot">
-							<div class="bar" class:strong={current || hovered === index} style:height={barHeight(value)}>
-								{#if showValue}<span class="value">{store.money(value)}</span>{/if}
+							<div class="bar receivable" class:strong={current || hovered === index} style:height={barHeight(receivableSeries[index])}>
+								{#if showValue}<span class="value">{store.money(receivableSeries[index])}</span>{/if}
+							</div>
+							<div class="bar payable" class:strong={current || hovered === index} style:height={barHeight(payableSeries[index])}>
+								{#if showValue}<span class="value">{store.money(payableSeries[index])}</span>{/if}
 							</div>
 						</div>
 						<span class="month muted">{[...t(monthKey(month.month))].slice(0, SHORT_MONTH_CHARS).join('')}</span>
@@ -91,11 +163,12 @@
 
 		<section class="card">
 			<div class="row">
-				<h2 class="section-title">{t('dashboard.recent')}</h2>
+				<h2 class="section-title">{t('dashboard.recent_both')}</h2>
 				<span class="spacer"></span>
 				<button type="button" class="link" onclick={() => goto(paths.invoices)}>{t('dashboard.see_all')}</button>
+				<button type="button" class="link" onclick={() => goto(paths.payables)}>{t('dashboard.see_all_payables')}</button>
 			</div>
-			{#if store.invoices.length === 0}
+			{#if recent.length === 0}
 				<EmptyState icon={icons.document} title={t('invoices.empty_title')} message={t('invoices.empty_message')} />
 			{:else}
 				<div class="table-wrap">
@@ -103,15 +176,17 @@
 						<thead>
 							<tr>
 								<th>{t('col.date')}</th>
+								<th>{t('col.direction')}</th>
 								<th>{t('col.number')}</th>
-								<th>{t('col.client')}</th>
+								<th>{t('col.client')} / {t('counterparty.supplier')}</th>
 								<th class="num">{t('col.total')}</th>
 							</tr>
 						</thead>
 						<tbody>
-							{#each recent as invoice (invoice.id)}
+							{#each recent as invoice (`${invoice.direction}-${invoice.id}`)}
 								<tr>
 									<td class="muted">{displayDate(invoice.date)}</td>
+									<td><span class="badge {invoice.direction === 'received' ? 'warning' : 'accent'}">{directionLabel(invoice.direction)}</span></td>
 									<td>
 										<button
 											type="button"
@@ -120,7 +195,7 @@
 											onclick={() => invoice.id !== null && store.openDetail(invoice.id)}>{invoice.invoiceNumber}</button
 										>
 									</td>
-									<td class="client" title={store.clientLabel(invoice.clientId)}>{store.clientLabel(invoice.clientId)}</td>
+									<td class="client" title={clientOf(invoice)}>{clientOf(invoice)}</td>
 									<td class="num strong">{store.invoiceMoney(invoice, total(invoice))}</td>
 								</tr>
 							{/each}
@@ -136,7 +211,12 @@
 			<h2 class="section-title">{t('dashboard.export_title')}</h2>
 			<p class="muted">{t('dashboard.export_hint')}</p>
 		</div>
-		<button type="button" class="btn" disabled={store.invoices.length === 0} onclick={exportAll}>{icons.download} {t('dashboard.export_all')}</button>
+		<div class="row">
+			<button type="button" class="btn" disabled={store.invoices.length === 0} onclick={exportAll}>{icons.download} {t('dashboard.export_all')}</button>
+			<button type="button" class="btn" disabled={store.receivedInvoices.length === 0} onclick={exportAllReceived}>
+				{icons.download} {t('dashboard.export_all_payables')}
+			</button>
+		</div>
 	</section>
 </div>
 
@@ -196,13 +276,41 @@
 		border-bottom: 1px solid var(--border);
 	}
 
+	.plot {
+		gap: 3px;
+	}
+
+	.legend {
+		display: flex;
+		gap: var(--space-md);
+		font-size: 12.5px;
+	}
+
+	.key::before {
+		content: '';
+		display: inline-block;
+		width: 10px;
+		height: 10px;
+		margin-right: 6px;
+		border-radius: 2px;
+		background: var(--accent);
+	}
+
+	.key.payable::before {
+		background: var(--warning);
+	}
+
 	.bar {
 		position: relative;
-		width: 50%;
-		max-width: 46px;
+		width: 28%;
+		max-width: 24px;
 		border-radius: 6px 6px 0 0;
 		background: var(--accent);
 		opacity: 0.45;
+	}
+
+	.bar.payable {
+		background: var(--warning);
 	}
 
 	.bar.strong {

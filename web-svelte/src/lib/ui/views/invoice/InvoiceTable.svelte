@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { displayDate, isFilterActive, total, totalIn, type Invoice } from '#lib/domain';
+	import { displayDate, isFilterActive, total, totalIn, type Invoice, type InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, PAGE_SIZE } from '#lib/ui/app.svelte';
 	import { icons } from '#lib/ui/icons';
@@ -11,7 +11,10 @@
 	import ActionMenu from './ActionMenu.svelte';
 	import { rowStatus, sameCurrency } from './rules';
 
+	let { direction }: { direction: InvoiceDirection } = $props();
+
 	const store = app();
+	const received = $derived(direction === 'received');
 
 	const filtered = $derived(isFilterActive(store.invoiceFilter));
 	const results = $derived(store.invoiceResults);
@@ -50,7 +53,11 @@
 		{#if filtered}
 			<EmptyState icon={icons.noResults} title={t('empty.no_results')} message={t('invoices.empty_filtered')} />
 		{:else}
-			<EmptyState icon={icons.document} title={t('invoices.empty_title')} message={t('invoices.empty_message')} />
+			<EmptyState
+				icon={icons.document}
+				title={received ? t('received.empty_title') : t('invoices.empty_title')}
+				message={received ? t('received.empty_message') : t('invoices.empty_message')}
+			/>
 		{/if}
 	{:else}
 		<div class="table-wrap">
@@ -69,7 +76,7 @@
 						</th>
 						<th>{t('col.date')}</th>
 						<th>{t('col.number')}</th>
-						<th>{t('col.client')}</th>
+						<th>{received ? t('counterparty.supplier') : t('col.client')}</th>
 						<th>{t('col.status')}</th>
 						<th class="num">{t('col.total')}</th>
 						<th><span class="sr-only">{t('col.actions')}</span></th>
@@ -101,14 +108,14 @@
 									<strong class="truncate">{client.name}</strong>
 									<div class="muted small">{client.documentType} {client.documentNumber}</div>
 								{:else}
-									<span class="muted">{t('client.fallback', { id: invoice.clientId })}</span>
+									<span class="muted">{store.clientLabel(invoice.clientId, direction)}</span>
 								{/if}
 							</td>
 							<td>
 								<div class="row nowrap-row">
-									<InvoiceStatusBadge status={invoice.status} />
+									<InvoiceStatusBadge status={invoice.status} {direction} />
 									{#if rowStatus(invoice, store.editor) === 'unsaved'}
-										<EditorStatusBadge status="unsaved" />
+										<EditorStatusBadge status="unsaved" {direction} />
 									{/if}
 								</div>
 							</td>
@@ -125,7 +132,7 @@
 										{#snippet trigger()}<strong>{icons.more}</strong>{/snippet}
 										<button type="button" role="menuitem" onclick={() => store.downloadInvoicePdf(invoice)}>{icons.download} {t('action.download')}</button>
 										{#if store.canWrite}
-											<InvoiceStatusMenu current={invoice.status} onpick={(status) => store.setInvoiceStatus(id, status)} />
+											<InvoiceStatusMenu current={invoice.status} {direction} onpick={(status) => store.setInvoiceStatus(id, status)} />
 											<hr />
 											<button type="button" role="menuitem" onclick={() => store.editInvoice(id)}>{icons.edit} {t('action.edit')}</button>
 											<hr />

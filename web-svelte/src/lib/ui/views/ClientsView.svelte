@@ -35,6 +35,7 @@
 
 	/** Shows the invoices of the client: the filters start over with its document. */
 	async function seeInvoices(client: Client) {
+		store.listDirection = 'issued';
 		store.invoiceFilter = { ...emptyFilter(), clientDocument: client.documentNumber };
 		await store.searchInvoicesAnew();
 		await goto(paths.invoices);

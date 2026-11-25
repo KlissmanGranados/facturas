@@ -1,13 +1,24 @@
-import { itemSubtotal, subtotal, taxAmount, taxesTotal, total, totalIn, type Client, type Invoice } from '#lib/domain';
+import {
+	DEFAULT_INVOICE_DIRECTION,
+	itemSubtotal,
+	subtotal,
+	taxAmount,
+	taxesTotal,
+	total,
+	totalIn,
+	type Client,
+	type Invoice,
+	type InvoiceDirection
+} from '#lib/domain';
 
 const UTF8_BOM = '\u{feff}';
 const TAX_SEPARATOR = ' | ';
 const LINE_BREAK = '\r\n';
 
-const HEADER_KEYS = [
-	'csv.number',
-	'csv.date',
-	'csv.client',
+/** Columns before and after the counterparty one, whose header depends on the direction. */
+const HEADER_KEYS_BEFORE = ['csv.number', 'csv.date'];
+const COUNTERPARTY_KEY: Record<InvoiceDirection, string> = { issued: 'csv.client', received: 'csv.supplier' };
+const HEADER_KEYS_AFTER = [
 	'csv.document',
 	'csv.description',
 	'csv.quantity',
@@ -35,9 +46,19 @@ const fixed2 = (value: number) => value.toFixed(2);
  * One row per invoice line (invoice columns repeated), the header in the
  * active language and a UTF-8 BOM so spreadsheets read accents correctly.
  */
-export function invoicesCsv(invoices: Invoice[], clients: Client[], displayCode: string, t: Translate): string {
+export function invoicesCsv(
+	invoices: Invoice[],
+	clients: Client[],
+	displayCode: string,
+	t: Translate,
+	direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
+): string {
 	const byId = new Map(clients.filter((c) => c.id !== null).map((c) => [c.id as number, c]));
-	const header = [...HEADER_KEYS.map((key) => t(key)), t('csv.total_in', { code: displayCode }), t('csv.notes')];
+	const header = [
+		...[...HEADER_KEYS_BEFORE, COUNTERPARTY_KEY[direction], ...HEADER_KEYS_AFTER].map((key) => t(key)),
+		t('csv.total_in', { code: displayCode }),
+		t('csv.notes')
+	];
 	const rows: string[][] = [header];
 	for (const invoice of invoices) {
 		const client = byId.get(invoice.clientId);

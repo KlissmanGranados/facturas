@@ -6,6 +6,7 @@ import type {
 	Export,
 	Grant,
 	Invoice,
+	InvoiceDirection,
 	InvoiceFilter,
 	InvoiceStatus,
 	Locale,
@@ -13,7 +14,7 @@ import type {
 	Tax,
 	User
 } from '#lib/domain';
-import { DEFAULT_LOCALE } from '#lib/domain';
+import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
 import type { Api, LoginResult } from '#lib/application/ports';
 import * as dto from './dto';
@@ -24,6 +25,11 @@ const UNAUTHORIZED = 401;
 
 type Query = Record<string, string>;
 type Fetch = typeof fetch;
+
+/** The server defaults to issued, so only received requests carry the parameter. */
+function directionQuery(direction: InvoiceDirection): { direction?: InvoiceDirection } {
+	return direction === DEFAULT_INVOICE_DIRECTION ? {} : { direction };
+}
 
 /** Maps a non-2xx answer to an AppError using the `{ error: { code, message } }` envelope. */
 export function mapError(status: number, body: string): AppError {
@@ -184,7 +190,11 @@ export class HttpApi implements Api {
 		return this.remove(routes.accountItem(accountId, routes.TAXES, taxId));
 	}
 
-	async searchInvoices(accountId: number, filter: InvoiceFilter): Promise<Invoice[]> {
+	async searchInvoices(
+		accountId: number,
+		filter: InvoiceFilter,
+		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
+	): Promise<Invoice[]> {
 		const query: Query = {};
 		const pairs: [string, string][] = [
 			['number', filter.invoiceNumber],
@@ -193,6 +203,7 @@ export class HttpApi implements Api {
 			['date_to', filter.dateTo]
 		];
 		for (const [name, value] of pairs) if (value.trim()) query[name] = value.trim();
+		Object.assign(query, directionQuery(direction));
 		return (await this.get<dto.InvoiceDto[]>(routes.account(accountId, routes.INVOICES), query)).map(dto.toInvoice);
 	}
 
@@ -204,11 +215,17 @@ export class HttpApi implements Api {
 		return (await this.get<{ invoice_number: string }>(routes.invoiceAction(accountId, '/next-number'))).invoice_number;
 	}
 
-	async lastExchangeRate(accountId: number, currencyCode: string, rateCurrencyCode: string): Promise<number | null> {
+	async lastExchangeRate(
+		accountId: number,
+		currencyCode: string,
+		rateCurrencyCode: string,
+		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
+	): Promise<number | null> {
 		const path = routes.invoiceAction(accountId, '/last-rate');
 		const answer = await this.get<{ exchange_rate?: number | null }>(path, {
 			currency_code: currencyCode,
-			rate_currency_code: rateCurrencyCode
+			rate_currency_code: rateCurrencyCode,
+			...directionQuery(direction)
 		});
 		return answer.exchange_rate ?? null;
 	}
@@ -237,9 +254,14 @@ export class HttpApi implements Api {
 		return dto.toInvoice(await this.write<dto.InvoiceDto>('PUT', path, { status }));
 	}
 
-	async requestExport(accountId: number, invoiceIds: number[], localTimestamp: string): Promise<Export> {
+	async requestExport(
+		accountId: number,
+		invoiceIds: number[],
+		localTimestamp: string,
+		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
+	): Promise<Export> {
 		const path = routes.invoiceAction(accountId, '/export');
-		const body = { invoice_ids: invoiceIds, local_timestamp: localTimestamp };
+		const body = { invoice_ids: invoiceIds, local_timestamp: localTimestamp, ...directionQuery(direction) };
 		return dto.toExport(await this.write<dto.ExportDto>('POST', path, body));
 	}
 

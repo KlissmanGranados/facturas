@@ -13,6 +13,7 @@ import {
 
 const exp = (id: number, status: ExportStatus): Export => ({
 	id,
+	direction: 'issued',
 	status,
 	fileName: '',
 	invoiceCount: 0,

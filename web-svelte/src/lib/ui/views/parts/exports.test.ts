@@ -5,6 +5,7 @@ import { availableUntil, availableUntilIn, exportStatusTone, reloadExports, size
 function exportWith(fields: Partial<Export> = {}): Export {
 	return {
 		id: 1,
+		direction: 'issued',
 		status: 'finished',
 		fileName: 'facturas.zip',
 		invoiceCount: 2,

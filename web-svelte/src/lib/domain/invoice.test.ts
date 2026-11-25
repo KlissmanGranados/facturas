@@ -6,6 +6,7 @@ import {
 	needsExchangeRate,
 	newInvoice,
 	newInvoiceItem,
+	parseInvoiceDirection,
 	parseInvoiceStatus,
 	subtotal,
 	taxesTotal,
@@ -127,5 +128,16 @@ describe('invoice', () => {
 			{ ...newInvoiceItem(), description: '   ' }
 		];
 		expect(billableItems(items).map((i) => i.description)).toEqual(['a']);
+	});
+});
+
+describe('invoice direction', () => {
+	it('defaults to issued and reads unknown values as issued', () => {
+		expect(newInvoice().direction).toBe('issued');
+		expect(newInvoice('received').direction).toBe('received');
+		expect(parseInvoiceDirection('received')).toBe('received');
+		expect(parseInvoiceDirection(' RECEIVED ')).toBe('received');
+		expect(parseInvoiceDirection('')).toBe('issued');
+		expect(parseInvoiceDirection('nonsense')).toBe('issued');
 	});
 });

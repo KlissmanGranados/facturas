@@ -112,4 +112,55 @@ describe('HttpApi', () => {
 		}) as typeof fetch);
 		await expect(api.accounts()).rejects.toSatisfy((error: AppError) => error.detail.kind === 'transport');
 	});
+
+	describe('direction', () => {
+		const wire = { id: 1, invoice_number: 'F-9', date: '2026-11-21', client_id: 3, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
+
+		it('keeps the issued requests exactly as before and scopes the received ones', async () => {
+			const { calls, api } = fakeServer(200, []);
+			await api.searchInvoices(3, emptyFilter());
+			await api.searchInvoices(3, emptyFilter(), 'issued');
+			await api.searchInvoices(3, { ...emptyFilter(), invoiceNumber: '7' }, 'received');
+			expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/3/invoices');
+			expect(calls[1].url).toBe('http://h:8080/api/v1/accounts/3/invoices');
+			expect(calls[2].url).toBe('http://h:8080/api/v1/accounts/3/invoices?number=7&direction=received');
+		});
+
+		it('scopes the last rate lookup by direction', async () => {
+			const { calls, api } = fakeServer(200, { exchange_rate: 40 });
+			await api.lastExchangeRate(3, 'VES', 'USD');
+			await api.lastExchangeRate(3, 'VES', 'USD', 'received');
+			expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/3/invoices/last-rate?currency_code=VES&rate_currency_code=USD');
+			expect(calls[1].url).toBe(
+				'http://h:8080/api/v1/accounts/3/invoices/last-rate?currency_code=VES&rate_currency_code=USD&direction=received'
+			);
+		});
+
+		it('sends the direction of an export only when it is received', async () => {
+			const { calls, api } = fakeServer(200, { id: 4, status: 'processing' });
+			await api.requestExport(2, [5], '2026-11-21T15:30:00');
+			await api.requestExport(2, [5], '2026-11-21T15:30:00', 'received');
+			expect(calls[0].body).toEqual({ invoice_ids: [5], local_timestamp: '2026-11-21T15:30:00' });
+			expect(calls[1].body).toEqual({ invoice_ids: [5], local_timestamp: '2026-11-21T15:30:00', direction: 'received' });
+		});
+
+		it('reads the direction of invoices and exports, missing or unknown meaning issued', async () => {
+			const received = fakeServer(200, { ...wire, direction: 'received' });
+			expect((await received.api.getInvoice(2, 1)).direction).toBe('received');
+			const legacy = fakeServer(200, wire);
+			expect((await legacy.api.getInvoice(2, 1)).direction).toBe('issued');
+			const odd = fakeServer(200, { id: 1, status: 'finished', direction: 'received' });
+			expect((await odd.api.getExport(2, 1)).direction).toBe('received');
+			const plain = fakeServer(200, { id: 1, status: 'finished' });
+			expect((await plain.api.getExport(2, 1)).direction).toBe('issued');
+		});
+
+		it('writes the direction of a new invoice', async () => {
+			const { calls, api } = fakeServer(200, { ...wire, direction: 'received' });
+			await api.createInvoice(2, { ...newInvoice('received'), invoiceNumber: 'F-9' });
+			expect(calls[0].body).toMatchObject({ direction: 'received', invoice_number: 'F-9' });
+			await api.createInvoice(2, newInvoice());
+			expect(calls[1].body).toMatchObject({ direction: 'issued' });
+		});
+	});
 });

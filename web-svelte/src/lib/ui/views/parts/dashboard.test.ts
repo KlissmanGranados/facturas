@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { newInvoice, type Invoice } from '#lib/domain';
-import { amountsCaptionKey, inMonth, lastMonths, monthKey, monthlyTotals, monthPrefix } from './dashboard';
+import { amountsCaptionKey, inMonth, lastMonths, monthKey, monthlyTotals, monthPrefix, netBalance, summarizeDirection } from './dashboard';
 
 const invoice = (date: string, price: number, fields: Partial<Invoice> = {}): Invoice => ({
 	...newInvoice(),
@@ -42,5 +42,44 @@ describe('dashboard', () => {
 		expect(
 			amountsCaptionKey([invoice('2026-11-02', 1, { currencyCode: 'EUR', rateCurrencyCode: 'EUR' })], 'USD')
 		).toBe('dashboard.amounts_partial');
+	});
+});
+
+describe('dashboard per direction', () => {
+	const issued = [
+		invoice('2026-11-02', 100),
+		invoice('2026-10-05', 50, { status: 'PAGADA' }),
+		invoice('2026-11-03', 10, { currencyCode: 'EUR', currencySymbol: '€', rateCurrencyCode: 'EUR' })
+	];
+	const received = [invoice('2026-11-04', 30, { direction: 'received' }), invoice('2026-11-05', 20, { direction: 'received', status: 'PAGADA' })];
+
+	it('summarizes the month, the total and what is still pending', () => {
+		const summary = summarizeDirection(issued, '2026-11', 'USD');
+		expect(summary.monthCount).toBe(2);
+		expect(summary.month.converted).toBe(100);
+		expect(summary.month.others).toEqual([{ code: 'EUR', symbol: '€', amount: 10 }]);
+		expect(summary.total.converted).toBe(150);
+		expect(summary.pending.converted).toBe(100);
+		expect(summary.pending.others).toEqual([{ code: 'EUR', symbol: '€', amount: 10 }]);
+	});
+
+	it('keeps the two directions independent and nets receivable minus payable', () => {
+		const receivable = summarizeDirection(issued, '2026-11', 'USD');
+		const payable = summarizeDirection(received, '2026-11', 'USD');
+		expect(payable.month.converted).toBe(50);
+		expect(payable.total.converted).toBe(50);
+		expect(payable.pending.converted).toBe(30);
+		expect(netBalance(receivable.total, payable.total)).toBe(100);
+		expect(netBalance(payable.total, receivable.total)).toBe(-100);
+	});
+
+	it('charts both series over the same months', () => {
+		const months = lastMonths(new Date(2026, 10, 21), 6);
+		expect(monthlyTotals(issued, months, 'USD')).toEqual([0, 0, 0, 0, 50, 100]);
+		expect(monthlyTotals(received, months, 'USD')).toEqual([0, 0, 0, 0, 0, 50]);
+	});
+
+	it('still counts an issued-only list as before', () => {
+		expect(summarizeDirection([], '2026-11', 'USD')).toMatchObject({ monthCount: 0, month: { converted: 0 }, pending: { converted: 0 } });
 	});
 });

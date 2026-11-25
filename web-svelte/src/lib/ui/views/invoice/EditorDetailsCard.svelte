@@ -14,7 +14,9 @@
 	const editor = $derived(store.editor);
 	const invoice = $derived(editor.invoice);
 	const options = $derived(currencyOptions(invoice, store.settings, currencyName));
-	const canReset = $derived(!editor.isEditing && invoice.invoiceNumber !== editor.suggestedNumber);
+	const received = $derived(invoice.direction === 'received');
+	/** Received numbers are typed by the user: nothing is suggested. */
+	const canReset = $derived(!received && !editor.isEditing && invoice.invoiceNumber !== editor.suggestedNumber);
 
 	/** A new currency takes rate 1 when it is the reference one, else the last rate used for it. */
 	async function pickCurrency(code: string) {
@@ -24,7 +26,7 @@
 		const base = target.invoice.rateCurrencyCode;
 		const account = store.account;
 		let last: number | null | undefined = null;
-		if (!sameCurrency(code, base) && account) last = await store.take(store.invoiceService.lastExchangeRate(account, code, base));
+		if (!sameCurrency(code, base) && account) last = await store.take(store.invoiceService.lastExchangeRate(account, code, base, target.invoice.direction));
 		if (store.editor !== target) return;
 		target.invoice.exchangeRate = exchangeRateFor(code, base, last);
 		target.invoice.currencyCode = option.code;
@@ -38,17 +40,26 @@
 		<div class="field">
 			<label class="field-label" for="editor-number">{t('field.invoice_number')}<span class="required" aria-hidden="true">*</span></label>
 			<div class="row number">
-				<input id="editor-number" class="input" bind:value={invoice.invoiceNumber} placeholder={NUMBER_HINT} required />
-				<button
-					type="button"
-					class="btn btn-icon reset"
-					disabled={!canReset}
-					title={t('editor.use_suggested', { number: editor.suggestedNumber })}
-					aria-label={t('editor.use_suggested', { number: editor.suggestedNumber })}
-					onclick={() => (invoice.invoiceNumber = editor.suggestedNumber)}
-				>
-					{icons.reset}
-				</button>
+				<input
+					id="editor-number"
+					class="input"
+					bind:value={invoice.invoiceNumber}
+					placeholder={received ? '' : NUMBER_HINT}
+					title={received ? t('editor.number_supplier_hint') : undefined}
+					required
+				/>
+				{#if !received}
+					<button
+						type="button"
+						class="btn btn-icon reset"
+						disabled={!canReset}
+						title={t('editor.use_suggested', { number: editor.suggestedNumber })}
+						aria-label={t('editor.use_suggested', { number: editor.suggestedNumber })}
+						onclick={() => (invoice.invoiceNumber = editor.suggestedNumber)}
+					>
+						{icons.reset}
+					</button>
+				{/if}
 			</div>
 		</div>
 		<div class="field">

@@ -13,7 +13,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
-	import { exportStatusLabel } from '../labels';
+	import { directionLabel, exportStatusLabel } from '../labels';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import { availableUntil, exportStatusTone, reloadExports, sizeText } from './parts/exports';
@@ -133,6 +133,7 @@
 					<thead>
 						<tr>
 							<th>{t('exports.col_file')}</th>
+							<th>{t('exports.col_direction')}</th>
 							<th>{t('exports.col_requested')}</th>
 							<th>{t('exports.col_invoices')}</th>
 							<th>{t('exports.col_size')}</th>
@@ -145,6 +146,7 @@
 						{#each store.exports.list as item (item.id)}
 							<tr>
 								<td class="strong">{item.fileName}</td>
+								<td class="nowrap"><span class="badge {item.direction === 'received' ? 'warning' : 'accent'}">{directionLabel(item.direction)}</span></td>
 								<td class="muted nowrap">{displayLocalTimestamp(item.createdAt)}</td>
 								<td>{item.invoiceCount}</td>
 								<td class="muted nowrap">{sizeText(item, store.locale)}</td>

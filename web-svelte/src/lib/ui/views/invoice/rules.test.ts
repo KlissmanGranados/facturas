@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { newClient, newInvoice, newInvoiceItem, newTax, type Invoice, type InvoiceTax, type Tax } from '#lib/domain';
+import { defaultSettings, newClient, newInvoice, newInvoiceItem, newTax, type Invoice, type InvoiceTax, type Tax } from '#lib/domain';
 import {
 	addPendingFiles,
 	clampAmount,
 	clientMatches,
 	contactLine,
+	draftInvoice,
 	currencyOptions,
 	editorDocument,
 	exchangeRateFor,
 	locationLine,
 	nextLine,
+	numberMissing,
+	sheetParties,
 	rowStatus,
 	sameCurrency,
 	taxChoices,
@@ -156,5 +159,53 @@ describe('clampAmount', () => {
 		expect(clampAmount(11, 10)).toBe(10);
 		expect(clampAmount(null, 10)).toBe(0);
 		expect(clampAmount(Number.NaN, 10)).toBe(0);
+	});
+});
+
+describe('draftInvoice (new invoice by direction)', () => {
+	const settings = { currencyCode: 'VES', currencySymbol: 'Bs' };
+	const taxes = [tax({ id: 1, name: 'IVA', rate: 16, active: true, isDefault: true }), tax({ id: 2, active: true })];
+
+	it('issued: takes the suggested number, the account currency and the default taxes', () => {
+		const draft = draftInvoice('issued', settings, taxes, '000008');
+		expect(draft).toMatchObject({ direction: 'issued', invoiceNumber: '000008', currencyCode: 'VES', rateCurrencyCode: 'VES' });
+		expect(draft.taxes.map((item) => item.taxId)).toEqual([1]);
+	});
+
+	it('received: the number starts empty even when a suggestion exists', () => {
+		const draft = draftInvoice('received', settings, taxes, '000008');
+		expect(draft).toMatchObject({ direction: 'received', invoiceNumber: '', status: 'PENDIENTE' });
+	});
+
+	it('requires a typed number only for received invoices', () => {
+		expect(numberMissing(invoice({ direction: 'received', invoiceNumber: '   ' }))).toBe(true);
+		expect(numberMissing(invoice({ direction: 'received', invoiceNumber: 'F-1' }))).toBe(false);
+		expect(numberMissing(invoice({ direction: 'issued', invoiceNumber: '' }))).toBe(false);
+	});
+});
+
+
+describe('sheetParties (who is in the header and who is billed)', () => {
+	const settings = { ...defaultSettings(), issuerName: ' Mi Empresa ', issuerDocument: 'J-1', issuerAddress: '', issuerPhone: '555', issuerEmail: '' };
+	const supplier = { ...newClient(), id: 4, name: 'Proveedor SA', documentType: 'RIF', documentNumber: 'J-9', address: 'Calle 1', city: 'Caracas', phone: '', email: 'a@b.c' };
+
+	it('issued: the account issues, the client is billed', () => {
+		const { header, billTo } = sheetParties('issued', settings, supplier);
+		expect(header).toEqual({ name: 'Mi Empresa', lines: ['J-1', '555'] });
+		expect(billTo).toEqual({ name: 'Proveedor SA', lines: ['RIF J-9', 'Calle 1, Caracas', 'a@b.c'] });
+	});
+
+	it('received: the supplier is in the header and the account is billed', () => {
+		const { header, billTo } = sheetParties('received', settings, supplier);
+		expect(header).toEqual({ name: 'Proveedor SA', lines: ['RIF J-9', 'Calle 1, Caracas', 'a@b.c'] });
+		expect(billTo).toEqual({ name: 'Mi Empresa', lines: ['J-1', '555'] });
+	});
+
+	it('leaves a party without name when it is missing', () => {
+		expect(sheetParties('received', { ...settings, issuerName: ' ' }, undefined)).toEqual({
+			header: { name: null, lines: [] },
+			billTo: { name: null, lines: ['J-1', '555'] }
+		});
+		expect(sheetParties('issued', { ...settings, issuerName: '' }, undefined).header.name).toBeNull();
 	});
 });

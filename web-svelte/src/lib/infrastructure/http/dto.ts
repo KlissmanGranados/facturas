@@ -1,5 +1,6 @@
 import {
 	parseExportStatus,
+	parseInvoiceDirection,
 	parseInvoiceStatus,
 	parseLocaleOrDefault,
 	parsePermission,
@@ -84,6 +85,7 @@ export interface TaxDto {
 
 export interface InvoiceDto {
 	id: number;
+	direction?: string;
 	invoice_number: string;
 	date: string;
 	client_id: number;
@@ -100,6 +102,7 @@ export interface InvoiceDto {
 
 export interface ExportDto {
 	id: number;
+	direction?: string | null;
 	status?: string | null;
 	file_name?: string | null;
 	invoice_count?: number | null;
@@ -210,6 +213,7 @@ export const fromTax = (tax: Tax) => ({
 
 export const toInvoice = (dto: InvoiceDto): Invoice => ({
 	id: dto.id,
+	direction: parseInvoiceDirection(dto.direction ?? ''),
 	invoiceNumber: dto.invoice_number,
 	date: dto.date,
 	clientId: dto.client_id,
@@ -236,6 +240,7 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 });
 
 export const fromInvoice = (invoice: Invoice) => ({
+	direction: invoice.direction,
 	invoice_number: invoice.invoiceNumber,
 	date: invoice.date,
 	client_id: invoice.clientId,
@@ -255,6 +260,7 @@ export const fromInvoice = (invoice: Invoice) => ({
 
 export const toExport = (dto: ExportDto): Export => ({
 	id: dto.id,
+	direction: parseInvoiceDirection(dto.direction ?? ''),
 	status: parseExportStatus(dto.status ?? ''),
 	fileName: dto.file_name ?? '',
 	invoiceCount: dto.invoice_count ?? 0,

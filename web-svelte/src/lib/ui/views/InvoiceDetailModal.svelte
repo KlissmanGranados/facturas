@@ -24,7 +24,7 @@
 	{@const id = invoice.id}
 	<Modal title={t('editor.title_edit', { number: invoice.invoiceNumber })} width={820} onclose={close}>
 		{#snippet header()}
-			<InvoiceStatusBadge status={invoice.status} />
+			<InvoiceStatusBadge status={invoice.status} direction={invoice.direction} />
 			{#if rowStatus(invoice, store.editor) === 'unsaved'}
 				<EditorStatusBadge status="unsaved" />
 			{/if}
@@ -36,7 +36,7 @@
 				<button type="button" class="btn" onclick={() => store.editInvoice(id)}>{icons.edit} {t('action.edit')}</button>
 				<ActionMenu label={t('invoice_status.change')} buttonClass="btn">
 					{#snippet trigger()}{t('invoice_status.change')} ▾{/snippet}
-					<InvoiceStatusMenu current={invoice.status} onpick={(status) => store.setInvoiceStatus(id, status)} />
+					<InvoiceStatusMenu current={invoice.status} direction={invoice.direction} onpick={(status) => store.setInvoiceStatus(id, status)} />
 				</ActionMenu>
 				<button
 					type="button"

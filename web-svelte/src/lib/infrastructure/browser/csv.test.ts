@@ -34,6 +34,20 @@ describe('CSV export', () => {
 		expect(english.split('\r\n')[1].split(',').at(-2)).toBe('');
 	});
 
+	it('keeps the Cliente header for issued and uses Proveedor / Supplier for received', () => {
+		const es = (key: string, params?: Record<string, string>) => text('es', key, params);
+		const en = (key: string, params?: Record<string, string>) => text('en', key, params);
+		const header = (csv: string) => csv.replace('\u{feff}', '').split('\r\n')[0].split(',');
+		expect(header(invoicesCsv([invoice], [client], 'USD', es))[2]).toBe('Cliente');
+		expect(header(invoicesCsv([invoice], [client], 'USD', es, 'issued'))[2]).toBe('Cliente');
+		expect(header(invoicesCsv([invoice], [client], 'USD', es, 'received'))[2]).toBe('Proveedor');
+		expect(header(invoicesCsv([invoice], [client], 'USD', en, 'received'))[2]).toBe('Supplier');
+		const received = invoicesCsv([invoice], [client], 'USD', es, 'received').split('\r\n');
+		const issued = invoicesCsv([invoice], [client], 'USD', es).split('\r\n');
+		expect(received[0].split(',').length).toBe(issued[0].split(',').length);
+		expect(received[1]).toBe(issued[1]);
+	});
+
 	it('suggests safe PDF file names', () => {
 		expect(pdfFileName('factura', '000001')).toBe('factura-000001.pdf');
 		expect(pdfFileName('invoice', 'A/7 b')).toBe('invoice-A_7_b.pdf');

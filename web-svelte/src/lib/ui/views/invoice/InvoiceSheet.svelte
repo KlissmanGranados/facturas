@@ -16,7 +16,7 @@
 		type Invoice
 	} from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { locationLine } from './rules';
+	import { sheetParties } from './rules';
 
 	interface Props {
 		invoice: Invoice;
@@ -29,32 +29,29 @@
 
 	const cash = (value: number) => money(value, invoice.currencySymbol);
 	const base = $derived(subtotal(invoice));
+	const received = $derived(invoice.direction === 'received');
 	const number = $derived(invoice.invoiceNumber.trim());
 	const notes = $derived(invoice.notes.trim());
 	const withRate = $derived(needsExchangeRate(invoice));
-	const issuerLines = $derived(
-		[settings.issuerDocument, settings.issuerAddress, settings.issuerPhone, settings.issuerEmail].map((line) => line.trim()).filter(Boolean)
-	);
-	const clientLines = $derived(
-		client
-			? [`${client.documentType} ${client.documentNumber}`, locationLine(client), client.phone, client.email].map((line) => line.trim()).filter(Boolean)
-			: []
-	);
+	const parties = $derived(sheetParties(invoice.direction, settings, client));
 </script>
 
 <article class="sheet">
 	<div class="columns">
 		<div>
-			{#if settings.issuerName.trim()}
-				<div class="issuer">{settings.issuerName.trim()}</div>
-				{#each issuerLines as line, i (i)}<div class="muted-line">{line}</div>{/each}
+			{#if received}<div class="caption">{t('sheet.supplier').toUpperCase()}</div>{/if}
+			{#if parties.header.name}
+				<div class="issuer">{parties.header.name}</div>
+				{#each parties.header.lines as line, i (i)}<div class="muted-line">{line}</div>{/each}
+			{:else if received}
+				<em class="paper-muted">{t('sheet.select_supplier')}</em>
 			{:else}
 				<div class="issuer paper-muted">{t('sheet.issuer_missing')}</div>
 				<div class="hint">{t('sheet.issuer_hint')}</div>
 			{/if}
 		</div>
 		<div class="end">
-			<div class="title">{t('sheet.title')}</div>
+			<div class="title">{received ? t('sheet.title_received') : t('sheet.title')}</div>
 			{#if number}
 				<strong>{t('sheet.number', { number })}</strong>
 			{:else}
@@ -65,10 +62,13 @@
 
 	<div class="columns">
 		<div>
-			<div class="caption">{t('sheet.bill_to').toUpperCase()}</div>
-			{#if client}
-				<strong>{client.name}</strong>
-				{#each clientLines as line, i (i)}<div class="muted-line">{line}</div>{/each}
+			<div class="caption">{(received ? t('sheet.billed_to') : t('sheet.bill_to')).toUpperCase()}</div>
+			{#if parties.billTo.name}
+				<strong>{parties.billTo.name}</strong>
+				{#each parties.billTo.lines as line, i (i)}<div class="muted-line">{line}</div>{/each}
+			{:else if received}
+				<em class="paper-muted">{t('sheet.issuer_missing')}</em>
+				<div class="hint">{t('sheet.issuer_hint')}</div>
 			{:else}
 				<em class="paper-muted">{t('sheet.select_client')}</em>
 			{/if}

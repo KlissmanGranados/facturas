@@ -1,11 +1,13 @@
 import {
 	billableItems,
+	newInvoice,
 	parseDate,
 	PRESET_CURRENCIES,
 	toInvoiceTax,
 	type AppSettings,
 	type Client,
 	type Invoice,
+	type InvoiceDirection,
 	type InvoiceItem,
 	type InvoiceTax,
 	type Tax
@@ -23,6 +25,73 @@ export function validOrEmpty(value: string): boolean {
 /** Status shown next to a listed invoice: unsaved while the editor holds changes to it. */
 export function rowStatus(invoice: Invoice, editor: { invoice: Invoice; isDirty: boolean }): 'unsaved' | 'issued' {
 	return invoice.id !== null && editor.invoice.id === invoice.id && editor.isDirty ? 'unsaved' : 'issued';
+}
+
+/**
+ * A blank invoice of the direction: the account currency and the default
+ * taxes; issued ones start with the suggested number, received ones with an
+ * empty number because the supplier's number is typed by the user.
+ */
+export function draftInvoice(
+	direction: InvoiceDirection,
+	settings: Pick<AppSettings, 'currencyCode' | 'currencySymbol'>,
+	taxes: Tax[],
+	suggestedNumber: string
+): Invoice {
+	return {
+		...newInvoice(direction),
+		invoiceNumber: direction === 'issued' ? suggestedNumber : '',
+		currencyCode: settings.currencyCode,
+		currencySymbol: settings.currencySymbol,
+		exchangeRate: 1,
+		rateCurrencyCode: settings.currencyCode,
+		rateCurrencySymbol: settings.currencySymbol,
+		taxes: taxes.filter((tax) => tax.active && tax.isDefault).map(toInvoiceTax)
+	};
+}
+
+export interface PartyBlock {
+	/** `null` when the party is not known yet (no client picked, issuer not configured). */
+	name: string | null;
+	lines: string[];
+}
+
+const nonBlank = (lines: string[]) => lines.map((line) => line.trim()).filter(Boolean);
+
+function accountParty(settings: AppSettings): PartyBlock {
+	const name = settings.issuerName.trim();
+	return {
+		name: name || null,
+		lines: nonBlank([settings.issuerDocument, settings.issuerAddress, settings.issuerPhone, settings.issuerEmail])
+	};
+}
+
+function counterparty(client: Client | undefined): PartyBlock {
+	if (!client) return { name: null, lines: [] };
+	return {
+		name: client.name,
+		lines: nonBlank([`${client.documentType} ${client.documentNumber}`, locationLine(client), client.phone, client.email])
+	};
+}
+
+/**
+ * The two party blocks of the sheet. Issued: the account is the issuer
+ * (header) and the client is billed. Received: the supplier (client row)
+ * heads the sheet and the account is billed, as in the server's PDF.
+ */
+export function sheetParties(
+	direction: InvoiceDirection,
+	settings: AppSettings,
+	client: Client | undefined
+): { header: PartyBlock; billTo: PartyBlock } {
+	const account = accountParty(settings);
+	const other = counterparty(client);
+	return direction === 'received' ? { header: other, billTo: account } : { header: account, billTo: other };
+}
+
+/** A received invoice needs the number its supplier gave it; issued ones keep the server's rule. */
+export function numberMissing(invoice: Invoice): boolean {
+	return invoice.direction === 'received' && invoice.invoiceNumber.trim() === '';
 }
 
 /** The draft as it would be saved: only the lines with a description. */

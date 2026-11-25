@@ -6,6 +6,7 @@ import type {
 	Export,
 	Grant,
 	Invoice,
+	InvoiceDirection,
 	InvoiceFilter,
 	InvoiceStatus,
 	Locale,
@@ -58,10 +59,17 @@ export interface TaxPort {
 }
 
 export interface InvoicePort {
-	searchInvoices(accountId: number, filter: InvoiceFilter): Promise<Invoice[]>;
+	/** `direction` defaults to issued, like the server. */
+	searchInvoices(accountId: number, filter: InvoiceFilter, direction?: InvoiceDirection): Promise<Invoice[]>;
 	getInvoice(accountId: number, invoiceId: number): Promise<Invoice>;
+	/** Issued invoices only: received numbers are typed by the user. */
 	nextInvoiceNumber(accountId: number): Promise<string>;
-	lastExchangeRate(accountId: number, currencyCode: string, rateCurrencyCode: string): Promise<number | null>;
+	lastExchangeRate(
+		accountId: number,
+		currencyCode: string,
+		rateCurrencyCode: string,
+		direction?: InvoiceDirection
+	): Promise<number | null>;
 	createInvoice(accountId: number, invoice: Invoice): Promise<Invoice>;
 	updateInvoice(accountId: number, invoice: Invoice): Promise<Invoice>;
 	deleteInvoice(accountId: number, invoiceId: number): Promise<void>;
@@ -72,7 +80,12 @@ export interface InvoicePort {
 
 /** Queued ZIP exports; each one belongs to the user who asked for it. */
 export interface ExportPort {
-	requestExport(accountId: number, invoiceIds: number[], localTimestamp: string): Promise<Export>;
+	requestExport(
+		accountId: number,
+		invoiceIds: number[],
+		localTimestamp: string,
+		direction?: InvoiceDirection
+	): Promise<Export>;
 	listExports(accountId: number): Promise<Export[]>;
 	getExport(accountId: number, exportId: number): Promise<Export>;
 	downloadExport(accountId: number, exportId: number): Promise<Blob>;

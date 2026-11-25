@@ -1,8 +1,8 @@
 <script lang="ts">
-	import type { InvoiceStatus } from '#lib/domain';
+	import type { InvoiceDirection, InvoiceStatus } from '#lib/domain';
 	import { INVOICE_STATUS_TONE, invoiceStatusLabel } from '../labels';
 
-	let { status }: { status: InvoiceStatus } = $props();
+	let { status, direction = 'issued' }: { status: InvoiceStatus; direction?: InvoiceDirection } = $props();
 </script>
 
-<span class="badge {INVOICE_STATUS_TONE[status]}">{invoiceStatusLabel(status)}</span>
+<span class="badge {INVOICE_STATUS_TONE[status]}">{invoiceStatusLabel(status, direction)}</span>

@@ -8,11 +8,11 @@ import {
 	isoDate,
 	money,
 	newClient,
-	newInvoice,
 	newTax,
 	newUser,
 	parseLocale,
 	toInvoiceTax,
+	DEFAULT_INVOICE_DIRECTION,
 	DEFAULT_LOCALE,
 	ReloadOutage,
 	type AccountAccess,
@@ -23,6 +23,7 @@ import {
 	type Export,
 	type Grant,
 	type Invoice,
+	type InvoiceDirection,
 	type InvoiceStatus,
 	type Locale,
 	type NewUser,
@@ -48,8 +49,9 @@ import { HttpApi } from '#lib/infrastructure/http/api';
 import { locale as activeLocale, setLocale, t } from '#lib/i18n/index.svelte';
 import { EditorState } from './editor.svelte';
 import { invoiceStatusLabel } from './labels';
-import { paths } from './paths';
+import { editorPath, listPath, paths } from './paths';
 import { Selection } from './selection.svelte';
+import { draftInvoice } from './views/invoice/rules';
 
 export const PAGE_SIZE = 25;
 const MAX_TOASTS = 4;
@@ -143,10 +145,15 @@ export class AppStore {
 	settingsDraft = $state<AppSettings>(defaultSettings());
 
 	clients = $state<Client[]>([]);
+	/** Cobrar: every issued invoice of the account (dashboard, counts). */
 	invoices = $state<Invoice[]>([]);
+	/** Pagar: every received invoice of the account. */
+	receivedInvoices = $state<Invoice[]>([]);
 	taxes = $state<Tax[]>([]);
 	nextNumber = $state('');
 
+	/** The direction the history list (filters, results, selection, exports) is showing. */
+	listDirection = $state<InvoiceDirection>(DEFAULT_INVOICE_DIRECTION);
 	invoiceFilter = $state(emptyFilter());
 	invoiceResults = $state<Invoice[]>([]);
 	invoicePage = $state(0);
@@ -157,7 +164,7 @@ export class AppStore {
 	clientDocFilter = $state('');
 	clientPage = $state(0);
 
-	editor = $state(new EditorState(newInvoice()));
+	editor = $state(new EditorState(draftInvoice('issued', defaultSettings(), [], '')));
 	editorPane = $state<EditorPane>('edit');
 
 	clientForm = $state<ClientFormState | null>(null);
@@ -175,9 +182,9 @@ export class AppStore {
 
 	/** Clients by id, invoice count per client and invoices per catalog tax. */
 	readonly clientIndex = $derived(new Map(this.clients.filter((c) => c.id !== null).map((c) => [c.id as number, c])));
-	readonly invoiceCounts = $derived(countBy(this.invoices, (invoice) => [invoice.clientId]));
+	readonly invoiceCounts = $derived(countBy(this.allInvoices(), (invoice) => [invoice.clientId]));
 	readonly taxUsage = $derived(
-		countBy(this.invoices, (invoice) => invoice.taxes.flatMap((tax) => (tax.taxId === null ? [] : [tax.taxId])))
+		countBy(this.allInvoices(), (invoice) => invoice.taxes.flatMap((tax) => (tax.taxId === null ? [] : [tax.taxId])))
 	);
 
 	constructor(api = new HttpApi(import.meta.env.VITE_API_URL ?? ''), documents: DocumentPort = new BrowserFiles()) {
@@ -193,6 +200,15 @@ export class AppStore {
 		this.userService = new UserService(api);
 		const stored = parseLocale(storage()?.getItem(LOCALE_KEY) ?? '');
 		this.applyLocale(stored ?? DEFAULT_LOCALE);
+	}
+
+	private allInvoices(): Invoice[] {
+		return [...this.invoices, ...this.receivedInvoices];
+	}
+
+	/** The loaded invoices of one direction. */
+	invoicesOf(direction: InvoiceDirection): Invoice[] {
+		return direction === 'received' ? this.receivedInvoices : this.invoices;
 	}
 
 	get signedIn(): boolean {
@@ -346,13 +362,14 @@ export class AppStore {
 		this.sharing = { grants: [], username: '', error: null };
 		this.users = { list: [], form: newUser(), error: null };
 		this.confirmRequest = null;
-		this.editor = new EditorState(newInvoice());
+		this.editor = new EditorState(draftInvoice('issued', defaultSettings(), [], ''));
 		this.applyLocale(this.ownSettings.locale);
 	}
 
 	private clearAccountState(): void {
 		this.clients = [];
 		this.invoices = [];
+		this.receivedInvoices = [];
 		this.taxes = [];
 		this.nextNumber = '';
 		this.invoiceFilter = emptyFilter();
@@ -409,15 +426,17 @@ export class AppStore {
 		const account = this.account;
 		if (!account) return;
 		try {
-			const [clients, invoices, taxes, next] = await Promise.all([
+			const [clients, invoices, received, taxes, next] = await Promise.all([
 				this.clientService.all(account),
-				this.invoiceService.all(account),
+				this.invoiceService.all(account, 'issued'),
+				this.invoiceService.all(account, 'received'),
 				this.taxService.all(account),
 				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account) : Promise.resolve('')
 			]);
 			if (this.account !== account) return;
 			this.clients = clients;
 			this.invoices = invoices;
+			this.receivedInvoices = received;
 			this.taxes = taxes;
 			this.nextNumber = next;
 		} catch (error) {
@@ -425,28 +444,24 @@ export class AppStore {
 			return;
 		}
 		await this.runInvoiceSearch();
-		if (this.signedIn && !this.editor.isEditing && !this.editor.isDirty) this.editor = new EditorState(this.blankInvoice());
+		if (this.signedIn && !this.editor.isEditing && !this.editor.isDirty) {
+			this.editor = new EditorState(this.blankInvoice(this.editor.invoice.direction));
+		}
 	}
 
-	blankInvoice(): Invoice {
-		const settings = this.settings;
-		return {
-			...newInvoice(),
-			invoiceNumber: this.nextNumber,
-			currencyCode: settings.currencyCode,
-			currencySymbol: settings.currencySymbol,
-			exchangeRate: 1,
-			rateCurrencyCode: settings.currencyCode,
-			rateCurrencySymbol: settings.currencySymbol,
-			taxes: this.taxes.filter((tax) => tax.active && tax.isDefault).map(toInvoiceTax)
-		};
+	/** A new invoice of the direction; only issued ones start with the suggested number. */
+	blankInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): Invoice {
+		return draftInvoice(direction, this.settings, this.taxes, this.nextNumber);
 	}
 
 	async runInvoiceSearch(): Promise<void> {
 		const account = this.account;
 		if (!account) return;
 		try {
-			this.invoiceResults = await this.invoiceService.search(account, $state.snapshot(this.invoiceFilter));
+			const direction = this.listDirection;
+			const results = await this.invoiceService.search(account, $state.snapshot(this.invoiceFilter), direction);
+			if (this.account !== account || this.listDirection !== direction) return;
+			this.invoiceResults = results;
 			this.invoiceFilterError = null;
 		} catch (error) {
 			const text = this.fail(error);
@@ -455,6 +470,15 @@ export class AppStore {
 		this.invoiceSelection.sync(this.invoiceResults.flatMap((invoice) => (invoice.id === null ? [] : [invoice.id])));
 		const pages = Math.max(Math.ceil(this.invoiceResults.length / PAGE_SIZE), 1);
 		this.invoicePage = Math.min(this.invoicePage, pages - 1);
+	}
+
+	/** Switches the history list to `direction`; its filters, page and selection start over. */
+	async enterList(direction: InvoiceDirection): Promise<void> {
+		if (this.listDirection === direction) return;
+		this.listDirection = direction;
+		this.invoiceFilter = emptyFilter();
+		this.invoiceResults = [];
+		await this.searchInvoicesAnew();
 	}
 
 	/** Runs the search after the filters changed: the selection starts over. */
@@ -468,8 +492,8 @@ export class AppStore {
 		return this.clientIndex.get(id);
 	}
 
-	clientLabel(id: number): string {
-		return this.client(id)?.name ?? t('client.fallback', { id });
+	clientLabel(id: number, direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): string {
+		return this.client(id)?.name ?? t(direction === 'received' ? 'supplier.fallback' : 'client.fallback', { id });
 	}
 
 	/** An amount in the active account's currency. */
@@ -533,10 +557,11 @@ export class AppStore {
 		this.toastOk(t('toast.invoice_deleted'));
 		if (this.detail?.invoice.id === id) this.detail = null;
 		const wasEditingIt = this.editor.invoice.id === id;
+		const deletedDirection = this.editor.invoice.direction;
 		await this.reload();
 		if (wasEditingIt) {
 			this.resetEditor();
-			if (location.pathname.startsWith(paths.editor)) void goto(paths.invoices);
+			if (location.pathname.startsWith(paths.editor)) void goto(listPath(deletedDirection));
 		}
 	}
 
@@ -569,19 +594,23 @@ export class AppStore {
 
 	/* Editor */
 
-	resetEditor(): void {
-		this.editor = new EditorState(this.blankInvoice());
+	resetEditor(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): void {
+		this.editor = new EditorState(this.blankInvoice(direction));
 		this.editorPane = 'edit';
 	}
 
-	newInvoice(): void {
+	/** Opens a blank editor: Cobrar (issued, the default) or Pagar (received). */
+	newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): void {
 		if (!this.canWrite) return;
 		if (this.editor.isDirty) {
-			this.askDiscard(() => goto(paths.editor));
+			this.askDiscard(() => {
+				this.resetEditor(direction);
+				return goto(editorPath(direction));
+			});
 			return;
 		}
-		this.resetEditor();
-		void goto(paths.editor);
+		this.resetEditor(direction);
+		void goto(editorPath(direction));
 	}
 
 	editInvoice(id: number): void {
@@ -592,7 +621,7 @@ export class AppStore {
 		}
 		if (this.editor.invoice.id === id) {
 			this.detail = null;
-			void goto(paths.editor);
+			void goto(editorPath(this.editor.invoice.direction));
 			return;
 		}
 		void this.openEditorFor(id);
@@ -605,9 +634,9 @@ export class AppStore {
 		if (!invoice) return;
 		const attachments = (await this.take(this.invoiceService.attachments(account, id))) ?? [];
 		if (!this.signedIn) return;
-		this.editor = new EditorState(invoice, attachments, this.nextNumber);
+		this.editor = new EditorState(invoice, attachments, invoice.direction === 'issued' ? this.nextNumber : '');
 		this.detail = null;
-		void goto(paths.editor);
+		void goto(editorPath(invoice.direction));
 	}
 
 	/* Invoice actions */
@@ -630,7 +659,8 @@ export class AppStore {
 	async downloadInvoicePdf(invoice: Invoice): Promise<void> {
 		const account = this.account;
 		if (invoice.id === null || !account) return;
-		const fileName = pdfFileName(t('file.pdf_prefix'), invoice.invoiceNumber);
+		const prefix = invoice.direction === 'received' ? t('file.pdf_prefix_received') : t('file.pdf_prefix');
+		const fileName = pdfFileName(prefix, invoice.invoiceNumber);
 		const done = await this.take(this.invoiceService.savePdf(account, invoice.id, fileName).then(() => true));
 		if (done) this.toastOk(t('toast.pdf_saved', { number: invoice.invoiceNumber, path: fileName }));
 	}
@@ -641,18 +671,20 @@ export class AppStore {
 		if (!account) return;
 		const updated = await this.take(this.invoiceService.setStatus(account, invoiceId, status));
 		if (!updated) return;
-		for (const invoice of [...this.invoices, ...this.invoiceResults, ...(this.detail ? [this.detail.invoice] : [])]) {
+		for (const invoice of [...this.invoices, ...this.receivedInvoices, ...this.invoiceResults, ...(this.detail ? [this.detail.invoice] : [])]) {
 			if (invoice.id === invoiceId) invoice.status = updated.status;
 		}
 		this.editor.syncStatus(invoiceId, updated.status);
-		this.toastOk(t('toast.status_updated', { number: updated.invoiceNumber, status: invoiceStatusLabel(updated.status) }));
+		this.toastOk(t('toast.status_updated', { number: updated.invoiceNumber, status: invoiceStatusLabel(updated.status, updated.direction) }));
 	}
 
-	/** Queues a ZIP export of the selected invoices; with nothing selected only warns. */
+	/** Queues a ZIP export of the selected invoices of the list on screen; with nothing selected only warns. */
 	async exportSelectedInvoices(): Promise<void> {
 		const account = this.account;
 		if (!account) return;
-		const created = await this.take(this.exportService.request(account, this.invoiceSelection.ids(), new Date()));
+		const created = await this.take(
+			this.exportService.request(account, this.invoiceSelection.ids(), new Date(), this.listDirection)
+		);
 		if (created) {
 			this.toastOk(t('toast.export_requested'), { href: paths.exports, label: t('invoices.view_exports') });
 			this.exports.loadedAt = null;
@@ -660,9 +692,9 @@ export class AppStore {
 	}
 
 	/** Downloads the invoices as CSV, named `<base>_<date>.csv`. */
-	exportCsv(invoices: Invoice[], baseName: string): void {
+	exportCsv(invoices: Invoice[], baseName: string, direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): void {
 		const fileName = `${baseName}_${isoDate(new Date())}.csv`;
-		const csv = invoicesCsv(invoices, this.clients, this.settings.currencyCode, (key, params) => t(key, params));
+		const csv = invoicesCsv(invoices, this.clients, this.settings.currencyCode, (key, params) => t(key, params), direction);
 		this.documents.saveFile(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
 		this.toastOk(t('toast.exported', { count: invoices.length, path: fileName }));
 	}

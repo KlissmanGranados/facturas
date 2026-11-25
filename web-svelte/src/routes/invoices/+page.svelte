@@ -2,4 +2,4 @@
 	import InvoicesView from '#lib/ui/views/InvoicesView.svelte';
 </script>
 
-<InvoicesView />
+<InvoicesView direction="issued" />

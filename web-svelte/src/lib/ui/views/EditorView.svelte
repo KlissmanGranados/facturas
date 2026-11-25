@@ -1,11 +1,13 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { parseInvoiceDirection } from '#lib/domain';
 	import { AppError } from '#lib/application/errors';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, errorText } from '#lib/ui/app.svelte';
 	import { icons } from '#lib/ui/icons';
-	import { paths } from '#lib/ui/paths';
+	import { listPath, paths } from '#lib/ui/paths';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
 	import PageHeader from '#lib/ui/components/PageHeader.svelte';
 	import ClientPicker from './invoice/ClientPicker.svelte';
@@ -14,7 +16,7 @@
 	import EditorItemsCard from './invoice/EditorItemsCard.svelte';
 	import EditorTaxesCard from './invoice/EditorTaxesCard.svelte';
 	import InvoiceSheet from './invoice/InvoiceSheet.svelte';
-	import { contactLine, editorDocument } from './invoice/rules';
+	import { contactLine, editorDocument, numberMissing } from './invoice/rules';
 
 	/** Below this window width the form and the preview share one pane with a toggle. */
 	const TWO_PANE_MIN_WIDTH = 1210;
@@ -24,7 +26,12 @@
 	const draft = $derived(editorDocument(editor.invoice, editor.items));
 	const picked = $derived(store.client(editor.invoice.clientId));
 	const contact = $derived(picked ? contactLine(picked) : '');
-	const title = $derived(editor.isEditing ? t('editor.title_edit', { number: editor.invoice.invoiceNumber }) : t('editor.title_new'));
+	const received = $derived(editor.invoice.direction === 'received');
+	const title = $derived(
+		editor.isEditing
+			? t('editor.title_edit', { number: editor.invoice.invoiceNumber })
+			: t(received ? 'editor.title_new_received' : 'editor.title_new')
+	);
 	const subtitle = $derived(
 		t(editor.isDirty ? 'editor.subtitle_dirty' : editor.isEditing ? 'editor.subtitle_clean' : 'editor.subtitle_new')
 	);
@@ -36,6 +43,14 @@
 	// Read-only accounts cannot edit invoices.
 	$effect(() => {
 		if (store.signedIn && !store.canWrite) void goto(paths.home, { replaceState: true });
+	});
+
+	// A new draft follows the direction in the address (`?direction=received`), e.g. after a reload or an account switch.
+	$effect(() => {
+		const wanted = parseInvoiceDirection(page.url.searchParams.get('direction') ?? '');
+		const current = store.editor;
+		if (current.isEditing || current.isDirty || current.invoice.direction === wanted) return;
+		untrack(() => store.resetEditor(wanted));
 	});
 
 	function onkeydown(event: KeyboardEvent) {
@@ -55,6 +70,12 @@
 		if (saving || !account) return;
 		const target = editor;
 		const editing = target.isEditing;
+		if (numberMissing(target.invoice)) {
+			const text = t('editor.number_required');
+			target.error = text;
+			store.toastError(text);
+			return;
+		}
 		saving = true;
 		let outcome;
 		try {
@@ -90,14 +111,15 @@
 		target.removedAttachments = [];
 		await store.reload();
 		store.resetEditor();
-		await goto(paths.invoices);
+		await goto(listPath(invoice.direction));
 		if (invoice.id !== null) await store.openDetail(invoice.id);
 	}
 
 	/** Back to the invoices; the draft is dropped only once the editor was left (it may ask first). */
 	async function cancel() {
-		await goto(paths.invoices);
-		if (page.url.pathname === paths.invoices) store.resetEditor();
+		const list = listPath(editor.invoice.direction);
+		await goto(list);
+		if (page.url.pathname === list) store.resetEditor();
 	}
 </script>
 
@@ -105,7 +127,7 @@
 
 <div class="page">
 	<PageHeader {title} {subtitle}>
-		{#snippet badge()}<EditorStatusBadge status={editor.status} />{/snippet}
+		{#snippet badge()}<EditorStatusBadge status={editor.status} direction={editor.invoice.direction} />{/snippet}
 		{#snippet actions()}
 			<button type="button" class="btn btn-primary" title={t('editor.save_shortcut')} disabled={saving} onclick={save}>{t('editor.save')}</button>
 			<button type="button" class="btn" onclick={cancel}>{t('action.cancel')}</button>
@@ -129,9 +151,14 @@
 			<div class="stack form">
 				<section class="card">
 					<div class="head">
-						<h2 class="section-title">{t('sheet.bill_to')}</h2>
-						<button type="button" class="link" title={t('editor.new_client_tip')} onclick={() => store.openClientForm(null, true)}>
-							{icons.add} {t('clients.new')}
+						<h2 class="section-title">{received ? t('counterparty.supplier') : t('sheet.bill_to')}</h2>
+						<button
+							type="button"
+							class="link"
+							title={received ? t('editor.new_supplier_tip') : t('editor.new_client_tip')}
+							onclick={() => store.openClientForm(null, true)}
+						>
+							{icons.add} {received ? t('editor.new_supplier') : t('clients.new')}
 						</button>
 					</div>
 					<ClientPicker />
