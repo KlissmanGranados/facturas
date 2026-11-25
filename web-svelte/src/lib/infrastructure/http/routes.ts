@@ -24,6 +24,9 @@ export const EXPORTS = '/exports';
 export const EXCHANGE_RATE_SUGGESTION = '/exchange-rates/suggestion';
 export const ADMIN_BACKUPS = '/admin/backups';
 export const ADMIN_BACKUP_SETTINGS = '/admin/backups/settings';
+export const BANK_ACCOUNTS = '/bank-accounts';
+export const STATEMENTS = '/statements';
+export const BANK_MOVEMENTS = '/bank-movements';
 export const MULTIPART_FILE_FIELD = 'file';
 
 export const grant = (readerId: number) => `${ME_GRANTS}/${readerId}`;
@@ -49,3 +52,10 @@ export function baseUrl(server: string): string {
 	const trimmed = server.trim().replace(/\/+$/, '');
 	return trimmed.endsWith(API_PREFIX) ? trimmed : `${trimmed}${API_PREFIX}`;
 }
+
+export const accountStatements = (accountId: number, bankAccountId: number) =>
+	`${accountItem(accountId, BANK_ACCOUNTS, bankAccountId)}${STATEMENTS}`;
+export const invoiceBankLinks = (accountId: number, invoiceId: number) =>
+	`${accountItem(accountId, INVOICES, invoiceId)}/bank-links`;
+export const invoiceBankLink = (accountId: number, invoiceId: number, movementId: number) =>
+	`${invoiceBankLinks(accountId, invoiceId)}/${movementId}`;

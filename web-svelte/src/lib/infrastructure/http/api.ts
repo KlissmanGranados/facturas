@@ -4,6 +4,9 @@ import type {
 	Attachment,
 	Backup,
 	BackupSettings,
+	BankAccount,
+	BankLinks,
+	BankMovement,
 	Client,
 	Export,
 	Grant,
@@ -11,8 +14,12 @@ import type {
 	InvoiceDirection,
 	InvoiceFilter,
 	InvoiceStatus,
+	LinkRequest,
 	Locale,
+	MovementFilter,
 	NewUser,
+	StatementImport,
+	StatementPreview,
 	Tax,
 	Withholding,
 	User
@@ -20,6 +27,7 @@ import type {
 import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE, RATE_UNAVAILABLE, type RateSuggestion } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
 import type { Api, LoginResult, MfaChallenge, MfaEmailSent, MfaLoginResult, MfaSetup, SessionGrant } from '#lib/application/ports';
+import * as bank from './bank-dto';
 import * as dto from './dto';
 import * as routes from './routes';
 
@@ -381,6 +389,78 @@ export class HttpApi implements Api {
 
 	deleteAttachment(accountId: number, invoiceId: number, attachmentId: number): Promise<void> {
 		return this.remove(routes.attachment(accountId, invoiceId, attachmentId));
+	}
+
+	async listBankAccounts(accountId: number): Promise<BankAccount[]> {
+		return (await this.get<bank.BankAccountDto[]>(routes.account(accountId, routes.BANK_ACCOUNTS))).map(bank.toBankAccount);
+	}
+
+	async createBankAccount(accountId: number, bankAccount: BankAccount): Promise<BankAccount> {
+		const path = routes.account(accountId, routes.BANK_ACCOUNTS);
+		return bank.toBankAccount(await this.write<bank.BankAccountDto>('POST', path, bank.fromBankAccount(bankAccount)));
+	}
+
+	async updateBankAccount(accountId: number, bankAccount: BankAccount): Promise<BankAccount> {
+		if (bankAccount.id === null) throw new AppError({ kind: 'unexpected_response', status: 0 });
+		const path = routes.accountItem(accountId, routes.BANK_ACCOUNTS, bankAccount.id);
+		return bank.toBankAccount(await this.write<bank.BankAccountDto>('PUT', path, bank.fromBankAccount(bankAccount)));
+	}
+
+	deleteBankAccount(accountId: number, bankAccountId: number): Promise<void> {
+		return this.remove(routes.accountItem(accountId, routes.BANK_ACCOUNTS, bankAccountId));
+	}
+
+	async listStatements(accountId: number, bankAccountId: number): Promise<StatementImport[]> {
+		const list = await this.get<bank.StatementImportDto[]>(routes.accountStatements(accountId, bankAccountId));
+		return list.map(bank.toStatementImport);
+	}
+
+	private statementForm(file: File): FormData {
+		const form = new FormData();
+		form.append(routes.MULTIPART_FILE_FIELD, file, file.name);
+		return form;
+	}
+
+	async previewStatement(accountId: number, bankAccountId: number, file: File): Promise<StatementPreview> {
+		const response = await this.send('POST', routes.accountStatements(accountId, bankAccountId), {
+			query: { dry_run: 'true' },
+			form: this.statementForm(file)
+		});
+		return bank.toStatementPreview(await this.json<bank.StatementPreviewDto>(response));
+	}
+
+	async importStatement(accountId: number, bankAccountId: number, file: File): Promise<StatementImport> {
+		const response = await this.send('POST', routes.accountStatements(accountId, bankAccountId), {
+			form: this.statementForm(file)
+		});
+		return bank.toStatementImport(await this.json<bank.StatementImportDto>(response));
+	}
+
+	deleteStatement(accountId: number, statementId: number): Promise<void> {
+		return this.remove(routes.accountItem(accountId, routes.STATEMENTS, statementId));
+	}
+
+	async listBankMovements(accountId: number, filter: MovementFilter): Promise<BankMovement[]> {
+		const path = routes.account(accountId, routes.BANK_MOVEMENTS);
+		return (await this.get<bank.BankMovementDto[]>(path, bank.movementQuery(filter))).map(bank.toBankMovement);
+	}
+
+	async setBankMovementStatus(accountId: number, movementId: number, status: 'IGNORED' | 'UNMATCHED'): Promise<BankMovement> {
+		const path = routes.accountItem(accountId, routes.BANK_MOVEMENTS, movementId);
+		return bank.toBankMovement(await this.write<bank.BankMovementDto>('PATCH', path, { status }));
+	}
+
+	async listBankLinks(accountId: number, invoiceId: number): Promise<BankLinks> {
+		return bank.toBankLinks(await this.get<bank.BankLinksDto>(routes.invoiceBankLinks(accountId, invoiceId)));
+	}
+
+	async linkBankMovement(accountId: number, invoiceId: number, request: LinkRequest): Promise<BankLinks> {
+		const path = routes.invoiceBankLinks(accountId, invoiceId);
+		return bank.toBankLinks(await this.write<bank.BankLinksDto>('POST', path, bank.fromLinkRequest(request)));
+	}
+
+	unlinkBankMovement(accountId: number, invoiceId: number, movementId: number): Promise<void> {
+		return this.remove(routes.invoiceBankLink(accountId, invoiceId, movementId));
 	}
 
 	async getSettings(accountId: number): Promise<AppSettings> {

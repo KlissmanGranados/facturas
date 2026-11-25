@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { displayLocalTimestamp, needsExchangeRate } from '#lib/domain';
+	import { RATE_AGE_TICK_MS, displayLocalTimestamp, formatRateAge, needsExchangeRate } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import { icons } from '#lib/ui/icons';
@@ -18,11 +18,35 @@
 	/** Received numbers are typed by the user: nothing is suggested. */
 	const canReset = $derived(!received && !editor.isEditing && invoice.invoiceNumber !== editor.suggestedNumber);
 
-	type Lookup = { state: 'loading' } | { state: 'failed' } | { state: 'done'; rate: number; source: string; fetchedAt: string };
+	type Lookup =
+		| { state: 'loading' }
+		| { state: 'failed' }
+		| {
+				state: 'done';
+				rate: number;
+				source: string;
+				fetchedAt: string;
+				ageSeconds: number | null;
+				stale: boolean;
+				receivedAt: number;
+		  };
 	let lookup = $state<{ editor: unknown; value: Lookup } | null>(null);
 	let request = 0;
 	const current = $derived(lookup && lookup.editor === editor ? lookup.value : null);
 	const suggestion = $derived(current?.state === 'done' ? current : null);
+
+	/** Age = server age at receipt + time elapsed since; the client clock is never compared with fetchedAt. */
+	let now = $state(performance.now());
+	const age = $derived(
+		suggestion && suggestion.ageSeconds !== null ? formatRateAge(suggestion.ageSeconds + Math.max(0, now - suggestion.receivedAt) / 1000) : null
+	);
+
+	$effect(() => {
+		if (!suggestion || suggestion.ageSeconds === null) return;
+		now = performance.now();
+		const timer = setInterval(() => (now = performance.now()), RATE_AGE_TICK_MS);
+		return () => clearInterval(timer);
+	});
 
 	/**
 	 * A new currency takes rate 1 when it is the reference one; otherwise the rate is
@@ -51,7 +75,18 @@
 			return;
 		}
 		target.invoice.exchangeRate = exchangeRateFor(code, base, result.rate);
-		lookup = { editor: target, value: { state: 'done', rate: result.rate, source: result.source, fetchedAt: result.fetchedAt } };
+		lookup = {
+			editor: target,
+			value: {
+				state: 'done',
+				rate: result.rate,
+				source: result.source,
+				fetchedAt: result.fetchedAt,
+				ageSeconds: result.ageSeconds ?? null,
+				stale: result.stale === true,
+				receivedAt: performance.now()
+			}
+		};
 	}
 </script>
 
@@ -119,6 +154,13 @@
 			</div>
 			{#if suggestion && suggestionShown(invoice.exchangeRate, suggestion)}
 				<p class="hint muted">{t('editor.rate_source', { source: suggestion.source, time: displayLocalTimestamp(suggestion.fetchedAt) })}</p>
+				{#if age}
+					<p class="hint" class:warning={suggestion.stale} class:muted={!suggestion.stale}>
+						{t(age.key, age.params)}{#if suggestion.stale}. {t('editor.rate_age_stale')}{/if}
+					</p>
+				{:else if suggestion.stale}
+					<p class="hint warning">{t('editor.rate_age_stale')}</p>
+				{/if}
 				<p class="hint muted">{t('editor.rate_disclaimer')}</p>
 			{:else if current?.state === 'loading'}
 				<p class="hint muted">{t('editor.rate_loading')}</p>
@@ -161,6 +203,10 @@
 	.hint {
 		margin: 0;
 		font-size: 12.5px;
+	}
+
+	.warning {
+		color: var(--warning, var(--danger));
 	}
 
 	.danger {

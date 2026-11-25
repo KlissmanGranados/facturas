@@ -40,6 +40,7 @@
 			{ href: paths.clients, label: t('nav.clients') },
 			{ href: paths.taxes, label: t('nav.taxes') },
 			{ href: paths.withholdings, label: t('nav.withholdings') },
+			{ href: paths.banks, label: t('nav.banks') },
 			{ href: paths.sharing, label: t('nav.sharing') }
 		];
 		if (store.isAdmin) {

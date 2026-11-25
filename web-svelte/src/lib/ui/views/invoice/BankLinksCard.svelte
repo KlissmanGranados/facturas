@@ -1,0 +1,173 @@
+<script lang="ts">
+	import { amount, displayDate, type BankLinks, type Invoice } from '#lib/domain';
+	import { bankErrorMessage } from '#lib/application/banks';
+	import { t } from '#lib/i18n/index.svelte';
+	import { app } from '../../app.svelte';
+	import { icons } from '../../icons';
+	import MovementPicker from './MovementPicker.svelte';
+
+	interface Props {
+		/** A saved invoice (it has an id). */
+		invoice: Invoice;
+	}
+
+	let { invoice }: Props = $props();
+
+	const store = app();
+	let links = $state<BankLinks | null>(null);
+	let picking = $state(false);
+	const invoiceId = $derived(invoice.id);
+	const actionable = $derived(store.canWrite && invoice.status !== 'ANULADA');
+
+	$effect(() => {
+		const id = invoiceId;
+		const account = store.account;
+		if (id === null || !account) return;
+		let current = true;
+		store.bankService
+			.links(account, id)
+			.then((loaded) => {
+				if (current) links = loaded;
+			})
+			.catch((error) => {
+				if (current) store.report(error);
+			});
+		return () => {
+			current = false;
+		};
+	});
+
+	function money(cents: number | null, value: number | null): string {
+		return cents === null || value === null ? icons.emptyCell : `${amount(value)} ${links?.currencyCode ?? ''}`.trim();
+	}
+
+	function linked(updated: BankLinks) {
+		links = updated;
+		picking = false;
+		store.toastOk(t('toast.movement_linked'));
+		if (invoiceId !== null) void store.refreshInvoiceStatus(invoiceId);
+	}
+
+	function askUnlink(movementId: number, reference: string) {
+		const account = store.account;
+		const id = invoiceId;
+		if (!account || id === null) return;
+		store.confirm({
+			title: t('confirm.unlink_title'),
+			message: t('confirm.unlink_message', { reference }),
+			confirmLabel: t('links.unlink'),
+			onConfirm: async () => {
+				try {
+					await store.bankService.unlink(account, id, movementId);
+					links = await store.bankService.links(account, id);
+					store.toastOk(t('toast.movement_unlinked'));
+				} catch (error) {
+					const text = store.fail(error) === null ? null : bankErrorMessage(error, t);
+					if (text) store.toastError(text);
+				}
+			}
+		});
+	}
+</script>
+
+{#if links && (links.links.length > 0 || actionable)}
+	<section class="links">
+		<div class="row head">
+			<span class="caption">{t('links.title').toUpperCase()}</span>
+			{#if actionable}
+				<button type="button" class="btn push" onclick={() => (picking = true)}>{icons.add} {t('links.link')}</button>
+			{/if}
+		</div>
+
+		<div class="totals">
+			<span><span class="muted">{t('links.amount_due')}:</span> <strong>{money(links.amountDueCents, links.amountDue)}</strong></span>
+			<span><span class="muted">{t('links.applied')}:</span> <strong>{money(links.appliedCents, links.applied)}</strong></span>
+			<span>
+				<span class="muted">{t('links.remaining')}:</span>
+				{#if links.remainingCents !== null && links.remainingCents < 0 && links.remaining !== null}
+					<strong class="over">{t('links.overpaid', { amount: money(links.remainingCents, Math.abs(links.remaining)) })}</strong>
+				{:else}
+					<strong>{money(links.remainingCents, links.remaining)}</strong>
+				{/if}
+			</span>
+		</div>
+		{#if links.amountDueCents === null}
+			<p class="muted note">{t('links.no_due', { currency: links.currencyCode })}</p>
+		{/if}
+
+		{#if links.links.length === 0}
+			<p class="muted note">{t('links.empty')}</p>
+		{:else}
+			<div class="table-wrap">
+				<table class="table">
+					<thead>
+						<tr>
+							<th>{t('col.date')}</th>
+							<th>{t('banks.col_reference')}</th>
+							<th>{t('banks.col_description')}</th>
+							<th>{t('col.amount')}</th>
+							{#if actionable}<th></th>{/if}
+						</tr>
+					</thead>
+					<tbody>
+						{#each links.links as link (link.id)}
+							<tr>
+								<td class="nowrap">{displayDate(link.movement.bookedOn)}</td>
+								<td class="nowrap">{link.movement.reference}</td>
+								<td>{link.movement.description}</td>
+								<td class="nowrap">{money(link.movement.amountCents, Math.abs(link.movement.amount))}</td>
+								{#if actionable}
+									<td><button type="button" class="btn" onclick={() => askUnlink(link.movementId, link.movement.reference)}>{t('links.unlink')}</button></td>
+								{/if}
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
+	</section>
+{/if}
+
+{#if picking && links}
+	<MovementPicker {invoice} remainingCents={links.remainingCents} currencyCode={links.currencyCode} onlinked={linked} onclose={() => (picking = false)} />
+{/if}
+
+<style>
+	.links {
+		margin-top: var(--space-md);
+	}
+
+	.head {
+		margin-bottom: var(--space-sm);
+	}
+
+	.push {
+		margin-left: auto;
+	}
+
+	.caption {
+		font-size: 11.5px;
+		font-weight: 700;
+		color: var(--text-faint);
+	}
+
+	.totals {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-xs) var(--space-lg);
+		margin-bottom: var(--space-sm);
+	}
+
+	.over {
+		color: var(--warning);
+	}
+
+	.note {
+		margin: 0 0 var(--space-sm);
+		font-size: 12.5px;
+	}
+
+	.nowrap {
+		white-space: nowrap;
+	}
+</style>

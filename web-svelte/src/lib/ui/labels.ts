@@ -1,4 +1,4 @@
-import type { BackupKind, BackupStatus, ExportStatus, InvoiceDirection, InvoiceStatus, Locale, Role } from '#lib/domain';
+import type { BackupKind, BackupStatus, ExportStatus, MovementDirection, MovementStatus, InvoiceDirection, InvoiceStatus, Locale, Role } from '#lib/domain';
 import { t } from '#lib/i18n/index.svelte';
 
 const CURRENCY_KEYS: Record<string, string> = {
@@ -90,3 +90,24 @@ export const INVOICE_STATUS_TONE: Record<InvoiceStatus, 'warning' | 'success' | 
 	PAGADA: 'success',
 	ANULADA: 'danger'
 };
+
+const MOVEMENT_STATUS_KEYS: Record<MovementStatus, string> = {
+	UNMATCHED: 'banks.movement_unmatched',
+	MATCHED: 'banks.movement_matched',
+	IGNORED: 'banks.movement_ignored'
+};
+
+export function movementStatusLabel(status: MovementStatus): string {
+	return t(MOVEMENT_STATUS_KEYS[status]);
+}
+
+/** Badge tone of each reconciliation status ('' is the neutral grey). */
+export const MOVEMENT_STATUS_TONE: Record<MovementStatus, 'warning' | 'success' | ''> = {
+	UNMATCHED: 'warning',
+	MATCHED: 'success',
+	IGNORED: ''
+};
+
+export function movementDirectionLabel(direction: MovementDirection): string {
+	return t(direction === 'debit' ? 'banks.debit' : 'banks.credit');
+}

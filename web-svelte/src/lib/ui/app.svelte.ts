@@ -46,6 +46,7 @@ import {
 	WithholdingService,
 	UserService
 } from '#lib/application/services';
+import { BankService } from '#lib/application/banks';
 import { AuthService, Session, type Granted } from '#lib/application/session';
 import { LOGIN_START, afterError, backToCode, challenged, emailSent, lostFactor, type LoginState } from '#lib/application/login-flow';
 import { ExpiryWatcher } from '#lib/application/expiry';
@@ -148,6 +149,7 @@ export class AppStore {
 	readonly exchangeRateService: ExchangeRateService;
 	readonly exportService: ExportService;
 	readonly backupService: BackupService;
+	readonly bankService: BankService;
 	readonly settingsService: SettingsService;
 	readonly taxService: TaxService;
 	readonly withholdingService: WithholdingService;
@@ -245,6 +247,7 @@ export class AppStore {
 		this.exchangeRateService = new ExchangeRateService(api);
 		this.exportService = new ExportService(api, documents);
 		this.backupService = new BackupService(api, documents);
+		this.bankService = new BankService(api);
 		this.settingsService = new SettingsService(api);
 		this.taxService = new TaxService(api);
 		this.withholdingService = new WithholdingService(api);
@@ -883,11 +886,24 @@ export class AppStore {
 		if (!account) return;
 		const updated = await this.take(this.invoiceService.setStatus(account, invoiceId, status));
 		if (!updated) return;
-		for (const invoice of [...this.invoices, ...this.receivedInvoices, ...this.invoiceResults, ...(this.detail ? [this.detail.invoice] : [])]) {
-			if (invoice.id === invoiceId) invoice.status = updated.status;
-		}
-		this.editor.syncStatus(invoiceId, updated.status);
+		this.applyInvoiceStatus(invoiceId, updated.status);
 		this.toastOk(t('toast.status_updated', { number: updated.invoiceNumber, status: invoiceStatusLabel(updated.status, updated.direction) }));
+	}
+
+	/** Updates every loaded copy of the invoice with its new payment status. */
+	private applyInvoiceStatus(invoiceId: number, status: InvoiceStatus): void {
+		for (const invoice of [...this.invoices, ...this.receivedInvoices, ...this.invoiceResults, ...(this.detail ? [this.detail.invoice] : [])]) {
+			if (invoice.id === invoiceId) invoice.status = status;
+		}
+		this.editor.syncStatus(invoiceId, status);
+	}
+
+	/** Re-reads the status of an invoice after the server may have changed it (a bank link marked it paid). */
+	async refreshInvoiceStatus(invoiceId: number): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		const fresh = await this.take(this.invoiceService.get(account, invoiceId));
+		if (fresh) this.applyInvoiceStatus(invoiceId, fresh.status);
 	}
 
 	/** Queues a ZIP export of the selected invoices of the list on screen; with nothing selected only warns. */

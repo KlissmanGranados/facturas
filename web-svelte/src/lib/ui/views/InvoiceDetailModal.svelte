@@ -7,6 +7,7 @@
 	import InvoiceStatusMenu from '#lib/ui/components/InvoiceStatusMenu.svelte';
 	import Modal from '#lib/ui/components/Modal.svelte';
 	import ActionMenu from './invoice/ActionMenu.svelte';
+	import BankLinksCard from './invoice/BankLinksCard.svelte';
 	import InvoiceSheet from './invoice/InvoiceSheet.svelte';
 	import { rowStatus } from './invoice/rules';
 
@@ -53,6 +54,10 @@
 		<div class="canvas">
 			<InvoiceSheet {invoice} client={store.client(invoice.clientId)} settings={store.settings} />
 		</div>
+
+		{#if id !== null}
+			<BankLinksCard {invoice} />
+		{/if}
 
 		{#if attachments.length > 0}
 			<div class="row attachments">

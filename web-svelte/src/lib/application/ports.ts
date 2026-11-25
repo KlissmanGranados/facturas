@@ -4,6 +4,9 @@ import type {
 	Attachment,
 	Backup,
 	BackupSettings,
+	BankAccount,
+	BankLinks,
+	BankMovement,
 	Client,
 	Export,
 	Grant,
@@ -11,8 +14,12 @@ import type {
 	InvoiceDirection,
 	InvoiceFilter,
 	InvoiceStatus,
+	LinkRequest,
 	Locale,
+	MovementFilter,
 	NewUser,
+	StatementImport,
+	StatementPreview,
 	Tax,
 	Withholding,
 	User,
@@ -168,6 +175,26 @@ export interface BackupPort {
 	deleteBackup(backupId: number): Promise<void>;
 }
 
+/** Bank accounts, statement imports, movements and their links to invoices. */
+export interface BankPort {
+	listBankAccounts(accountId: number): Promise<BankAccount[]>;
+	createBankAccount(accountId: number, bankAccount: BankAccount): Promise<BankAccount>;
+	updateBankAccount(accountId: number, bankAccount: BankAccount): Promise<BankAccount>;
+	deleteBankAccount(accountId: number, bankAccountId: number): Promise<void>;
+	/** Newest first, failed attempts included. */
+	listStatements(accountId: number, bankAccountId: number): Promise<StatementImport[]>;
+	/** Dry run: parses and validates the file, stores nothing. */
+	previewStatement(accountId: number, bankAccountId: number, file: File): Promise<StatementPreview>;
+	importStatement(accountId: number, bankAccountId: number, file: File): Promise<StatementImport>;
+	deleteStatement(accountId: number, statementId: number): Promise<void>;
+	listBankMovements(accountId: number, filter: MovementFilter): Promise<BankMovement[]>;
+	/** Only IGNORED and UNMATCHED can be set. */
+	setBankMovementStatus(accountId: number, movementId: number, status: 'IGNORED' | 'UNMATCHED'): Promise<BankMovement>;
+	listBankLinks(accountId: number, invoiceId: number): Promise<BankLinks>;
+	linkBankMovement(accountId: number, invoiceId: number, request: LinkRequest): Promise<BankLinks>;
+	unlinkBankMovement(accountId: number, invoiceId: number, movementId: number): Promise<void>;
+}
+
 export interface AttachmentPort {
 	listAttachments(accountId: number, invoiceId: number): Promise<Attachment[]>;
 	uploadAttachments(accountId: number, invoiceId: number, files: File[]): Promise<Attachment[]>;
@@ -198,5 +225,6 @@ export type Api = ConnectionPort &
 	ExchangeRatePort &
 	ExportPort &
 	BackupPort &
+	BankPort &
 	AttachmentPort &
 	SettingsPort;

@@ -434,6 +434,8 @@ export interface RateSuggestionDto {
 	source?: string;
 	source_url?: string;
 	fetched_at?: string;
+	age_seconds?: number;
+	stale?: boolean;
 	reason?: string;
 }
 
@@ -443,5 +445,16 @@ export const toRateSuggestion = (dto: RateSuggestionDto): RateSuggestion => {
 	if (typeof dto.rate !== 'number' || !Number.isFinite(dto.rate) || dto.rate <= 0 || !dto.source || !dto.fetched_at) {
 		return RATE_UNAVAILABLE;
 	}
-	return { available: true, rate: dto.rate, source: dto.source, sourceUrl: dto.source_url ?? '', fetchedAt: dto.fetched_at };
+	const suggestion: RateSuggestion = {
+		available: true,
+		rate: dto.rate,
+		source: dto.source,
+		sourceUrl: dto.source_url ?? '',
+		fetchedAt: dto.fetched_at
+	};
+	if (typeof dto.age_seconds === 'number' && Number.isFinite(dto.age_seconds) && dto.age_seconds >= 0) {
+		suggestion.ageSeconds = dto.age_seconds;
+	}
+	if (typeof dto.stale === 'boolean') suggestion.stale = dto.stale;
+	return suggestion;
 };
