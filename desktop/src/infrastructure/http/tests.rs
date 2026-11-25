@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
 use super::*;
+use crate::application::ports::MfaChallenge;
 
 #[derive(Debug)]
 struct Recorded {
@@ -111,11 +112,14 @@ fn api(address: &str, token: Option<&str>, locale: Locale) -> HttpApi {
 fn login_posts_credentials_with_language_and_no_token() {
     let (address, requests) = serve(vec![json(
         200,
-        r#"{"token":"abc","expires_at":"2026-11-21T10:00:00Z","user":{"id":3,"username":"ana","display_name":"Ana","role":"admin","created_at":"2026-11-20T10:00:00Z"}}"#,
+        r#"{"token":"abc","expires_at":"2026-11-21T10:00:00Z","refresh_token":"r1","user":{"id":3,"username":"ana","display_name":"Ana","role":"admin","created_at":"2026-11-20T10:00:00Z"}}"#,
     )]);
     let api = api(&address, None, Locale::En);
-    let result = api.login("ana", "secret123").unwrap();
+    let LoginOutcome::Authenticated(result) = api.login("ana", "secret123").unwrap() else {
+        panic!("expected a session");
+    };
     assert_eq!(result.token, "abc");
+    assert_eq!(result.refresh_token, "r1");
     assert_eq!(result.user.id, 3);
     assert!(result.user.is_admin());
     let request = requests.recv().unwrap();
@@ -351,7 +355,7 @@ fn error_envelope_message_is_returned_as_is() {
 fn unauthorized_maps_to_session_expiry() {
     let (address, _requests) = serve(vec![json(
         401,
-        r#"{"error":{"code":"auth.invalid_token","message":"Session expired"}}"#,
+        r#"{"error":{"code":"auth.token_expired","message":"Session expired"}}"#,
     )]);
     let error = api(&address, Some("old"), Locale::En)
         .list_taxes(1)
@@ -746,4 +750,107 @@ fn received_export_request_posts_the_direction() {
     assert_eq!(export.direction, InvoiceDirection::Received);
     let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
     assert_eq!(body["direction"], "received");
+}
+
+const SESSION_JSON: &str = r#"{"token":"new","expires_at":"2026-11-21T11:00:00Z","refresh_token":"r2","user":{"id":3,"username":"ana"}}"#;
+
+#[test]
+fn login_tolerates_a_second_factor_answer() {
+    let (address, _requests) = serve(vec![json(
+        200,
+        r#"{"mfa_required":true,"mfa_token":"m1","mfa_expires_at":"2026-11-21T10:05:00Z"}"#,
+    )]);
+    let outcome = api(&address, None, Locale::Es)
+        .login("ana", "secret123")
+        .unwrap();
+    assert_eq!(
+        outcome,
+        LoginOutcome::MfaRequired(MfaChallenge {
+            mfa_token: "m1".into(),
+            expires_at: "2026-11-21T10:05:00Z".into(),
+        })
+    );
+}
+
+#[test]
+fn login_without_session_or_challenge_is_an_unexpected_response() {
+    let (address, _requests) = serve(vec![json(200, r#"{"token":"x"}"#)]);
+    let error = api(&address, None, Locale::Es)
+        .login("ana", "secret123")
+        .unwrap_err();
+    assert_eq!(error, AppError::UnexpectedResponse { status: 200 });
+}
+
+#[test]
+fn refresh_sends_the_bearer_token_and_the_refresh_token_in_the_body() {
+    let (address, requests) = serve(vec![json(200, SESSION_JSON)]);
+    let result = api(&address, Some("old"), Locale::Es)
+        .refresh("r1")
+        .unwrap();
+    assert_eq!(result.token, "new");
+    assert_eq!(result.refresh_token, "r2");
+    assert_eq!(result.expires_at, "2026-11-21T11:00:00Z");
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.target, "/api/v1/auth/refresh");
+    assert_eq!(
+        request.headers.get("authorization").map(String::as_str),
+        Some("Bearer old")
+    );
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(body, serde_json::json!({"refresh_token": "r1"}));
+}
+
+#[test]
+fn every_auth_401_code_ends_the_session() {
+    for code in [
+        "auth.token_expired",
+        "auth.token_invalid",
+        "auth.token_missing",
+        "auth.refresh_invalid",
+    ] {
+        let body = format!(r#"{{"error":{{"code":"{code}","message":"m"}}}}"#);
+        assert_eq!(
+            map_error(401, body.as_bytes()),
+            AppError::Unauthorized {
+                message: "m".into()
+            },
+            "{code}"
+        );
+    }
+    let limited = br#"{"error":{"code":"auth.rate_limited","message":"slow down"}}"#;
+    assert!(matches!(
+        map_error(429, limited),
+        AppError::Server { status: 429, .. }
+    ));
+}
+
+#[test]
+fn logout_posts_with_the_bearer_token_and_accepts_no_content() {
+    let (address, requests) = serve(vec![Canned {
+        status: 204,
+        content_type: "application/json",
+        body: Vec::new(),
+    }]);
+    api(&address, Some("tok"), Locale::Es).logout().unwrap();
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.target, "/api/v1/auth/logout");
+    assert_eq!(
+        request.headers.get("authorization").map(String::as_str),
+        Some("Bearer tok")
+    );
+}
+
+#[test]
+fn current_user_reads_me() {
+    let (address, requests) = serve(vec![json(
+        200,
+        r#"{"id":3,"username":"ana","display_name":"Ana","role":"user"}"#,
+    )]);
+    let user = api(&address, Some("tok"), Locale::Es)
+        .current_user()
+        .unwrap();
+    assert_eq!(user.id, 3);
+    assert_eq!(requests.recv().unwrap().target, "/api/v1/me");
 }

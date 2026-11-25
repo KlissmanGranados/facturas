@@ -466,5 +466,10 @@
   "totals.withholding_taxes": "{name} ({percent} of taxes)",
   "totals.amount_due": "Net due",
   "csv.withholdings_total": "Withholdings total",
-  "csv.amount_due": "Net due"
+  "csv.amount_due": "Net due",
+  "err.mfa_unsupported": "This account requires two-step verification, which is not available in the desktop app yet.",
+  "session.expiring_title": "Your session is about to expire",
+  "session.expiring_message": "Your session will expire in {time}. Stay signed in or you will be signed out automatically.",
+  "session.stay": "Stay signed in",
+  "session.store_unavailable": "The system keyring is not available: the session will not be remembered when the app closes."
 }

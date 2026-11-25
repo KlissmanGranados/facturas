@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use chrono::Utc;
 use egui::{Align2, CornerRadius, Frame, Margin, RichText, Stroke};
 
 use super::icons;
@@ -11,6 +12,7 @@ use super::labels;
 use super::selection::Selection;
 use super::theme::{self, ACCOUNT_BAR_HEIGHT, NAV_HEIGHT, Palette, SPACE_MD, SPACE_SM};
 use super::widgets;
+use crate::application::expiry::{ExpiryState, countdown, expiry_state};
 use crate::application::ports::{AppResult, DocumentPort};
 use crate::application::{
     AccountService, AppError, AuthService, ClientService, ExportService, InvoiceService, Session,
@@ -315,7 +317,7 @@ impl FacturadorApp {
             ..AppSettings::default()
         };
         let palette = theme::apply(&cc.egui_ctx, settings.theme);
-        Self {
+        let mut app = Self {
             auth: services.auth,
             client_service: services.clients,
             invoice_service: services.invoices,
@@ -370,7 +372,9 @@ impl FacturadorApp {
             exports: ExportsState::default(),
             toasts: Vec::new(),
             allow_close: false,
-        }
+        };
+        app.resume(&cc.egui_ctx);
+        app
     }
 
     pub(crate) fn account(&self) -> Option<AccountAccess> {
@@ -427,20 +431,44 @@ impl FacturadorApp {
         );
         self.login.password.clear();
         match result {
-            Ok((session, own)) => {
-                self.login.error = None;
-                self.apply_locale(own.locale);
-                self.palette = theme::apply(ctx, own.theme);
-                self.own_settings = own.clone();
-                self.settings = own.clone();
-                self.settings_draft = own;
-                self.session = Some(session);
-                self.view = View::Dashboard;
-                self.clear_account_state();
-                self.reload();
-                self.reset_editor();
-            }
+            Ok((session, own)) => self.enter_session(ctx, session, own),
             Err(error) => self.login.error = Some(error_text(&error)),
+        }
+        self.notify_persistence();
+    }
+
+    /// Picks up the session kept from the last run, when it is still valid.
+    fn resume(&mut self, ctx: &egui::Context) {
+        let resumed = self.auth.resume(self.login.locale, Utc::now());
+        if let Some(url) = resumed.server_url {
+            self.login.server_url = url;
+        }
+        if let Some(error) = resumed.error {
+            self.login.error = Some(error_text(&error));
+        }
+        if let Some((session, own)) = resumed.restored {
+            self.enter_session(ctx, session, own);
+        }
+        self.notify_persistence();
+    }
+
+    fn enter_session(&mut self, ctx: &egui::Context, session: Session, own: AppSettings) {
+        self.login.error = None;
+        self.apply_locale(own.locale);
+        self.palette = theme::apply(ctx, own.theme);
+        self.own_settings = own.clone();
+        self.settings = own.clone();
+        self.settings_draft = own;
+        self.session = Some(session);
+        self.view = View::Dashboard;
+        self.clear_account_state();
+        self.reload();
+        self.reset_editor();
+    }
+
+    fn notify_persistence(&mut self) {
+        if self.auth.take_persistence_notice() {
+            self.toast_error(t(keys::SESSION_STORE_UNAVAILABLE));
         }
     }
 
@@ -456,6 +484,97 @@ impl FacturadorApp {
     fn expire_session(&mut self) {
         self.end_session();
         self.login.error = Some(t(keys::ERR_SESSION_EXPIRED));
+    }
+
+    /// Ends the session when its token ran out, and returns the seconds left
+    /// when the expiry warning is due.
+    fn watch_expiry(&mut self, ctx: &egui::Context) -> Option<i64> {
+        let session = self.session.as_ref()?;
+        match expiry_state(&session.expires_at, Utc::now()) {
+            ExpiryState::Expired => {
+                self.auth.logout();
+                self.expire_session();
+                None
+            }
+            ExpiryState::Warning { remaining } => {
+                ctx.request_repaint_after(Duration::from_millis(500));
+                Some(remaining)
+            }
+            ExpiryState::Active { warn_in } => {
+                ctx.request_repaint_after(Duration::from_secs(warn_in.clamp(1, 3600) as u64));
+                None
+            }
+        }
+    }
+
+    fn keep_session(&mut self) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        if let Err(error) = self.auth.refresh(session) {
+            self.auth.logout();
+            self.expire_session();
+            if !error.is_unauthorized() {
+                self.login.error = Some(error_text(&error));
+            }
+        }
+        self.notify_persistence();
+    }
+
+    fn expiry_modal(&mut self, ctx: &egui::Context, remaining: i64) {
+        let p = self.palette;
+        let message = t_with(
+            keys::SESSION_EXPIRING_MESSAGE,
+            &[(keys::P_TIME, &countdown(remaining))],
+        );
+        let mut stay = false;
+        let mut sign_out = false;
+        egui::Modal::new(egui::Id::new(ids::EXPIRY_MODAL))
+            .frame(widgets::card(&p).inner_margin(Margin::same(24)))
+            .show(ctx, |ui| {
+                ui.set_width(400.0);
+                ui.horizontal(|ui| {
+                    Frame::new()
+                        .fill(p.warning_soft)
+                        .corner_radius(CornerRadius::same(20))
+                        .inner_margin(Margin::same(9))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(icons::ERROR).size(18.0).color(p.warning));
+                        });
+                    ui.label(
+                        RichText::new(t(keys::SESSION_EXPIRING_TITLE))
+                            .size(18.0)
+                            .strong()
+                            .color(p.text),
+                    );
+                });
+                ui.add_space(SPACE_SM);
+                ui.add(egui::Label::new(RichText::new(&message).color(p.text_muted)).wrap());
+                ui.add_space(SPACE_MD);
+                egui::Sides::new().show(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        if ui
+                            .add(widgets::primary_button(&p, &t(keys::SESSION_STAY)))
+                            .clicked()
+                        {
+                            stay = true;
+                        }
+                        if ui
+                            .add(widgets::secondary_button(&p, &t(keys::ACTION_LOGOUT)))
+                            .clicked()
+                        {
+                            sign_out = true;
+                        }
+                    },
+                );
+            });
+        if stay {
+            self.keep_session();
+        } else if sign_out {
+            self.logout();
+        }
     }
 
     fn end_session(&mut self) {
@@ -1620,11 +1739,15 @@ fn account_label(account: &AccountAccess, my_id: i64) -> String {
 impl eframe::App for FacturadorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_close_request(ctx);
+        let warning = self.watch_expiry(ctx);
         if self.session.is_some() {
             self.main_shell(ctx);
         }
         if self.session.is_none() {
             self.login_view(ctx);
+        }
+        if let Some(remaining) = warning.filter(|_| self.confirm.is_none()) {
+            self.expiry_modal(ctx, remaining);
         }
         self.show_confirm(ctx);
         self.show_toasts(ctx);

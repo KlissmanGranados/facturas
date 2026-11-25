@@ -15,6 +15,8 @@ pub enum AppError {
     },
     ReadOnly,
     NoSession,
+    /// The server asks for a second factor, which this client cannot give yet.
+    MfaRequired,
     /// An export was requested with no invoice selected; nothing is sent.
     NothingSelected,
     /// A received invoice was saved without the supplier's number; nothing
@@ -56,6 +58,7 @@ impl AppError {
             }
             AppError::ReadOnly => (keys::ERR_READ_ONLY, None),
             AppError::NoSession => (keys::ERR_NO_SESSION, None),
+            AppError::MfaRequired => (keys::ERR_MFA_UNSUPPORTED, None),
             AppError::NothingSelected => (keys::INVOICES_EXPORT_NONE_SELECTED, None),
             AppError::NumberRequired => (keys::EDITOR_NUMBER_REQUIRED, None),
             AppError::UnexpectedResponse { status } => (

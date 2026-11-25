@@ -12,7 +12,7 @@ use application::{
     TaxService, UserService, WithholdingService,
 };
 use domain::Locale;
-use infrastructure::{HttpApi, LocalFiles};
+use infrastructure::{HttpApi, KeyringStore, LocalFiles};
 
 pub const ENV_API_URL: &str = "FACTURAS_API_URL";
 pub const DEFAULT_API_URL: &str = "http://localhost:8080";
@@ -31,7 +31,13 @@ fn services() -> Result<ui::Services, String> {
     let api = Rc::new(HttpApi::new().map_err(|e| format!("{e:?}"))?);
     let documents: Rc<dyn DocumentPort> = Rc::new(LocalFiles::new());
     Ok(ui::Services {
-        auth: AuthService::new(api.clone(), api.clone(), api.clone(), api.clone()),
+        auth: AuthService::new(
+            api.clone(),
+            api.clone(),
+            api.clone(),
+            api.clone(),
+            Rc::new(KeyringStore),
+        ),
         clients: ClientService::new(api.clone()),
         invoices: InvoiceService::new(api.clone(), api.clone(), documents.clone()),
         exports: ExportService::new(api.clone(), documents.clone()),

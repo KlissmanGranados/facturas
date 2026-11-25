@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::application::ports::{LoginOutcome, LoginResult, MfaChallenge};
+
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, ExportStatus, Grant, Invoice,
     InvoiceDirection, InvoiceItem, InvoiceStatus, InvoiceTax, InvoiceWithholding, Locale, NewUser,
@@ -25,12 +27,48 @@ pub struct LoginRequest<'a> {
     pub password: &'a str,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize)]
+pub struct RefreshRequest<'a> {
+    pub refresh_token: &'a str,
+}
+
+/// Answer of login and refresh. Login may instead ask for a second factor
+/// (`mfa_required`), so every field is optional here and `into_outcome`
+/// decides what the answer is.
+#[derive(Debug, Default, Deserialize)]
 pub struct LoginResponse {
-    pub token: String,
+    #[serde(default)]
+    pub token: Option<String>,
     #[serde(default)]
     pub expires_at: String,
-    pub user: UserDto,
+    #[serde(default)]
+    pub user: Option<UserDto>,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
+    #[serde(default)]
+    pub mfa_required: bool,
+    #[serde(default)]
+    pub mfa_token: Option<String>,
+    #[serde(default)]
+    pub mfa_expires_at: String,
+}
+
+impl LoginResponse {
+    /// `None` when the answer is neither a session nor a second-factor request.
+    pub fn into_outcome(self) -> Option<LoginOutcome> {
+        if self.mfa_required {
+            return Some(LoginOutcome::MfaRequired(MfaChallenge {
+                mfa_token: self.mfa_token?,
+                expires_at: self.mfa_expires_at,
+            }));
+        }
+        Some(LoginOutcome::Authenticated(LoginResult {
+            token: self.token?,
+            expires_at: self.expires_at,
+            refresh_token: self.refresh_token?,
+            user: self.user?.into(),
+        }))
+    }
 }
 
 #[derive(Debug, Deserialize)]

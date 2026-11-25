@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use super::AppError;
 use super::ports::{
     AccountPort, AppResult, AttachmentPort, AuthPort, ClientPort, ConnectionPort, DocumentPort,
-    ExportPort, InvoicePort, LoginResult, SettingsPort, TaxPort, UserPort, WithholdingPort,
+    ExportPort, InvoicePort, LoginOutcome, LoginResult, MfaChallenge, SessionStore, SettingsPort,
+    StoreError, StoredSession, TaxPort, UserPort, WithholdingPort,
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, ExportStatus, Grant, Invoice,
@@ -18,6 +19,9 @@ pub enum Call {
     SetToken(Option<String>),
     SetLocale(Locale),
     Login(String),
+    Refresh(String),
+    Logout,
+    CurrentUser,
     ListUsers,
     CreateUser(String),
     Accounts,
@@ -68,6 +72,8 @@ pub struct FakeApi {
     token: RefCell<Option<String>>,
     next_error: RefCell<Option<AppError>>,
     upload_error: RefCell<Option<AppError>>,
+    pub mfa: RefCell<Option<MfaChallenge>>,
+    pub expires_at: RefCell<String>,
     pub settings: RefCell<AppSettings>,
 }
 
@@ -115,6 +121,10 @@ pub fn attachment(id: i64, invoice_id: i64, name: &str) -> Attachment {
 
 impl FakeApi {
     pub const TOKEN: &'static str = "fake-token";
+    pub const REFRESH: &'static str = "fake-refresh";
+    pub const NEW_TOKEN: &'static str = "new-token";
+    pub const NEW_REFRESH: &'static str = "new-refresh";
+    pub const NEW_EXPIRES_AT: &'static str = "2026-01-01T14:00:00Z";
     pub const CREATED_ID: i64 = 77;
     pub const BYTES: &'static [u8] = b"%PDF";
     pub const ZIP: &'static [u8] = b"PK\x03\x04";
@@ -167,13 +177,72 @@ impl ConnectionPort for FakeApi {
 }
 
 impl AuthPort for FakeApi {
-    fn login(&self, username: &str, _password: &str) -> AppResult<LoginResult> {
+    fn login(&self, username: &str, _password: &str) -> AppResult<LoginOutcome> {
         self.record(Call::Login(username.into()))?;
-        Ok(LoginResult {
+        if let Some(challenge) = self.mfa.borrow().clone() {
+            return Ok(LoginOutcome::MfaRequired(challenge));
+        }
+        Ok(LoginOutcome::Authenticated(LoginResult {
             token: Self::TOKEN.into(),
-            expires_at: String::new(),
+            expires_at: self.expires_at.borrow().clone(),
+            refresh_token: Self::REFRESH.into(),
             user: user(1, username),
+        }))
+    }
+
+    fn refresh(&self, refresh_token: &str) -> AppResult<LoginResult> {
+        self.record(Call::Refresh(refresh_token.into()))?;
+        Ok(LoginResult {
+            token: Self::NEW_TOKEN.into(),
+            expires_at: Self::NEW_EXPIRES_AT.into(),
+            refresh_token: Self::NEW_REFRESH.into(),
+            user: user(1, "ana"),
         })
+    }
+
+    fn logout(&self) -> AppResult<()> {
+        self.record(Call::Logout)
+    }
+
+    fn current_user(&self) -> AppResult<User> {
+        self.record(Call::CurrentUser)?;
+        Ok(user(1, "ana"))
+    }
+}
+
+/// In-memory stand-in for the OS keyring.
+#[derive(Default)]
+pub struct MemoryStore {
+    pub stored: RefCell<Option<StoredSession>>,
+    pub unavailable: std::cell::Cell<bool>,
+}
+
+impl MemoryStore {
+    fn check(&self) -> Result<(), StoreError> {
+        if self.unavailable.get() {
+            Err(StoreError("no keyring".into()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl SessionStore for MemoryStore {
+    fn load(&self) -> Result<Option<StoredSession>, StoreError> {
+        self.check()?;
+        Ok(self.stored.borrow().clone())
+    }
+
+    fn save(&self, session: &StoredSession) -> Result<(), StoreError> {
+        self.check()?;
+        *self.stored.borrow_mut() = Some(session.clone());
+        Ok(())
+    }
+
+    fn clear(&self) -> Result<(), StoreError> {
+        self.check()?;
+        *self.stored.borrow_mut() = None;
+        Ok(())
     }
 }
 

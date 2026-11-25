@@ -12,7 +12,48 @@ pub type AppResult<T> = Result<T, AppError>;
 pub struct LoginResult {
     pub token: String,
     pub expires_at: String,
+    pub refresh_token: String,
     pub user: User,
+}
+
+/// The second step the server asks for before it issues a session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MfaChallenge {
+    pub mfa_token: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum LoginOutcome {
+    Authenticated(LoginResult),
+    MfaRequired(MfaChallenge),
+}
+
+/// What is kept between runs so the session survives closing the app.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct StoredSession {
+    pub server_url: String,
+    /// Empty when only the server address is remembered.
+    pub token: String,
+    pub expires_at: String,
+    pub refresh_token: String,
+}
+
+impl StoredSession {
+    pub fn has_tokens(&self) -> bool {
+        !self.token.is_empty()
+    }
+}
+
+/// The credential store could not be read or written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoreError(pub String);
+
+/// Secure storage for the session (the OS keyring in production).
+pub trait SessionStore {
+    fn load(&self) -> Result<Option<StoredSession>, StoreError>;
+    fn save(&self, session: &StoredSession) -> Result<(), StoreError>;
+    fn clear(&self) -> Result<(), StoreError>;
 }
 
 pub trait ConnectionPort {
@@ -22,7 +63,14 @@ pub trait ConnectionPort {
 }
 
 pub trait AuthPort {
-    fn login(&self, username: &str, password: &str) -> AppResult<LoginResult>;
+    fn login(&self, username: &str, password: &str) -> AppResult<LoginOutcome>;
+    /// Trades the refresh token (and the still valid bearer token of the
+    /// connection) for a new token pair.
+    fn refresh(&self, refresh_token: &str) -> AppResult<LoginResult>;
+    /// Revokes the session of the connection's token on the server.
+    fn logout(&self) -> AppResult<()>;
+    /// The user the connection's token belongs to.
+    fn current_user(&self) -> AppResult<User>;
 }
 
 pub trait UserPort {

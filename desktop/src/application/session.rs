@@ -1,7 +1,14 @@
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use chrono::{DateTime, Utc};
+
 use super::AppError;
-use super::ports::{AccountPort, AppResult, AuthPort, ConnectionPort, SettingsPort};
+use super::expiry::{ExpiryState, expiry_state};
+use super::ports::{
+    AccountPort, AppResult, AuthPort, ConnectionPort, LoginOutcome, LoginResult, SessionStore,
+    SettingsPort, StoredSession,
+};
 use crate::domain::{AccountAccess, AppSettings, Locale, Permission, User};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,11 +102,24 @@ pub fn effective_locale(login_choice: Locale, own_settings: Option<&AppSettings>
     own_settings.map(|s| s.locale).unwrap_or(login_choice)
 }
 
+/// What starting the app found: a restored session, or the login screen
+/// (with the remembered server address and why the session was not resumed).
+#[derive(Debug, Default)]
+pub struct Resumed {
+    pub restored: Option<(Session, AppSettings)>,
+    pub server_url: Option<String>,
+    pub error: Option<AppError>,
+}
+
 pub struct AuthService {
     connection: Rc<dyn ConnectionPort>,
     auth: Rc<dyn AuthPort>,
     accounts: Rc<dyn AccountPort>,
     settings: Rc<dyn SettingsPort>,
+    store: Rc<dyn SessionStore>,
+    /// The credentials of the current session, as they are kept.
+    current: RefCell<Option<StoredSession>>,
+    persistence_failed: Cell<bool>,
 }
 
 impl AuthService {
@@ -108,12 +128,16 @@ impl AuthService {
         auth: Rc<dyn AuthPort>,
         accounts: Rc<dyn AccountPort>,
         settings: Rc<dyn SettingsPort>,
+        store: Rc<dyn SessionStore>,
     ) -> Self {
         Self {
             connection,
             auth,
             accounts,
             settings,
+            store,
+            current: RefCell::new(None),
+            persistence_failed: Cell::new(false),
         }
     }
 
@@ -124,10 +148,20 @@ impl AuthService {
         password: &str,
         locale: Locale,
     ) -> AppResult<(Session, AppSettings)> {
-        self.connection.set_server(server_url.trim());
+        let server_url = server_url.trim();
+        self.connection.set_server(server_url);
         self.connection.set_locale(locale);
         self.connection.set_token(None);
-        let login = self.auth.login(username.trim(), password)?;
+        let login = match self.auth.login(username.trim(), password)? {
+            LoginOutcome::Authenticated(login) => login,
+            LoginOutcome::MfaRequired(_) => return Err(AppError::MfaRequired),
+        };
+        let credentials = StoredSession {
+            server_url: server_url.to_string(),
+            token: login.token.clone(),
+            expires_at: login.expires_at.clone(),
+            refresh_token: login.refresh_token.clone(),
+        };
         self.connection.set_token(Some(login.token));
         let loaded = self.accounts.accounts().and_then(|accounts| {
             let session = Session::new(login.user, login.expires_at, accounts);
@@ -138,6 +172,7 @@ impl AuthService {
             Ok((session, settings)) => {
                 self.connection
                     .set_locale(effective_locale(locale, Some(&settings)));
+                self.remember(credentials);
                 Ok((session, settings))
             }
             Err(error) => {
@@ -145,6 +180,84 @@ impl AuthService {
                 Err(error)
             }
         }
+    }
+
+    /// Restores the stored session when its token is still valid at `now`.
+    pub fn resume(&self, locale: Locale, now: DateTime<Utc>) -> Resumed {
+        let stored = match self.store.load() {
+            Ok(Some(stored)) => stored,
+            Ok(None) => return Resumed::default(),
+            Err(_) => {
+                self.persistence_failed.set(true);
+                return Resumed::default();
+            }
+        };
+        let server_url = Some(stored.server_url.clone());
+        let expired = !stored.has_tokens()
+            || matches!(expiry_state(&stored.expires_at, now), ExpiryState::Expired);
+        if expired {
+            self.keep_only_server(&stored.server_url);
+            return Resumed {
+                server_url,
+                ..Resumed::default()
+            };
+        }
+        self.connection.set_server(&stored.server_url);
+        self.connection.set_locale(locale);
+        self.connection.set_token(Some(stored.token.clone()));
+        let loaded = self.auth.current_user().and_then(|user| {
+            let accounts = self.accounts.accounts()?;
+            let session = Session::new(user, stored.expires_at.clone(), accounts);
+            let settings = self.settings.get_settings(session.user.id)?;
+            Ok((session, settings))
+        });
+        match loaded {
+            Ok((session, settings)) => {
+                self.connection
+                    .set_locale(effective_locale(locale, Some(&settings)));
+                *self.current.borrow_mut() = Some(stored);
+                Resumed {
+                    restored: Some((session, settings)),
+                    server_url,
+                    error: None,
+                }
+            }
+            Err(error) => {
+                self.connection.set_token(None);
+                let rejected = error.is_unauthorized();
+                if rejected {
+                    self.keep_only_server(&stored.server_url);
+                }
+                Resumed {
+                    restored: None,
+                    server_url,
+                    error: (!rejected).then_some(error),
+                }
+            }
+        }
+    }
+
+    /// Trades the refresh token for a new pair; on success the connection,
+    /// the session and the store all carry the new credentials.
+    pub fn refresh(&self, session: &mut Session) -> AppResult<()> {
+        let Some(current) = self.current.borrow().clone() else {
+            return Err(AppError::NoSession);
+        };
+        let LoginResult {
+            token,
+            expires_at,
+            refresh_token,
+            ..
+        } = self.auth.refresh(&current.refresh_token)?;
+        self.connection.set_token(Some(token.clone()));
+        session.expires_at = expires_at.clone();
+        self.remember(StoredSession {
+            token,
+            expires_at,
+            refresh_token,
+            ..current
+        });
+        Ok(())
     }
 
     pub fn refresh_accounts(&self, session: &mut Session) -> AppResult<()> {
@@ -157,16 +270,50 @@ impl AuthService {
         self.connection.set_locale(locale);
     }
 
+    /// Ends the session: revokes it on the server (a network failure does not
+    /// matter) and forgets the tokens everywhere.
     pub fn logout(&self) {
+        let _ = self.auth.logout();
+        self.forget();
+    }
+
+    /// Forgets the credentials, in memory and in the store.
+    fn forget(&self) {
         self.connection.set_token(None);
+        *self.current.borrow_mut() = None;
+        if self.store.clear().is_err() {
+            self.persistence_failed.set(true);
+        }
     }
 
     pub fn expire_on_unauthorized(&self, error: &AppError) -> bool {
         if error.is_unauthorized() {
-            self.logout();
+            self.forget();
             true
         } else {
             false
+        }
+    }
+
+    /// True once after the store failed, so the app can say so one time.
+    pub fn take_persistence_notice(&self) -> bool {
+        self.persistence_failed.replace(false)
+    }
+
+    fn remember(&self, credentials: StoredSession) {
+        if self.store.save(&credentials).is_err() {
+            self.persistence_failed.set(true);
+        }
+        *self.current.borrow_mut() = Some(credentials);
+    }
+
+    fn keep_only_server(&self, server_url: &str) {
+        let only_server = StoredSession {
+            server_url: server_url.to_string(),
+            ..StoredSession::default()
+        };
+        if self.store.save(&only_server).is_err() {
+            self.persistence_failed.set(true);
         }
     }
 }
@@ -174,10 +321,242 @@ impl AuthService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::application::fakes::{Call, FakeApi, account, user};
+    use crate::application::fakes::{Call, FakeApi, MemoryStore, account, user};
+    use crate::application::ports::{LoginOutcome, MfaChallenge, StoredSession};
+    use chrono::TimeZone;
 
     fn service(api: &Rc<FakeApi>) -> AuthService {
-        AuthService::new(api.clone(), api.clone(), api.clone(), api.clone())
+        service_with(api, &Rc::new(MemoryStore::default()))
+    }
+
+    fn service_with(api: &Rc<FakeApi>, store: &Rc<MemoryStore>) -> AuthService {
+        AuthService::new(
+            api.clone(),
+            api.clone(),
+            api.clone(),
+            api.clone(),
+            store.clone(),
+        )
+    }
+
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap()
+    }
+
+    const VALID_UNTIL: &str = "2026-01-01T13:00:00Z";
+    const EXPIRED_AT: &str = "2026-01-01T11:59:00Z";
+
+    fn stored(expires_at: &str) -> StoredSession {
+        StoredSession {
+            server_url: "http://saved:8080".into(),
+            token: "stored-token".into(),
+            expires_at: expires_at.into(),
+            refresh_token: "stored-refresh".into(),
+        }
+    }
+
+    fn signed_in(api: &Rc<FakeApi>, store: &Rc<MemoryStore>) -> (AuthService, Session) {
+        *api.expires_at.borrow_mut() = VALID_UNTIL.into();
+        let auth = service_with(api, store);
+        let (session, _) = auth
+            .login(" http://server:8080 ", "ana", "secret123", Locale::Es)
+            .unwrap();
+        (auth, session)
+    }
+
+    #[test]
+    fn login_persists_server_tokens_and_expiry() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        let (_, session) = signed_in(&api, &store);
+        assert_eq!(session.expires_at, VALID_UNTIL);
+        assert_eq!(
+            *store.stored.borrow(),
+            Some(StoredSession {
+                server_url: "http://server:8080".into(),
+                token: FakeApi::TOKEN.into(),
+                expires_at: VALID_UNTIL.into(),
+                refresh_token: FakeApi::REFRESH.into(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_second_factor_request_is_a_typed_error_and_stores_nothing() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        *api.mfa.borrow_mut() = Some(MfaChallenge {
+            mfa_token: "m".into(),
+            expires_at: VALID_UNTIL.into(),
+        });
+        let error = service_with(&api, &store)
+            .login("http://x", "ana", "secret123", Locale::Es)
+            .unwrap_err();
+        assert_eq!(error, AppError::MfaRequired);
+        assert_eq!(api.token(), None);
+        assert_eq!(*store.stored.borrow(), None);
+        assert!(matches!(
+            LoginOutcome::MfaRequired(MfaChallenge {
+                mfa_token: String::new(),
+                expires_at: String::new()
+            }),
+            LoginOutcome::MfaRequired(_)
+        ));
+    }
+
+    #[test]
+    fn refresh_sends_the_refresh_token_and_stores_the_new_pair() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        let (auth, mut session) = signed_in(&api, &store);
+        auth.refresh(&mut session).unwrap();
+        assert!(
+            api.calls()
+                .contains(&Call::Refresh(FakeApi::REFRESH.into()))
+        );
+        assert_eq!(api.token(), Some(FakeApi::NEW_TOKEN.to_string()));
+        assert_eq!(session.expires_at, FakeApi::NEW_EXPIRES_AT);
+        let kept = store.stored.borrow().clone().unwrap();
+        assert_eq!(kept.token, FakeApi::NEW_TOKEN);
+        assert_eq!(kept.refresh_token, FakeApi::NEW_REFRESH);
+        assert_eq!(kept.expires_at, FakeApi::NEW_EXPIRES_AT);
+        assert_eq!(kept.server_url, "http://server:8080");
+        auth.refresh(&mut session).unwrap();
+        assert_eq!(
+            api.calls().last(),
+            Some(&Call::Refresh(FakeApi::NEW_REFRESH.into()))
+        );
+    }
+
+    #[test]
+    fn a_failed_refresh_changes_nothing() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        let (auth, mut session) = signed_in(&api, &store);
+        api.fail_next(AppError::Unauthorized {
+            message: "refresh".into(),
+        });
+        assert!(auth.refresh(&mut session).unwrap_err().is_unauthorized());
+        assert_eq!(api.token(), Some(FakeApi::TOKEN.to_string()));
+        assert_eq!(session.expires_at, VALID_UNTIL);
+    }
+
+    #[test]
+    fn logout_calls_the_api_and_clears_memory_and_keyring() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        let (auth, _) = signed_in(&api, &store);
+        auth.logout();
+        assert_eq!(api.calls().last(), Some(&Call::Logout));
+        assert_eq!(api.token(), None);
+        assert_eq!(*store.stored.borrow(), None);
+    }
+
+    #[test]
+    fn logout_ignores_network_errors() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        let (auth, _) = signed_in(&api, &store);
+        api.fail_next(AppError::Transport {
+            detail: "down".into(),
+        });
+        auth.logout();
+        assert_eq!(api.token(), None);
+        assert_eq!(*store.stored.borrow(), None);
+    }
+
+    #[test]
+    fn a_rejected_token_is_forgotten_without_calling_logout() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        let (auth, _) = signed_in(&api, &store);
+        assert!(auth.expire_on_unauthorized(&AppError::Unauthorized {
+            message: "expired".into()
+        }));
+        assert!(!api.calls().contains(&Call::Logout));
+        assert_eq!(*store.stored.borrow(), None);
+    }
+
+    #[test]
+    fn startup_resumes_a_stored_session_that_is_still_valid() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        *store.stored.borrow_mut() = Some(stored(VALID_UNTIL));
+        let auth = service_with(&api, &store);
+        let resumed = auth.resume(Locale::Es, now());
+        let (session, _) = resumed.restored.expect("restored");
+        assert_eq!(session.user.username, "ana");
+        assert_eq!(session.expires_at, VALID_UNTIL);
+        assert_eq!(api.token(), Some("stored-token".into()));
+        let calls = api.calls();
+        assert!(calls.contains(&Call::SetServer("http://saved:8080".into())));
+        assert!(calls.contains(&Call::CurrentUser));
+        // The restored session can be refreshed with the stored refresh token.
+        let mut session = session;
+        auth.refresh(&mut session).unwrap();
+        assert!(
+            api.calls()
+                .contains(&Call::Refresh("stored-refresh".into()))
+        );
+    }
+
+    #[test]
+    fn startup_with_an_expired_session_asks_for_login_and_forgets_the_tokens() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        *store.stored.borrow_mut() = Some(stored(EXPIRED_AT));
+        let resumed = service_with(&api, &store).resume(Locale::Es, now());
+        assert!(resumed.restored.is_none());
+        assert_eq!(resumed.server_url.as_deref(), Some("http://saved:8080"));
+        assert!(!api.calls().contains(&Call::CurrentUser));
+        assert_eq!(api.token(), None);
+        let kept = store.stored.borrow().clone().unwrap();
+        assert!(!kept.has_tokens());
+        assert_eq!(kept.refresh_token, "");
+        assert_eq!(kept.server_url, "http://saved:8080");
+    }
+
+    #[test]
+    fn startup_without_stored_session_asks_for_login() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        let resumed = service_with(&api, &store).resume(Locale::Es, now());
+        assert!(resumed.restored.is_none());
+        assert_eq!(resumed.server_url, None);
+        assert!(api.calls().is_empty());
+    }
+
+    #[test]
+    fn startup_rejected_by_the_server_goes_to_login() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        *store.stored.borrow_mut() = Some(stored(VALID_UNTIL));
+        api.fail_next(AppError::Unauthorized {
+            message: "revoked".into(),
+        });
+        let resumed = service_with(&api, &store).resume(Locale::Es, now());
+        assert!(resumed.restored.is_none());
+        assert_eq!(api.token(), None);
+        assert!(!store.stored.borrow().clone().unwrap().has_tokens());
+    }
+
+    #[test]
+    fn startup_with_the_server_down_keeps_the_stored_session() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        *store.stored.borrow_mut() = Some(stored(VALID_UNTIL));
+        api.fail_next(AppError::Transport {
+            detail: "down".into(),
+        });
+        let resumed = service_with(&api, &store).resume(Locale::Es, now());
+        assert!(resumed.restored.is_none());
+        assert!(matches!(resumed.error, Some(AppError::Transport { .. })));
+        assert!(store.stored.borrow().clone().unwrap().has_tokens());
+    }
+
+    #[test]
+    fn an_unavailable_keyring_is_reported_once_and_never_blocks() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        store.unavailable.set(true);
+        let auth = service_with(&api, &store);
+        assert!(auth.resume(Locale::Es, now()).restored.is_none());
+        assert!(auth.take_persistence_notice());
+        assert!(!auth.take_persistence_notice());
+        *api.expires_at.borrow_mut() = VALID_UNTIL.into();
+        let (session, _) = auth
+            .login("http://x", "ana", "secret123", Locale::Es)
+            .unwrap();
+        assert_eq!(session.expires_at, VALID_UNTIL);
+        assert_eq!(api.token(), Some(FakeApi::TOKEN.to_string()));
+        assert!(auth.take_persistence_notice());
     }
 
     #[test]

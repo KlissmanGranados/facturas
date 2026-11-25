@@ -4,6 +4,7 @@ pub const ACCOUNT_SWITCHER: &str = "account_switcher";
 pub const MAIN_SCROLL: &str = "main_scroll";
 pub const TOASTS: &str = "toasts";
 pub const CONFIRM_MODAL: &str = "confirm_modal";
+pub const EXPIRY_MODAL: &str = "expiry_modal";
 pub const LOGIN_SCROLL: &str = "login_scroll";
 pub const LOGIN_LOCALE: &str = "login_locale";
 pub const SETTINGS_LOCALE: &str = "settings_locale";

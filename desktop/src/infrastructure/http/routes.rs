@@ -1,5 +1,8 @@
 pub const API_PREFIX: &str = "/api/v1";
 pub const AUTH_LOGIN: &str = "/auth/login";
+pub const AUTH_REFRESH: &str = "/auth/refresh";
+pub const AUTH_LOGOUT: &str = "/auth/logout";
+pub const ME: &str = "/me";
 pub const USERS: &str = "/users";
 pub const ACCOUNTS: &str = "/accounts";
 pub const ME_GRANTS: &str = "/me/grants";

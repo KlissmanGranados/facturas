@@ -162,6 +162,7 @@ define_keys! {
     ERR_NO_SESSION = "err.no_session";
     ERR_READ_ONLY = "err.read_only";
     ERR_SERVER = "err.server";
+    ERR_MFA_UNSUPPORTED = "err.mfa_unsupported";
     ERR_SESSION_EXPIRED = "err.session_expired";
     ERR_UNEXPECTED_RESPONSE = "err.unexpected_response";
     EXPORTS_COL_AVAILABLE_UNTIL = "exports.col_available_until";
@@ -262,6 +263,10 @@ define_keys! {
     PAGINATION_SHOWING = "pagination.showing";
     ROLE_ADMIN = "role.admin";
     ROLE_USER = "role.user";
+    SESSION_EXPIRING_MESSAGE = "session.expiring_message";
+    SESSION_EXPIRING_TITLE = "session.expiring_title";
+    SESSION_STAY = "session.stay";
+    SESSION_STORE_UNAVAILABLE = "session.store_unavailable";
     SETTINGS_APPEARANCE = "settings.appearance";
     SETTINGS_CODE = "settings.code";
     SETTINGS_CURRENCY_HINT = "settings.currency_hint";
@@ -497,6 +502,7 @@ pub const P_PATH: &str = "path";
 pub const P_PERCENT: &str = "percent";
 pub const P_RATE: &str = "rate";
 pub const P_STATUS: &str = "status";
+pub const P_TIME: &str = "time";
 pub const P_TO: &str = "to";
 pub const P_TOTAL: &str = "total";
 pub const P_USERNAME: &str = "username";

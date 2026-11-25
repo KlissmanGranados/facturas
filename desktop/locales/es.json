@@ -466,5 +466,10 @@
   "totals.withholding_taxes": "{name} ({percent} de impuestos)",
   "totals.amount_due": "Neto a pagar",
   "csv.withholdings_total": "Total retenciones",
-  "csv.amount_due": "Neto a pagar"
+  "csv.amount_due": "Neto a pagar",
+  "err.mfa_unsupported": "Esta cuenta requiere verificación en dos pasos, que aún no está disponible en la aplicación de escritorio.",
+  "session.expiring_title": "Tu sesión está por expirar",
+  "session.expiring_message": "Tu sesión expirará en {time}. Mantén la sesión o se cerrará automáticamente.",
+  "session.stay": "Mantener sesión",
+  "session.store_unavailable": "No se pudo acceder al llavero del sistema: la sesión no se recordará al cerrar la aplicación."
 }

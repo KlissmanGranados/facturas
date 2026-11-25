@@ -17,13 +17,13 @@ use serde::de::DeserializeOwned;
 use self::dto::{
     AccountDto, AttachmentDto, ClientDto, ClientInput, ErrorEnvelope, ExportDto, ExportRequest,
     GrantDto, GrantRequest, InvoiceDto, InvoiceInput, InvoiceStatusRequest, LastRateDto,
-    LoginRequest, LoginResponse, NewUserRequest, NextNumberDto, SettingsDto, TaxDto, TaxInput,
-    UserDto, WithholdingDto, WithholdingInput,
+    LoginRequest, LoginResponse, NewUserRequest, NextNumberDto, RefreshRequest, SettingsDto,
+    TaxDto, TaxInput, UserDto, WithholdingDto, WithholdingInput,
 };
 use crate::application::AppError;
 use crate::application::ports::{
     AccountPort, AppResult, AttachmentPort, AuthPort, ClientPort, ConnectionPort, ExportPort,
-    InvoicePort, LoginResult, SettingsPort, TaxPort, UserPort, WithholdingPort,
+    InvoicePort, LoginOutcome, LoginResult, SettingsPort, TaxPort, UserPort, WithholdingPort,
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceDirection,
@@ -158,18 +158,45 @@ impl ConnectionPort for HttpApi {
     }
 }
 
+impl HttpApi {
+    fn session_answer(response: LoginResponse, status: u16) -> AppResult<LoginOutcome> {
+        response
+            .into_outcome()
+            .ok_or(AppError::UnexpectedResponse { status })
+    }
+}
+
 impl AuthPort for HttpApi {
-    fn login(&self, username: &str, password: &str) -> AppResult<LoginResult> {
+    fn login(&self, username: &str, password: &str) -> AppResult<LoginOutcome> {
         let response: LoginResponse = self.write(
             Method::POST,
             routes::AUTH_LOGIN,
             &LoginRequest { username, password },
         )?;
-        Ok(LoginResult {
-            token: response.token,
-            expires_at: response.expires_at,
-            user: response.user.into(),
-        })
+        Self::session_answer(response, StatusCode::OK.as_u16())
+    }
+
+    fn refresh(&self, refresh_token: &str) -> AppResult<LoginResult> {
+        let response: LoginResponse = self.write(
+            Method::POST,
+            routes::AUTH_REFRESH,
+            &RefreshRequest { refresh_token },
+        )?;
+        match Self::session_answer(response, StatusCode::OK.as_u16())? {
+            LoginOutcome::Authenticated(result) => Ok(result),
+            LoginOutcome::MfaRequired(_) => Err(AppError::UnexpectedResponse {
+                status: StatusCode::OK.as_u16(),
+            }),
+        }
+    }
+
+    fn logout(&self) -> AppResult<()> {
+        self.send(self.request(Method::POST, routes::AUTH_LOGOUT)?)
+            .map(|_| ())
+    }
+
+    fn current_user(&self) -> AppResult<User> {
+        self.get::<UserDto>(routes::ME).map(User::from)
     }
 }
 

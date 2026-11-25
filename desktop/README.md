@@ -4,7 +4,7 @@ Cliente de escritorio en Rust, con interfaz gráfica en **egui**, para el sistem
 
 ## Características
 
-- **Inicio de sesión**: servidor, usuario, contraseña e idioma (español o inglés). La URL del servidor se toma de la variable de entorno `FACTURAS_API_URL` o, si no existe, de `http://localhost:8080`. El token solo se guarda en memoria: al cerrar la aplicación o la sesión hay que volver a entrar. Si el servidor responde que la sesión venció, la aplicación vuelve a la pantalla de inicio de sesión.
+- **Inicio de sesión**: servidor, usuario, contraseña e idioma (español o inglés). La URL del servidor se toma de la variable de entorno `FACTURAS_API_URL` o, si no existe, de `http://localhost:8080`. La sesión (URL del servidor, token JWT de 1 hora, vencimiento y refresh token) se guarda en el llavero del sistema (servicio `facturador`) y se retoma al abrir la aplicación si el token sigue vigente; si venció, se pide iniciar sesión de nuevo con la URL ya rellenada. Sin llavero disponible la aplicación funciona igual, solo que no recuerda la sesión (no hay respaldo en archivos). Cinco minutos antes de que venza el token aparece un aviso con cuenta regresiva: «Mantener sesión» renueva el token con el refresh token y «Cerrar sesión» sale; al llegar a cero la sesión se cierra. Cerrar sesión revoca la sesión en el servidor y borra lo guardado. Si el servidor responde que la sesión venció, la aplicación vuelve a la pantalla de inicio de sesión.
 - **Cuentas**: cada usuario tiene su propia cuenta (clientes, impuestos, facturas, adjuntos y configuración). El selector de cuenta muestra «Mi cuenta» y las cuentas que otros usuarios compartieron contigo.
 - **Modo solo lectura**: al abrir una cuenta compartida aparece el aviso «Solo lectura · cuenta compartida por …» y se ocultan o desactivan las acciones de crear, editar y eliminar, el editor de facturas, el alta rápida de clientes y la carga o eliminación de adjuntos. Se puede consultar, ver el estado de las facturas (sin cambiarlo), descargar en PDF, exportar (ZIP en Facturas, CSV en Inicio), administrar sus propias exportaciones en Exportaciones y abrir adjuntos (por ejemplo, el contador revisando la información).
 - **Compartir**: da acceso de lectura a tu cuenta indicando el nombre de usuario de la otra persona, consulta quién tiene acceso y quítaselo cuando quieras (con confirmación). También lista las cuentas compartidas contigo para abrirlas.
@@ -73,7 +73,7 @@ src/
 ├── application/
 │   ├── ports.rs             # Interfaces que la aplicación necesita (API, archivos)
 │   ├── services.rs          # Casos de uso: clientes, impuestos, facturas, exportaciones, adjuntos, configuración, compartir, usuarios
-│   ├── session.rs           # Inicio de sesión, cuentas y cuenta activa
+│   ├── session.rs           # Inicio de sesión, retomar sesión, refresh, cuentas y cuenta activa
 │   └── error.rs             # Errores de la aplicación
 ├── infrastructure/
 │   ├── http/                # Cliente del API REST (rutas, DTOs, errores)
