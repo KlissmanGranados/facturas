@@ -43,6 +43,14 @@ body:json {
         "name": "IVA",
         "rate": 16.0
       }
+    ],
+    "withholdings": [
+      {
+        "withholding_id": null,
+        "name": "Ret. IVA",
+        "rate": 75.0,
+        "base": "taxes"
+      }
     ]
   }
 }
@@ -66,7 +74,9 @@ docs {
   8. Items without description are dropped; at least one item (`422 invoice.items_required`); quantity > 0 (`422 invoice.quantity_invalid`); unit price >= 0 (`422 invoice.unit_price_invalid`).
   9. Number unique in the account for `issued` invoices; for `received` invoices unique per supplier (`client_id`), so two suppliers may share a number and an issued and a received invoice may share one (`409 invoice.number_duplicated`).
 
-  A `tax_id` that is not a tax of the account is stored as `null`.
+  `withholdings` is optional (absent or empty means none). Every withholding needs a name and a rate within 0..=100 (`422 invoice.withholding_invalid`); `base` is `subtotal` (default) or `taxes`. Each amount is `rate`% of the subtotal or of the taxes total, and `amount_due = total - withholdings_total`.
+
+  A `tax_id` that is not a tax of the account is stored as `null`; the same applies to `withholding_id`.
 
   - `201 Invoice`.
 

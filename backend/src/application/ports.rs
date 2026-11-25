@@ -12,6 +12,7 @@ use crate::domain::invoice::{
 use crate::domain::settings::Settings;
 use crate::domain::tax::{Tax, TaxDraft};
 use crate::domain::user::{Role, User, UserSummary};
+use crate::domain::withholding::{Withholding, WithholdingDraft};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct UserCredentials {
@@ -114,6 +115,26 @@ pub trait TaxRepository: Send + Sync {
     ) -> DomainResult<bool>;
     async fn create(&self, owner_id: i64, draft: &TaxDraft) -> DomainResult<Tax>;
     async fn update(&self, owner_id: i64, id: i64, draft: &TaxDraft) -> DomainResult<Option<Tax>>;
+    async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<bool>;
+}
+
+#[async_trait]
+pub trait WithholdingRepository: Send + Sync {
+    async fn list(&self, owner_id: i64) -> DomainResult<Vec<Withholding>>;
+    async fn exists(&self, owner_id: i64, id: i64) -> DomainResult<bool>;
+    async fn name_exists(
+        &self,
+        owner_id: i64,
+        name: &str,
+        exclude_id: Option<i64>,
+    ) -> DomainResult<bool>;
+    async fn create(&self, owner_id: i64, draft: &WithholdingDraft) -> DomainResult<Withholding>;
+    async fn update(
+        &self,
+        owner_id: i64,
+        id: i64,
+        draft: &WithholdingDraft,
+    ) -> DomainResult<Option<Withholding>>;
     async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<bool>;
 }
 

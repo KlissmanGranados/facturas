@@ -42,12 +42,20 @@ body:json {
         "name": "IVA",
         "rate": 16.0
       }
+    ],
+    "withholdings": [
+      {
+        "withholding_id": null,
+        "name": "Ret. IVA",
+        "rate": 75.0,
+        "base": "taxes"
+      }
     ]
   }
 }
 
 docs {
-  Replaces an invoice, its items and its taxes. Owner only. Same rules as create. `direction` is immutable: the stored value is kept whatever the body says.
+  Replaces an invoice, its items, its taxes and its withholdings. Owner only. Same rules as create. `direction` is immutable: the stored value is kept whatever the body says.
 
   - `200 Invoice`; `404 invoice.not_found`.
 

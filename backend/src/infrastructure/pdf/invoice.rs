@@ -3,6 +3,7 @@
 
 use crate::application::invoices::InvoiceDocument;
 use crate::domain::invoice::{Invoice, InvoiceDirection, InvoiceItem};
+use crate::domain::withholding::WithholdingBase;
 
 use super::document::{Color, Page, PdfDocument};
 use super::fonts::Font;
@@ -575,8 +576,25 @@ impl InvoiceLayout<'_> {
                 self.money(tax.amount(totals.subtotal)),
             ));
         }
+        let has_withholdings = !invoice.withholdings.is_empty();
+        let mut bold_rows = Vec::new();
+        if has_withholdings {
+            bold_rows.push((labels.total_row.to_string(), self.money(totals.total)));
+            for withholding in &invoice.withholdings {
+                let percent = labels.percent(withholding.rate);
+                let label = match withholding.base {
+                    WithholdingBase::Subtotal => format!("{} ({percent})", withholding.name),
+                    WithholdingBase::Taxes => fill(
+                        labels.withholding_on_taxes,
+                        &[("name", &withholding.name), ("percent", &percent)],
+                    ),
+                };
+                let amount = withholding.amount(totals.subtotal, totals.taxes_total);
+                bold_rows.push((label, format!("-{}", self.money(amount))));
+            }
+        }
         let converts = invoice.needs_exchange_rate();
-        let height = rows.len() as f32 * TOTALS_ROW
+        let height = (rows.len() + bold_rows.len()) as f32 * TOTALS_ROW
             + TOTAL_BAND
             + if converts {
                 TOTALS_ROW + SMALL_LINE + 6.0
@@ -598,14 +616,40 @@ impl InvoiceLayout<'_> {
             self.writer.top += TOTALS_ROW;
         }
 
+        for (index, (label, value)) in bold_rows.into_iter().enumerate() {
+            let top = self.writer.top + 4.0;
+            let font = if index == 0 {
+                Font::Bold
+            } else {
+                Font::Regular
+            };
+            let label = fit(&label, font, BODY_SIZE, TOTALS_WIDTH - 110.0);
+            let (label_color, value_color) = if index == 0 { (INK, INK) } else { (MUTED, INK) };
+            self.writer
+                .text(label_x, top, font, BODY_SIZE, label_color, &label);
+            self.writer
+                .text_right(AMOUNT_RIGHT, top, font, BODY_SIZE, value_color, &value);
+            self.writer.top += TOTALS_ROW;
+        }
+
         let top = self.writer.top + 2.0;
         self.writer
             .rect(TOTALS_X, top, TOTALS_WIDTH, TOTAL_BAND - 4.0, ACCENT);
         let text_top = top + (TOTAL_BAND - 4.0 - 11.0) / 2.0;
-        let total_label = fill(labels.total, &[("code", &invoice.currency_code)]);
+        let band_label = if has_withholdings {
+            labels.net_due
+        } else {
+            labels.total
+        };
+        let total_label = fill(band_label, &[("code", &invoice.currency_code)]);
         self.writer
             .text(label_x, text_top, Font::Bold, 10.0, WHITE, &total_label);
-        let total = self.money(totals.total);
+        let band_amount = if has_withholdings {
+            totals.amount_due
+        } else {
+            totals.total
+        };
+        let total = self.money(band_amount);
         self.writer.text_right(
             AMOUNT_RIGHT,
             text_top - 0.5,
@@ -624,7 +668,12 @@ impl InvoiceLayout<'_> {
             } else {
                 &invoice.rate_currency_symbol
             };
-            let amount = labels.money(totals.total_in_rate_currency, symbol);
+            let equivalent_amount = if has_withholdings {
+                totals.amount_due_in_rate_currency
+            } else {
+                totals.total_in_rate_currency
+            };
+            let amount = labels.money(equivalent_amount, symbol);
             self.writer
                 .text(label_x, top, Font::Regular, BODY_SIZE, MUTED, &equivalent);
             self.writer
@@ -755,8 +804,9 @@ mod tests {
     use super::*;
     use crate::application::ports::InvoiceView;
     use crate::domain::client::Client;
-    use crate::domain::invoice::{InvoiceStatus, InvoiceTax};
+    use crate::domain::invoice::{InvoiceStatus, InvoiceTax, InvoiceWithholding};
     use crate::domain::settings::{Language, Settings};
+    use crate::domain::withholding::WithholdingBase;
 
     fn sample(items: usize, locale: Language) -> InvoiceDocument {
         InvoiceDocument {
@@ -784,6 +834,7 @@ mod tests {
                         })
                         .collect(),
                     taxes: vec![InvoiceTax::new(Some(1), "IVA", 16.0)],
+                    withholdings: vec![],
                 },
                 client_name: "Acme".into(),
                 client_document_type: "RIF".into(),
@@ -847,6 +898,74 @@ mod tests {
         }
         assert!(!content.contains("(FACTURA)"));
         assert!(content.contains("(Recibo de pago 000123 · Generado con Facturador)"));
+    }
+
+    fn withheld(locale: Language) -> InvoiceDocument {
+        let mut document = sample(2, locale);
+        document.view.invoice.withholdings = vec![
+            InvoiceWithholding::new(Some(1), "Ret. IVA", 75.0, WithholdingBase::Taxes),
+            InvoiceWithholding::new(None, "Ret. ISLR", 2.0, WithholdingBase::Subtotal),
+        ];
+        document
+    }
+
+    #[test]
+    fn withholdings_add_negative_rows_and_move_the_band_to_the_net_due() {
+        let content = text(&render(&withheld(Language::Es)));
+        for expected in [
+            "(Subtotal)",
+            "(Bs 7.300,00)",
+            "(IVA \\(16\u{a0}%\\))",
+            "(Total)",
+            "(Bs 8.468,00)",
+            "(Ret. IVA \\(75\u{a0}% de impuestos\\))",
+            "(-Bs 876,00)",
+            "(Ret. ISLR \\(2\u{a0}%\\))",
+            "(-Bs 146,00)",
+            "(NETO A PAGAR VES)",
+            "(Bs 7.446,00)",
+            "(Equivalente en USD)",
+            "($204,00)",
+        ] {
+            assert!(content.contains(expected), "missing {expected}");
+        }
+        assert!(!content.contains("(TOTAL VES)"));
+        assert!(!content.contains("($232,00)"));
+        let english = text(&render(&withheld(Language::En)));
+        for expected in ["(Ret. IVA \\(75% of taxes\\))", "(NET DUE VES)", "(Total)"] {
+            assert!(english.contains(expected), "missing {expected}");
+        }
+    }
+
+    #[test]
+    fn invoices_without_withholdings_keep_the_band_on_the_total() {
+        for locale in [Language::Es, Language::En] {
+            let content = text(&render(&sample(2, locale)));
+            assert!(content.contains("(TOTAL VES)"));
+            assert!(!content.contains("NETO"));
+            assert!(!content.contains("NET DUE"));
+            assert!(!content.contains("(Total)"));
+        }
+    }
+
+    #[test]
+    fn the_totals_block_reserves_room_for_the_withholding_rows() {
+        let pages =
+            |document: &InvoiceDocument| text(&render(document)).matches("/Type /Page ").count();
+        let overflow = (1..40).find(|count| {
+            let mut plain = sample(*count, Language::Es);
+            let mut with = withheld(Language::Es);
+            with.view.invoice.items = plain.view.invoice.items.clone();
+            plain.view.invoice.withholdings = vec![];
+            pages(&plain) == 1 && pages(&with) == 2
+        });
+        assert!(overflow.is_some());
+        let mut with = withheld(Language::Es);
+        with.view.invoice.items = sample(overflow.unwrap(), Language::Es).view.invoice.items;
+        let content = text(&render(&with));
+        let rows = content.rfind("(-Bs ").unwrap();
+        let band = content.find("(NETO A PAGAR VES)").unwrap();
+        assert!(rows < band);
     }
 
     #[test]

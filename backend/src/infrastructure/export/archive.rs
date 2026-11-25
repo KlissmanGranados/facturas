@@ -40,6 +40,8 @@ struct ExportLabels {
     subtotal: &'static str,
     taxes_total: &'static str,
     total: &'static str,
+    withholdings_total: &'static str,
+    net_due: &'static str,
     exchange_rate: &'static str,
     rate_currency: &'static str,
     total_in_rate: &'static str,
@@ -78,6 +80,8 @@ const SPANISH: ExportLabels = ExportLabels {
     subtotal: "Subtotal",
     taxes_total: "Total impuestos",
     total: "Total",
+    withholdings_total: "Total retenciones",
+    net_due: "Neto a pagar",
     exchange_rate: "Tasa de cambio",
     rate_currency: "Divisa de referencia",
     total_in_rate: "Total en divisa de referencia",
@@ -120,6 +124,8 @@ const ENGLISH: ExportLabels = ExportLabels {
     subtotal: "Subtotal",
     taxes_total: "Taxes total",
     total: "Total",
+    withholdings_total: "Withholdings total",
+    net_due: "Net due",
     exchange_rate: "Exchange rate",
     rate_currency: "Reference currency",
     total_in_rate: "Total in reference currency",
@@ -342,6 +348,8 @@ fn workbook(export: &ExportBundle, folders: &[String], labels: &ExportLabels) ->
             Cell::Money(totals.subtotal),
             Cell::Money(totals.taxes_total),
             Cell::Money(totals.total),
+            Cell::Money(totals.withholdings_total),
+            Cell::Money(totals.amount_due),
             Cell::Rate(invoice.exchange_rate),
             Cell::Text(invoice.rate_currency_code.clone()),
             Cell::Money(totals.total_in_rate_currency),
@@ -390,6 +398,8 @@ fn workbook(export: &ExportBundle, folders: &[String], labels: &ExportLabels) ->
                     (l.subtotal, 14.0),
                     (l.taxes_total, 14.0),
                     (l.total, 14.0),
+                    (l.withholdings_total, 16.0),
+                    (l.net_due, 14.0),
                     (l.exchange_rate, 14.0),
                     (l.rate_currency, 12.0),
                     (l.total_in_rate, 16.0),
@@ -485,8 +495,11 @@ mod tests {
     use crate::application::invoices::InvoiceDocument;
     use crate::application::ports::InvoiceView;
     use crate::domain::attachment::Attachment;
-    use crate::domain::invoice::{Invoice, InvoiceDirection, InvoiceItem, InvoiceTax};
+    use crate::domain::invoice::{
+        Invoice, InvoiceDirection, InvoiceItem, InvoiceTax, InvoiceWithholding,
+    };
     use crate::domain::settings::Settings;
+    use crate::domain::withholding::WithholdingBase;
     use crate::infrastructure::export::zip::read_entries;
 
     fn at() -> NaiveDateTime {
@@ -518,6 +531,7 @@ mod tests {
                             InvoiceItem::new("Envío", 1.0, 50.0),
                         ],
                         taxes: vec![InvoiceTax::new(None, "IVA", 16.0)],
+                        withholdings: vec![],
                     },
                     client_name: client.into(),
                     client_document_type: "RIF".into(),
@@ -841,6 +855,32 @@ mod tests {
         assert!(entries[2].1.windows(18).any(|w| w == b"(Received invoice)"));
         let xml = sheet_xml(&entries, 1);
         assert!(xml.contains(">Supplier<") && !xml.contains(">Client<"));
+    }
+
+    #[test]
+    fn invoice_sheet_carries_the_withholdings_total_and_the_net_due() {
+        for (locale, total, net) in [
+            (Language::Es, ">Total retenciones<", ">Neto a pagar<"),
+            (Language::En, ">Withholdings total<", ">Net due<"),
+        ] {
+            let mut withheld = entry(1, "1", "Acme", &[]);
+            withheld.document.view.invoice.withholdings = vec![InvoiceWithholding::new(
+                None,
+                "Ret. IVA",
+                75.0,
+                WithholdingBase::Taxes,
+            )];
+            let entries = archive(&bundle(vec![withheld], locale), &HashMap::new());
+            let xml = sheet_xml(&entries, 1);
+            assert!(xml.contains(total) && xml.contains(net), "{locale:?}");
+            let cell = |reference: &str| {
+                let start = xml.find(&format!("<c r=\"{reference}\"")).unwrap();
+                xml[start..xml[start..].find("</c>").unwrap() + start].to_string()
+            };
+            assert!(cell("I2").ends_with("<v>290</v>"), "{}", cell("I2"));
+            assert!(cell("J2").ends_with("<v>30</v>"), "{}", cell("J2"));
+            assert!(cell("K2").ends_with("<v>260</v>"), "{}", cell("K2"));
+        }
     }
 
     #[test]

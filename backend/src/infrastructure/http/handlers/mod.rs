@@ -8,3 +8,4 @@ pub mod invoices;
 pub mod settings;
 pub mod taxes;
 pub mod users;
+pub mod withholdings;

@@ -8,7 +8,9 @@ use crate::application::ports::{InvoiceRepository, InvoiceView};
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceItem, InvoiceStatus, InvoiceTax,
+    InvoiceWithholding,
 };
+use crate::domain::withholding::WithholdingBase;
 
 use super::errors::{failure, with_conflict_detail};
 
@@ -61,6 +63,15 @@ impl PgInvoiceRepository {
         .fetch_all(&self.pool)
         .await
         .map_err(failure)?;
+        let withholding_rows = sqlx::query(
+            "SELECT id, invoice_id, withholding_id, name, rate, base FROM invoice_withholdings \
+             WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY id",
+        )
+        .bind(owner_id)
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
         let mut items: HashMap<i64, Vec<InvoiceItem>> = HashMap::new();
         for row in &item_rows {
             let invoice_id: i64 = row.try_get("invoice_id").map_err(failure)?;
@@ -81,9 +92,25 @@ impl PgInvoiceRepository {
                 rate: row.try_get("rate").map_err(failure)?,
             });
         }
+        let mut withholdings: HashMap<i64, Vec<InvoiceWithholding>> = HashMap::new();
+        for row in &withholding_rows {
+            let invoice_id: i64 = row.try_get("invoice_id").map_err(failure)?;
+            withholdings
+                .entry(invoice_id)
+                .or_default()
+                .push(InvoiceWithholding {
+                    id: Some(row.try_get("id").map_err(failure)?),
+                    withholding_id: row.try_get("withholding_id").map_err(failure)?,
+                    name: row.try_get("name").map_err(failure)?,
+                    rate: row.try_get("rate").map_err(failure)?,
+                    base: WithholdingBase::parse(row.try_get("base").map_err(failure)?)
+                        .ok_or_else(|| Failure::internal("unknown withholding base in storage"))?,
+                });
+        }
         for view in views.iter_mut() {
             view.invoice.items = items.remove(&view.invoice.id).unwrap_or_default();
             view.invoice.taxes = taxes.remove(&view.invoice.id).unwrap_or_default();
+            view.invoice.withholdings = withholdings.remove(&view.invoice.id).unwrap_or_default();
         }
         Ok(())
     }
@@ -108,6 +135,7 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
                 .map_err(|_| Failure::internal("unknown invoice status in storage"))?,
             items: Vec::new(),
             taxes: Vec::new(),
+            withholdings: Vec::new(),
         },
         client_name: row.try_get("client_name").map_err(failure)?,
         client_document_type: row.try_get("client_document_type").map_err(failure)?,
@@ -155,6 +183,21 @@ async fn insert_lines(
         .bind(tax.tax_id)
         .bind(&tax.name)
         .bind(tax.rate)
+        .execute(&mut **transaction)
+        .await
+        .map_err(failure)?;
+    }
+    for withholding in &draft.withholdings {
+        sqlx::query(
+            "INSERT INTO invoice_withholdings (owner_id, invoice_id, withholding_id, name, rate, base) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(owner_id)
+        .bind(invoice_id)
+        .bind(withholding.withholding_id)
+        .bind(&withholding.name)
+        .bind(withholding.rate)
+        .bind(withholding.base.as_str())
         .execute(&mut **transaction)
         .await
         .map_err(failure)?;
@@ -349,6 +392,12 @@ impl InvoiceRepository for PgInvoiceRepository {
             .await
             .map_err(failure)?;
         sqlx::query("DELETE FROM invoice_taxes WHERE owner_id = $1 AND invoice_id = $2")
+            .bind(owner_id)
+            .bind(id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(failure)?;
+        sqlx::query("DELETE FROM invoice_withholdings WHERE owner_id = $1 AND invoice_id = $2")
             .bind(owner_id)
             .bind(id)
             .execute(&mut *transaction)

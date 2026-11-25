@@ -8,3 +8,4 @@ pub mod money;
 pub mod settings;
 pub mod tax;
 pub mod user;
+pub mod withholding;

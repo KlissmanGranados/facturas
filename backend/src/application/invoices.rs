@@ -13,7 +13,7 @@ use crate::domain::user::User;
 use super::access::AccessService;
 use super::ports::{
     ClientRepository, FileStorage, InvoiceRepository, InvoiceView, SettingsRepository,
-    TaxRepository,
+    TaxRepository, WithholdingRepository,
 };
 
 /// Everything needed to render an invoice as a standalone document.
@@ -29,6 +29,7 @@ pub struct InvoiceService {
     invoices: Arc<dyn InvoiceRepository>,
     clients: Arc<dyn ClientRepository>,
     taxes: Arc<dyn TaxRepository>,
+    withholdings: Arc<dyn WithholdingRepository>,
     settings: Arc<dyn SettingsRepository>,
     storage: Arc<dyn FileStorage>,
 }
@@ -39,6 +40,7 @@ impl InvoiceService {
         invoices: Arc<dyn InvoiceRepository>,
         clients: Arc<dyn ClientRepository>,
         taxes: Arc<dyn TaxRepository>,
+        withholdings: Arc<dyn WithholdingRepository>,
         settings: Arc<dyn SettingsRepository>,
         storage: Arc<dyn FileStorage>,
     ) -> Self {
@@ -47,6 +49,7 @@ impl InvoiceService {
             invoices,
             clients,
             taxes,
+            withholdings,
             settings,
             storage,
         }
@@ -210,6 +213,18 @@ impl InvoiceService {
             .collect();
         for tax in &mut draft.taxes {
             tax.tax_id = tax.tax_id.filter(|id| catalog.contains(id));
+        }
+        let withholding_catalog: HashSet<i64> = self
+            .withholdings
+            .list(account_id)
+            .await?
+            .into_iter()
+            .map(|withholding| withholding.id)
+            .collect();
+        for withholding in &mut draft.withholdings {
+            withholding.withholding_id = withholding
+                .withholding_id
+                .filter(|id| withholding_catalog.contains(id));
         }
         if self
             .invoices

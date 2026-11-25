@@ -24,6 +24,7 @@ pub fn postgres_services(
         grants: repositories.grants,
         clients: repositories.clients,
         taxes: repositories.taxes,
+        withholdings: repositories.withholdings,
         invoices: repositories.invoices,
         attachments: repositories.attachments,
         settings: repositories.settings,

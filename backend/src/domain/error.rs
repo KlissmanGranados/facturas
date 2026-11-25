@@ -36,6 +36,7 @@ pub enum ErrorCode {
     GrantNotFound,
     ClientNotFound,
     TaxNotFound,
+    WithholdingNotFound,
     InvoiceNotFound,
     AttachmentNotFound,
     UserUsernameTaken,
@@ -43,6 +44,7 @@ pub enum ErrorCode {
     ClientDocumentDuplicated,
     ClientHasInvoices,
     TaxNameDuplicated,
+    WithholdingNameDuplicated,
     InvoiceNumberDuplicated,
     UserUsernameInvalid,
     UserDisplayNameRequired,
@@ -57,6 +59,8 @@ pub enum ErrorCode {
     ClientEmailInvalid,
     TaxNameRequired,
     TaxRateInvalid,
+    WithholdingNameRequired,
+    WithholdingRateInvalid,
     InvoiceNumberRequired,
     InvoiceDateInvalid,
     InvoiceClientInvalid,
@@ -64,6 +68,7 @@ pub enum ErrorCode {
     InvoiceRateCurrencyRequired,
     InvoiceExchangeRateInvalid,
     InvoiceTaxInvalid,
+    InvoiceWithholdingInvalid,
     InvoiceItemsRequired,
     InvoiceQuantityInvalid,
     InvoiceUnitPriceInvalid,
@@ -105,6 +110,7 @@ impl ErrorCode {
             Self::GrantNotFound => "grant.not_found",
             Self::ClientNotFound => "client.not_found",
             Self::TaxNotFound => "tax.not_found",
+            Self::WithholdingNotFound => "withholding.not_found",
             Self::InvoiceNotFound => "invoice.not_found",
             Self::AttachmentNotFound => "attachment.not_found",
             Self::UserUsernameTaken => "user.username_taken",
@@ -112,6 +118,7 @@ impl ErrorCode {
             Self::ClientDocumentDuplicated => "client.document_duplicated",
             Self::ClientHasInvoices => "client.has_invoices",
             Self::TaxNameDuplicated => "tax.name_duplicated",
+            Self::WithholdingNameDuplicated => "withholding.name_duplicated",
             Self::InvoiceNumberDuplicated => "invoice.number_duplicated",
             Self::UserUsernameInvalid => "user.username_invalid",
             Self::UserDisplayNameRequired => "user.display_name_required",
@@ -126,6 +133,8 @@ impl ErrorCode {
             Self::ClientEmailInvalid => "client.email_invalid",
             Self::TaxNameRequired => "tax.name_required",
             Self::TaxRateInvalid => "tax.rate_invalid",
+            Self::WithholdingNameRequired => "withholding.name_required",
+            Self::WithholdingRateInvalid => "withholding.rate_invalid",
             Self::InvoiceNumberRequired => "invoice.number_required",
             Self::InvoiceDateInvalid => "invoice.date_invalid",
             Self::InvoiceClientInvalid => "invoice.client_invalid",
@@ -133,6 +142,7 @@ impl ErrorCode {
             Self::InvoiceRateCurrencyRequired => "invoice.rate_currency_required",
             Self::InvoiceExchangeRateInvalid => "invoice.exchange_rate_invalid",
             Self::InvoiceTaxInvalid => "invoice.tax_invalid",
+            Self::InvoiceWithholdingInvalid => "invoice.withholding_invalid",
             Self::InvoiceItemsRequired => "invoice.items_required",
             Self::InvoiceQuantityInvalid => "invoice.quantity_invalid",
             Self::InvoiceUnitPriceInvalid => "invoice.unit_price_invalid",
@@ -173,6 +183,7 @@ impl ErrorCode {
             | Self::GrantNotFound
             | Self::ClientNotFound
             | Self::TaxNotFound
+            | Self::WithholdingNotFound
             | Self::InvoiceNotFound
             | Self::AttachmentNotFound
             | Self::ExportNotFound => ErrorCategory::NotFound,
@@ -181,6 +192,7 @@ impl ErrorCode {
             | Self::ClientDocumentDuplicated
             | Self::ClientHasInvoices
             | Self::TaxNameDuplicated
+            | Self::WithholdingNameDuplicated
             | Self::InvoiceNumberDuplicated
             | Self::ExportNotReady
             | Self::ExportFailed => ErrorCategory::Conflict,
@@ -202,6 +214,8 @@ impl ErrorCode {
             | Self::ClientEmailInvalid
             | Self::TaxNameRequired
             | Self::TaxRateInvalid
+            | Self::WithholdingNameRequired
+            | Self::WithholdingRateInvalid
             | Self::InvoiceNumberRequired
             | Self::InvoiceDateInvalid
             | Self::InvoiceClientInvalid
@@ -209,6 +223,7 @@ impl ErrorCode {
             | Self::InvoiceRateCurrencyRequired
             | Self::InvoiceExchangeRateInvalid
             | Self::InvoiceTaxInvalid
+            | Self::InvoiceWithholdingInvalid
             | Self::InvoiceItemsRequired
             | Self::InvoiceQuantityInvalid
             | Self::InvoiceUnitPriceInvalid

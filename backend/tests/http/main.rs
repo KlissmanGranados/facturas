@@ -708,6 +708,188 @@ async fn taxes_follow_the_original_rules() {
 }
 
 #[tokio::test]
+async fn withholdings_follow_the_tax_rules_and_reduce_the_amount_due() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let (other_id, other_token) = app.user(&admin_token, "other").await;
+    let path = format!("/accounts/{owner_id}/withholdings");
+    let created = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(json!({ "name": " Ret. IVA ", "rate": 75.0, "base": "taxes", "is_default": true, "active": true })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let withholding_id = created.json()["id"].as_i64().unwrap();
+    assert_eq!(
+        created.json(),
+        json!({ "id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "is_default": true, "active": true })
+    );
+    let defaulted = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(json!({ "name": "Ret. ISLR", "rate": 2.0 })),
+        )
+        .await;
+    assert_eq!(defaulted.status, StatusCode::CREATED);
+    assert_eq!(defaulted.json()["base"], "subtotal");
+    assert_eq!(defaulted.json()["active"], true);
+    let duplicated = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            Some("es"),
+            Some(json!({ "name": "ret. iva", "rate": 1.0 })),
+        )
+        .await;
+    assert_eq!(duplicated.status, StatusCode::CONFLICT);
+    assert_eq!(
+        duplicated.message(),
+        "Ya existe una retención llamada \"ret. iva\""
+    );
+    let bad_rate = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            Some("en"),
+            Some(json!({ "name": "X", "rate": 101.0 })),
+        )
+        .await;
+    assert_eq!(bad_rate.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_rate.message(), "The rate must be between 0 and 100 %");
+    let bad_base = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(json!({ "name": "X", "rate": 1.0, "base": "other" })),
+        )
+        .await;
+    assert!(bad_base.status.is_client_error());
+    let listed = app
+        .send(Method::GET, &path, Some(&owner_token), None, None)
+        .await;
+    assert_eq!(listed.json().as_array().unwrap().len(), 2);
+    let foreign = app
+        .send(Method::GET, &path, Some(&other_token), None, None)
+        .await;
+    assert_eq!(foreign.status, StatusCode::FORBIDDEN);
+    let foreign_write = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{other_id}/withholdings"),
+            Some(&owner_token),
+            None,
+            Some(json!({ "name": "X", "rate": 1.0 })),
+        )
+        .await;
+    assert_eq!(foreign_write.status, StatusCode::FORBIDDEN);
+
+    let mut body = invoice_body("1", "2026-01-01", client_id);
+    body["withholdings"] = json!([
+        { "withholding_id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes" },
+        { "withholding_id": null, "name": "Ret. ISLR", "rate": 2.0, "base": "subtotal" }
+    ]);
+    let invoices = format!("/accounts/{owner_id}/invoices");
+    let invoice = app
+        .send(
+            Method::POST,
+            &invoices,
+            Some(&owner_token),
+            None,
+            Some(body),
+        )
+        .await
+        .json();
+    assert_eq!(invoice["withholdings"][0]["withholding_id"], withholding_id);
+    assert_eq!(invoice["withholdings"][0]["base"], "taxes");
+    assert_eq!(invoice["withholdings"][0]["amount"], 12.0);
+    assert_eq!(invoice["withholdings"][1]["base"], "subtotal");
+    assert_eq!(invoice["withholdings"][1]["amount"], 2.0);
+    assert_eq!(invoice["total"], 116.0);
+    assert_eq!(invoice["withholdings_total"], 14.0);
+    assert_eq!(invoice["amount_due"], 102.0);
+    assert_eq!(invoice["amount_due_in_rate_currency"], 4080.0);
+
+    let bad = app
+        .send(
+            Method::POST,
+            &invoices,
+            Some(&owner_token),
+            Some("en"),
+            Some({
+                let mut body = invoice_body("2", "2026-01-02", client_id);
+                body["withholdings"] = json!([{ "name": "Z", "rate": 120.0, "base": "taxes" }]);
+                body
+            }),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad.message(), "The withholding \"Z\" is not valid");
+
+    let invoice_path = format!("{invoices}/{}", invoice["id"]);
+    let mut update = invoice_body("1", "2026-01-01", client_id);
+    update["withholdings"] = json!([{ "withholding_id": withholding_id, "name": "Ret. IVA", "rate": 50.0, "base": "taxes" }]);
+    let updated = app
+        .send(
+            Method::PUT,
+            &invoice_path,
+            Some(&owner_token),
+            None,
+            Some(update),
+        )
+        .await
+        .json();
+    assert_eq!(updated["withholdings"].as_array().unwrap().len(), 1);
+    assert_eq!(updated["amount_due"], 108.0);
+
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("{path}/{withholding_id}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let after = app
+        .send(Method::GET, &invoice_path, Some(&owner_token), None, None)
+        .await
+        .json();
+    assert_eq!(after["withholdings"][0]["withholding_id"], Value::Null);
+    assert_eq!(after["withholdings"][0]["name"], "Ret. IVA");
+    assert_eq!(after["withholdings"][0]["rate"], 50.0);
+    assert_eq!(after["amount_due"], 108.0);
+    let missing = app
+        .send(
+            Method::DELETE,
+            &format!("{path}/{withholding_id}"),
+            Some(&owner_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let listed_invoices = app
+        .send(Method::GET, &invoices, Some(&owner_token), None, None)
+        .await
+        .json();
+    assert_eq!(listed_invoices[0]["withholdings_total"], 8.0);
+    app.cleanup().await;
+}
+
+#[tokio::test]
 async fn invoices_follow_the_original_rules() {
     let Some(app) = app().await else { return };
     let (_, admin_token) = app.admin().await;
@@ -760,6 +942,10 @@ async fn invoices_follow_the_original_rules() {
     assert_eq!(invoice["taxes_total"], 16.0);
     assert_eq!(invoice["total"], 116.0);
     assert_eq!(invoice["total_in_rate_currency"], 4640.0);
+    assert_eq!(invoice["withholdings"], json!([]));
+    assert_eq!(invoice["withholdings_total"], 0.0);
+    assert_eq!(invoice["amount_due"], 116.0);
+    assert_eq!(invoice["amount_due_in_rate_currency"], 4640.0);
     assert_eq!(invoice["attachment_count"], 0);
 
     for (language, expected) in [

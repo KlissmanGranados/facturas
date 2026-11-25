@@ -8,7 +8,7 @@ use facturas_backend::application::ports::{
     AttachmentRepository, ClientRepository, ExportArchiver, ExportBundle, ExportQueue,
     ExportRepository, FileStorage, GrantRepository, InvoiceRepository, InvoiceView, IssuedToken,
     NewUserRecord, PasswordHasher, SettingsRepository, TaxRepository, TokenService, UploadSource,
-    UserCredentials, UserRepository,
+    UserCredentials, UserRepository, WithholdingRepository,
 };
 use facturas_backend::application::{Ports, Services};
 use facturas_backend::domain::access::Grant;
@@ -24,6 +24,7 @@ use facturas_backend::domain::invoice::{
 use facturas_backend::domain::settings::Settings;
 use facturas_backend::domain::tax::{Tax, TaxDraft};
 use facturas_backend::domain::user::{Role, User, UserSummary};
+use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
 
 const HASH_PREFIX: &str = "hashed:";
 const TOKEN_PREFIX: &str = "token-";
@@ -36,6 +37,7 @@ struct State {
     grants: Vec<(i64, i64, DateTime<Utc>)>,
     clients: Vec<(i64, Client)>,
     taxes: Vec<(i64, Tax)>,
+    withholdings: Vec<(i64, Withholding)>,
     invoices: Vec<(i64, Invoice)>,
     attachments: Vec<(i64, StoredAttachment)>,
     settings: HashMap<i64, Settings>,
@@ -68,6 +70,7 @@ impl Memory {
             grants: shared.clone(),
             clients: shared.clone(),
             taxes: shared.clone(),
+            withholdings: shared.clone(),
             invoices: shared.clone(),
             attachments: shared.clone(),
             settings: shared.clone(),
@@ -392,6 +395,7 @@ fn invoice_from(id: i64, draft: &InvoiceDraft) -> Invoice {
         status: InvoiceStatus::default(),
         items: draft.items.clone(),
         taxes: draft.taxes.clone(),
+        withholdings: draft.withholdings.clone(),
     }
 }
 
@@ -711,6 +715,90 @@ impl TaxRepository for Memory {
         let before = state.taxes.len();
         state.taxes.retain(|(o, t)| !(*o == owner_id && t.id == id));
         Ok(state.taxes.len() < before)
+    }
+}
+
+#[async_trait]
+impl WithholdingRepository for Memory {
+    async fn list(&self, owner_id: i64) -> DomainResult<Vec<Withholding>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .withholdings
+            .iter()
+            .filter(|(o, _)| *o == owner_id)
+            .map(|(_, t)| t.clone())
+            .collect())
+    }
+
+    async fn exists(&self, owner_id: i64, id: i64) -> DomainResult<bool> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .withholdings
+            .iter()
+            .any(|(o, t)| *o == owner_id && t.id == id))
+    }
+
+    async fn name_exists(
+        &self,
+        owner_id: i64,
+        name: &str,
+        exclude_id: Option<i64>,
+    ) -> DomainResult<bool> {
+        let state = self.state.lock().unwrap();
+        Ok(state.withholdings.iter().any(|(o, t)| {
+            *o == owner_id
+                && t.name.to_lowercase() == name.to_lowercase()
+                && Some(t.id) != exclude_id
+        }))
+    }
+
+    async fn create(&self, owner_id: i64, draft: &WithholdingDraft) -> DomainResult<Withholding> {
+        let mut state = self.state.lock().unwrap();
+        let withholding = Withholding {
+            id: state.id(),
+            name: draft.name.clone(),
+            rate: draft.rate,
+            base: draft.base,
+            is_default: draft.is_default,
+            active: draft.active,
+        };
+        state.withholdings.push((owner_id, withholding.clone()));
+        Ok(withholding)
+    }
+
+    async fn update(
+        &self,
+        owner_id: i64,
+        id: i64,
+        draft: &WithholdingDraft,
+    ) -> DomainResult<Option<Withholding>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(position) = state
+            .withholdings
+            .iter()
+            .position(|(o, t)| *o == owner_id && t.id == id)
+        else {
+            return Ok(None);
+        };
+        let withholding = Withholding {
+            id,
+            name: draft.name.clone(),
+            rate: draft.rate,
+            base: draft.base,
+            is_default: draft.is_default,
+            active: draft.active,
+        };
+        state.withholdings[position] = (owner_id, withholding.clone());
+        Ok(Some(withholding))
+    }
+
+    async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let before = state.withholdings.len();
+        state
+            .withholdings
+            .retain(|(o, t)| !(*o == owner_id && t.id == id));
+        Ok(state.withholdings.len() < before)
     }
 }
 

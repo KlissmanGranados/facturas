@@ -7,6 +7,7 @@ pub mod invoices;
 pub mod settings;
 pub mod taxes;
 pub mod users;
+pub mod withholdings;
 
 use std::sync::Arc;
 
@@ -34,6 +35,7 @@ pub struct PostgresRepositories {
     pub grants: Arc<grants::PgGrantRepository>,
     pub clients: Arc<clients::PgClientRepository>,
     pub taxes: Arc<taxes::PgTaxRepository>,
+    pub withholdings: Arc<withholdings::PgWithholdingRepository>,
     pub invoices: Arc<invoices::PgInvoiceRepository>,
     pub attachments: Arc<attachments::PgAttachmentRepository>,
     pub settings: Arc<settings::PgSettingsRepository>,
@@ -47,6 +49,7 @@ impl PostgresRepositories {
             grants: Arc::new(grants::PgGrantRepository::new(pool.clone())),
             clients: Arc::new(clients::PgClientRepository::new(pool.clone())),
             taxes: Arc::new(taxes::PgTaxRepository::new(pool.clone())),
+            withholdings: Arc::new(withholdings::PgWithholdingRepository::new(pool.clone())),
             invoices: Arc::new(invoices::PgInvoiceRepository::new(pool.clone())),
             attachments: Arc::new(attachments::PgAttachmentRepository::new(pool.clone())),
             settings: Arc::new(settings::PgSettingsRepository::new(pool.clone())),

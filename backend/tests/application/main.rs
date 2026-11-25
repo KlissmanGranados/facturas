@@ -12,10 +12,12 @@ use facturas_backend::domain::export::{ExportStatus, MAX_EXPORT_ATTEMPTS};
 use facturas_backend::domain::invoice::InvoiceDirection::{self, Issued, Received};
 use facturas_backend::domain::invoice::{
     InvoiceFilterInput, InvoiceInput, InvoiceItemInput, InvoiceStatus, InvoiceTaxInput,
+    InvoiceWithholdingInput,
 };
 use facturas_backend::domain::settings::{Language, SettingsInput, Theme};
 use facturas_backend::domain::tax::TaxInput;
 use facturas_backend::domain::user::{Role, User, UserInput};
+use facturas_backend::domain::withholding::{WithholdingBase, WithholdingInput};
 
 use fakes::{FakeUpload, Memory};
 
@@ -474,6 +476,128 @@ async fn tax_names_are_unique_case_insensitively_per_account() {
         code(taxes.delete(&w.owner, w.owner.id, 9999).await),
         ErrorCode::TaxNotFound
     );
+}
+
+#[tokio::test]
+async fn withholding_names_are_unique_case_insensitively_per_account_and_owner_only() {
+    let w = world();
+    let withholdings = &w.services.withholdings;
+    let input = |name: &str| WithholdingInput {
+        name: name.into(),
+        rate: 75.0,
+        base: WithholdingBase::Taxes,
+        is_default: true,
+        active: true,
+    };
+    let iva = withholdings
+        .create(&w.owner, w.owner.id, &input("Ret. IVA"))
+        .await
+        .unwrap();
+    assert_eq!(iva.base, WithholdingBase::Taxes);
+    assert_eq!(
+        code(
+            withholdings
+                .create(&w.owner, w.owner.id, &input(" ret. iva "))
+                .await
+        ),
+        ErrorCode::WithholdingNameDuplicated
+    );
+    withholdings
+        .create(&w.stranger, w.stranger.id, &input("Ret. IVA"))
+        .await
+        .unwrap();
+    assert_eq!(
+        code(
+            withholdings
+                .create(&w.stranger, w.owner.id, &input("Otra"))
+                .await
+        ),
+        ErrorCode::AccessDenied
+    );
+    assert_eq!(
+        code(
+            withholdings
+                .update(&w.stranger, w.stranger.id, iva.id, &input("X"))
+                .await
+        ),
+        ErrorCode::WithholdingNotFound
+    );
+    assert_eq!(
+        code(withholdings.delete(&w.owner, w.owner.id, 9999).await),
+        ErrorCode::WithholdingNotFound
+    );
+    let inactive = withholdings
+        .update(
+            &w.owner,
+            w.owner.id,
+            iva.id,
+            &WithholdingInput {
+                active: false,
+                ..input("Ret. IVA")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!inactive.is_default);
+    withholdings
+        .delete(&w.owner, w.owner.id, iva.id)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn invoice_withholdings_keep_only_own_catalog_links_and_reduce_the_amount_due() {
+    let w = world();
+    let own = w
+        .services
+        .clients
+        .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    let foreign = w
+        .services
+        .withholdings
+        .create(
+            &w.stranger,
+            w.stranger.id,
+            &WithholdingInput {
+                name: "Ret. IVA".into(),
+                rate: 75.0,
+                base: WithholdingBase::Taxes,
+                is_default: false,
+                active: true,
+            },
+        )
+        .await
+        .unwrap();
+    let created = w
+        .services
+        .invoices
+        .create(
+            &w.owner,
+            w.owner.id,
+            InvoiceInput {
+                taxes: vec![InvoiceTaxInput {
+                    tax_id: None,
+                    name: "IVA".into(),
+                    rate: 16.0,
+                }],
+                withholdings: vec![InvoiceWithholdingInput {
+                    withholding_id: Some(foreign.id),
+                    name: "Ret. IVA".into(),
+                    rate: 75.0,
+                    base: WithholdingBase::Taxes,
+                }],
+                ..invoice_input("1", own.id)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.invoice.withholdings[0].withholding_id, None);
+    let totals = created.invoice.totals();
+    assert_eq!(totals.total, 116.0);
+    assert_eq!(totals.withholdings_total, 12.0);
+    assert_eq!(totals.amount_due, 104.0);
 }
 
 #[tokio::test]

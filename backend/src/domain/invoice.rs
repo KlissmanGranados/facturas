@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::client::normalize_document;
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use super::money::round_money;
+use super::withholding::WithholdingBase;
 
 pub const DATE_FORMAT: &str = "%Y-%m-%d";
 pub const FIRST_INVOICE_NUMBER: &str = "000001";
@@ -66,16 +67,58 @@ impl InvoiceTax {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvoiceWithholding {
+    pub id: Option<i64>,
+    pub withholding_id: Option<i64>,
+    pub name: String,
+    pub rate: f64,
+    pub base: WithholdingBase,
+}
+
+impl InvoiceWithholding {
+    pub fn new(
+        withholding_id: Option<i64>,
+        name: impl Into<String>,
+        rate: f64,
+        base: WithholdingBase,
+    ) -> Self {
+        Self {
+            id: None,
+            withholding_id,
+            name: name.into(),
+            rate,
+            base,
+        }
+    }
+
+    pub fn amount(&self, subtotal: f64, taxes_total: f64) -> f64 {
+        let base = match self.base {
+            WithholdingBase::Subtotal => subtotal,
+            WithholdingBase::Taxes => taxes_total,
+        };
+        round_money(base * self.rate / PERCENT)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InvoiceTotals {
     pub subtotal: f64,
     pub taxes_total: f64,
     pub total: f64,
     pub total_in_rate_currency: f64,
+    pub withholdings_total: f64,
+    pub amount_due: f64,
+    pub amount_due_in_rate_currency: f64,
 }
 
 impl InvoiceTotals {
-    pub fn of(items: &[InvoiceItem], taxes: &[InvoiceTax], exchange_rate: f64) -> Self {
+    pub fn of(
+        items: &[InvoiceItem],
+        taxes: &[InvoiceTax],
+        withholdings: &[InvoiceWithholding],
+        exchange_rate: f64,
+    ) -> Self {
         let subtotal = round_money(items.iter().fold(0.0, |acc, item| acc + item.subtotal()));
         let taxes_total = round_money(
             taxes
@@ -83,11 +126,18 @@ impl InvoiceTotals {
                 .fold(0.0, |acc, tax| acc + tax.amount(subtotal)),
         );
         let total = round_money(subtotal + taxes_total);
+        let withholdings_total = round_money(withholdings.iter().fold(0.0, |acc, withholding| {
+            acc + withholding.amount(subtotal, taxes_total)
+        }));
+        let amount_due = round_money(total - withholdings_total);
         Self {
             subtotal,
             taxes_total,
             total,
             total_in_rate_currency: round_money(total / exchange_rate),
+            withholdings_total,
+            amount_due,
+            amount_due_in_rate_currency: round_money(amount_due / exchange_rate),
         }
     }
 }
@@ -165,11 +215,17 @@ pub struct Invoice {
     pub status: InvoiceStatus,
     pub items: Vec<InvoiceItem>,
     pub taxes: Vec<InvoiceTax>,
+    pub withholdings: Vec<InvoiceWithholding>,
 }
 
 impl Invoice {
     pub fn totals(&self) -> InvoiceTotals {
-        InvoiceTotals::of(&self.items, &self.taxes, self.exchange_rate)
+        InvoiceTotals::of(
+            &self.items,
+            &self.taxes,
+            &self.withholdings,
+            self.exchange_rate,
+        )
     }
 
     pub fn needs_exchange_rate(&self) -> bool {
@@ -179,9 +235,9 @@ impl Invoice {
     pub fn total_in(&self, code: &str) -> Option<f64> {
         let totals = self.totals();
         if self.currency_code.eq_ignore_ascii_case(code) {
-            Some(totals.total)
+            Some(totals.amount_due)
         } else if self.rate_currency_code.eq_ignore_ascii_case(code) {
-            Some(totals.total_in_rate_currency)
+            Some(totals.amount_due_in_rate_currency)
         } else {
             None
         }
@@ -213,7 +269,7 @@ impl DisplayTotals {
                 Some(amount) => totals.converted = round_money(totals.converted + amount),
                 None => {
                     let key = invoice.currency_code.trim().to_uppercase();
-                    let total = invoice.totals().total;
+                    let total = invoice.totals().amount_due;
                     match totals.others.iter_mut().find(|other| other.code == key) {
                         Some(other) => other.amount = round_money(other.amount + total),
                         None => totals.others.push(CurrencyAmount {
@@ -245,6 +301,14 @@ pub struct InvoiceTaxInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+pub struct InvoiceWithholdingInput {
+    pub withholding_id: Option<i64>,
+    pub name: String,
+    pub rate: f64,
+    pub base: WithholdingBase,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct InvoiceInput {
     pub direction: InvoiceDirection,
     pub invoice_number: String,
@@ -258,6 +322,7 @@ pub struct InvoiceInput {
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItemInput>,
     pub taxes: Vec<InvoiceTaxInput>,
+    pub withholdings: Vec<InvoiceWithholdingInput>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -274,11 +339,17 @@ pub struct InvoiceDraft {
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItem>,
     pub taxes: Vec<InvoiceTax>,
+    pub withholdings: Vec<InvoiceWithholding>,
 }
 
 impl InvoiceDraft {
     pub fn totals(&self) -> InvoiceTotals {
-        InvoiceTotals::of(&self.items, &self.taxes, self.exchange_rate)
+        InvoiceTotals::of(
+            &self.items,
+            &self.taxes,
+            &self.withholdings,
+            self.exchange_rate,
+        )
     }
 }
 
@@ -339,6 +410,12 @@ impl InvoiceInput {
                 Failure::new(ErrorCode::InvoiceTaxInvalid).with(ErrorParam::Name, &bad.name)
             );
         }
+        if let Some(bad) = self.withholdings.iter().find(|withholding| {
+            withholding.name.trim().is_empty() || !is_valid_tax_rate(withholding.rate)
+        }) {
+            return Err(Failure::new(ErrorCode::InvoiceWithholdingInvalid)
+                .with(ErrorParam::Name, &bad.name));
+        }
         let items = billable_items(&self.items);
         if items.is_empty() {
             return Err(ErrorCode::InvoiceItemsRequired.into());
@@ -362,6 +439,18 @@ impl InvoiceInput {
             .into_iter()
             .map(|tax| InvoiceTax::new(tax.tax_id, tax.name, tax.rate))
             .collect();
+        let withholdings = self
+            .withholdings
+            .into_iter()
+            .map(|withholding| {
+                InvoiceWithholding::new(
+                    withholding.withholding_id,
+                    withholding.name,
+                    withholding.rate,
+                    withholding.base,
+                )
+            })
+            .collect();
         Ok(InvoiceDraft {
             direction: self.direction,
             invoice_number,
@@ -375,6 +464,7 @@ impl InvoiceInput {
             rate_currency_symbol,
             items,
             taxes,
+            withholdings,
         })
     }
 }
@@ -475,6 +565,7 @@ mod tests {
             status: InvoiceStatus::default(),
             items,
             taxes,
+            withholdings: vec![],
         }
     }
 
@@ -652,10 +743,145 @@ mod tests {
 
     #[test]
     fn empty_invoice_totals_are_positive_zero() {
-        let totals = InvoiceTotals::of(&[], &[], 1.0);
+        let totals = InvoiceTotals::of(&[], &[], &[], 1.0);
         assert_eq!(format!("{:.2}", totals.subtotal), "0.00");
         assert_eq!(format!("{:.2}", totals.taxes_total), "0.00");
         assert_eq!(format!("{:.2}", totals.total_in_rate_currency), "0.00");
+    }
+
+    fn withheld(
+        currency: (&str, &str),
+        rate: f64,
+        rate_currency: &str,
+        withholdings: Vec<InvoiceWithholding>,
+    ) -> Invoice {
+        Invoice {
+            withholdings,
+            ..invoice(
+                currency,
+                rate,
+                rate_currency,
+                vec![InvoiceItem::new("x", 1.0, 200.0)],
+                vec![InvoiceTax::new(None, "IVA", 16.0)],
+            )
+        }
+    }
+
+    #[test]
+    fn withholdings_apply_on_subtotal_or_on_taxes_and_reduce_the_amount_due() {
+        let totals = withheld(
+            ("USD", "$"),
+            1.0 / 40.0,
+            "VES",
+            vec![
+                InvoiceWithholding::new(Some(1), "Ret. IVA", 75.0, WithholdingBase::Taxes),
+                InvoiceWithholding::new(None, "Ret. ISLR", 2.0, WithholdingBase::Subtotal),
+            ],
+        )
+        .totals();
+        assert_eq!(totals.subtotal, 200.0);
+        assert_eq!(totals.taxes_total, 32.0);
+        assert_eq!(totals.total, 232.0);
+        assert_eq!(totals.withholdings_total, 28.0);
+        assert_eq!(totals.amount_due, 204.0);
+        assert_eq!(totals.total_in_rate_currency, 9280.0);
+        assert_eq!(totals.amount_due_in_rate_currency, 8160.0);
+    }
+
+    #[test]
+    fn withholding_amount_uses_its_base_and_rounds_like_taxes() {
+        let on_taxes = InvoiceWithholding::new(None, "A", 33.333, WithholdingBase::Taxes);
+        let on_subtotal = InvoiceWithholding::new(None, "B", 33.333, WithholdingBase::Subtotal);
+        assert_eq!(on_taxes.amount(100.0, 16.0), 5.33);
+        assert_eq!(on_subtotal.amount(100.0, 16.0), 33.33);
+    }
+
+    #[test]
+    fn without_withholdings_the_amount_due_is_the_total() {
+        let totals = withheld(("USD", "$"), 1.0 / 40.0, "VES", vec![]).totals();
+        assert_eq!(totals.withholdings_total, 0.0);
+        assert_eq!(totals.amount_due, totals.total);
+        assert_eq!(
+            totals.amount_due_in_rate_currency,
+            totals.total_in_rate_currency
+        );
+    }
+
+    #[test]
+    fn balances_use_the_amount_due() {
+        let invoices = [
+            withheld(
+                ("VES", "Bs"),
+                1.0,
+                "VES",
+                vec![InvoiceWithholding::new(
+                    None,
+                    "Ret. IVA",
+                    75.0,
+                    WithholdingBase::Taxes,
+                )],
+            ),
+            withheld(
+                ("USD", "$"),
+                0.025,
+                "VES",
+                vec![InvoiceWithholding::new(
+                    None,
+                    "Ret. ISLR",
+                    10.0,
+                    WithholdingBase::Subtotal,
+                )],
+            ),
+            withheld(
+                ("EUR", "€"),
+                0.5,
+                "USD",
+                vec![InvoiceWithholding::new(
+                    None,
+                    "Ret. ISLR",
+                    10.0,
+                    WithholdingBase::Subtotal,
+                )],
+            ),
+        ];
+        assert_eq!(invoices[0].total_in("VES"), Some(208.0));
+        assert_eq!(invoices[1].total_in("VES"), Some(212.0 / 0.025));
+        assert_eq!(invoices[1].total_in("USD"), Some(212.0));
+        let ves = DisplayTotals::of(&invoices, "VES");
+        assert_eq!(ves.converted, 208.0 + 212.0 / 0.025);
+        assert_eq!(
+            ves.others,
+            vec![CurrencyAmount {
+                code: "EUR".into(),
+                symbol: "€".into(),
+                amount: 212.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn prepare_validates_withholdings_like_taxes() {
+        let withheld = |name: &str, rate: f64| InvoiceInput {
+            withholdings: vec![InvoiceWithholdingInput {
+                withholding_id: None,
+                name: name.into(),
+                rate,
+                base: WithholdingBase::Taxes,
+            }],
+            ..valid_input()
+        };
+        assert_eq!(
+            code(withheld(" ", 5.0), true),
+            ErrorCode::InvoiceWithholdingInvalid
+        );
+        assert_eq!(
+            code(withheld("R", 100.5), true),
+            ErrorCode::InvoiceWithholdingInvalid
+        );
+        let draft = withheld("Ret", 75.0).prepare(true).unwrap();
+        assert_eq!(draft.withholdings.len(), 1);
+        assert_eq!(draft.withholdings[0].base, WithholdingBase::Taxes);
+        assert!(valid_input().prepare(true).unwrap().withholdings.is_empty());
     }
 
     #[test]
@@ -715,6 +941,7 @@ mod tests {
                 name: "IVA".into(),
                 rate: 16.0,
             }],
+            withholdings: vec![],
         }
     }
 

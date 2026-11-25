@@ -9,6 +9,7 @@ pub mod ports;
 pub mod settings;
 pub mod taxes;
 pub mod users;
+pub mod withholdings;
 
 use std::sync::Arc;
 
@@ -22,11 +23,12 @@ use invoices::InvoiceService;
 use ports::{
     AttachmentRepository, ClientRepository, ExportArchiver, ExportQueue, ExportRepository,
     FileStorage, GrantRepository, InvoiceRepository, PasswordHasher, SettingsRepository,
-    TaxRepository, TokenService, UserRepository,
+    TaxRepository, TokenService, UserRepository, WithholdingRepository,
 };
 use settings::SettingsService;
 use taxes::TaxService;
 use users::UserService;
+use withholdings::WithholdingService;
 
 #[derive(Clone)]
 pub struct Ports {
@@ -34,6 +36,7 @@ pub struct Ports {
     pub grants: Arc<dyn GrantRepository>,
     pub clients: Arc<dyn ClientRepository>,
     pub taxes: Arc<dyn TaxRepository>,
+    pub withholdings: Arc<dyn WithholdingRepository>,
     pub invoices: Arc<dyn InvoiceRepository>,
     pub attachments: Arc<dyn AttachmentRepository>,
     pub settings: Arc<dyn SettingsRepository>,
@@ -52,6 +55,7 @@ pub struct Services {
     pub grants: GrantService,
     pub clients: ClientService,
     pub taxes: TaxService,
+    pub withholdings: WithholdingService,
     pub invoices: InvoiceService,
     pub attachments: AttachmentService,
     pub settings: SettingsService,
@@ -72,11 +76,13 @@ impl Services {
             grants: GrantService::new(ports.users.clone(), ports.grants.clone()),
             clients: ClientService::new(access.clone(), ports.clients.clone()),
             taxes: TaxService::new(access.clone(), ports.taxes.clone()),
+            withholdings: WithholdingService::new(access.clone(), ports.withholdings.clone()),
             invoices: InvoiceService::new(
                 access.clone(),
                 ports.invoices.clone(),
                 ports.clients.clone(),
                 ports.taxes.clone(),
+                ports.withholdings.clone(),
                 ports.settings.clone(),
                 ports.storage.clone(),
             ),

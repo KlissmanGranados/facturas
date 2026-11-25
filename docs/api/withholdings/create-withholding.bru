@@ -1,0 +1,47 @@
+meta {
+  name: Create withholding
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/withholdings
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "name": "Ret. IVA",
+    "rate": 75.0,
+    "base": "taxes",
+    "is_default": true,
+    "active": true
+  }
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setEnvVar("withholdingId", res.body.id);
+  }
+}
+
+docs {
+  Creates a catalog withholding. Owner only.
+
+  - `base` is `subtotal` (default) or `taxes`: the rate applies to the invoice subtotal or to its taxes total.
+  - Trimmed name required (`422 withholding.name_required`); rate finite within 0..=100 (`422 withholding.rate_invalid`).
+  - An inactive withholding is stored with `is_default = false`.
+  - `409 withholding.name_duplicated` (case-insensitive, per account).
+  - `201 Withholding`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

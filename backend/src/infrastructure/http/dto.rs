@@ -9,11 +9,12 @@ use crate::domain::client::{Client, ClientInput};
 use crate::domain::export::Export;
 use crate::domain::invoice::{
     DATE_FORMAT, InvoiceDirection, InvoiceFilterInput, InvoiceInput, InvoiceItemInput,
-    InvoiceTaxInput,
+    InvoiceTaxInput, InvoiceWithholdingInput,
 };
 use crate::domain::settings::{Settings, SettingsInput};
 use crate::domain::tax::{Tax, TaxInput};
 use crate::domain::user::{User, UserInput, UserSummary};
+use crate::domain::withholding::{Withholding, WithholdingBase, WithholdingInput};
 
 pub const HEALTH_OK: &str = "ok";
 
@@ -305,6 +306,55 @@ impl From<TaxRequest> for TaxInput {
 }
 
 #[derive(Serialize)]
+pub struct WithholdingDto {
+    pub id: i64,
+    pub name: String,
+    pub rate: f64,
+    pub base: WithholdingBase,
+    pub is_default: bool,
+    pub active: bool,
+}
+
+impl From<Withholding> for WithholdingDto {
+    fn from(withholding: Withholding) -> Self {
+        Self {
+            id: withholding.id,
+            name: withholding.name,
+            rate: withholding.rate,
+            base: withholding.base,
+            is_default: withholding.is_default,
+            active: withholding.active,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct WithholdingRequest {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub rate: f64,
+    #[serde(default)]
+    pub base: WithholdingBase,
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default = "active_by_default")]
+    pub active: bool,
+}
+
+impl From<WithholdingRequest> for WithholdingInput {
+    fn from(request: WithholdingRequest) -> Self {
+        Self {
+            name: request.name,
+            rate: request.rate,
+            base: request.base,
+            is_default: request.is_default,
+            active: request.active,
+        }
+    }
+}
+
+#[derive(Serialize)]
 pub struct InvoiceItemDto {
     pub id: Option<i64>,
     pub description: String,
@@ -319,6 +369,16 @@ pub struct InvoiceTaxDto {
     pub tax_id: Option<i64>,
     pub name: String,
     pub rate: f64,
+    pub amount: f64,
+}
+
+#[derive(Serialize)]
+pub struct InvoiceWithholdingDto {
+    pub id: Option<i64>,
+    pub withholding_id: Option<i64>,
+    pub name: String,
+    pub rate: f64,
+    pub base: WithholdingBase,
     pub amount: f64,
 }
 
@@ -340,10 +400,14 @@ pub struct InvoiceDto {
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItemDto>,
     pub taxes: Vec<InvoiceTaxDto>,
+    pub withholdings: Vec<InvoiceWithholdingDto>,
     pub subtotal: f64,
     pub taxes_total: f64,
     pub total: f64,
     pub total_in_rate_currency: f64,
+    pub withholdings_total: f64,
+    pub amount_due: f64,
+    pub amount_due_in_rate_currency: f64,
     pub attachment_count: i64,
     /// `PENDIENTE`, `PAGADA` or `ANULADA`.
     pub status: &'static str,
@@ -440,10 +504,25 @@ impl From<InvoiceView> for InvoiceDto {
                     rate: tax.rate,
                 })
                 .collect(),
+            withholdings: invoice
+                .withholdings
+                .into_iter()
+                .map(|withholding| InvoiceWithholdingDto {
+                    id: withholding.id,
+                    amount: withholding.amount(totals.subtotal, totals.taxes_total),
+                    withholding_id: withholding.withholding_id,
+                    name: withholding.name,
+                    rate: withholding.rate,
+                    base: withholding.base,
+                })
+                .collect(),
             subtotal: totals.subtotal,
             taxes_total: totals.taxes_total,
             total: totals.total,
             total_in_rate_currency: totals.total_in_rate_currency,
+            withholdings_total: totals.withholdings_total,
+            amount_due: totals.amount_due,
+            amount_due_in_rate_currency: totals.amount_due_in_rate_currency,
             attachment_count: view.attachment_count,
             status: invoice.status.as_str(),
         }
@@ -468,6 +547,15 @@ pub struct InvoiceTaxRequest {
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
+pub struct InvoiceWithholdingRequest {
+    pub withholding_id: Option<i64>,
+    pub name: String,
+    pub rate: f64,
+    pub base: WithholdingBase,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
 pub struct InvoiceRequest {
     /// `issued` (default) or `received`; ignored on update.
     pub direction: InvoiceDirection,
@@ -482,6 +570,7 @@ pub struct InvoiceRequest {
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItemRequest>,
     pub taxes: Vec<InvoiceTaxRequest>,
+    pub withholdings: Vec<InvoiceWithholdingRequest>,
 }
 
 impl From<InvoiceRequest> for InvoiceInput {
@@ -513,6 +602,16 @@ impl From<InvoiceRequest> for InvoiceInput {
                     tax_id: tax.tax_id,
                     name: tax.name,
                     rate: tax.rate,
+                })
+                .collect(),
+            withholdings: request
+                .withholdings
+                .into_iter()
+                .map(|withholding| InvoiceWithholdingInput {
+                    withholding_id: withholding.withholding_id,
+                    name: withholding.name,
+                    rate: withholding.rate,
+                    base: withholding.base,
                 })
                 .collect(),
         }

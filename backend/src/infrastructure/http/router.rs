@@ -15,11 +15,13 @@ use tower_http::trace::TraceLayer;
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
     accounts, attachments, auth, clients, exports, health, invoices, settings, taxes, users,
+    withholdings,
 };
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENTS, CLIENT, CLIENTS, EXPORT, EXPORT_DOWNLOAD,
     EXPORTS, HEALTH, INVOICE, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS,
     INVOICES, INVOICES_EXPORT, LOGIN, ME, MY_GRANT, MY_GRANTS, SETTINGS, TAX, TAXES, USERS,
+    WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -71,6 +73,14 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
         .route(CLIENT, put(clients::update).delete(clients::delete))
         .route(TAXES, get(taxes::list).post(taxes::create))
         .route(TAX, put(taxes::update).delete(taxes::delete))
+        .route(
+            WITHHOLDINGS,
+            get(withholdings::list).post(withholdings::create),
+        )
+        .route(
+            WITHHOLDING,
+            put(withholdings::update).delete(withholdings::delete),
+        )
         .route(INVOICES, get(invoices::list).post(invoices::create))
         .route(INVOICE_NEXT_NUMBER, get(invoices::next_number))
         .route(INVOICE_LAST_RATE, get(invoices::last_rate))
