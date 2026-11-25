@@ -79,8 +79,10 @@ export interface SecurityPort {
 	setEmail(email: string): Promise<User>;
 	verifyEmail(code: string): Promise<User>;
 	mfaSetup(): Promise<MfaSetup>;
-	mfaEnable(code: string): Promise<User>;
-	mfaDisable(password: string, code: string): Promise<User>;
+	mfaEnable(password: string, code: string): Promise<User>;
+	/** Emails a one-time code required to turn 2FA off. */
+	mfaDisableEmail(): Promise<MfaEmailSent>;
+	mfaDisable(password: string, emailCode: string): Promise<User>;
 }
 
 export interface UserPort {

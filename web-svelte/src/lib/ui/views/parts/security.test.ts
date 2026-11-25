@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { copyToClipboard, isCode, mfaPanel, normalizeCode } from './security';
+import { copyToClipboard, isCode, mfaPanel, normalizeCode, canDisableMfa, canEnableMfa } from './security';
 
 const user = { email: null as string | null, emailVerified: false, mfaEnabled: false };
 
@@ -33,5 +33,18 @@ describe('copyToClipboard', () => {
 	it('reports failure or a missing clipboard', async () => {
 		expect(await copyToClipboard({ writeText: async () => Promise.reject(new Error('no')) }, 'S')).toBe(false);
 		expect(await copyToClipboard(undefined, 'S')).toBe(false);
+	});
+});
+
+describe('MFA forms', () => {
+	it('enable needs a password and a full code', () => {
+		expect(canEnableMfa('pw', '123456')).toBe(true);
+		expect(canEnableMfa('', '123456')).toBe(false);
+		expect(canEnableMfa('pw', '123')).toBe(false);
+	});
+	it('disable needs a password and a full email code', () => {
+		expect(canDisableMfa('pw', '123456')).toBe(true);
+		expect(canDisableMfa('', '123456')).toBe(false);
+		expect(canDisableMfa('pw', '12345')).toBe(false);
 	});
 });

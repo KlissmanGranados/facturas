@@ -494,7 +494,7 @@
   "security.mfa": "Two-step verification",
   "security.mfa_confirm": "Confirm and turn on",
   "security.mfa_disable": "Turn off",
-  "security.mfa_disable_hint": "To turn it off, confirm your password and a current code.",
+  "security.mfa_disable_hint": "To turn it off, confirm your password and the code we will email you.",
   "security.mfa_disabled_ok": "Two-step verification turned off",
   "security.mfa_enable": "Turn on two-step verification",
   "security.mfa_enabled_ok": "Two-step verification turned on",
@@ -514,5 +514,7 @@
   "security.unverified": "Unverified",
   "security.verified": "Verified",
   "security.verify": "Verify email",
-  "security.verify_hint": "Enter the code we sent to {email}."
+  "security.verify_hint": "Enter the code we sent to {email}.",
+  "security.send_email_code": "Send code to my email",
+  "security.email_code": "Code sent to your email"
 }

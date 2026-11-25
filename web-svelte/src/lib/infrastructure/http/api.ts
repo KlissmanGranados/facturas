@@ -165,12 +165,17 @@ export class HttpApi implements Api {
 		return { secret: setup.secret, otpauthUrl: setup.otpauth_url, qrPngBase64: setup.qr_png_base64 };
 	}
 
-	async mfaEnable(code: string): Promise<User> {
-		return dto.toUser(await this.write<dto.UserDto>('POST', routes.ME_MFA_ENABLE, { code }));
+	async mfaEnable(password: string, code: string): Promise<User> {
+		return dto.toUser(await this.write<dto.UserDto>('POST', routes.ME_MFA_ENABLE, { password, code }));
 	}
 
-	async mfaDisable(password: string, code: string): Promise<User> {
-		return dto.toUser(await this.write<dto.UserDto>('POST', routes.ME_MFA_DISABLE, { password, code }));
+	async mfaDisableEmail(): Promise<MfaEmailSent> {
+		const response = await this.json<dto.MfaEmailResponse>(await this.send('POST', routes.ME_MFA_DISABLE_EMAIL));
+		return { emailHint: response.email_hint ?? '', expiresAt: response.expires_at ?? '' };
+	}
+
+	async mfaDisable(password: string, emailCode: string): Promise<User> {
+		return dto.toUser(await this.write<dto.UserDto>('POST', routes.ME_MFA_DISABLE, { password, email_code: emailCode }));
 	}
 
 	/** Renews the token; the refresh token travels in the HttpOnly cookie, the body stays empty. */

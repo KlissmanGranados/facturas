@@ -17,6 +17,12 @@ export function normalizeCode(value: string): string {
 
 export const isCode = (value: string): boolean => value.length === CODE_LENGTH && /^\d+$/.test(value);
 
+/** Enabling needs the current password and the authenticator code. */
+export const canEnableMfa = (password: string, code: string): boolean => password !== '' && isCode(code);
+
+/** Disabling needs the current password and the code emailed to the user. */
+export const canDisableMfa = (password: string, emailCode: string): boolean => password !== '' && isCode(emailCode);
+
 /** Copies to the clipboard; false when unavailable or refused. */
 export async function copyToClipboard(clipboard: Pick<Clipboard, 'writeText'> | undefined, text: string): Promise<boolean> {
 	if (!clipboard) return false;

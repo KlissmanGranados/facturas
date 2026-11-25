@@ -3,7 +3,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import TextField from '../components/TextField.svelte';
-	import { copyToClipboard, isCode, mfaPanel, normalizeCode } from './parts/security';
+	import { canDisableMfa, canEnableMfa, copyToClipboard, isCode, mfaPanel, normalizeCode } from './parts/security';
 
 	const store = app();
 	const user = $derived(store.user);
@@ -68,8 +68,10 @@
 	let enableCode = $state('');
 	let mfaError = $state<string | null>(null);
 	let copied = $state(false);
+	let enablePassword = $state('');
 	let disablePassword = $state('');
 	let disableCode = $state('');
+	let disableHint = $state<string | null>(null);
 
 	async function startSetup() {
 		if (busy) return;
@@ -82,6 +84,7 @@
 		}
 		mfaError = null;
 		enableCode = '';
+		enablePassword = '';
 		copied = false;
 		setup = result.value;
 	}
@@ -94,10 +97,11 @@
 
 	async function enable(event: SubmitEvent) {
 		event.preventDefault();
-		if (busy || !isCode(enableCode)) return;
+		if (busy || !canEnableMfa(enablePassword, enableCode)) return;
 		busy = true;
-		const result = await store.attempt(store.api.mfaEnable(enableCode));
+		const result = await store.attempt(store.api.mfaEnable(enablePassword, enableCode));
 		busy = false;
+		enablePassword = '';
 		if ('error' in result) {
 			mfaError = result.error;
 			return;
@@ -110,9 +114,24 @@
 		store.toastOk(t('security.mfa_enabled_ok'));
 	}
 
+	async function sendDisableCode() {
+		if (busy) return;
+		busy = true;
+		const result = await store.attempt(store.api.mfaDisableEmail());
+		busy = false;
+		if ('error' in result) {
+			mfaError = result.error;
+			return;
+		}
+		mfaError = null;
+		disableCode = '';
+		disableHint = result.value.emailHint;
+		store.toastOk(t('security.code_sent', { email: result.value.emailHint }));
+	}
+
 	async function disable(event: SubmitEvent) {
 		event.preventDefault();
-		if (busy || disablePassword === '' || !isCode(disableCode)) return;
+		if (busy || !canDisableMfa(disablePassword, disableCode)) return;
 		busy = true;
 		const result = await store.attempt(store.api.mfaDisable(disablePassword, disableCode));
 		busy = false;
@@ -123,6 +142,7 @@
 		}
 		mfaError = null;
 		disableCode = '';
+		disableHint = null;
 		store.applyUser(result.value);
 		store.toastOk(t('security.mfa_disabled_ok'));
 	}
@@ -185,9 +205,10 @@
 					</div>
 				</div>
 				<a href={setup.otpauthUrl}>{t('security.open_app')}</a>
+				<TextField label={t('login.password')} bind:value={enablePassword} type="password" autocomplete="current-password" required />
 				<TextField label={t('security.code')} bind:value={enableCode} inputmode="numeric" autocomplete="one-time-code" maxlength={6} oninput={() => (enableCode = normalizeCode(enableCode))} required />
 				<div class="row">
-					<button type="submit" class="btn btn-primary" disabled={busy || !isCode(enableCode)}>{t('security.mfa_confirm')}</button>
+					<button type="submit" class="btn btn-primary" disabled={busy || !canEnableMfa(enablePassword, enableCode)}>{t('security.mfa_confirm')}</button>
 					<button type="button" class="btn" onclick={() => (setup = null)}>{t('action.cancel')}</button>
 				</div>
 			</form>
@@ -197,9 +218,15 @@
 		<form class="stack narrow" onsubmit={disable}>
 			<p class="muted">{t('security.mfa_disable_hint')}</p>
 			<TextField label={t('login.password')} bind:value={disablePassword} type="password" autocomplete="current-password" required />
-			<TextField label={t('security.code')} bind:value={disableCode} inputmode="numeric" autocomplete="one-time-code" maxlength={6} oninput={() => (disableCode = normalizeCode(disableCode))} required />
 			<div>
-				<button type="submit" class="btn btn-danger" disabled={busy || disablePassword === '' || !isCode(disableCode)}>{t('security.mfa_disable')}</button>
+				<button type="button" class="btn" disabled={busy} onclick={sendDisableCode}>{disableHint === null ? t('security.send_email_code') : t('security.resend')}</button>
+			</div>
+			{#if disableHint !== null}
+				<p class="muted">{t('security.code_sent', { email: disableHint })}</p>
+				<TextField label={t('security.email_code')} bind:value={disableCode} inputmode="numeric" autocomplete="one-time-code" maxlength={6} oninput={() => (disableCode = normalizeCode(disableCode))} required />
+			{/if}
+			<div>
+				<button type="submit" class="btn btn-danger" disabled={busy || disableHint === null || !canDisableMfa(disablePassword, disableCode)}>{t('security.mfa_disable')}</button>
 			</div>
 		</form>
 	{/if}

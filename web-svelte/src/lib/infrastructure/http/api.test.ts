@@ -316,13 +316,25 @@ describe('HttpApi security', () => {
 		expect(calls[0].body).toBeUndefined();
 	});
 
-	it('enables and disables MFA', async () => {
+	it('enables MFA with the password and the code', async () => {
 		const { calls, api } = fakeServer(200, userDto);
-		await api.mfaEnable('111111');
-		await api.mfaDisable('pw', '222222');
+		await api.mfaEnable('pw', '111111');
 		expect(calls[0].url).toBe('http://h:8080/api/v1/me/mfa/enable');
-		expect(calls[0].body).toEqual({ code: '111111' });
-		expect(calls[1].url).toBe('http://h:8080/api/v1/me/mfa/disable');
-		expect(calls[1].body).toEqual({ password: 'pw', code: '222222' });
+		expect(calls[0].body).toEqual({ password: 'pw', code: '111111' });
+	});
+
+	it('requests the disable code by email without a body and maps the hint', async () => {
+		const { calls, api } = fakeServer(200, { email_hint: 'k***@d.com', expires_at: '2099-01-01T00:00:00Z' });
+		expect(await api.mfaDisableEmail()).toEqual({ emailHint: 'k***@d.com', expiresAt: '2099-01-01T00:00:00Z' });
+		expect(calls[0].url).toBe('http://h:8080/api/v1/me/mfa/disable/email');
+		expect(calls[0].method).toBe('POST');
+		expect(calls[0].body).toBeUndefined();
+	});
+
+	it('disables MFA with the password and the email code', async () => {
+		const { calls, api } = fakeServer(200, userDto);
+		await api.mfaDisable('pw', '222222');
+		expect(calls[0].url).toBe('http://h:8080/api/v1/me/mfa/disable');
+		expect(calls[0].body).toEqual({ password: 'pw', email_code: '222222' });
 	});
 });

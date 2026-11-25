@@ -494,7 +494,7 @@
   "security.mfa": "Verificación en dos pasos",
   "security.mfa_confirm": "Confirmar y activar",
   "security.mfa_disable": "Desactivar",
-  "security.mfa_disable_hint": "Para desactivarla confirma tu contraseña y un código actual.",
+  "security.mfa_disable_hint": "Para desactivarla confirma tu contraseña y el código que enviaremos a tu correo.",
   "security.mfa_disabled_ok": "Verificación en dos pasos desactivada",
   "security.mfa_enable": "Activar verificación en dos pasos",
   "security.mfa_enabled_ok": "Verificación en dos pasos activada",
@@ -514,5 +514,7 @@
   "security.unverified": "Sin verificar",
   "security.verified": "Verificado",
   "security.verify": "Verificar correo",
-  "security.verify_hint": "Ingresa el código que enviamos a {email}."
+  "security.verify_hint": "Ingresa el código que enviamos a {email}.",
+  "security.send_email_code": "Enviar código a mi correo",
+  "security.email_code": "Código enviado a tu correo"
 }

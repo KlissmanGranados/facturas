@@ -11,6 +11,7 @@ export const ME_EMAIL_VERIFY = '/me/email/verify';
 export const ME_MFA_SETUP = '/me/mfa/setup';
 export const ME_MFA_ENABLE = '/me/mfa/enable';
 export const ME_MFA_DISABLE = '/me/mfa/disable';
+export const ME_MFA_DISABLE_EMAIL = '/me/mfa/disable/email';
 export const USERS = '/users';
 export const ACCOUNTS = '/accounts';
 export const ME_GRANTS = '/me/grants';
