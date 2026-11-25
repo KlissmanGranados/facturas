@@ -1,0 +1,43 @@
+meta {
+  name: Login MFA (second step)
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/auth/login/mfa
+  body: json
+  auth: none
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+body:json {
+  {
+    "mfa_token": "{{mfaToken}}",
+    "code": "123456"
+  }
+}
+
+script:post-response {
+  if (res.status === 200) {
+    bru.setEnvVar("token", res.body.token);
+    bru.setEnvVar("refreshToken", res.body.refresh_token);
+    bru.setEnvVar("accountId", res.body.user.id);
+  }
+}
+
+docs {
+  Second step of a login for an account with two-step verification. No authentication.
+
+  - Body: `{ "mfa_token", "code" }`. `mfa_token` comes from `POST /auth/login` (`mfa_required: true`); `code` is the 6-digit TOTP code (spaces are ignored).
+  - `200`: exactly the normal login response (`{ "token", "expires_at", "user", "refresh_token" }`) plus the `facturador_refresh` cookie.
+  - `401 mfa.token_invalid`: the `mfa_token` is malformed, expired (5 minutes), signed for another purpose (an access JWT is rejected), or the account no longer has 2FA.
+  - `422 mfa.code_invalid`: wrong code, or a code whose 30 s step was already used (replay protection).
+  - `429 auth.rate_limited` with `Retry-After`: 5 wrong codes in 15 minutes per account.
+  - `503 mfa.unavailable`: `MFA_ENCRYPTION_KEY` is not configured on the server.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

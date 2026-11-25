@@ -39,6 +39,9 @@ pub struct User {
     pub display_name: String,
     pub role: Role,
     pub created_at: DateTime<Utc>,
+    pub email: Option<String>,
+    pub email_verified: bool,
+    pub mfa_enabled: bool,
 }
 
 impl User {

@@ -1,3 +1,4 @@
+mod mfa;
 mod support;
 
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};

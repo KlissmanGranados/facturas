@@ -1,8 +1,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+
 use crate::application::users::AdminBootstrap;
 use crate::domain::settings::Language;
+use crate::infrastructure::mail::{SmtpConfig, SmtpTls};
+use crate::infrastructure::security::totp::KEY_BYTES;
 
 pub const ENV_DATABASE_URL: &str = "DATABASE_URL";
 pub const ENV_JWT_SECRET: &str = "JWT_SECRET";
@@ -16,6 +21,13 @@ pub const ENV_ATTACHMENTS_DIR: &str = "ATTACHMENTS_DIR";
 pub const ENV_EXPORTS_DIR: &str = "EXPORTS_DIR";
 pub const ENV_MAX_UPLOAD_BYTES: &str = "MAX_UPLOAD_BYTES";
 pub const ENV_DEFAULT_LOCALE: &str = "DEFAULT_LOCALE";
+pub const ENV_MFA_ENCRYPTION_KEY: &str = "MFA_ENCRYPTION_KEY";
+pub const ENV_SMTP_HOST: &str = "SMTP_HOST";
+pub const ENV_SMTP_PORT: &str = "SMTP_PORT";
+pub const ENV_SMTP_USERNAME: &str = "SMTP_USERNAME";
+pub const ENV_SMTP_PASSWORD: &str = "SMTP_PASSWORD";
+pub const ENV_SMTP_FROM: &str = "SMTP_FROM";
+pub const ENV_SMTP_TLS: &str = "SMTP_TLS";
 pub const ENV_ADMIN_USERNAME: &str = "ADMIN_USERNAME";
 pub const ENV_ADMIN_PASSWORD: &str = "ADMIN_PASSWORD";
 pub const ENV_ADMIN_DISPLAY_NAME: &str = "ADMIN_DISPLAY_NAME";
@@ -56,6 +68,8 @@ pub struct Config {
     pub max_upload_bytes: usize,
     pub default_locale: Language,
     pub admin: Option<AdminBootstrap>,
+    pub mfa_encryption_key: Option<[u8; KEY_BYTES]>,
+    pub smtp: Option<SmtpConfig>,
 }
 
 impl std::fmt::Debug for Config {
@@ -74,6 +88,11 @@ impl std::fmt::Debug for Config {
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("default_locale", &self.default_locale)
             .field("admin", &self.admin)
+            .field(
+                "mfa_encryption_key",
+                &self.mfa_encryption_key.map(|_| REDACTED),
+            )
+            .field("smtp", &self.smtp)
             .finish()
     }
 }
@@ -155,6 +174,45 @@ impl Config {
             }),
             _ => None,
         };
+        let mfa_encryption_key = match get(ENV_MFA_ENCRYPTION_KEY) {
+            Some(value) => Some(
+                STANDARD
+                    .decode(value)
+                    .ok()
+                    .and_then(|bytes| <[u8; KEY_BYTES]>::try_from(bytes).ok())
+                    .ok_or(ConfigError::Invalid(ENV_MFA_ENCRYPTION_KEY))?,
+            ),
+            None => None,
+        };
+        let smtp = match get(ENV_SMTP_HOST) {
+            Some(host) => {
+                let tls = match get(ENV_SMTP_TLS) {
+                    Some(value) => SmtpTls::parse(&value.to_lowercase())
+                        .ok_or(ConfigError::Invalid(ENV_SMTP_TLS))?,
+                    None => SmtpTls::default(),
+                };
+                let port = match get(ENV_SMTP_PORT) {
+                    Some(value) => value
+                        .parse::<u16>()
+                        .ok()
+                        .filter(|port| *port > 0)
+                        .ok_or(ConfigError::Invalid(ENV_SMTP_PORT))?,
+                    None => tls.default_port(),
+                };
+                Some(SmtpConfig {
+                    host: host.to_string(),
+                    port,
+                    username: get(ENV_SMTP_USERNAME).map(str::to_string),
+                    password: vars
+                        .get(ENV_SMTP_PASSWORD)
+                        .filter(|password| !password.is_empty())
+                        .cloned(),
+                    from: required(ENV_SMTP_FROM)?,
+                    tls,
+                })
+            }
+            None => None,
+        };
         Ok(Self {
             database_url: required(ENV_DATABASE_URL)?,
             jwt_secret,
@@ -173,6 +231,8 @@ impl Config {
             max_upload_bytes,
             default_locale,
             admin,
+            mfa_encryption_key,
+            smtp,
         })
     }
 }
@@ -211,6 +271,65 @@ mod tests {
         assert_eq!(config.max_upload_bytes, 10_485_760);
         assert_eq!(config.default_locale, Language::Es);
         assert!(config.admin.is_none());
+        assert!(config.mfa_encryption_key.is_none());
+        assert!(config.smtp.is_none());
+    }
+
+    #[test]
+    fn mfa_key_and_smtp_are_optional_and_validated() {
+        let base = [(ENV_DATABASE_URL, "x"), (ENV_JWT_SECRET, SECRET)];
+        let with = |extra: &[(&str, &str)]| {
+            let mut pairs = base.to_vec();
+            pairs.extend_from_slice(extra);
+            Config::from_map(&vars(&pairs))
+        };
+        let key = STANDARD.encode([9u8; KEY_BYTES]);
+        assert_eq!(
+            with(&[(ENV_MFA_ENCRYPTION_KEY, &key)])
+                .unwrap()
+                .mfa_encryption_key,
+            Some([9u8; KEY_BYTES])
+        );
+        for bad in ["not base64!", &STANDARD.encode([1u8; 16])] {
+            assert_eq!(
+                with(&[(ENV_MFA_ENCRYPTION_KEY, bad)]).unwrap_err(),
+                ConfigError::Invalid(ENV_MFA_ENCRYPTION_KEY)
+            );
+        }
+        let smtp = with(&[
+            (ENV_SMTP_HOST, "smtp.example.com"),
+            (ENV_SMTP_FROM, "Facturador <no-reply@example.com>"),
+            (ENV_SMTP_USERNAME, "user"),
+            (ENV_SMTP_PASSWORD, "secret"),
+        ])
+        .unwrap()
+        .smtp
+        .unwrap();
+        assert_eq!((smtp.port, smtp.tls), (587, SmtpTls::StartTls));
+        assert_eq!(smtp.password.as_deref(), Some("secret"));
+        assert!(!format!("{smtp:?}").contains("secret"));
+        let implicit = with(&[
+            (ENV_SMTP_HOST, "h"),
+            (ENV_SMTP_FROM, "a@b.co"),
+            (ENV_SMTP_TLS, "TLS"),
+        ])
+        .unwrap()
+        .smtp
+        .unwrap();
+        assert_eq!((implicit.port, implicit.tls), (465, SmtpTls::Implicit));
+        assert_eq!(
+            with(&[(ENV_SMTP_HOST, "h")]).unwrap_err(),
+            ConfigError::Missing(ENV_SMTP_FROM)
+        );
+        assert_eq!(
+            with(&[
+                (ENV_SMTP_HOST, "h"),
+                (ENV_SMTP_FROM, "a@b.co"),
+                (ENV_SMTP_TLS, "ssl")
+            ])
+            .unwrap_err(),
+            ConfigError::Invalid(ENV_SMTP_TLS)
+        );
     }
 
     #[test]

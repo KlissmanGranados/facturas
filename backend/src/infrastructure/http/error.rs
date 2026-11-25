@@ -37,6 +37,7 @@ pub fn status_of(category: ErrorCategory) -> StatusCode {
         ErrorCategory::Validation => StatusCode::UNPROCESSABLE_ENTITY,
         ErrorCategory::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         ErrorCategory::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
+        ErrorCategory::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCategory::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

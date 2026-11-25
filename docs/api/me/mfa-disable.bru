@@ -1,0 +1,35 @@
+meta {
+  name: MFA disable
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/me/mfa/disable
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "password": "change-me-please",
+    "code": "123456"
+  }
+}
+
+docs {
+  Turns 2FA off; needs the account password and a fresh TOTP code. Mails a notification.
+
+  - Body: `{ "password", "code" }`.
+  - `200 User` with `mfa_enabled: false`.
+  - `409 mfa.not_enabled`; `422 mfa.password_invalid`; `422 mfa.code_invalid` (wrong code or replayed step); `429 auth.rate_limited`.
+  - `503 mfa.unavailable`.
+}

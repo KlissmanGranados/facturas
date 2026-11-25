@@ -2,6 +2,7 @@ use std::error::Error;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use facturas_backend::application::ports::Mailer;
 use facturas_backend::infrastructure::config::Config;
 use facturas_backend::infrastructure::export::files::LocalExportArchiver;
 use facturas_backend::infrastructure::export::queue::{
@@ -10,9 +11,10 @@ use facturas_backend::infrastructure::export::queue::{
 use facturas_backend::infrastructure::http::router::router;
 use facturas_backend::infrastructure::http::state::AppState;
 use facturas_backend::infrastructure::i18n::Catalog;
+use facturas_backend::infrastructure::mail::{SmtpMailer, UnavailableMailer};
 use facturas_backend::infrastructure::postgres::{self, DEFAULT_MAX_CONNECTIONS};
 use facturas_backend::infrastructure::storage::local::LocalFileStorage;
-use facturas_backend::infrastructure::wiring::postgres_services;
+use facturas_backend::infrastructure::wiring::{SecurityOptions, postgres_services};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -44,6 +46,18 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let archiver =
         Arc::new(LocalExportArchiver::new(config.exports_dir.clone(), storage.clone()).await?);
     let queue = Arc::new(NotifyQueue::default());
+    let mailer: Arc<dyn Mailer> = match &config.smtp {
+        Some(smtp) => Arc::new(SmtpMailer::new(smtp)?),
+        None => {
+            tracing::warn!(
+                "SMTP_HOST is not set: email verification and 2FA recovery are disabled"
+            );
+            Arc::new(UnavailableMailer)
+        }
+    };
+    if config.mfa_encryption_key.is_none() {
+        tracing::warn!("MFA_ENCRYPTION_KEY is not set: two-step verification is disabled");
+    }
     let services = Arc::new(postgres_services(
         pool,
         storage,
@@ -52,6 +66,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         &config.jwt_secret,
         config.jwt_ttl_minutes,
         config.session_max_days,
+        SecurityOptions {
+            mailer,
+            mfa_key: config.mfa_encryption_key,
+        },
     )?);
     if let Some(admin) = &config.admin {
         match services.users.bootstrap_admin(admin).await {

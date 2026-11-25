@@ -1,7 +1,7 @@
 mod fakes;
 
 use facturas_backend::application::Services;
-use facturas_backend::application::auth::ClientContext;
+use facturas_backend::application::auth::{AuthService, ClientContext, LoginOutcome, Session};
 use facturas_backend::application::exports::MAX_EXPORT_INVOICES;
 use facturas_backend::application::ports::{ExportArchiver, ExportRepository};
 use facturas_backend::application::users::AdminBootstrap;
@@ -21,6 +21,29 @@ use facturas_backend::domain::user::{Role, User, UserInput};
 use facturas_backend::domain::withholding::{WithholdingBase, WithholdingInput};
 
 use fakes::{FakeUpload, Memory};
+
+trait LoginSession {
+    async fn login_session(
+        &self,
+        username: &str,
+        password: &str,
+        client: &ClientContext,
+    ) -> Result<Session, Failure>;
+}
+
+impl LoginSession for AuthService {
+    async fn login_session(
+        &self,
+        username: &str,
+        password: &str,
+        client: &ClientContext,
+    ) -> Result<Session, Failure> {
+        match self.login(username, password, client).await? {
+            LoginOutcome::Session(session) => Ok(session),
+            LoginOutcome::MfaRequired(_) => panic!("unexpected MFA challenge"),
+        }
+    }
+}
 
 struct World {
     memory: Memory,
@@ -264,7 +287,7 @@ async fn login_does_not_reveal_whether_the_user_exists() {
     let w = world();
     let auth = &w.services.auth;
     let session = auth
-        .login(" OWNER ", "password-owner", &client("1.1.1.1"))
+        .login_session(" OWNER ", "password-owner", &client("1.1.1.1"))
         .await
         .unwrap();
     assert_eq!(session.user.id, w.owner.id);
@@ -274,11 +297,11 @@ async fn login_does_not_reveal_whether_the_user_exists() {
         w.owner.id
     );
     let wrong = auth
-        .login("owner", "nope", &client("1.1.1.1"))
+        .login_session("owner", "nope", &client("1.1.1.1"))
         .await
         .unwrap_err();
     let unknown = auth
-        .login("ghost", "nope", &client("1.1.1.1"))
+        .login_session("ghost", "nope", &client("1.1.1.1"))
         .await
         .unwrap_err();
     assert_eq!(wrong, unknown);
@@ -298,7 +321,7 @@ async fn refresh_rotates_the_token_and_reuse_revokes_the_session() {
     let w = world();
     let auth = &w.services.auth;
     let first = auth
-        .login("owner", "password-owner", &client("1.1.1.1"))
+        .login_session("owner", "password-owner", &client("1.1.1.1"))
         .await
         .unwrap();
     let second = auth
@@ -331,7 +354,7 @@ async fn refresh_without_a_token_is_rejected_and_logout_revokes() {
     let w = world();
     let auth = &w.services.auth;
     let session = auth
-        .login("owner", "password-owner", &client("1.1.1.1"))
+        .login_session("owner", "password-owner", &client("1.1.1.1"))
         .await
         .unwrap();
     assert_eq!(
@@ -359,16 +382,16 @@ async fn login_failures_are_limited_per_address_and_user_and_reset_on_success() 
     let w = world();
     let auth = &w.services.auth;
     for _ in 0..4 {
-        auth.login("owner", "nope", &client("1.1.1.1"))
+        auth.login_session("owner", "nope", &client("1.1.1.1"))
             .await
             .unwrap_err();
     }
-    auth.login("owner", "password-owner", &client("1.1.1.1"))
+    auth.login_session("owner", "password-owner", &client("1.1.1.1"))
         .await
         .unwrap();
     for _ in 0..5 {
         assert_eq!(
-            auth.login("owner", "nope", &client("1.1.1.1"))
+            auth.login_session("owner", "nope", &client("1.1.1.1"))
                 .await
                 .unwrap_err()
                 .code,
@@ -376,15 +399,15 @@ async fn login_failures_are_limited_per_address_and_user_and_reset_on_success() 
         );
     }
     let blocked = auth
-        .login("owner", "password-owner", &client("1.1.1.1"))
+        .login_session("owner", "password-owner", &client("1.1.1.1"))
         .await
         .unwrap_err();
     assert_eq!(blocked.code, ErrorCode::AuthRateLimited);
     assert!(blocked.param(ErrorParam::Seconds).is_some());
-    auth.login("owner", "password-owner", &client("2.2.2.2"))
+    auth.login_session("owner", "password-owner", &client("2.2.2.2"))
         .await
         .unwrap();
-    auth.login("reader", "password-reader", &client("1.1.1.1"))
+    auth.login_session("reader", "password-reader", &client("1.1.1.1"))
         .await
         .unwrap();
 }
@@ -394,7 +417,7 @@ async fn refresh_failures_are_limited_per_session() {
     let w = world();
     let auth = &w.services.auth;
     let session = auth
-        .login("owner", "password-owner", &client("1.1.1.1"))
+        .login_session("owner", "password-owner", &client("1.1.1.1"))
         .await
         .unwrap();
     for _ in 0..5 {
@@ -1878,4 +1901,141 @@ async fn exports_only_accept_invoices_of_their_direction() {
         issued_export.file_name
     );
     assert_ne!(issued_export.id, queued.id);
+}
+
+fn totp_code(secret: &str, step_offset: i64) -> String {
+    let totp = totp_rs::Builder::new()
+        .with_secret(totp_rs::Secret::try_from_base32(secret).unwrap())
+        .with_account_name("x")
+        .with_issuer(Some("x"))
+        .build()
+        .unwrap();
+    let now = chrono::Utc::now().timestamp() + step_offset * 30;
+    totp.generate(now as u64).to_string()
+}
+
+async fn user_with_verified_email(w: &World) -> User {
+    let mfa = &w.services.mfa;
+    mfa.set_email(&w.owner, "Owner@Example.com").await.unwrap();
+    let code = w.memory.last_code();
+    mfa.verify_email(&w.owner, &code).await.unwrap()
+}
+
+#[tokio::test]
+async fn email_codes_allow_five_attempts_and_a_new_code_replaces_the_old_one() {
+    let w = world();
+    let mfa = &w.services.mfa;
+    let user = mfa.set_email(&w.owner, "owner@example.com").await.unwrap();
+    assert_eq!(user.email.as_deref(), Some("owner@example.com"));
+    assert!(!user.email_verified);
+    let first = w.memory.last_code();
+    mfa.set_email(&w.owner, "owner@example.com").await.unwrap();
+    let second = w.memory.last_code();
+    assert_ne!(first, second);
+    assert_eq!(
+        code(mfa.verify_email(&w.owner, &first).await),
+        ErrorCode::EmailCodeInvalid
+    );
+    for _ in 0..4 {
+        assert_eq!(
+            code(mfa.verify_email(&w.owner, "000000").await),
+            ErrorCode::EmailCodeInvalid
+        );
+    }
+    assert_eq!(
+        code(mfa.verify_email(&w.owner, &second).await),
+        ErrorCode::EmailCodeInvalid,
+        "the code's five attempts are used up"
+    );
+    assert_eq!(
+        code(mfa.set_email(&w.owner, "not-an-email").await),
+        ErrorCode::EmailInvalid
+    );
+    assert_eq!(
+        code(mfa.set_email(&w.reader, "OWNER@example.com").await),
+        ErrorCode::EmailTaken
+    );
+}
+
+#[tokio::test]
+async fn mailer_outage_blocks_email_changes() {
+    let w = world();
+    w.memory.turn_mailer_off();
+    assert_eq!(
+        code(
+            w.services
+                .mfa
+                .set_email(&w.owner, "owner@example.com")
+                .await
+        ),
+        ErrorCode::MfaEmailUnavailable
+    );
+}
+
+#[tokio::test]
+async fn second_factor_login_and_email_recovery() {
+    let w = world();
+    let mfa = &w.services.mfa;
+    let auth = &w.services.auth;
+    assert_eq!(
+        code(mfa.setup(&w.owner).await),
+        ErrorCode::MfaEmailUnverified
+    );
+    let owner = user_with_verified_email(&w).await;
+    let setup = mfa.setup(&owner).await.unwrap();
+    let enabled = mfa
+        .enable(&owner, &totp_code(&setup.secret, 0))
+        .await
+        .unwrap();
+    assert!(enabled.mfa_enabled);
+    assert_eq!(
+        code(mfa.set_email(&owner, "other@example.com").await),
+        ErrorCode::MfaEmailLocked
+    );
+
+    let LoginOutcome::MfaRequired(challenge) = auth
+        .login("owner", "password-owner", &client("1.1.1.1"))
+        .await
+        .unwrap()
+    else {
+        panic!("expected a challenge");
+    };
+    let mfa_token = challenge.token.token;
+    assert_eq!(
+        code(auth.authenticate(&mfa_token).await),
+        ErrorCode::AuthTokenInvalid
+    );
+    let session = auth
+        .login_mfa(&mfa_token, &totp_code(&setup.secret, 1), &client("1.1.1.1"))
+        .await
+        .unwrap();
+    assert_eq!(session.user.id, owner.id);
+    assert_eq!(
+        code(
+            auth.login_mfa(&mfa_token, &totp_code(&setup.secret, 1), &client("1.1.1.1"))
+                .await
+        ),
+        ErrorCode::MfaCodeInvalid
+    );
+
+    let notice = auth.login_mfa_email(&mfa_token).await.unwrap();
+    assert_eq!(notice.email_hint, "o***@example.com");
+    let recovered = auth
+        .login_mfa_recover(&mfa_token, &w.memory.last_code(), &client("1.1.1.1"))
+        .await
+        .unwrap();
+    assert!(!recovered.user.mfa_enabled);
+    assert!(matches!(
+        auth.login("owner", "password-owner", &client("1.1.1.1"))
+            .await
+            .unwrap(),
+        LoginOutcome::Session(_)
+    ));
+    assert_eq!(
+        code(
+            auth.login_mfa("garbage", "123456", &client("1.1.1.1"))
+                .await
+        ),
+        ErrorCode::MfaTokenInvalid
+    );
 }

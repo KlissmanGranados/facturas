@@ -9,6 +9,7 @@ use crate::domain::export::{Export, NewExport};
 use crate::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceStatus,
 };
+use crate::domain::mfa::EmailPurpose;
 use crate::domain::settings::Settings;
 use crate::domain::tax::{Tax, TaxDraft};
 use crate::domain::user::{Role, User, UserSummary};
@@ -276,6 +277,13 @@ pub struct TokenClaims {
 
 pub trait TokenService: Send + Sync {
     fn issue(&self, user_id: i64, session_id: i64) -> DomainResult<IssuedToken>;
+    /// Short-lived token that only proves the password step of a login.
+    fn issue_mfa(&self, user_id: i64) -> DomainResult<IssuedToken>;
+    /// User id of a valid, unexpired MFA token; anything else is invalid.
+    fn verify_mfa(&self, token: &str) -> DomainResult<i64>;
+    /// Random numeric one-time code.
+    fn new_email_code(&self) -> DomainResult<String>;
+    fn hash_email_code(&self, user_id: i64, purpose: EmailPurpose, code: &str) -> String;
     fn verify(&self, token: &str) -> DomainResult<TokenClaims>;
     fn verify_ignoring_expiry(&self, token: &str) -> DomainResult<TokenClaims>;
     fn new_refresh_token(&self) -> DomainResult<String>;
@@ -332,6 +340,9 @@ pub trait SessionRepository: Send + Sync {
 pub enum RateScope {
     Login,
     Refresh,
+    MfaVerify,
+    EmailSend,
+    EmailVerify,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,13 +351,26 @@ pub struct RatePolicy {
     pub window: std::time::Duration,
 }
 
+const RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 impl RateScope {
+    pub const ALL: [RateScope; 5] = [
+        Self::Login,
+        Self::Refresh,
+        Self::MfaVerify,
+        Self::EmailSend,
+        Self::EmailVerify,
+    ];
+
     pub fn default_policy(self) -> RatePolicy {
-        match self {
-            Self::Login | Self::Refresh => RatePolicy {
-                max_failures: 5,
-                window: std::time::Duration::from_secs(15 * 60),
-            },
+        let max_failures = match self {
+            Self::Login | Self::Refresh | Self::MfaVerify => 5,
+            Self::EmailSend => 3,
+            Self::EmailVerify => 10,
+        };
+        RatePolicy {
+            max_failures,
+            window: RATE_WINDOW,
         }
     }
 }
@@ -357,4 +381,103 @@ pub trait RateLimiter: Send + Sync {
     fn check(&self, scope: RateScope, key: &str) -> Result<(), std::time::Duration>;
     fn record_failure(&self, scope: RateScope, key: &str);
     fn reset(&self, scope: RateScope, key: &str);
+}
+
+/// Everything stored about an account's email and second factor.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SecurityRecord {
+    pub email: Option<String>,
+    pub email_verified: bool,
+    pub mfa_secret: Option<Vec<u8>>,
+    pub mfa_pending_secret: Option<Vec<u8>>,
+    pub mfa_enabled: bool,
+    pub mfa_last_step: Option<i64>,
+}
+
+#[async_trait]
+pub trait SecurityRepository: Send + Sync {
+    async fn find(&self, user_id: i64) -> DomainResult<SecurityRecord>;
+    /// Stores an unverified email; `EmailTaken` when another account has it.
+    async fn set_email(&self, user_id: i64, email: &str) -> DomainResult<()>;
+    /// Verifies `email` only while it is still the account's email.
+    async fn mark_email_verified(
+        &self,
+        user_id: i64,
+        email: &str,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool>;
+    async fn set_pending_secret(&self, user_id: i64, sealed: &[u8]) -> DomainResult<()>;
+    /// Moves the pending secret to active and records the consumed step.
+    async fn enable_mfa(&self, user_id: i64, step: i64, now: DateTime<Utc>) -> DomainResult<bool>;
+    async fn disable_mfa(&self, user_id: i64) -> DomainResult<()>;
+    /// Records `step` only when it is newer than the last accepted one.
+    async fn claim_step(&self, user_id: i64, step: i64) -> DomainResult<bool>;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewEmailCode {
+    pub user_id: i64,
+    pub purpose: EmailPurpose,
+    pub code_hash: String,
+    pub target_email: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredEmailCode {
+    pub id: i64,
+    pub code_hash: String,
+    pub target_email: String,
+}
+
+#[async_trait]
+pub trait EmailCodeRepository: Send + Sync {
+    /// Stores the code and invalidates every earlier one of the same user and purpose.
+    async fn issue(&self, code: NewEmailCode) -> DomainResult<()>;
+    /// Counts one attempt against the newest usable code and returns it;
+    /// `None` when there is none, it expired, or its attempts are used up.
+    async fn take_attempt(
+        &self,
+        user_id: i64,
+        purpose: EmailPurpose,
+        now: DateTime<Utc>,
+        max_attempts: i32,
+    ) -> DomainResult<Option<StoredEmailCode>>;
+    /// Marks the code used; false when it already was.
+    async fn consume(&self, id: i64, now: DateTime<Utc>) -> DomainResult<bool>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmailMessage {
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+}
+
+#[async_trait]
+pub trait Mailer: Send + Sync {
+    /// False when no SMTP server is configured.
+    fn available(&self) -> bool;
+    async fn send(&self, message: EmailMessage) -> DomainResult<()>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TotpEnrollment {
+    pub secret: String,
+    pub otpauth_url: String,
+    pub qr_png_base64: String,
+    pub sealed_secret: Vec<u8>,
+}
+
+pub trait TotpEngine: Send + Sync {
+    /// False when no encryption key is configured.
+    fn available(&self) -> bool;
+    fn enroll(&self, username: &str) -> DomainResult<TotpEnrollment>;
+    /// Step of the accepted code (skew of one step), or `None`.
+    fn verify(
+        &self,
+        sealed_secret: &[u8],
+        code: &str,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<i64>>;
 }

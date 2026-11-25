@@ -5,6 +5,7 @@ pub mod clients;
 pub mod exports;
 pub mod health;
 pub mod invoices;
+pub mod security;
 pub mod settings;
 pub mod taxes;
 pub mod users;

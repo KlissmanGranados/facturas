@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::user::{User, normalize_username};
 
+use super::mfa::{MfaService, RecoveryNotice};
 use super::ports::{
     IssuedToken, NewSession, PasswordHasher, RateLimiter, RateScope, SessionRepository,
     StoredSession, TokenService, UserCredentials, UserRepository,
@@ -22,6 +23,17 @@ pub struct Session {
     pub refresh_token: String,
     pub session_expires_at: DateTime<Utc>,
     pub user: User,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MfaChallenge {
+    pub token: IssuedToken,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum LoginOutcome {
+    Session(Session),
+    MfaRequired(MfaChallenge),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -50,11 +62,12 @@ pub struct AuthService {
     tokens: Arc<dyn TokenService>,
     sessions: Arc<dyn SessionRepository>,
     limiter: Arc<dyn RateLimiter>,
+    mfa: Arc<MfaService>,
     session_lifetime: chrono::Duration,
     decoy_hash: OnceLock<Option<String>>,
 }
 
-fn constant_time_eq(a: &str, b: &str) -> bool {
+pub(super) fn constant_time_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let mut difference = a.len() ^ b.len();
     for index in 0..a.len().max(b.len()) {
@@ -64,7 +77,7 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     difference == 0
 }
 
-fn rate_limited(retry_after: Duration) -> Failure {
+pub(super) fn rate_limited(retry_after: Duration) -> Failure {
     Failure::new(ErrorCode::AuthRateLimited).with(ErrorParam::Seconds, retry_after.as_secs().max(1))
 }
 
@@ -75,6 +88,7 @@ impl AuthService {
         tokens: Arc<dyn TokenService>,
         sessions: Arc<dyn SessionRepository>,
         limiter: Arc<dyn RateLimiter>,
+        mfa: Arc<MfaService>,
         session_lifetime: chrono::Duration,
     ) -> Self {
         Self {
@@ -83,6 +97,7 @@ impl AuthService {
             tokens,
             sessions,
             limiter,
+            mfa,
             session_lifetime,
             decoy_hash: OnceLock::new(),
         }
@@ -93,7 +108,7 @@ impl AuthService {
         username: &str,
         password: &str,
         client: &ClientContext,
-    ) -> DomainResult<Session> {
+    ) -> DomainResult<LoginOutcome> {
         let normalized = normalize_username(username);
         let key = format!("{}{KEY_SEPARATOR}{normalized}", client.address());
         self.limiter
@@ -109,7 +124,40 @@ impl AuthService {
             }
         };
         self.limiter.reset(RateScope::Login, &key);
-        self.open_session(credentials.user, client).await
+        if credentials.user.mfa_enabled {
+            let token = self.tokens.issue_mfa(credentials.user.id)?;
+            return Ok(LoginOutcome::MfaRequired(MfaChallenge { token }));
+        }
+        self.open_session(credentials.user, client)
+            .await
+            .map(LoginOutcome::Session)
+    }
+
+    pub async fn login_mfa(
+        &self,
+        mfa_token: &str,
+        code: &str,
+        client: &ClientContext,
+    ) -> DomainResult<Session> {
+        let user_id = self.tokens.verify_mfa(mfa_token)?;
+        let user = self.mfa.confirm_login_code(user_id, code).await?;
+        self.open_session(user, client).await
+    }
+
+    pub async fn login_mfa_email(&self, mfa_token: &str) -> DomainResult<RecoveryNotice> {
+        let user_id = self.tokens.verify_mfa(mfa_token)?;
+        self.mfa.send_recovery_code(user_id).await
+    }
+
+    pub async fn login_mfa_recover(
+        &self,
+        mfa_token: &str,
+        code: &str,
+        client: &ClientContext,
+    ) -> DomainResult<Session> {
+        let user_id = self.tokens.verify_mfa(mfa_token)?;
+        let user = self.mfa.recover(user_id, code).await?;
+        self.open_session(user, client).await
     }
 
     pub async fn authenticate(&self, token: &str) -> DomainResult<User> {

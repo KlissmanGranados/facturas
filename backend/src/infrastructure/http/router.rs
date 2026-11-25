@@ -14,14 +14,15 @@ use tower_http::trace::TraceLayer;
 
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
-    accounts, attachments, auth, clients, exports, health, invoices, settings, taxes, users,
-    withholdings,
+    accounts, attachments, auth, clients, exports, health, invoices, security, settings, taxes,
+    users, withholdings,
 };
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENTS, CLIENT, CLIENTS, EXPORT, EXPORT_DOWNLOAD,
     EXPORTS, HEALTH, INVOICE, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS,
-    INVOICES, INVOICES_EXPORT, LOGIN, LOGOUT, ME, MY_GRANT, MY_GRANTS, REFRESH, SETTINGS, TAX,
-    TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
+    INVOICES, INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, ME,
+    MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_ENABLE, MY_MFA_SETUP,
+    REFRESH, SETTINGS, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -65,6 +66,14 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
         .route(LOGIN, post(auth::login))
         .route(REFRESH, post(auth::refresh))
         .route(LOGOUT, post(auth::logout))
+        .route(LOGIN_MFA, post(auth::login_mfa))
+        .route(LOGIN_MFA_EMAIL, post(auth::login_mfa_email))
+        .route(LOGIN_MFA_RECOVER, post(auth::login_mfa_recover))
+        .route(MY_EMAIL, put(security::set_email))
+        .route(MY_EMAIL_VERIFY, post(security::verify_email))
+        .route(MY_MFA_SETUP, post(security::setup))
+        .route(MY_MFA_ENABLE, post(security::enable))
+        .route(MY_MFA_DISABLE, post(security::disable))
         .route(ME, get(auth::me))
         .route(MY_GRANTS, get(accounts::grants).post(accounts::grant))
         .route(MY_GRANT, delete(accounts::revoke))

@@ -1,0 +1,27 @@
+meta {
+  name: MFA setup
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/me/mfa/setup
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Starts two-step verification: generates a TOTP secret (SHA1, 6 digits, 30 s) and keeps it pending, encrypted at rest (AES-256-GCM). Calling it again replaces the pending secret.
+
+  - `200 { "secret": "<base32>", "otpauth_url": "otpauth://totp/Facturador:<username>?secret=...&issuer=Facturador...", "qr_png_base64": "<PNG, base64>" }`. Clients show the QR (or `secret` to copy) and then call `/me/mfa/enable`.
+  - `409 mfa.already_enabled`; `422 mfa.email_unverified` (verify the email first).
+  - `503 mfa.unavailable`: `MFA_ENCRYPTION_KEY` is not configured.
+}

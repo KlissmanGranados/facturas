@@ -70,5 +70,19 @@
   "export.archive_too_large": "La exportación supera el tamaño máximo de un ZIP (4 GiB o 65 535 archivos)",
   "export.invoices_missing": "Las facturas seleccionadas ya no existen",
   "export.attempts_exhausted": "La exportación no pudo completarse tras varios intentos",
-  "internal.unexpected": "Ocurrió un error inesperado. Intente nuevamente más tarde"
+  "internal.unexpected": "Ocurrió un error inesperado. Intente nuevamente más tarde",
+  "email.taken": "Esa dirección de correo ya está en uso",
+  "mfa.already_enabled": "La verificación en dos pasos ya está activada",
+  "mfa.not_enabled": "La verificación en dos pasos no está activada",
+  "mfa.setup_required": "Inicia primero la configuración de la verificación en dos pasos",
+  "mfa.email_unverified": "Verifica tu correo antes de activar la verificación en dos pasos",
+  "mfa.email_locked": "Desactiva la verificación en dos pasos antes de cambiar tu correo",
+  "mfa.email_unavailable": "El envío de correos no está configurado en este servidor",
+  "mfa.unavailable": "La verificación en dos pasos no está configurada en este servidor",
+  "email.send_failed": "No se pudo enviar el correo. Inténtalo de nuevo más tarde",
+  "email.invalid": "\"{email}\" no es una dirección de correo válida",
+  "email.code_invalid": "El código de verificación es incorrecto o ha expirado",
+  "mfa.code_invalid": "El código es incorrecto o ha expirado",
+  "mfa.password_invalid": "La contraseña es incorrecta",
+  "mfa.token_invalid": "El paso de inicio de sesión expiró. Inicia sesión de nuevo"
 }

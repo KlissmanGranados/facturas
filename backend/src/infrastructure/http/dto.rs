@@ -1,7 +1,8 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::application::auth::Session;
+use crate::application::auth::{MfaChallenge, Session};
+use crate::application::mfa::{MfaSetup, RecoveryNotice};
 use crate::application::ports::InvoiceView;
 use crate::domain::access::{AccountAccess, Grant};
 use crate::domain::attachment::Attachment;
@@ -52,6 +53,9 @@ pub struct UserDto {
     pub display_name: String,
     pub role: &'static str,
     pub created_at: String,
+    pub email: Option<String>,
+    pub email_verified: bool,
+    pub mfa_enabled: bool,
 }
 
 impl From<User> for UserDto {
@@ -62,6 +66,9 @@ impl From<User> for UserDto {
             display_name: user.display_name,
             role: user.role.as_str(),
             created_at: timestamp(user.created_at),
+            email: user.email,
+            email_verified: user.email_verified,
+            mfa_enabled: user.mfa_enabled,
         }
     }
 }
@@ -72,6 +79,8 @@ pub struct LoginResponse {
     pub expires_at: String,
     pub user: UserDto,
     pub refresh_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mfa_reset: Option<bool>,
 }
 
 impl From<Session> for LoginResponse {
@@ -81,6 +90,88 @@ impl From<Session> for LoginResponse {
             expires_at: timestamp(session.token.expires_at),
             user: session.user.into(),
             refresh_token: session.refresh_token,
+            mfa_reset: None,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct MfaRequiredResponse {
+    pub mfa_required: bool,
+    pub mfa_token: String,
+    pub mfa_expires_at: String,
+}
+
+impl From<MfaChallenge> for MfaRequiredResponse {
+    fn from(challenge: MfaChallenge) -> Self {
+        Self {
+            mfa_required: true,
+            mfa_token: challenge.token.token,
+            mfa_expires_at: timestamp(challenge.token.expires_at),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct MfaLoginRequest {
+    pub mfa_token: String,
+    pub code: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct MfaEmailRequest {
+    pub mfa_token: String,
+}
+
+#[derive(Serialize)]
+pub struct RecoveryNoticeDto {
+    pub email_hint: String,
+    pub expires_at: String,
+}
+
+impl From<RecoveryNotice> for RecoveryNoticeDto {
+    fn from(notice: RecoveryNotice) -> Self {
+        Self {
+            email_hint: notice.email_hint,
+            expires_at: timestamp(notice.expires_at),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct SetEmailRequest {
+    pub email: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct CodeRequest {
+    pub code: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct DisableMfaRequest {
+    pub password: String,
+    pub code: String,
+}
+
+#[derive(Serialize)]
+pub struct MfaSetupDto {
+    pub secret: String,
+    pub otpauth_url: String,
+    pub qr_png_base64: String,
+}
+
+impl From<MfaSetup> for MfaSetupDto {
+    fn from(setup: MfaSetup) -> Self {
+        Self {
+            secret: setup.secret,
+            otpauth_url: setup.otpauth_url,
+            qr_png_base64: setup.qr_png_base64,
         }
     }
 }

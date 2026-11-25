@@ -14,6 +14,7 @@ pub enum ErrorCategory {
     Validation,
     PayloadTooLarge,
     TooManyRequests,
+    ServiceUnavailable,
     Internal,
 }
 
@@ -90,6 +91,20 @@ pub enum ErrorCode {
     ExportArchiveTooLarge,
     ExportInvoicesMissing,
     ExportAttemptsExhausted,
+    EmailTaken,
+    MfaAlreadyEnabled,
+    MfaNotEnabled,
+    MfaSetupRequired,
+    MfaEmailUnverified,
+    MfaEmailLocked,
+    MfaEmailUnavailable,
+    MfaUnavailable,
+    EmailSendFailed,
+    EmailInvalid,
+    EmailCodeInvalid,
+    MfaCodeInvalid,
+    MfaPasswordInvalid,
+    MfaTokenInvalid,
     InternalUnexpected,
 }
 
@@ -167,6 +182,20 @@ impl ErrorCode {
             Self::ExportArchiveTooLarge => "export.archive_too_large",
             Self::ExportInvoicesMissing => "export.invoices_missing",
             Self::ExportAttemptsExhausted => "export.attempts_exhausted",
+            Self::EmailTaken => "email.taken",
+            Self::MfaAlreadyEnabled => "mfa.already_enabled",
+            Self::MfaNotEnabled => "mfa.not_enabled",
+            Self::MfaSetupRequired => "mfa.setup_required",
+            Self::MfaEmailUnverified => "mfa.email_unverified",
+            Self::MfaEmailLocked => "mfa.email_locked",
+            Self::MfaEmailUnavailable => "mfa.email_unavailable",
+            Self::MfaUnavailable => "mfa.unavailable",
+            Self::EmailSendFailed => "email.send_failed",
+            Self::EmailInvalid => "email.invalid",
+            Self::EmailCodeInvalid => "email.code_invalid",
+            Self::MfaCodeInvalid => "mfa.code_invalid",
+            Self::MfaPasswordInvalid => "mfa.password_invalid",
+            Self::MfaTokenInvalid => "mfa.token_invalid",
             Self::InternalUnexpected => "internal.unexpected",
         }
     }
@@ -183,7 +212,8 @@ impl ErrorCode {
             | Self::AuthTokenMissing
             | Self::AuthTokenInvalid
             | Self::AuthTokenExpired
-            | Self::AuthRefreshInvalid => ErrorCategory::Unauthorized,
+            | Self::AuthRefreshInvalid
+            | Self::MfaTokenInvalid => ErrorCategory::Unauthorized,
             Self::AuthRateLimited => ErrorCategory::TooManyRequests,
             Self::AccessAdminRequired | Self::AccessReadOnly | Self::AccessDenied => {
                 ErrorCategory::Forbidden
@@ -205,7 +235,14 @@ impl ErrorCode {
             | Self::WithholdingNameDuplicated
             | Self::InvoiceNumberDuplicated
             | Self::ExportNotReady
-            | Self::ExportFailed => ErrorCategory::Conflict,
+            | Self::ExportFailed
+            | Self::EmailTaken
+            | Self::MfaAlreadyEnabled
+            | Self::MfaNotEnabled
+            | Self::MfaSetupRequired => ErrorCategory::Conflict,
+            Self::MfaEmailUnavailable | Self::MfaUnavailable | Self::EmailSendFailed => {
+                ErrorCategory::ServiceUnavailable
+            }
             Self::ExportExpired => ErrorCategory::Gone,
             Self::InternalUnexpected
             | Self::ExportArchiveTooLarge
@@ -243,7 +280,13 @@ impl ErrorCode {
             | Self::InvoiceStatusInvalid
             | Self::InvoiceExportEmpty
             | Self::InvoiceExportTooMany
-            | Self::ExportTimestampInvalid => ErrorCategory::Validation,
+            | Self::ExportTimestampInvalid
+            | Self::MfaEmailUnverified
+            | Self::MfaEmailLocked
+            | Self::EmailInvalid
+            | Self::EmailCodeInvalid
+            | Self::MfaCodeInvalid
+            | Self::MfaPasswordInvalid => ErrorCategory::Validation,
         }
     }
 }

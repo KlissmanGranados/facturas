@@ -1,0 +1,34 @@
+meta {
+  name: MFA enable
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/me/mfa/enable
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "code": "123456"
+  }
+}
+
+docs {
+  Confirms the pending secret with a code from the authenticator app, turns 2FA on and mails a notification.
+
+  - Body: `{ "code" }`.
+  - `200 User` with `mfa_enabled: true`. From now on every login needs the second step.
+  - `409 mfa.setup_required` (no pending secret) or `mfa.already_enabled`; `422 mfa.code_invalid`; `429 auth.rate_limited` (5 wrong codes per 15 minutes).
+  - `503 mfa.unavailable` (no `MFA_ENCRYPTION_KEY`) or `mfa.email_unavailable` (no SMTP).
+}

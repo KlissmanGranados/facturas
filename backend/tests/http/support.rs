@@ -10,8 +10,14 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use std::sync::Mutex;
+
+use async_trait::async_trait;
 use facturas_backend::application::Services;
-use facturas_backend::application::ports::{NewUserRecord, PasswordHasher, UserRepository};
+use facturas_backend::application::ports::{
+    EmailMessage, Mailer, NewUserRecord, PasswordHasher, UserRepository,
+};
+use facturas_backend::domain::error::DomainResult;
 use facturas_backend::domain::settings::Language;
 use facturas_backend::domain::user::{Role, User};
 use facturas_backend::infrastructure::export::files::LocalExportArchiver;
@@ -23,7 +29,7 @@ use facturas_backend::infrastructure::postgres::users::PgUserRepository;
 use facturas_backend::infrastructure::postgres::{connect, migrate};
 use facturas_backend::infrastructure::security::argon::Argon2Hasher;
 use facturas_backend::infrastructure::storage::local::LocalFileStorage;
-use facturas_backend::infrastructure::wiring::postgres_services;
+use facturas_backend::infrastructure::wiring::{SecurityOptions, postgres_services};
 
 pub const TEST_DATABASE_URL: &str = "TEST_DATABASE_URL";
 pub const API: &str = "/api/v1";
@@ -42,7 +48,84 @@ const MULTIPART_CONTENT_TYPE: &str = "multipart/form-data; boundary=";
 /// lock so its worker never processes (and files) another test's jobs.
 pub static EXPORT_QUEUE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+pub const MFA_KEY: [u8; 32] = [42; 32];
+
+pub struct FakeMailer {
+    available: bool,
+    sent: Mutex<Vec<EmailMessage>>,
+}
+
+impl FakeMailer {
+    pub fn new(available: bool) -> Self {
+        Self {
+            available,
+            sent: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn messages(&self) -> Vec<EmailMessage> {
+        self.sent.lock().unwrap().clone()
+    }
+
+    pub fn count(&self) -> usize {
+        self.sent.lock().unwrap().len()
+    }
+
+    pub fn last(&self) -> EmailMessage {
+        self.messages().last().cloned().expect("an email was sent")
+    }
+
+    pub fn last_code(&self) -> String {
+        digits_of(&self.last().body)
+    }
+}
+
+pub fn digits_of(text: &str) -> String {
+    let mut run = String::new();
+    for c in text.chars() {
+        if c.is_ascii_digit() {
+            run.push(c);
+        } else {
+            if run.len() == 6 {
+                return run;
+            }
+            run.clear();
+        }
+    }
+    run
+}
+
+#[async_trait]
+impl Mailer for FakeMailer {
+    fn available(&self) -> bool {
+        self.available
+    }
+
+    async fn send(&self, message: EmailMessage) -> DomainResult<()> {
+        self.sent.lock().unwrap().push(message);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct AppOptions {
+    pub trust_proxy_headers: bool,
+    pub mailer: bool,
+    pub mfa_key: bool,
+}
+
+impl Default for AppOptions {
+    fn default() -> Self {
+        Self {
+            trust_proxy_headers: false,
+            mailer: true,
+            mfa_key: true,
+        }
+    }
+}
+
 pub struct TestApp {
+    pub mailer: Arc<FakeMailer>,
     pub router: Router,
     pub pool: PgPool,
     /// No background worker runs in tests: they drive it with `run_once`.
@@ -87,6 +170,16 @@ pub async fn app() -> Option<TestApp> {
 }
 
 pub async fn app_with_proxy_trust(trust_proxy_headers: bool) -> Option<TestApp> {
+    app_with(AppOptions {
+        trust_proxy_headers,
+        ..AppOptions::default()
+    })
+    .await
+}
+
+pub async fn app_with(options: AppOptions) -> Option<TestApp> {
+    let trust_proxy_headers = options.trust_proxy_headers;
+    let mailer = Arc::new(FakeMailer::new(options.mailer));
     let Ok(url) = std::env::var(TEST_DATABASE_URL) else {
         eprintln!("skipping HTTP integration test: {TEST_DATABASE_URL} is not set");
         return None;
@@ -114,6 +207,10 @@ pub async fn app_with_proxy_trust(trust_proxy_headers: bool) -> Option<TestApp> 
             JWT_SECRET,
             JWT_TTL_MINUTES,
             SESSION_MAX_DAYS,
+            SecurityOptions {
+                mailer: mailer.clone(),
+                mfa_key: options.mfa_key.then_some(MFA_KEY),
+            },
         )
         .expect("services"),
     );
@@ -127,6 +224,7 @@ pub async fn app_with_proxy_trust(trust_proxy_headers: bool) -> Option<TestApp> 
     };
     let prefix = Uuid::new_v4().simple().to_string()[..10].to_string();
     Some(TestApp {
+        mailer,
         router: router(state, &["http://localhost:8081".to_string()]),
         pool,
         services,

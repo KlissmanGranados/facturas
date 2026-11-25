@@ -82,6 +82,10 @@ DEFAULT_LOCALE=es
 ADMIN_USERNAME=admin
 ADMIN_PASSWORD=una-clave-segura
 ADMIN_DISPLAY_NAME=Administrador
+# Opcionales: 2FA y correo
+# MFA_ENCRYPTION_KEY=<salida de: openssl rand -base64 32>
+# SMTP_HOST=smtp.example.com
+# SMTP_FROM=Facturador <no-reply@example.com>
 ```
 
 Variables de sesión (todas opcionales):
@@ -92,6 +96,19 @@ Variables de sesión (todas opcionales):
 | `SESSION_MAX_DAYS` | `30` | Vida máxima de una sesión; el refresh token no puede extenderla. |
 | `REFRESH_COOKIE_SECURE` | `true` | Marca la cookie `facturador_refresh` como `Secure`. Pon `false` solo en desarrollo con `http://localhost`. |
 | `TRUST_PROXY_HEADERS` | `false` | Usa el último valor de `X-Forwarded-For` como IP del cliente en el límite de intentos. Actívalo solo detrás de un proxy que lo sobrescriba o añada (el nginx de `web` lo hace); con `false` se usa la IP de la conexión. |
+
+Verificación en dos pasos y correo (todas opcionales; el backend arranca sin ellas):
+
+| Variable | Defecto | Descripción |
+| --- | --- | --- |
+| `MFA_ENCRYPTION_KEY` | sin definir | Clave AES-256-GCM en base64 (32 bytes) con la que se cifran los secretos TOTP en la base de datos. Genérala con `openssl rand -base64 32`. Sin ella, los endpoints de 2FA responden `503 mfa.unavailable` y el login no cambia. Un valor que no sea base64 de 32 bytes impide arrancar. No la pierdas ni la cambies: los secretos ya guardados dejarían de descifrarse. |
+| `SMTP_HOST` | sin definir | Servidor SMTP. Sin él, registrar/verificar el correo, activar 2FA y la recuperación por correo responden `503 mfa.email_unavailable`. |
+| `SMTP_PORT` | `587` (`starttls`), `465` (`tls`), `25` (`none`) | Puerto SMTP. |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | sin definir | Credenciales SMTP (opcionales; nunca se registran en logs). |
+| `SMTP_FROM` | obligatoria si hay `SMTP_HOST` | Remitente, p. ej. `Facturador <no-reply@example.com>`. |
+| `SMTP_TLS` | `starttls` | `starttls`, `tls` (TLS implícito) o `none`. |
+
+Los correos (código de verificación, código de recuperación y avisos de 2FA activada/desactivada/inicio de sesión con recuperación) se envían en texto plano en el idioma de la cuenta (`es`/`en`).
 
 Con `docker compose`, el tráfico llega al backend a través de nginx, por eso el ejemplo de `.env` activa `TRUST_PROXY_HEADERS`. Sin él, todos los clientes compartirían la IP del proxy en el límite de intentos de login (5 fallos por IP y usuario cada 15 min).
 

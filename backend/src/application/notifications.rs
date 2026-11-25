@@ -1,0 +1,115 @@
+use crate::application::ports::EmailMessage;
+use crate::domain::mfa::CODE_TTL_MINUTES;
+use crate::domain::settings::Language;
+
+pub enum Notice<'a> {
+    VerifyEmail { code: &'a str },
+    MfaRecoveryCode { code: &'a str },
+    MfaEnabled,
+    MfaDisabled,
+    MfaRecoveryLogin,
+}
+
+pub fn compose(to: &str, language: Language, notice: &Notice<'_>) -> EmailMessage {
+    let (subject, body) = match language {
+        Language::Es => spanish(notice),
+        Language::En => english(notice),
+    };
+    EmailMessage {
+        to: to.to_string(),
+        subject,
+        body,
+    }
+}
+
+fn english(notice: &Notice<'_>) -> (String, String) {
+    match notice {
+        Notice::VerifyEmail { code } => (
+            "Facturador: verify your email".into(),
+            format!(
+                "Your verification code is {code}.\n\nIt expires in {CODE_TTL_MINUTES} minutes. If you did not request it, ignore this message.\n"
+            ),
+        ),
+        Notice::MfaRecoveryCode { code } => (
+            "Facturador: two-step verification recovery code".into(),
+            format!(
+                "Your recovery code is {code}.\n\nIt expires in {CODE_TTL_MINUTES} minutes. Using it turns off two-step verification on your account. If you did not request it, someone knows your password: change it now.\n"
+            ),
+        ),
+        Notice::MfaEnabled => (
+            "Facturador: two-step verification enabled".into(),
+            "Two-step verification was enabled on your account.\n\nIf this was not you, change your password and contact your administrator.\n".into(),
+        ),
+        Notice::MfaDisabled => (
+            "Facturador: two-step verification disabled".into(),
+            "Two-step verification was disabled on your account.\n\nIf this was not you, change your password and contact your administrator.\n".into(),
+        ),
+        Notice::MfaRecoveryLogin => (
+            "Facturador: sign-in with a recovery code".into(),
+            "Someone signed in to your account using an email recovery code, which turned off two-step verification.\n\nSet it up again from your security settings. If this was not you, change your password now.\n".into(),
+        ),
+    }
+}
+
+fn spanish(notice: &Notice<'_>) -> (String, String) {
+    match notice {
+        Notice::VerifyEmail { code } => (
+            "Facturador: verifica tu correo".into(),
+            format!(
+                "Tu código de verificación es {code}.\n\nExpira en {CODE_TTL_MINUTES} minutos. Si no lo solicitaste, ignora este mensaje.\n"
+            ),
+        ),
+        Notice::MfaRecoveryCode { code } => (
+            "Facturador: código de recuperación de la verificación en dos pasos".into(),
+            format!(
+                "Tu código de recuperación es {code}.\n\nExpira en {CODE_TTL_MINUTES} minutos. Al usarlo se desactiva la verificación en dos pasos de tu cuenta. Si no lo solicitaste, alguien conoce tu contraseña: cámbiala ahora.\n"
+            ),
+        ),
+        Notice::MfaEnabled => (
+            "Facturador: verificación en dos pasos activada".into(),
+            "Se activó la verificación en dos pasos en tu cuenta.\n\nSi no fuiste tú, cambia tu contraseña y contacta a tu administrador.\n".into(),
+        ),
+        Notice::MfaDisabled => (
+            "Facturador: verificación en dos pasos desactivada".into(),
+            "Se desactivó la verificación en dos pasos en tu cuenta.\n\nSi no fuiste tú, cambia tu contraseña y contacta a tu administrador.\n".into(),
+        ),
+        Notice::MfaRecoveryLogin => (
+            "Facturador: inicio de sesión con código de recuperación".into(),
+            "Alguien inició sesión en tu cuenta con un código de recuperación por correo, lo que desactivó la verificación en dos pasos.\n\nVuelve a configurarla desde la seguridad de tu cuenta. Si no fuiste tú, cambia tu contraseña ahora.\n".into(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_follow_the_account_language_and_carry_the_code() {
+        let es = compose(
+            "a@b.co",
+            Language::Es,
+            &Notice::VerifyEmail { code: "123456" },
+        );
+        let en = compose(
+            "a@b.co",
+            Language::En,
+            &Notice::VerifyEmail { code: "123456" },
+        );
+        assert_eq!(es.to, "a@b.co");
+        assert!(es.subject.contains("verifica") && es.body.contains("123456"));
+        assert!(en.subject.contains("verify") && en.body.contains("123456"));
+        let notices = [
+            Notice::MfaRecoveryCode { code: "654321" },
+            Notice::MfaEnabled,
+            Notice::MfaDisabled,
+            Notice::MfaRecoveryLogin,
+        ];
+        for notice in &notices {
+            for language in Language::ALL {
+                let message = compose("a@b.co", language, notice);
+                assert!(!message.subject.is_empty() && !message.body.is_empty());
+            }
+        }
+    }
+}

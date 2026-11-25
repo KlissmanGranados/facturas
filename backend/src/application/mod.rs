@@ -5,6 +5,8 @@ pub mod clients;
 pub mod exports;
 pub mod grants;
 pub mod invoices;
+pub mod mfa;
+pub mod notifications;
 pub mod ports;
 pub mod settings;
 pub mod taxes;
@@ -20,11 +22,12 @@ use clients::ClientService;
 use exports::{ExportService, ExportWorker};
 use grants::GrantService;
 use invoices::InvoiceService;
+use mfa::MfaService;
 use ports::{
-    AttachmentRepository, ClientRepository, ExportArchiver, ExportQueue, ExportRepository,
-    FileStorage, GrantRepository, InvoiceRepository, PasswordHasher, RateLimiter,
-    SessionRepository, SettingsRepository, TaxRepository, TokenService, UserRepository,
-    WithholdingRepository,
+    AttachmentRepository, ClientRepository, EmailCodeRepository, ExportArchiver, ExportQueue,
+    ExportRepository, FileStorage, GrantRepository, InvoiceRepository, Mailer, PasswordHasher,
+    RateLimiter, SecurityRepository, SessionRepository, SettingsRepository, TaxRepository,
+    TokenService, TotpEngine, UserRepository, WithholdingRepository,
 };
 use settings::SettingsService;
 use taxes::TaxService;
@@ -48,12 +51,17 @@ pub struct Ports {
     pub hasher: Arc<dyn PasswordHasher>,
     pub tokens: Arc<dyn TokenService>,
     pub sessions: Arc<dyn SessionRepository>,
+    pub security: Arc<dyn SecurityRepository>,
+    pub email_codes: Arc<dyn EmailCodeRepository>,
+    pub mailer: Arc<dyn Mailer>,
+    pub totp: Arc<dyn TotpEngine>,
     pub rate_limiter: Arc<dyn RateLimiter>,
     pub session_lifetime: chrono::Duration,
 }
 
 pub struct Services {
     pub auth: AuthService,
+    pub mfa: Arc<MfaService>,
     pub users: UserService,
     pub access: Arc<AccessService>,
     pub grants: GrantService,
@@ -70,6 +78,17 @@ pub struct Services {
 impl Services {
     pub fn new(ports: Ports) -> Self {
         let access = Arc::new(AccessService::new(ports.grants.clone()));
+        let mfa = Arc::new(MfaService::new(
+            ports.users.clone(),
+            ports.security.clone(),
+            ports.email_codes.clone(),
+            ports.mailer.clone(),
+            ports.totp.clone(),
+            ports.tokens.clone(),
+            ports.hasher.clone(),
+            ports.settings.clone(),
+            ports.rate_limiter.clone(),
+        ));
         Self {
             auth: AuthService::new(
                 ports.users.clone(),
@@ -77,8 +96,10 @@ impl Services {
                 ports.tokens.clone(),
                 ports.sessions.clone(),
                 ports.rate_limiter.clone(),
+                mfa.clone(),
                 ports.session_lifetime,
             ),
+            mfa,
             users: UserService::new(ports.users.clone(), ports.hasher.clone()),
             grants: GrantService::new(ports.users.clone(), ports.grants.clone()),
             clients: ClientService::new(access.clone(), ports.clients.clone()),

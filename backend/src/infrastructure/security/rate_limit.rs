@@ -18,9 +18,7 @@ pub struct InMemoryRateLimiter {
 
 impl Default for InMemoryRateLimiter {
     fn default() -> Self {
-        Self::new(
-            &[RateScope::Login, RateScope::Refresh].map(|scope| (scope, scope.default_policy())),
-        )
+        Self::new(&RateScope::ALL.map(|scope| (scope, scope.default_policy())))
     }
 }
 

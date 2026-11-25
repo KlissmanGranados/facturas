@@ -18,7 +18,15 @@ impl PgUserRepository {
     }
 }
 
-fn map_user(row: &PgRow) -> DomainResult<User> {
+macro_rules! user_columns {
+    () => {
+        "id, username, display_name, role, created_at, email, \
+         (email_verified_at IS NOT NULL) AS email_verified, \
+         (mfa_enabled_at IS NOT NULL) AS mfa_enabled"
+    };
+}
+
+pub(super) fn map_user(row: &PgRow) -> DomainResult<User> {
     let role: String = row.try_get("role").map_err(failure)?;
     Ok(User {
         id: row.try_get("id").map_err(failure)?,
@@ -27,35 +35,50 @@ fn map_user(row: &PgRow) -> DomainResult<User> {
         role: Role::parse(&role)
             .ok_or_else(|| Failure::internal(format!("unknown role {role}")))?,
         created_at: row.try_get("created_at").map_err(failure)?,
+        email: row.try_get("email").map_err(failure)?,
+        email_verified: row.try_get("email_verified").map_err(failure)?,
+        mfa_enabled: row.try_get("mfa_enabled").map_err(failure)?,
     })
 }
 
 #[async_trait]
 impl UserRepository for PgUserRepository {
     async fn find_by_id(&self, id: i64) -> DomainResult<Option<User>> {
-        let row = sqlx::query("SELECT id, username, display_name, role, created_at, password_hash FROM users WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(failure)?;
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            user_columns!(),
+            " FROM users WHERE id = $1"
+        ))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failure)?;
         row.as_ref().map(map_user).transpose()
     }
 
     async fn find_by_username(&self, username: &str) -> DomainResult<Option<User>> {
-        let row = sqlx::query("SELECT id, username, display_name, role, created_at, password_hash FROM users WHERE username = $1")
-            .bind(username)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(failure)?;
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            user_columns!(),
+            ", password_hash FROM users WHERE username = $1"
+        ))
+        .bind(username)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failure)?;
         row.as_ref().map(map_user).transpose()
     }
 
     async fn find_credentials(&self, username: &str) -> DomainResult<Option<UserCredentials>> {
-        let row = sqlx::query("SELECT id, username, display_name, role, created_at, password_hash FROM users WHERE username = $1")
-            .bind(username)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(failure)?;
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            user_columns!(),
+            ", password_hash FROM users WHERE username = $1"
+        ))
+        .bind(username)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failure)?;
         row.as_ref()
             .map(|row| {
                 Ok(UserCredentials {
@@ -67,17 +90,22 @@ impl UserRepository for PgUserRepository {
     }
 
     async fn list(&self) -> DomainResult<Vec<User>> {
-        let rows = sqlx::query("SELECT id, username, display_name, role, created_at, password_hash FROM users ORDER BY username")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(failure)?;
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            user_columns!(),
+            " FROM users ORDER BY username"
+        ))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
         rows.iter().map(map_user).collect()
     }
 
     async fn create(&self, record: NewUserRecord) -> DomainResult<User> {
         let row = sqlx::query(
             "INSERT INTO users (username, display_name, password_hash, role) VALUES ($1, $2, $3, $4) \
-             RETURNING id, username, display_name, role, created_at, password_hash",
+             RETURNING id, username, display_name, role, created_at, email, \
+             false AS email_verified, false AS mfa_enabled",
         )
         .bind(&record.username)
         .bind(&record.display_name)

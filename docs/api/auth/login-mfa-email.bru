@@ -1,0 +1,33 @@
+meta {
+  name: Login MFA email code
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/auth/login/mfa/email
+  body: json
+  auth: none
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+body:json {
+  {
+    "mfa_token": "{{mfaToken}}"
+  }
+}
+
+docs {
+  Sends a recovery code to the account's verified email when the second factor is lost. No authentication beyond the `mfa_token`.
+
+  - Body: `{ "mfa_token" }` from `POST /auth/login`.
+  - `200 { "email_hint": "k***@domain.com", "expires_at": "<RFC3339>" }`. The 6-digit code lives 10 minutes, allows 5 attempts and is replaced by the next one requested. The email is written in the account language (`es`/`en`).
+  - `401 mfa.token_invalid`.
+  - `429 auth.rate_limited` with `Retry-After`: 3 sends per 15 minutes per account.
+  - `503 mfa.email_unavailable`: `SMTP_HOST` is not configured on the server.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

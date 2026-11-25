@@ -1,0 +1,38 @@
+meta {
+  name: Set email
+  type: http
+  seq: 1
+}
+
+put {
+  url: {{baseUrl}}/me/email
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "email": "user@example.com"
+  }
+}
+
+docs {
+  Stores an unverified email for the caller and mails a 6-digit verification code (account language).
+
+  - Body: `{ "email" }`; trimmed and lowercased.
+  - `200 User` (`email_verified: false`). Re-sending the same unverified email issues a new code and invalidates the previous one. Re-sending the already verified email is a no-op.
+  - `409 email.taken`: another account uses it (case-insensitive).
+  - `422 email.invalid`; `422 mfa.email_locked`: 2FA is enabled, disable it first so the recovery address stays stable.
+  - `429 auth.rate_limited`: 3 code emails per 15 minutes per account.
+  - `503 mfa.email_unavailable`: `SMTP_HOST` is not configured (also `email.send_failed` if the SMTP server refuses the message).
+
+  Every error uses `{ "error": { "code", "message" } }`.
+}

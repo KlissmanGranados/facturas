@@ -5,9 +5,10 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
 use facturas_backend::application::ports::{
-    AttachmentRepository, ClientRepository, ExportArchiver, ExportBundle, ExportQueue,
-    ExportRepository, FileStorage, GrantRepository, InvoiceRepository, InvoiceView, IssuedToken,
-    NewSession, NewUserRecord, PasswordHasher, SessionRepository, SettingsRepository,
+    AttachmentRepository, ClientRepository, EmailCodeRepository, EmailMessage, ExportArchiver,
+    ExportBundle, ExportQueue, ExportRepository, FileStorage, GrantRepository, InvoiceRepository,
+    InvoiceView, IssuedToken, Mailer, NewEmailCode, NewSession, NewUserRecord, PasswordHasher,
+    SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository, StoredEmailCode,
     StoredSession, TaxRepository, TokenClaims, TokenService, UploadSource, UserCredentials,
     UserRepository, WithholdingRepository,
 };
@@ -22,11 +23,13 @@ use facturas_backend::domain::export::{Export, ExportState, MAX_EXPORT_ATTEMPTS,
 use facturas_backend::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceStatus,
 };
+use facturas_backend::domain::mfa::EmailPurpose;
 use facturas_backend::domain::settings::Settings;
 use facturas_backend::domain::tax::{Tax, TaxDraft};
 use facturas_backend::domain::user::{Role, User, UserSummary};
 use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
 use facturas_backend::infrastructure::security::rate_limit::InMemoryRateLimiter;
+use facturas_backend::infrastructure::security::totp::Aes256GcmTotp;
 
 const HASH_PREFIX: &str = "hashed:";
 const TOKEN_PREFIX: &str = "token-";
@@ -38,6 +41,10 @@ struct State {
     users: Vec<(User, String)>,
     sessions: Vec<StoredSession>,
     refresh_counter: u64,
+    security: HashMap<i64, SecurityRecord>,
+    codes: Vec<(i64, NewEmailCode, i32, bool)>,
+    mails: Vec<EmailMessage>,
+    mailer_off: bool,
     grants: Vec<(i64, i64, DateTime<Utc>)>,
     clients: Vec<(i64, Client)>,
     taxes: Vec<(i64, Tax)>,
@@ -84,7 +91,11 @@ impl Memory {
             queue: shared.clone(),
             hasher: shared.clone(),
             tokens: shared.clone(),
-            sessions: shared,
+            sessions: shared.clone(),
+            security: shared.clone(),
+            email_codes: shared.clone(),
+            mailer: shared,
+            totp: Arc::new(Aes256GcmTotp::new(Some([5; 32]))),
             rate_limiter: Arc::new(InMemoryRateLimiter::default()),
             session_lifetime: chrono::Duration::days(30),
         })
@@ -98,6 +109,9 @@ impl Memory {
             display_name: username.to_uppercase(),
             role,
             created_at: Utc::now(),
+            email: None,
+            email_verified: false,
+            mfa_enabled: false,
         };
         state
             .users
@@ -112,6 +126,23 @@ impl Memory {
             .iter()
             .find(|(user, _)| user.username == username)
             .map(|(_, hash)| hash.clone())
+    }
+
+    pub fn mails(&self) -> Vec<EmailMessage> {
+        self.state.lock().unwrap().mails.clone()
+    }
+
+    pub fn last_code(&self) -> String {
+        let mails = self.mails();
+        let body = &mails.last().expect("a mail was sent").body;
+        body.split(|c: char| !c.is_ascii_digit())
+            .find(|run| run.len() == 6)
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    pub fn turn_mailer_off(&self) {
+        self.state.lock().unwrap().mailer_off = true;
     }
 
     pub fn file_count(&self) -> usize {
@@ -460,6 +491,9 @@ impl UserRepository for Memory {
             display_name: record.display_name,
             role: record.role,
             created_at: Utc::now(),
+            email: None,
+            email_verified: false,
+            mfa_enabled: false,
         };
         state.users.push((user.clone(), record.password_hash));
         Ok(user)
@@ -1143,6 +1177,30 @@ impl TokenService for Memory {
         TokenService::verify(self, token)
     }
 
+    fn issue_mfa(&self, user_id: i64) -> DomainResult<IssuedToken> {
+        Ok(IssuedToken {
+            token: format!("mfa-{user_id}"),
+            expires_at: Utc::now() + chrono::Duration::minutes(5),
+        })
+    }
+
+    fn verify_mfa(&self, token: &str) -> DomainResult<i64> {
+        token
+            .strip_prefix("mfa-")
+            .and_then(|id| id.parse().ok())
+            .ok_or(Failure::new(ErrorCode::MfaTokenInvalid))
+    }
+
+    fn new_email_code(&self) -> DomainResult<String> {
+        let mut state = self.state.lock().unwrap();
+        state.refresh_counter += 1;
+        Ok(format!("{:06}", 100_000 + state.refresh_counter))
+    }
+
+    fn hash_email_code(&self, user_id: i64, purpose: EmailPurpose, code: &str) -> String {
+        format!("code:{user_id}:{}:{code}", purpose.as_str())
+    }
+
     fn new_refresh_token(&self) -> DomainResult<String> {
         let mut state = self.state.lock().unwrap();
         state.refresh_counter += 1;
@@ -1241,5 +1299,166 @@ impl UploadSource for FakeUpload {
             return Ok(None);
         }
         self.files.remove(0).map(Some)
+    }
+}
+
+#[async_trait]
+impl SecurityRepository for Memory {
+    async fn find(&self, user_id: i64) -> DomainResult<SecurityRecord> {
+        let state = self.state.lock().unwrap();
+        Ok(state.security.get(&user_id).cloned().unwrap_or_default())
+    }
+
+    async fn set_email(&self, user_id: i64, email: &str) -> DomainResult<()> {
+        let mut state = self.state.lock().unwrap();
+        if state
+            .security
+            .iter()
+            .any(|(id, record)| *id != user_id && record.email.as_deref() == Some(email))
+        {
+            return Err(ErrorCode::EmailTaken.into());
+        }
+        let record = state.security.entry(user_id).or_default();
+        record.email = Some(email.to_string());
+        record.email_verified = false;
+        record.mfa_pending_secret = None;
+        sync_user(&mut state, user_id);
+        Ok(())
+    }
+
+    async fn mark_email_verified(
+        &self,
+        user_id: i64,
+        email: &str,
+        _now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let record = state.security.entry(user_id).or_default();
+        if record.email.as_deref() != Some(email) {
+            return Ok(false);
+        }
+        record.email_verified = true;
+        sync_user(&mut state, user_id);
+        Ok(true)
+    }
+
+    async fn set_pending_secret(&self, user_id: i64, sealed: &[u8]) -> DomainResult<()> {
+        let mut state = self.state.lock().unwrap();
+        state
+            .security
+            .entry(user_id)
+            .or_default()
+            .mfa_pending_secret = Some(sealed.to_vec());
+        Ok(())
+    }
+
+    async fn enable_mfa(&self, user_id: i64, step: i64, _now: DateTime<Utc>) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let record = state.security.entry(user_id).or_default();
+        let Some(pending) = record.mfa_pending_secret.take() else {
+            return Ok(false);
+        };
+        record.mfa_secret = Some(pending);
+        record.mfa_enabled = true;
+        record.mfa_last_step = Some(step);
+        sync_user(&mut state, user_id);
+        Ok(true)
+    }
+
+    async fn disable_mfa(&self, user_id: i64) -> DomainResult<()> {
+        let mut state = self.state.lock().unwrap();
+        let record = state.security.entry(user_id).or_default();
+        record.mfa_secret = None;
+        record.mfa_pending_secret = None;
+        record.mfa_enabled = false;
+        record.mfa_last_step = None;
+        sync_user(&mut state, user_id);
+        Ok(())
+    }
+
+    async fn claim_step(&self, user_id: i64, step: i64) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let record = state.security.entry(user_id).or_default();
+        if record.mfa_last_step.is_some_and(|last| last >= step) {
+            return Ok(false);
+        }
+        record.mfa_last_step = Some(step);
+        Ok(true)
+    }
+}
+
+fn sync_user(state: &mut State, user_id: i64) {
+    let record = state.security.get(&user_id).cloned().unwrap_or_default();
+    if let Some((user, _)) = state.users.iter_mut().find(|(user, _)| user.id == user_id) {
+        user.email = record.email;
+        user.email_verified = record.email_verified;
+        user.mfa_enabled = record.mfa_enabled;
+    }
+}
+
+#[async_trait]
+impl EmailCodeRepository for Memory {
+    async fn issue(&self, code: NewEmailCode) -> DomainResult<()> {
+        let mut state = self.state.lock().unwrap();
+        for (_, stored, _, used) in &mut state.codes {
+            if stored.user_id == code.user_id && stored.purpose == code.purpose {
+                *used = true;
+            }
+        }
+        let id = state.id();
+        state.codes.push((id, code, 0, false));
+        Ok(())
+    }
+
+    async fn take_attempt(
+        &self,
+        user_id: i64,
+        purpose: EmailPurpose,
+        now: DateTime<Utc>,
+        max_attempts: i32,
+    ) -> DomainResult<Option<StoredEmailCode>> {
+        let mut state = self.state.lock().unwrap();
+        Ok(state
+            .codes
+            .iter_mut()
+            .rev()
+            .find(|(_, code, attempts, used)| {
+                code.user_id == user_id
+                    && code.purpose == purpose
+                    && !*used
+                    && code.expires_at > now
+                    && *attempts < max_attempts
+            })
+            .map(|(id, code, attempts, _)| {
+                *attempts += 1;
+                StoredEmailCode {
+                    id: *id,
+                    code_hash: code.code_hash.clone(),
+                    target_email: code.target_email.clone(),
+                }
+            }))
+    }
+
+    async fn consume(&self, id: i64, _now: DateTime<Utc>) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        match state.codes.iter_mut().find(|(code_id, ..)| *code_id == id) {
+            Some((_, _, _, used)) if !*used => {
+                *used = true;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+#[async_trait]
+impl Mailer for Memory {
+    fn available(&self) -> bool {
+        !self.state.lock().unwrap().mailer_off
+    }
+
+    async fn send(&self, message: EmailMessage) -> DomainResult<()> {
+        self.state.lock().unwrap().mails.push(message);
+        Ok(())
     }
 }

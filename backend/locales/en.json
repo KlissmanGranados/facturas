@@ -70,5 +70,19 @@
   "export.archive_too_large": "The export exceeds the maximum ZIP size (4 GiB or 65,535 files)",
   "export.invoices_missing": "The selected invoices no longer exist",
   "export.attempts_exhausted": "The export could not be completed after several attempts",
-  "internal.unexpected": "An unexpected error occurred. Please try again later"
+  "internal.unexpected": "An unexpected error occurred. Please try again later",
+  "email.taken": "That email address is already in use",
+  "mfa.already_enabled": "Two-step verification is already enabled",
+  "mfa.not_enabled": "Two-step verification is not enabled",
+  "mfa.setup_required": "Start the two-step verification setup first",
+  "mfa.email_unverified": "Verify your email address before enabling two-step verification",
+  "mfa.email_locked": "Disable two-step verification before changing your email address",
+  "mfa.email_unavailable": "Email delivery is not configured on this server",
+  "mfa.unavailable": "Two-step verification is not configured on this server",
+  "email.send_failed": "The email could not be sent. Try again later",
+  "email.invalid": "\"{email}\" is not a valid email address",
+  "email.code_invalid": "The verification code is incorrect or has expired",
+  "mfa.code_invalid": "The code is incorrect or has expired",
+  "mfa.password_invalid": "The password is incorrect",
+  "mfa.token_invalid": "The sign-in step has expired. Please sign in again"
 }

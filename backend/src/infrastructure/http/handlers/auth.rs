@@ -5,9 +5,12 @@ use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 
-use crate::application::auth::Session;
+use crate::application::auth::{LoginOutcome, Session};
 use crate::domain::error::{ErrorCode, Failure};
-use crate::infrastructure::http::dto::{LoginRequest, LoginResponse, RefreshRequest, UserDto};
+use crate::infrastructure::http::dto::{
+    LoginRequest, LoginResponse, MfaEmailRequest, MfaLoginRequest, MfaRequiredResponse,
+    RecoveryNoticeDto, RefreshRequest, UserDto,
+};
 use crate::infrastructure::http::error::ApiError;
 use crate::infrastructure::http::extractors::{ApiJson, BearerToken, ClientInfo, CurrentUser};
 use crate::infrastructure::http::headers::{REFRESH_COOKIE, read_cookie, refresh_cookie};
@@ -19,6 +22,14 @@ fn cookie_header(value: String) -> Result<HeaderValue, ApiError> {
 }
 
 fn session_response(state: &AppState, session: Session) -> Result<Response, ApiError> {
+    session_response_with(state, session, None)
+}
+
+fn session_response_with(
+    state: &AppState,
+    session: Session,
+    mfa_reset: Option<bool>,
+) -> Result<Response, ApiError> {
     let max_age = (session.session_expires_at - chrono::Utc::now())
         .num_seconds()
         .max(0);
@@ -28,11 +39,9 @@ fn session_response(state: &AppState, session: Session) -> Result<Response, ApiE
         state.refresh_cookie_secure,
         AUTH_COOKIE_PATH,
     ))?;
-    Ok((
-        AppendHeaders([(SET_COOKIE, cookie)]),
-        Json(LoginResponse::from(session)),
-    )
-        .into_response())
+    let mut body = LoginResponse::from(session);
+    body.mfa_reset = mfa_reset;
+    Ok((AppendHeaders([(SET_COOKIE, cookie)]), Json(body)).into_response())
 }
 
 pub async fn login(
@@ -40,12 +49,55 @@ pub async fn login(
     ClientInfo(client): ClientInfo,
     ApiJson(request): ApiJson<LoginRequest>,
 ) -> Result<Response, ApiError> {
-    let session = state
+    let outcome = state
         .services
         .auth
         .login(&request.username, &request.password, &client)
         .await?;
+    match outcome {
+        LoginOutcome::Session(session) => session_response(&state, session),
+        LoginOutcome::MfaRequired(challenge) => {
+            Ok(Json(MfaRequiredResponse::from(challenge)).into_response())
+        }
+    }
+}
+
+pub async fn login_mfa(
+    State(state): State<AppState>,
+    ClientInfo(client): ClientInfo,
+    ApiJson(request): ApiJson<MfaLoginRequest>,
+) -> Result<Response, ApiError> {
+    let session = state
+        .services
+        .auth
+        .login_mfa(&request.mfa_token, &request.code, &client)
+        .await?;
     session_response(&state, session)
+}
+
+pub async fn login_mfa_email(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<MfaEmailRequest>,
+) -> Result<Json<RecoveryNoticeDto>, ApiError> {
+    let notice = state
+        .services
+        .auth
+        .login_mfa_email(&request.mfa_token)
+        .await?;
+    Ok(Json(notice.into()))
+}
+
+pub async fn login_mfa_recover(
+    State(state): State<AppState>,
+    ClientInfo(client): ClientInfo,
+    ApiJson(request): ApiJson<MfaLoginRequest>,
+) -> Result<Response, ApiError> {
+    let session = state
+        .services
+        .auth
+        .login_mfa_recover(&request.mfa_token, &request.code, &client)
+        .await?;
+    session_response_with(&state, session, Some(true))
 }
 
 fn presented_refresh_token(headers: &HeaderMap, body: &Bytes) -> Result<Option<String>, ApiError> {

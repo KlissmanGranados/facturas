@@ -4,6 +4,7 @@ pub mod client;
 pub mod error;
 pub mod export;
 pub mod invoice;
+pub mod mfa;
 pub mod money;
 pub mod settings;
 pub mod tax;
