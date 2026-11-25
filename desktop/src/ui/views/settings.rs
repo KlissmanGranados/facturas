@@ -62,6 +62,7 @@ impl FacturadorApp {
             ui.add_space(SPACE_LG);
         }
 
+        self.security_notice(ui);
         let mut theme_choice = None;
         widgets::card(&p).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -83,6 +84,9 @@ impl FacturadorApp {
         if let Some(mode) = theme_choice {
             self.set_theme(ui.ctx(), mode);
         }
+        ui.add_space(SPACE_LG);
+
+        self.security_section(ui);
         ui.add_space(SPACE_LG);
 
         ui.add_enabled_ui(writable, |ui| {

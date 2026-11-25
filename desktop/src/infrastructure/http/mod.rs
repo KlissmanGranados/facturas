@@ -15,15 +15,17 @@ use reqwest::header::{ACCEPT_LANGUAGE, AUTHORIZATION};
 use serde::de::DeserializeOwned;
 
 use self::dto::{
-    AccountDto, AttachmentDto, ClientDto, ClientInput, ErrorEnvelope, ExportDto, ExportRequest,
-    GrantDto, GrantRequest, InvoiceDto, InvoiceInput, InvoiceStatusRequest, LastRateDto,
-    LoginRequest, LoginResponse, NewUserRequest, NextNumberDto, RefreshRequest, SettingsDto,
-    TaxDto, TaxInput, UserDto, WithholdingDto, WithholdingInput,
+    AccountDto, AttachmentDto, ClientDto, ClientInput, CodeRequest, EmailCodeSentDto, EmailRequest,
+    ErrorEnvelope, ExportDto, ExportRequest, GrantDto, GrantRequest, InvoiceDto, InvoiceInput,
+    InvoiceStatusRequest, LastRateDto, LoginRequest, LoginResponse, MfaCodeRequest,
+    MfaDisableRequest, MfaSetupDto, MfaTokenRequest, NewUserRequest, NextNumberDto, RefreshRequest,
+    SettingsDto, TaxDto, TaxInput, UserDto, WithholdingDto, WithholdingInput,
 };
 use crate::application::AppError;
 use crate::application::ports::{
-    AccountPort, AppResult, AttachmentPort, AuthPort, ClientPort, ConnectionPort, ExportPort,
-    InvoicePort, LoginOutcome, LoginResult, SettingsPort, TaxPort, UserPort, WithholdingPort,
+    AccountPort, AppResult, AttachmentPort, AuthPort, ClientPort, ConnectionPort, EmailCodeSent,
+    ExportPort, InvoicePort, LoginOutcome, LoginResult, MfaSetup, RecoveredLogin, SecurityPort,
+    SettingsPort, TaxPort, UserPort, WithholdingPort,
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceDirection,
@@ -164,6 +166,15 @@ impl HttpApi {
             .into_outcome()
             .ok_or(AppError::UnexpectedResponse { status })
     }
+
+    /// A session answer where a second-factor request makes no sense.
+    fn authenticated(response: LoginResponse) -> AppResult<LoginResult> {
+        let status = StatusCode::OK.as_u16();
+        match Self::session_answer(response, status)? {
+            LoginOutcome::Authenticated(result) => Ok(result),
+            LoginOutcome::MfaRequired(_) => Err(AppError::UnexpectedResponse { status }),
+        }
+    }
 }
 
 impl AuthPort for HttpApi {
@@ -182,12 +193,7 @@ impl AuthPort for HttpApi {
             routes::AUTH_REFRESH,
             &RefreshRequest { refresh_token },
         )?;
-        match Self::session_answer(response, StatusCode::OK.as_u16())? {
-            LoginOutcome::Authenticated(result) => Ok(result),
-            LoginOutcome::MfaRequired(_) => Err(AppError::UnexpectedResponse {
-                status: StatusCode::OK.as_u16(),
-            }),
-        }
+        Self::authenticated(response)
     }
 
     fn logout(&self) -> AppResult<()> {
@@ -197,6 +203,76 @@ impl AuthPort for HttpApi {
 
     fn current_user(&self) -> AppResult<User> {
         self.get::<UserDto>(routes::ME).map(User::from)
+    }
+
+    fn login_mfa(&self, mfa_token: &str, code: &str) -> AppResult<LoginResult> {
+        let response: LoginResponse = self.write(
+            Method::POST,
+            routes::AUTH_LOGIN_MFA,
+            &MfaCodeRequest { mfa_token, code },
+        )?;
+        Self::authenticated(response)
+    }
+
+    fn send_mfa_email(&self, mfa_token: &str) -> AppResult<EmailCodeSent> {
+        let sent: EmailCodeSentDto = self.write(
+            Method::POST,
+            routes::AUTH_LOGIN_MFA_EMAIL,
+            &MfaTokenRequest { mfa_token },
+        )?;
+        Ok(EmailCodeSent {
+            email_hint: sent.email_hint,
+            expires_at: sent.expires_at,
+        })
+    }
+
+    fn recover_mfa(&self, mfa_token: &str, code: &str) -> AppResult<RecoveredLogin> {
+        let response: LoginResponse = self.write(
+            Method::POST,
+            routes::AUTH_LOGIN_MFA_RECOVER,
+            &MfaCodeRequest { mfa_token, code },
+        )?;
+        let mfa_reset = response.mfa_reset;
+        Ok(RecoveredLogin {
+            login: Self::authenticated(response)?,
+            mfa_reset,
+        })
+    }
+}
+
+impl SecurityPort for HttpApi {
+    fn set_email(&self, email: &str) -> AppResult<User> {
+        self.write::<_, UserDto>(Method::PUT, routes::ME_EMAIL, &EmailRequest { email })
+            .map(User::from)
+    }
+
+    fn verify_email(&self, code: &str) -> AppResult<User> {
+        self.write::<_, UserDto>(Method::POST, routes::ME_EMAIL_VERIFY, &CodeRequest { code })
+            .map(User::from)
+    }
+
+    fn mfa_setup(&self) -> AppResult<MfaSetup> {
+        let setup: MfaSetupDto =
+            Self::read(self.send(self.request(Method::POST, routes::ME_MFA_SETUP)?)?)?;
+        Ok(MfaSetup {
+            secret: setup.secret,
+            otpauth_url: setup.otpauth_url,
+            qr_png_base64: setup.qr_png_base64,
+        })
+    }
+
+    fn mfa_enable(&self, code: &str) -> AppResult<User> {
+        self.write::<_, UserDto>(Method::POST, routes::ME_MFA_ENABLE, &CodeRequest { code })
+            .map(User::from)
+    }
+
+    fn mfa_disable(&self, password: &str, code: &str) -> AppResult<User> {
+        self.write::<_, UserDto>(
+            Method::POST,
+            routes::ME_MFA_DISABLE,
+            &MfaDisableRequest { password, code },
+        )
+        .map(User::from)
     }
 }
 

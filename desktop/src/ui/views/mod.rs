@@ -4,6 +4,7 @@ pub(crate) mod editor;
 mod exports;
 mod invoices;
 mod login;
+mod security;
 mod settings;
 mod sharing;
 mod taxes;

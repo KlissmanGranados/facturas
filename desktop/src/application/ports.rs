@@ -23,6 +23,29 @@ pub struct MfaChallenge {
     pub expires_at: String,
 }
 
+/// The recovery email was sent; the address is masked by the server.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmailCodeSent {
+    pub email_hint: String,
+    pub expires_at: String,
+}
+
+/// A login completed with the email recovery code.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecoveredLogin {
+    pub login: LoginResult,
+    /// The server turned the second factor off.
+    pub mfa_reset: bool,
+}
+
+/// What the user needs to add the account to an authenticator app.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MfaSetup {
+    pub secret: String,
+    pub otpauth_url: String,
+    pub qr_png_base64: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum LoginOutcome {
     Authenticated(LoginResult),
@@ -71,6 +94,22 @@ pub trait AuthPort {
     fn logout(&self) -> AppResult<()>;
     /// The user the connection's token belongs to.
     fn current_user(&self) -> AppResult<User>;
+    /// Second step of a login: the authenticator code.
+    fn login_mfa(&self, mfa_token: &str, code: &str) -> AppResult<LoginResult>;
+    /// Sends the recovery code to the account's verified email.
+    fn send_mfa_email(&self, mfa_token: &str) -> AppResult<EmailCodeSent>;
+    /// Second step of a login with the email code; turns the second factor off.
+    fn recover_mfa(&self, mfa_token: &str, code: &str) -> AppResult<RecoveredLogin>;
+}
+
+/// Email verification and two-step verification of the signed-in user. Every
+/// call answers the updated user.
+pub trait SecurityPort {
+    fn set_email(&self, email: &str) -> AppResult<User>;
+    fn verify_email(&self, code: &str) -> AppResult<User>;
+    fn mfa_setup(&self) -> AppResult<MfaSetup>;
+    fn mfa_enable(&self, code: &str) -> AppResult<User>;
+    fn mfa_disable(&self, password: &str, code: &str) -> AppResult<User>;
 }
 
 pub trait UserPort {

@@ -6,8 +6,8 @@ use chrono::{DateTime, Utc};
 use super::AppError;
 use super::expiry::{ExpiryState, expiry_state};
 use super::ports::{
-    AccountPort, AppResult, AuthPort, ConnectionPort, LoginOutcome, LoginResult, SessionStore,
-    SettingsPort, StoredSession,
+    AccountPort, AppResult, AuthPort, ConnectionPort, EmailCodeSent, LoginOutcome, LoginResult,
+    MfaChallenge, SessionStore, SettingsPort, StoredSession,
 };
 use crate::domain::{AccountAccess, AppSettings, Locale, Permission, User};
 
@@ -111,6 +111,23 @@ pub struct Resumed {
     pub error: Option<AppError>,
 }
 
+/// What a password login led to.
+#[derive(Debug)]
+pub enum SignIn {
+    Done(Session, Box<AppSettings>),
+    /// The account asks for a second factor before it issues a session.
+    Mfa(MfaChallenge),
+}
+
+/// A login completed with the email recovery code.
+#[derive(Debug)]
+pub struct Recovered {
+    pub session: Session,
+    pub settings: AppSettings,
+    /// The server turned the second factor off: the user should set it up again.
+    pub mfa_reset: bool,
+}
+
 pub struct AuthService {
     connection: Rc<dyn ConnectionPort>,
     auth: Rc<dyn AuthPort>,
@@ -147,15 +164,67 @@ impl AuthService {
         username: &str,
         password: &str,
         locale: Locale,
+    ) -> AppResult<SignIn> {
+        let server_url = server_url.trim();
+        self.connection.set_server(server_url);
+        self.connection.set_locale(locale);
+        self.connection.set_token(None);
+        match self.auth.login(username.trim(), password)? {
+            LoginOutcome::Authenticated(login) => self
+                .establish(server_url, login, locale)
+                .map(|(session, settings)| SignIn::Done(session, Box::new(settings))),
+            LoginOutcome::MfaRequired(challenge) => Ok(SignIn::Mfa(challenge)),
+        }
+    }
+
+    /// Second step with the authenticator code.
+    pub fn login_mfa(
+        &self,
+        server_url: &str,
+        mfa_token: &str,
+        code: &str,
+        locale: Locale,
     ) -> AppResult<(Session, AppSettings)> {
         let server_url = server_url.trim();
         self.connection.set_server(server_url);
         self.connection.set_locale(locale);
         self.connection.set_token(None);
-        let login = match self.auth.login(username.trim(), password)? {
-            LoginOutcome::Authenticated(login) => login,
-            LoginOutcome::MfaRequired(_) => return Err(AppError::MfaRequired),
-        };
+        let login = self.auth.login_mfa(mfa_token, code.trim())?;
+        self.establish(server_url, login, locale)
+    }
+
+    pub fn send_recovery_email(&self, mfa_token: &str) -> AppResult<EmailCodeSent> {
+        self.auth.send_mfa_email(mfa_token)
+    }
+
+    /// Second step with the code sent by email.
+    pub fn recover(
+        &self,
+        server_url: &str,
+        mfa_token: &str,
+        code: &str,
+        locale: Locale,
+    ) -> AppResult<Recovered> {
+        let server_url = server_url.trim();
+        self.connection.set_server(server_url);
+        self.connection.set_locale(locale);
+        self.connection.set_token(None);
+        let recovered = self.auth.recover_mfa(mfa_token, code.trim())?;
+        let (session, settings) = self.establish(server_url, recovered.login, locale)?;
+        Ok(Recovered {
+            session,
+            settings,
+            mfa_reset: recovered.mfa_reset,
+        })
+    }
+
+    /// Loads the account of a fresh login and keeps its credentials.
+    fn establish(
+        &self,
+        server_url: &str,
+        login: LoginResult,
+        locale: Locale,
+    ) -> AppResult<(Session, AppSettings)> {
         let credentials = StoredSession {
             server_url: server_url.to_string(),
             token: login.token.clone(),
@@ -355,12 +424,36 @@ mod tests {
         }
     }
 
+    fn done(step: SignIn) -> (Session, AppSettings) {
+        match step {
+            SignIn::Done(session, settings) => (session, *settings),
+            SignIn::Mfa(_) => panic!("expected a session"),
+        }
+    }
+
+    fn challenge() -> MfaChallenge {
+        MfaChallenge {
+            mfa_token: "m".into(),
+            expires_at: VALID_UNTIL.into(),
+        }
+    }
+
+    fn stored_login(token_expires: &str) -> StoredSession {
+        StoredSession {
+            server_url: "http://x".into(),
+            token: FakeApi::TOKEN.into(),
+            expires_at: token_expires.into(),
+            refresh_token: FakeApi::REFRESH.into(),
+        }
+    }
+
     fn signed_in(api: &Rc<FakeApi>, store: &Rc<MemoryStore>) -> (AuthService, Session) {
         *api.expires_at.borrow_mut() = VALID_UNTIL.into();
         let auth = service_with(api, store);
-        let (session, _) = auth
-            .login(" http://server:8080 ", "ana", "secret123", Locale::Es)
-            .unwrap();
+        let (session, _) = done(
+            auth.login(" http://server:8080 ", "ana", "secret123", Locale::Es)
+                .unwrap(),
+        );
         (auth, session)
     }
 
@@ -381,25 +474,84 @@ mod tests {
     }
 
     #[test]
-    fn a_second_factor_request_is_a_typed_error_and_stores_nothing() {
+    fn a_second_factor_request_returns_the_challenge_and_stores_nothing() {
         let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
-        *api.mfa.borrow_mut() = Some(MfaChallenge {
-            mfa_token: "m".into(),
-            expires_at: VALID_UNTIL.into(),
-        });
-        let error = service_with(&api, &store)
+        *api.mfa.borrow_mut() = Some(challenge());
+        let step = service_with(&api, &store)
             .login("http://x", "ana", "secret123", Locale::Es)
-            .unwrap_err();
-        assert_eq!(error, AppError::MfaRequired);
+            .unwrap();
+        assert!(matches!(step, SignIn::Mfa(c) if c == challenge()));
         assert_eq!(api.token(), None);
         assert_eq!(*store.stored.borrow(), None);
         assert!(matches!(
-            LoginOutcome::MfaRequired(MfaChallenge {
-                mfa_token: String::new(),
-                expires_at: String::new()
-            }),
+            LoginOutcome::MfaRequired(challenge()),
             LoginOutcome::MfaRequired(_)
         ));
+    }
+
+    #[test]
+    fn a_correct_code_signs_in_and_persists_like_a_normal_login() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        *api.expires_at.borrow_mut() = VALID_UNTIL.into();
+        let auth = service_with(&api, &store);
+        let (session, _) = auth
+            .login_mfa(" http://x ", "m", " 123456 ", Locale::Es)
+            .unwrap();
+        assert_eq!(session.expires_at, VALID_UNTIL);
+        assert!(
+            api.calls()
+                .contains(&Call::LoginMfa("m".into(), "123456".into()))
+        );
+        assert_eq!(api.token().as_deref(), Some(FakeApi::TOKEN));
+        assert_eq!(*store.stored.borrow(), Some(stored_login(VALID_UNTIL)));
+    }
+
+    #[test]
+    fn a_wrong_code_or_dead_token_stores_nothing() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        let auth = service_with(&api, &store);
+        api.fail_next(AppError::Server {
+            status: 422,
+            code: "mfa.code_invalid".into(),
+            message: "no".into(),
+        });
+        let error = auth
+            .login_mfa("http://x", "m", "000000", Locale::Es)
+            .unwrap_err();
+        assert!(error.has_code("mfa.code_invalid"));
+        api.fail_next(AppError::Unauthorized {
+            message: "vencido".into(),
+        });
+        let error = auth
+            .login_mfa("http://x", "m", "000000", Locale::Es)
+            .unwrap_err();
+        assert!(error.is_unauthorized());
+        assert_eq!(api.token(), None);
+        assert_eq!(*store.stored.borrow(), None);
+    }
+
+    #[test]
+    fn the_recovery_email_returns_the_masked_address() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        let sent = service_with(&api, &store).send_recovery_email("m").unwrap();
+        assert_eq!(sent.email_hint, FakeApi::EMAIL_HINT);
+        assert!(api.calls().contains(&Call::SendMfaEmail("m".into())));
+    }
+
+    #[test]
+    fn recovery_signs_in_persists_and_reports_the_reset() {
+        let (api, store) = (Rc::new(FakeApi::default()), Rc::new(MemoryStore::default()));
+        *api.expires_at.borrow_mut() = VALID_UNTIL.into();
+        let recovered = service_with(&api, &store)
+            .recover("http://x", "m", "654321", Locale::Es)
+            .unwrap();
+        assert!(recovered.mfa_reset);
+        assert_eq!(recovered.session.user.username, "recovered");
+        assert!(
+            api.calls()
+                .contains(&Call::RecoverMfa("m".into(), "654321".into()))
+        );
+        assert_eq!(*store.stored.borrow(), Some(stored_login(VALID_UNTIL)));
     }
 
     #[test]
@@ -551,9 +703,10 @@ mod tests {
         assert!(auth.take_persistence_notice());
         assert!(!auth.take_persistence_notice());
         *api.expires_at.borrow_mut() = VALID_UNTIL.into();
-        let (session, _) = auth
-            .login("http://x", "ana", "secret123", Locale::Es)
-            .unwrap();
+        let (session, _) = done(
+            auth.login("http://x", "ana", "secret123", Locale::Es)
+                .unwrap(),
+        );
         assert_eq!(session.expires_at, VALID_UNTIL);
         assert_eq!(api.token(), Some(FakeApi::TOKEN.to_string()));
         assert!(auth.take_persistence_notice());
@@ -563,9 +716,11 @@ mod tests {
     fn login_stores_token_and_switches_to_the_account_locale() {
         let api = Rc::new(FakeApi::default());
         api.settings.borrow_mut().locale = Locale::En;
-        let (session, settings) = service(&api)
-            .login(" http://server:8080 ", " ana ", "secret123", Locale::Es)
-            .unwrap();
+        let (session, settings) = done(
+            service(&api)
+                .login(" http://server:8080 ", " ana ", "secret123", Locale::Es)
+                .unwrap(),
+        );
         assert_eq!(settings.locale, Locale::En);
         assert_eq!(session.active().id(), session.user.id);
         assert!(session.can_write());
@@ -594,8 +749,10 @@ mod tests {
     fn unauthorized_errors_drop_the_token() {
         let api = Rc::new(FakeApi::default());
         let auth = service(&api);
-        auth.login("http://x", "ana", "secret123", Locale::Es)
-            .unwrap();
+        done(
+            auth.login("http://x", "ana", "secret123", Locale::Es)
+                .unwrap(),
+        );
         assert!(!auth.expire_on_unauthorized(&AppError::ReadOnly));
         assert!(api.token().is_some());
         assert!(auth.expire_on_unauthorized(&AppError::Unauthorized {

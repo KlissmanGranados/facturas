@@ -32,6 +32,50 @@ pub struct RefreshRequest<'a> {
     pub refresh_token: &'a str,
 }
 
+#[derive(Debug, Serialize)]
+pub struct MfaCodeRequest<'a> {
+    pub mfa_token: &'a str,
+    pub code: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MfaTokenRequest<'a> {
+    pub mfa_token: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmailCodeSentDto {
+    #[serde(default)]
+    pub email_hint: String,
+    #[serde(default)]
+    pub expires_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EmailRequest<'a> {
+    pub email: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CodeRequest<'a> {
+    pub code: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MfaDisableRequest<'a> {
+    pub password: &'a str,
+    pub code: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MfaSetupDto {
+    pub secret: String,
+    #[serde(default)]
+    pub otpauth_url: String,
+    #[serde(default)]
+    pub qr_png_base64: String,
+}
+
 /// Answer of login and refresh. Login may instead ask for a second factor
 /// (`mfa_required`), so every field is optional here and `into_outcome`
 /// decides what the answer is.
@@ -51,6 +95,9 @@ pub struct LoginResponse {
     pub mfa_token: Option<String>,
     #[serde(default)]
     pub mfa_expires_at: String,
+    /// Set by the recovery login when it turned the second factor off.
+    #[serde(default)]
+    pub mfa_reset: bool,
 }
 
 impl LoginResponse {
@@ -81,6 +128,12 @@ pub struct UserDto {
     pub role: String,
     #[serde(default)]
     pub created_at: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub email_verified: bool,
+    #[serde(default)]
+    pub mfa_enabled: bool,
 }
 
 impl From<UserDto> for User {
@@ -91,6 +144,9 @@ impl From<UserDto> for User {
             display_name: dto.display_name,
             role: Role::parse(&dto.role),
             created_at: dto.created_at,
+            email: dto.email.filter(|email| !email.is_empty()),
+            email_verified: dto.email_verified,
+            mfa_enabled: dto.mfa_enabled,
         }
     }
 }

@@ -7,6 +7,7 @@ pub const CONFIRM_MODAL: &str = "confirm_modal";
 pub const EXPIRY_MODAL: &str = "expiry_modal";
 pub const LOGIN_SCROLL: &str = "login_scroll";
 pub const LOGIN_LOCALE: &str = "login_locale";
+pub const MFA_QR: &str = "mfa_qr";
 pub const SETTINGS_LOCALE: &str = "settings_locale";
 pub const USER_ROLE: &str = "user_role";
 pub const EDITOR_FORM_SCROLL: &str = "editor_form_scroll";

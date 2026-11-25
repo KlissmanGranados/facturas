@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use super::AppError;
 use super::ports::{
     AccountPort, AppResult, AttachmentPort, AuthPort, ClientPort, ConnectionPort, DocumentPort,
-    ExportPort, InvoicePort, LoginOutcome, LoginResult, MfaChallenge, SessionStore, SettingsPort,
-    StoreError, StoredSession, TaxPort, UserPort, WithholdingPort,
+    EmailCodeSent, ExportPort, InvoicePort, LoginOutcome, LoginResult, MfaChallenge, MfaSetup,
+    RecoveredLogin, SecurityPort, SessionStore, SettingsPort, StoreError, StoredSession, TaxPort,
+    UserPort, WithholdingPort,
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, ExportStatus, Grant, Invoice,
@@ -22,6 +23,14 @@ pub enum Call {
     Refresh(String),
     Logout,
     CurrentUser,
+    LoginMfa(String, String),
+    SendMfaEmail(String),
+    RecoverMfa(String, String),
+    SetEmail(String),
+    VerifyEmail(String),
+    MfaSetup,
+    MfaEnable(String),
+    MfaDisable(String, String),
     ListUsers,
     CreateUser(String),
     Accounts,
@@ -84,6 +93,9 @@ pub fn user(id: i64, username: &str) -> User {
         display_name: username.to_uppercase(),
         role: Role::User,
         created_at: String::new(),
+        email: None,
+        email_verified: false,
+        mfa_enabled: false,
     }
 }
 
@@ -126,6 +138,8 @@ impl FakeApi {
     pub const NEW_REFRESH: &'static str = "new-refresh";
     pub const NEW_EXPIRES_AT: &'static str = "2026-01-01T14:00:00Z";
     pub const CREATED_ID: i64 = 77;
+    pub const EMAIL_HINT: &'static str = "a***@example.com";
+    pub const SECRET: &'static str = "JBSWY3DPEHPK3PXP";
     pub const BYTES: &'static [u8] = b"%PDF";
     pub const ZIP: &'static [u8] = b"PK\x03\x04";
 
@@ -207,6 +221,84 @@ impl AuthPort for FakeApi {
     fn current_user(&self) -> AppResult<User> {
         self.record(Call::CurrentUser)?;
         Ok(user(1, "ana"))
+    }
+
+    fn login_mfa(&self, mfa_token: &str, code: &str) -> AppResult<LoginResult> {
+        self.record(Call::LoginMfa(mfa_token.into(), code.into()))?;
+        Ok(LoginResult {
+            token: Self::TOKEN.into(),
+            expires_at: self.expires_at.borrow().clone(),
+            refresh_token: Self::REFRESH.into(),
+            user: user(1, "ana"),
+        })
+    }
+
+    fn send_mfa_email(&self, mfa_token: &str) -> AppResult<EmailCodeSent> {
+        self.record(Call::SendMfaEmail(mfa_token.into()))?;
+        Ok(EmailCodeSent {
+            email_hint: Self::EMAIL_HINT.into(),
+            expires_at: Self::NEW_EXPIRES_AT.into(),
+        })
+    }
+
+    fn recover_mfa(&self, mfa_token: &str, code: &str) -> AppResult<RecoveredLogin> {
+        self.record(Call::RecoverMfa(mfa_token.into(), code.into()))?;
+        Ok(RecoveredLogin {
+            login: LoginResult {
+                token: Self::TOKEN.into(),
+                expires_at: self.expires_at.borrow().clone(),
+                refresh_token: Self::REFRESH.into(),
+                user: user(1, "recovered"),
+            },
+            mfa_reset: true,
+        })
+    }
+}
+
+impl SecurityPort for FakeApi {
+    fn set_email(&self, email: &str) -> AppResult<User> {
+        self.record(Call::SetEmail(email.into()))?;
+        Ok(User {
+            email: Some(email.into()),
+            ..user(1, "ana")
+        })
+    }
+
+    fn verify_email(&self, code: &str) -> AppResult<User> {
+        self.record(Call::VerifyEmail(code.into()))?;
+        Ok(User {
+            email: Some("a@x.com".into()),
+            email_verified: true,
+            ..user(1, "ana")
+        })
+    }
+
+    fn mfa_setup(&self) -> AppResult<MfaSetup> {
+        self.record(Call::MfaSetup)?;
+        Ok(MfaSetup {
+            secret: Self::SECRET.into(),
+            otpauth_url: "otpauth://totp/x".into(),
+            qr_png_base64: String::new(),
+        })
+    }
+
+    fn mfa_enable(&self, code: &str) -> AppResult<User> {
+        self.record(Call::MfaEnable(code.into()))?;
+        Ok(User {
+            email: Some("a@x.com".into()),
+            email_verified: true,
+            mfa_enabled: true,
+            ..user(1, "ana")
+        })
+    }
+
+    fn mfa_disable(&self, password: &str, code: &str) -> AppResult<User> {
+        self.record(Call::MfaDisable(password.into(), code.into()))?;
+        Ok(User {
+            email: Some("a@x.com".into()),
+            email_verified: true,
+            ..user(1, "ana")
+        })
     }
 }
 

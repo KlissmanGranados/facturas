@@ -854,3 +854,162 @@ fn current_user_reads_me() {
     assert_eq!(user.id, 3);
     assert_eq!(requests.recv().unwrap().target, "/api/v1/me");
 }
+
+const USER_JSON: &str = r#"{"id":3,"username":"ana","display_name":"Ana","role":"user","email":"ana@example.com","email_verified":true,"mfa_enabled":true}"#;
+
+fn body_of(request: &Recorded) -> serde_json::Value {
+    serde_json::from_slice(&request.body).unwrap()
+}
+
+fn bearer(request: &Recorded) -> Option<&str> {
+    request.headers.get("authorization").map(String::as_str)
+}
+
+#[test]
+fn users_carry_email_and_second_factor_flags_with_safe_defaults() {
+    let (address, _requests) = serve(vec![
+        json(200, USER_JSON),
+        json(200, r#"{"id":4,"username":"bob","email":null}"#),
+    ]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let user = api.current_user().unwrap();
+    assert_eq!(user.email.as_deref(), Some("ana@example.com"));
+    assert!(user.email_verified && user.mfa_enabled);
+    let bare = api.current_user().unwrap();
+    assert_eq!(bare.email, None);
+    assert!(!bare.email_verified && !bare.mfa_enabled);
+}
+
+#[test]
+fn second_factor_login_posts_token_and_code_without_bearer() {
+    let (address, requests) = serve(vec![json(200, SESSION_JSON)]);
+    let result = api(&address, Some("stale"), Locale::En)
+        .login_mfa("m1", "123456")
+        .unwrap();
+    assert_eq!(result.token, "new");
+    assert_eq!(result.refresh_token, "r2");
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.target, "/api/v1/auth/login/mfa");
+    assert_eq!(
+        body_of(&request),
+        serde_json::json!({"mfa_token": "m1", "code": "123456"})
+    );
+}
+
+#[test]
+fn second_factor_errors_keep_their_codes() {
+    let (address, _requests) = serve(vec![
+        json(
+            422,
+            r#"{"error":{"code":"mfa.code_invalid","message":"Código inválido"}}"#,
+        ),
+        json(
+            401,
+            r#"{"error":{"code":"mfa.token_invalid","message":"Vencido"}}"#,
+        ),
+    ]);
+    let api = api(&address, None, Locale::Es);
+    let invalid = api.login_mfa("m1", "000000").unwrap_err();
+    assert!(invalid.has_code("mfa.code_invalid"));
+    assert!(api.login_mfa("m1", "000000").unwrap_err().is_unauthorized());
+}
+
+#[test]
+fn recovery_email_is_requested_with_the_token_and_returns_the_hint() {
+    let (address, requests) = serve(vec![json(
+        200,
+        r#"{"email_hint":"a***@example.com","expires_at":"2026-11-21T10:10:00Z"}"#,
+    )]);
+    let sent = api(&address, None, Locale::Es)
+        .send_mfa_email("m1")
+        .unwrap();
+    assert_eq!(sent.email_hint, "a***@example.com");
+    assert_eq!(sent.expires_at, "2026-11-21T10:10:00Z");
+    let request = requests.recv().unwrap();
+    assert_eq!(request.target, "/api/v1/auth/login/mfa/email");
+    assert_eq!(body_of(&request), serde_json::json!({"mfa_token": "m1"}));
+}
+
+#[test]
+fn recovery_posts_the_email_code_and_reads_mfa_reset() {
+    let session = r#"{"token":"new","expires_at":"2026-11-21T11:00:00Z","refresh_token":"r2","user":{"id":3,"username":"ana"},"mfa_reset":true}"#;
+    let (address, requests) = serve(vec![json(200, session), json(200, SESSION_JSON)]);
+    let api = api(&address, None, Locale::Es);
+    let recovered = api.recover_mfa("m1", "654321").unwrap();
+    assert!(recovered.mfa_reset);
+    assert_eq!(recovered.login.token, "new");
+    let request = requests.recv().unwrap();
+    assert_eq!(request.target, "/api/v1/auth/login/mfa/recover");
+    assert_eq!(
+        body_of(&request),
+        serde_json::json!({"mfa_token": "m1", "code": "654321"})
+    );
+    assert!(!api.recover_mfa("m1", "654321").unwrap().mfa_reset);
+}
+
+#[test]
+fn setting_the_email_puts_it_with_the_bearer_token() {
+    let (address, requests) = serve(vec![json(200, USER_JSON)]);
+    let user = api(&address, Some("tok"), Locale::Es)
+        .set_email("ana@example.com")
+        .unwrap();
+    assert_eq!(user.email.as_deref(), Some("ana@example.com"));
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "PUT");
+    assert_eq!(request.target, "/api/v1/me/email");
+    assert_eq!(bearer(&request), Some("Bearer tok"));
+    assert_eq!(
+        body_of(&request),
+        serde_json::json!({"email": "ana@example.com"})
+    );
+}
+
+#[test]
+fn email_verification_posts_the_code() {
+    let (address, requests) = serve(vec![json(200, USER_JSON)]);
+    let user = api(&address, Some("tok"), Locale::Es)
+        .verify_email("123456")
+        .unwrap();
+    assert!(user.email_verified);
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.target, "/api/v1/me/email/verify");
+    assert_eq!(body_of(&request), serde_json::json!({"code": "123456"}));
+}
+
+#[test]
+fn second_factor_setup_posts_nothing_and_reads_secret_url_and_qr() {
+    let (address, requests) = serve(vec![json(
+        200,
+        r#"{"secret":"JBSWY3DP","otpauth_url":"otpauth://totp/x?secret=JBSWY3DP","qr_png_base64":"aGk="}"#,
+    )]);
+    let setup = api(&address, Some("tok"), Locale::Es).mfa_setup().unwrap();
+    assert_eq!(setup.secret, "JBSWY3DP");
+    assert_eq!(setup.otpauth_url, "otpauth://totp/x?secret=JBSWY3DP");
+    assert_eq!(setup.qr_png_base64, "aGk=");
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.target, "/api/v1/me/mfa/setup");
+    assert_eq!(bearer(&request), Some("Bearer tok"));
+    assert!(request.body.is_empty());
+}
+
+#[test]
+fn enabling_and_disabling_the_second_factor_send_their_bodies() {
+    let (address, requests) = serve(vec![json(200, USER_JSON), json(200, USER_JSON)]);
+    let api = api(&address, Some("tok"), Locale::Es);
+    assert!(api.mfa_enable("123456").unwrap().mfa_enabled);
+    let enable = requests.recv().unwrap();
+    assert_eq!(enable.method, "POST");
+    assert_eq!(enable.target, "/api/v1/me/mfa/enable");
+    assert_eq!(body_of(&enable), serde_json::json!({"code": "123456"}));
+    api.mfa_disable("secret123", "654321").unwrap();
+    let disable = requests.recv().unwrap();
+    assert_eq!(disable.method, "POST");
+    assert_eq!(disable.target, "/api/v1/me/mfa/disable");
+    assert_eq!(
+        body_of(&disable),
+        serde_json::json!({"password": "secret123", "code": "654321"})
+    );
+}

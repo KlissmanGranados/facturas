@@ -13,10 +13,12 @@ use super::selection::Selection;
 use super::theme::{self, ACCOUNT_BAR_HEIGHT, NAV_HEIGHT, Palette, SPACE_MD, SPACE_SM};
 use super::widgets;
 use crate::application::expiry::{ExpiryState, countdown, expiry_state};
+use crate::application::login_flow::LoginFlow;
 use crate::application::ports::{AppResult, DocumentPort};
+use crate::application::security::SecurityState;
 use crate::application::{
-    AccountService, AppError, AuthService, ClientService, ExportService, InvoiceService, Session,
-    SettingsService, TaxService, UserService, WithholdingService,
+    AccountService, AppError, AuthService, ClientService, ExportService, InvoiceService,
+    SecurityService, Session, SettingsService, SignIn, TaxService, UserService, WithholdingService,
 };
 use crate::domain::export::ReloadOutage;
 use crate::domain::{
@@ -190,6 +192,10 @@ pub(crate) struct LoginState {
     pub password: String,
     pub locale: Locale,
     pub error: Option<String>,
+    /// Which step the login is on (password, authenticator code, recovery).
+    pub flow: LoginFlow,
+    /// The code typed in the second step.
+    pub code: String,
 }
 
 #[derive(Default)]
@@ -226,6 +232,7 @@ pub struct Services {
     pub withholdings: WithholdingService,
     pub accounts: AccountService,
     pub users: UserService,
+    pub security: SecurityService,
     pub documents: Rc<dyn DocumentPort>,
 }
 
@@ -239,6 +246,7 @@ pub struct FacturadorApp {
     pub(crate) withholding_service: WithholdingService,
     pub(crate) account_service: AccountService,
     pub(crate) user_service: UserService,
+    pub(crate) security_service: SecurityService,
     pub(crate) documents: Rc<dyn DocumentPort>,
 
     pub(crate) session: Option<Session>,
@@ -284,6 +292,8 @@ pub struct FacturadorApp {
     pub(crate) sharing: SharingState,
     pub(crate) users: UsersState,
     pub(crate) exports: ExportsState,
+    pub(crate) security: SecurityState,
+    pub(crate) security_qr: Option<egui::TextureHandle>,
     toasts: Vec<Toast>,
     allow_close: bool,
 }
@@ -327,6 +337,7 @@ impl FacturadorApp {
             withholding_service: services.withholdings,
             account_service: services.accounts,
             user_service: services.users,
+            security_service: services.security,
             documents: services.documents,
             session: None,
             login: LoginState {
@@ -335,6 +346,8 @@ impl FacturadorApp {
                 password: String::new(),
                 locale,
                 error: None,
+                flow: LoginFlow::default(),
+                code: String::new(),
             },
             own_settings: settings.clone(),
             settings_draft: settings.clone(),
@@ -370,6 +383,8 @@ impl FacturadorApp {
             sharing: SharingState::default(),
             users: UsersState::default(),
             exports: ExportsState::default(),
+            security: SecurityState::default(),
+            security_qr: None,
             toasts: Vec::new(),
             allow_close: false,
         };
@@ -431,10 +446,78 @@ impl FacturadorApp {
         );
         self.login.password.clear();
         match result {
-            Ok((session, own)) => self.enter_session(ctx, session, own),
+            Ok(SignIn::Done(session, own)) => self.enter_session(ctx, session, *own),
+            Ok(SignIn::Mfa(challenge)) => {
+                self.login.flow = LoginFlow::challenged(challenge);
+                self.login.code.clear();
+                self.login.error = None;
+            }
             Err(error) => self.login.error = Some(error_text(&error)),
         }
         self.notify_persistence();
+    }
+
+    /// Second step of the login: the authenticator code, or (after the user
+    /// lost it) the code sent by email.
+    pub(crate) fn submit_second_factor(&mut self, ctx: &egui::Context) {
+        let Some(token) = self.login.flow.token().map(str::to_string) else {
+            return;
+        };
+        let (url, code, locale) = (
+            self.login.server_url.clone(),
+            self.login.code.clone(),
+            self.login.locale,
+        );
+        if matches!(self.login.flow, LoginFlow::Recovery { .. }) {
+            match self.auth.recover(&url, &token, &code, locale) {
+                Ok(recovered) => {
+                    self.enter_session(ctx, recovered.session, recovered.settings);
+                    if recovered.mfa_reset {
+                        self.security.notice = Some(t(keys::SECURITY_MFA_RESET_NOTICE));
+                        self.view = View::Settings;
+                    }
+                }
+                Err(error) => self.second_factor_failed(&error),
+            }
+        } else {
+            match self.auth.login_mfa(&url, &token, &code, locale) {
+                Ok((session, own)) => self.enter_session(ctx, session, own),
+                Err(error) => self.second_factor_failed(&error),
+            }
+        }
+        self.notify_persistence();
+    }
+
+    /// Asks the server to email the recovery code.
+    pub(crate) fn send_recovery_email(&mut self) {
+        let Some(token) = self.login.flow.token().map(str::to_string) else {
+            return;
+        };
+        self.login.flow = std::mem::take(&mut self.login.flow).lost_factor();
+        self.login.code.clear();
+        match self.auth.send_recovery_email(&token) {
+            Ok(sent) => {
+                self.login.flow = std::mem::take(&mut self.login.flow).email_sent(sent.email_hint);
+                self.login.error = None;
+            }
+            Err(error) => self.second_factor_failed(&error),
+        }
+    }
+
+    pub(crate) fn back_in_login(&mut self) {
+        self.login.flow = std::mem::take(&mut self.login.flow).back();
+        self.login.code.clear();
+        self.login.error = None;
+    }
+
+    fn second_factor_failed(&mut self, error: &AppError) {
+        if error.is_unauthorized() {
+            self.login.flow = std::mem::take(&mut self.login.flow).token_invalid();
+            self.login.code.clear();
+            self.login.error = Some(t(keys::LOGIN_MFA_TOKEN_INVALID));
+        } else {
+            self.login.error = Some(error_text(error));
+        }
     }
 
     /// Picks up the session kept from the last run, when it is still valid.
@@ -454,6 +537,10 @@ impl FacturadorApp {
 
     fn enter_session(&mut self, ctx: &egui::Context, session: Session, own: AppSettings) {
         self.login.error = None;
+        self.login.flow = LoginFlow::default();
+        self.login.code.clear();
+        self.security = SecurityState::default();
+        self.security_qr = None;
         self.apply_locale(own.locale);
         self.palette = theme::apply(ctx, own.theme);
         self.own_settings = own.clone();
@@ -585,6 +672,10 @@ impl FacturadorApp {
         self.confirm = None;
         self.editor = EditorState::new(Invoice::new());
         self.view = View::Dashboard;
+        self.security = SecurityState::default();
+        self.security_qr = None;
+        self.login.flow = LoginFlow::default();
+        self.login.code.clear();
     }
 
     fn clear_account_state(&mut self) {

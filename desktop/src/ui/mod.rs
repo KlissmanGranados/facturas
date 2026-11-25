@@ -4,6 +4,7 @@ mod document;
 mod icons;
 mod ids;
 mod labels;
+mod qr;
 mod selection;
 mod theme;
 pub(crate) mod views;
