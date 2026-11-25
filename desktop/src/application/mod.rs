@@ -1,3 +1,4 @@
+pub mod banks;
 pub mod error;
 pub mod expiry;
 pub mod login_flow;
@@ -9,6 +10,7 @@ pub mod session;
 #[cfg(test)]
 pub mod fakes;
 
+pub use banks::BankService;
 pub use error::AppError;
 pub use security::SecurityService;
 pub use services::{

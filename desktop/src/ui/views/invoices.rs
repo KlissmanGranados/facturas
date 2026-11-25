@@ -585,6 +585,10 @@ impl FacturadorApp {
                             });
                     });
 
+                if let Some(id) = invoice.id {
+                    self.detail_recon_section(ui, id);
+                }
+
                 if !attachments.is_empty() {
                     ui.add_space(SPACE_MD);
                     ui.horizontal_wrapped(|ui| {

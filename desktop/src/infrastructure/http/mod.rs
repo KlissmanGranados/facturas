@@ -1,3 +1,4 @@
+pub mod bank_dto;
 pub mod dto;
 pub mod routes;
 
@@ -14,6 +15,10 @@ use reqwest::blocking::{Client as HttpClient, RequestBuilder, Response, multipar
 use reqwest::header::{ACCEPT_LANGUAGE, AUTHORIZATION};
 use serde::de::DeserializeOwned;
 
+use self::bank_dto::{
+    BankAccountDto, BankAccountRequest, BankLinkRequest, BankLinksDto, BankMovementDto,
+    ImportPreviewDto, MovementStatusRequest, StatementImportDto,
+};
 use self::dto::{
     AccountDto, AttachmentDto, BackupDto, BackupSettingsDto, BackupSettingsRequest, ClientDto,
     ClientInput, CodeRequest, EmailCodeSentDto, EmailRequest, ErrorEnvelope, ExportDto,
@@ -24,9 +29,13 @@ use self::dto::{
 };
 use crate::application::AppError;
 use crate::application::ports::{
-    AccountPort, AppResult, AttachmentPort, AuthPort, BackupPort, ClientPort, ConnectionPort,
-    EmailCodeSent, ExportPort, InvoicePort, LoginOutcome, LoginResult, MfaSetup, RecoveredLogin,
-    SecurityPort, SettingsPort, TaxPort, UserPort, WithholdingPort,
+    AccountPort, AppResult, AttachmentPort, AuthPort, BackupPort, BankPort, ClientPort,
+    ConnectionPort, EmailCodeSent, ExportPort, InvoicePort, LoginOutcome, LoginResult, MfaSetup,
+    RecoveredLogin, SecurityPort, SettingsPort, TaxPort, UserPort, WithholdingPort,
+};
+use crate::domain::bank::{
+    BankAccount, BankMovement, ImportPreview, InvoiceLinks, LinkRequest, MovementFilter,
+    MovementStatus, StatementImport,
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
@@ -682,5 +691,169 @@ impl SettingsPort for HttpApi {
             &SettingsDto::from(settings),
         )
         .map(AppSettings::from)
+    }
+}
+
+impl HttpApi {
+    fn statement_form(file: &std::path::Path) -> AppResult<multipart::Form> {
+        multipart::Form::new()
+            .file(routes::MULTIPART_FILE_FIELD, file)
+            .map_err(|e| AppError::LocalFile {
+                detail: format!("{}: {e}", file.display()),
+            })
+    }
+}
+
+impl BankPort for HttpApi {
+    fn list_bank_accounts(&self, account_id: i64) -> AppResult<Vec<BankAccount>> {
+        let items: Vec<BankAccountDto> =
+            self.get(&routes::account(account_id, routes::BANK_ACCOUNTS))?;
+        Ok(items.into_iter().map(BankAccount::from).collect())
+    }
+
+    fn create_bank_account(&self, account_id: i64, bank: &BankAccount) -> AppResult<BankAccount> {
+        self.write::<_, BankAccountDto>(
+            Method::POST,
+            &routes::account(account_id, routes::BANK_ACCOUNTS),
+            &BankAccountRequest::from(bank),
+        )
+        .map(BankAccount::from)
+    }
+
+    fn update_bank_account(&self, account_id: i64, bank: &BankAccount) -> AppResult<BankAccount> {
+        let id = bank.id.ok_or(AppError::UnexpectedResponse { status: 0 })?;
+        self.write::<_, BankAccountDto>(
+            Method::PUT,
+            &routes::account_item(account_id, routes::BANK_ACCOUNTS, id),
+            &BankAccountRequest::from(bank),
+        )
+        .map(BankAccount::from)
+    }
+
+    fn delete_bank_account(&self, account_id: i64, bank_account_id: i64) -> AppResult<()> {
+        self.delete(&routes::account_item(
+            account_id,
+            routes::BANK_ACCOUNTS,
+            bank_account_id,
+        ))
+    }
+
+    fn list_statements(
+        &self,
+        account_id: i64,
+        bank_account_id: i64,
+    ) -> AppResult<Vec<StatementImport>> {
+        let items: Vec<StatementImportDto> =
+            self.get(&routes::statements(account_id, bank_account_id))?;
+        Ok(items.into_iter().map(StatementImport::from).collect())
+    }
+
+    fn delete_statement(&self, account_id: i64, statement_id: i64) -> AppResult<()> {
+        self.delete(&routes::account_item(
+            account_id,
+            routes::STATEMENTS,
+            statement_id,
+        ))
+    }
+
+    fn preview_statement(
+        &self,
+        account_id: i64,
+        bank_account_id: i64,
+        file: &std::path::Path,
+    ) -> AppResult<ImportPreview> {
+        let builder = self
+            .request(
+                Method::POST,
+                &routes::statements(account_id, bank_account_id),
+            )?
+            .query(&[(routes::QUERY_DRY_RUN, "true")])
+            .multipart(Self::statement_form(file)?);
+        Self::read::<ImportPreviewDto>(self.send(builder)?).map(ImportPreview::from)
+    }
+
+    fn import_statement(
+        &self,
+        account_id: i64,
+        bank_account_id: i64,
+        file: &std::path::Path,
+    ) -> AppResult<StatementImport> {
+        let builder = self
+            .request(
+                Method::POST,
+                &routes::statements(account_id, bank_account_id),
+            )?
+            .multipart(Self::statement_form(file)?);
+        Self::read::<StatementImportDto>(self.send(builder)?).map(StatementImport::from)
+    }
+
+    fn list_movements(
+        &self,
+        account_id: i64,
+        filter: &MovementFilter,
+    ) -> AppResult<Vec<BankMovement>> {
+        let numbers: Vec<(&str, String)> = [
+            ("bank_account_id", filter.bank_account_id),
+            ("limit", filter.limit),
+            ("offset", filter.offset),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|v| (name, v.to_string())))
+        .collect();
+        let texts = [
+            ("status", filter.status.map_or("", MovementStatus::as_str)),
+            ("direction", filter.direction.map_or("", |d| d.as_str())),
+            ("q", filter.query.trim()),
+            ("amount", filter.amount.trim()),
+            (routes::QUERY_FROM, filter.date_from.trim()),
+            (routes::QUERY_TO, filter.date_to.trim()),
+        ];
+        let query: Vec<(&str, &str)> = texts
+            .into_iter()
+            .filter(|(_, value)| !value.is_empty())
+            .chain(numbers.iter().map(|(name, value)| (*name, value.as_str())))
+            .collect();
+        let items: Vec<BankMovementDto> =
+            self.get_with(&routes::account(account_id, routes::BANK_MOVEMENTS), &query)?;
+        Ok(items.into_iter().map(BankMovement::from).collect())
+    }
+
+    fn set_movement_status(
+        &self,
+        account_id: i64,
+        movement_id: i64,
+        status: MovementStatus,
+    ) -> AppResult<BankMovement> {
+        self.write::<_, BankMovementDto>(
+            Method::PATCH,
+            &routes::account_item(account_id, routes::BANK_MOVEMENTS, movement_id),
+            &MovementStatusRequest {
+                status: status.as_str(),
+            },
+        )
+        .map(BankMovement::from)
+    }
+
+    fn invoice_links(&self, account_id: i64, invoice_id: i64) -> AppResult<InvoiceLinks> {
+        self.get::<BankLinksDto>(&routes::bank_links(account_id, invoice_id))
+            .map(InvoiceLinks::from)
+    }
+
+    fn link_movement(
+        &self,
+        account_id: i64,
+        invoice_id: i64,
+        request: &LinkRequest,
+    ) -> AppResult<InvoiceLinks> {
+        self.write::<_, BankLinksDto>(
+            Method::POST,
+            &routes::bank_links(account_id, invoice_id),
+            &BankLinkRequest::from(request),
+        )
+        .map(InvoiceLinks::from)
+    }
+
+    fn unlink_movement(&self, account_id: i64, invoice_id: i64, movement_id: i64) -> AppResult<()> {
+        self.delete(&routes::bank_link(account_id, invoice_id, movement_id))
     }
 }

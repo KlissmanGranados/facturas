@@ -29,6 +29,11 @@ pub const EXPORT: &str = "/export";
 pub const STATUS: &str = "/status";
 pub const EXPORTS: &str = "/exports";
 pub const DOWNLOAD: &str = "/download";
+pub const BANK_ACCOUNTS: &str = "/bank-accounts";
+pub const BANK_MOVEMENTS: &str = "/bank-movements";
+pub const BANK_LINKS: &str = "/bank-links";
+pub const STATEMENTS: &str = "/statements";
+pub const QUERY_DRY_RUN: &str = "dry_run";
 pub const ADMIN_BACKUPS: &str = "/admin/backups";
 pub const ADMIN_BACKUPS_SETTINGS: &str = "/admin/backups/settings";
 
@@ -74,6 +79,24 @@ pub fn attachments(account_id: i64, invoice_id: i64) -> String {
 
 pub fn attachment(account_id: i64, invoice_id: i64, attachment_id: i64) -> String {
     format!("{}/{attachment_id}", attachments(account_id, invoice_id))
+}
+
+pub fn statements(account_id: i64, bank_account_id: i64) -> String {
+    format!(
+        "{}{STATEMENTS}",
+        account_item(account_id, BANK_ACCOUNTS, bank_account_id)
+    )
+}
+
+pub fn bank_links(account_id: i64, invoice_id: i64) -> String {
+    format!(
+        "{}{BANK_LINKS}",
+        account_item(account_id, INVOICES, invoice_id)
+    )
+}
+
+pub fn bank_link(account_id: i64, invoice_id: i64, movement_id: i64) -> String {
+    format!("{}/{movement_id}", bank_links(account_id, invoice_id))
 }
 
 pub fn base_url(server: &str) -> String {
@@ -123,6 +146,14 @@ mod tests {
         assert_eq!(export_download(2, 7), "/accounts/2/exports/7/download");
         assert_eq!(backup(3), "/admin/backups/3");
         assert_eq!(backup_download(3), "/admin/backups/3/download");
+        assert_eq!(statements(2, 3), "/accounts/2/bank-accounts/3/statements");
+        assert_eq!(account_item(2, STATEMENTS, 8), "/accounts/2/statements/8");
+        assert_eq!(bank_links(2, 5), "/accounts/2/invoices/5/bank-links");
+        assert_eq!(bank_link(2, 5, 9), "/accounts/2/invoices/5/bank-links/9");
+        assert_eq!(
+            account_item(2, BANK_MOVEMENTS, 4),
+            "/accounts/2/bank-movements/4"
+        );
         assert_eq!(base_url(" http://h:8080/ "), "http://h:8080/api/v1");
         assert_eq!(base_url("http://h:8080/api/v1"), "http://h:8080/api/v1");
     }

@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use egui::{Button, CornerRadius, DragValue, Frame, Margin, RichText, Stroke, Ui, Vec2};
 
+use std::time::Duration;
+
 use crate::domain::format;
 use crate::domain::invoice::billable_items;
 use crate::domain::{Attachment, Invoice, InvoiceItem, PRESET_CURRENCIES, Tax, Withholding};
@@ -12,6 +14,8 @@ use crate::ui::document::invoice_sheet;
 use crate::ui::theme::{Palette, RADIUS_LG, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
 use crate::ui::widgets::{self, Status};
 use crate::ui::{icons, ids, labels};
+
+const RATE_AGE_REPAINT: Duration = Duration::from_secs(30);
 
 const NUMBER_HINT: &str = "000001";
 const LIST_SEPARATOR: &str = "  ·  ";
@@ -152,6 +156,8 @@ impl FacturadorApp {
                 self.editor_withholdings_card(ui);
                 ui.add_space(SPACE_MD);
                 self.editor_extras_card(ui);
+                ui.add_space(SPACE_MD);
+                self.editor_recon_card(ui);
                 ui.add_space(SPACE_MD);
             });
     }
@@ -410,6 +416,28 @@ impl FacturadorApp {
                 ],
             );
             ui.add(egui::Label::new(RichText::new(source).size(12.5).color(p.text_muted)).wrap());
+            if let Some(age) = self.editor.shown_rate_age_seconds() {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(labels::rate_age_label(age))
+                            .size(12.5)
+                            .color(p.text_muted),
+                    )
+                    .wrap(),
+                );
+                // Keep the label live without user input.
+                ui.ctx().request_repaint_after(RATE_AGE_REPAINT);
+            }
+            if suggestion.stale {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(t(keys::EDITOR_RATE_STALE))
+                            .size(12.5)
+                            .color(p.warning),
+                    )
+                    .wrap(),
+                );
+            }
             ui.add(
                 egui::Label::new(
                     RichText::new(t(keys::EDITOR_RATE_SUGGESTED))

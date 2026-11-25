@@ -3,8 +3,8 @@ use crate::domain::client::{
     DOCUMENT_TYPE_ID_CARD, DOCUMENT_TYPE_NIT, DOCUMENT_TYPE_PASSPORT, DOCUMENT_TYPE_RIF,
 };
 use crate::domain::{
-    ExportStatus, InvoiceDirection, InvoiceStatus, InvoiceWithholding, Locale, RateContext, Role,
-    WithholdingBase, format, prefixed_name,
+    ExportStatus, InvoiceDirection, InvoiceStatus, InvoiceWithholding, Locale, RateAge,
+    RateContext, Role, WithholdingBase, format, prefixed_name,
 };
 use crate::i18n::{keys, t, t_with};
 
@@ -205,10 +205,43 @@ pub fn locale_name(locale: Locale) -> String {
     })
 }
 
+/// "Updated 4 min ago" for a rate of the given age in seconds.
+pub fn rate_age_label(age_seconds: u64) -> String {
+    match RateAge::from_seconds(age_seconds) {
+        RateAge::JustNow => t(keys::EDITOR_RATE_AGE_NOW),
+        RateAge::Minutes(n) => rate_age_count(keys::EDITOR_RATE_AGE_MINUTES, n),
+        RateAge::Hours(n) => rate_age_count(keys::EDITOR_RATE_AGE_HOURS, n),
+        RateAge::Days(n) => rate_age_count(keys::EDITOR_RATE_AGE_DAYS, n),
+    }
+}
+
+fn rate_age_count(key: &str, count: u64) -> String {
+    t_with(key, &[(keys::P_COUNT, &count.to_string())])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::{PRESET_CURRENCIES, RateContext};
+
+    #[test]
+    fn rate_age_label_reads_in_both_languages() {
+        let cases = [
+            (0, "Actualizado hace un momento", "Updated just now"),
+            (59, "Actualizado hace un momento", "Updated just now"),
+            (240, "Actualizado hace 4 min", "Updated 4 min ago"),
+            (3_599, "Actualizado hace 59 min", "Updated 59 min ago"),
+            (7_200, "Actualizado hace 2 h", "Updated 2 h ago"),
+            (259_200, "Actualizado hace 3 d", "Updated 3 d ago"),
+        ];
+        for (seconds, es, en) in cases {
+            crate::i18n::set_locale(Locale::Es);
+            assert_eq!(rate_age_label(seconds), es);
+            crate::i18n::set_locale(Locale::En);
+            assert_eq!(rate_age_label(seconds), en);
+        }
+        crate::i18n::set_locale(Locale::Es);
+    }
 
     fn islr(subtrahend: Option<f64>, base: WithholdingBase) -> InvoiceWithholding {
         InvoiceWithholding {

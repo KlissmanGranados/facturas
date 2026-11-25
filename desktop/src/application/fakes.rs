@@ -3,10 +3,14 @@ use std::path::{Path, PathBuf};
 
 use super::AppError;
 use super::ports::{
-    AccountPort, AppResult, AttachmentPort, AuthPort, BackupPort, ClientPort, ConnectionPort,
-    DocumentPort, EmailCodeSent, ExportPort, InvoicePort, LoginOutcome, LoginResult, MfaChallenge,
-    MfaSetup, RecoveredLogin, SecurityPort, SessionStore, SettingsPort, StoreError, StoredSession,
-    TaxPort, UserPort, WithholdingPort,
+    AccountPort, AppResult, AttachmentPort, AuthPort, BackupPort, BankPort, ClientPort,
+    ConnectionPort, DocumentPort, EmailCodeSent, ExportPort, InvoicePort, LoginOutcome,
+    LoginResult, MfaChallenge, MfaSetup, RecoveredLogin, SecurityPort, SessionStore, SettingsPort,
+    StoreError, StoredSession, TaxPort, UserPort, WithholdingPort,
+};
+use crate::domain::bank::{
+    BankAccount, BankMovement, ImportPreview, ImportStatus, InvoiceLinks, LinkRequest,
+    MovementFilter, MovementStatus, StatementImport,
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, ExportStatus,
@@ -70,6 +74,19 @@ pub enum Call {
     CreateBackup,
     DownloadBackup(i64),
     DeleteBackup(i64),
+    ListBankAccounts(i64),
+    CreateBankAccount(i64, BankAccount),
+    UpdateBankAccount(i64, BankAccount),
+    DeleteBankAccount(i64, i64),
+    ListStatements(i64, i64),
+    DeleteStatement(i64, i64),
+    PreviewStatement(i64, i64, PathBuf),
+    ImportStatement(i64, i64, PathBuf),
+    ListMovements(i64, MovementFilter),
+    SetMovementStatus(i64, i64, MovementStatus),
+    InvoiceLinks(i64, i64),
+    LinkMovement(i64, i64, LinkRequest),
+    UnlinkMovement(i64, i64, i64),
     ListAttachments(i64, i64),
     Upload(i64, i64, Vec<PathBuf>),
     Download(i64, i64, i64),
@@ -92,6 +109,10 @@ pub struct FakeApi {
     pub expires_at: RefCell<String>,
     pub settings: RefCell<AppSettings>,
     pub suggestion: RefCell<Option<RateSuggestion>>,
+    /// What the movements list answers.
+    pub movements: RefCell<Vec<BankMovement>>,
+    /// What the invoice links answer.
+    pub links: RefCell<InvoiceLinks>,
 }
 
 pub fn user(id: i64, username: &str) -> User {
@@ -125,6 +146,24 @@ pub fn export(id: i64, status: ExportStatus) -> Export {
         file_name: format!("facturador-{id}.zip"),
         invoice_count: 1,
         ..Export::default()
+    }
+}
+
+pub fn bank_movement(
+    id: i64,
+    booked_on: &str,
+    amount_cents: i64,
+    status: MovementStatus,
+) -> BankMovement {
+    BankMovement {
+        id,
+        bank_account_id: 1,
+        booked_on: booked_on.into(),
+        reference: format!("{id:06}"),
+        description: String::new(),
+        amount_cents,
+        status,
+        linked_invoice_id: None,
     }
 }
 
@@ -607,6 +646,114 @@ impl ExportPort for FakeApi {
 
     fn delete_export(&self, account_id: i64, export_id: i64) -> AppResult<()> {
         self.record(Call::DeleteExport(account_id, export_id))
+    }
+}
+
+impl BankPort for FakeApi {
+    fn list_bank_accounts(&self, account_id: i64) -> AppResult<Vec<BankAccount>> {
+        self.record(Call::ListBankAccounts(account_id))?;
+        Ok(Vec::new())
+    }
+
+    fn create_bank_account(&self, account_id: i64, bank: &BankAccount) -> AppResult<BankAccount> {
+        self.record(Call::CreateBankAccount(account_id, bank.clone()))?;
+        Ok(BankAccount {
+            id: Some(Self::CREATED_ID),
+            ..bank.clone()
+        })
+    }
+
+    fn update_bank_account(&self, account_id: i64, bank: &BankAccount) -> AppResult<BankAccount> {
+        self.record(Call::UpdateBankAccount(account_id, bank.clone()))?;
+        Ok(bank.clone())
+    }
+
+    fn delete_bank_account(&self, account_id: i64, bank_account_id: i64) -> AppResult<()> {
+        self.record(Call::DeleteBankAccount(account_id, bank_account_id))
+    }
+
+    fn list_statements(
+        &self,
+        account_id: i64,
+        bank_account_id: i64,
+    ) -> AppResult<Vec<StatementImport>> {
+        self.record(Call::ListStatements(account_id, bank_account_id))?;
+        Ok(Vec::new())
+    }
+
+    fn delete_statement(&self, account_id: i64, statement_id: i64) -> AppResult<()> {
+        self.record(Call::DeleteStatement(account_id, statement_id))
+    }
+
+    fn preview_statement(
+        &self,
+        account_id: i64,
+        bank_account_id: i64,
+        file: &Path,
+    ) -> AppResult<ImportPreview> {
+        self.record(Call::PreviewStatement(
+            account_id,
+            bank_account_id,
+            file.to_path_buf(),
+        ))?;
+        Ok(ImportPreview::default())
+    }
+
+    fn import_statement(
+        &self,
+        account_id: i64,
+        bank_account_id: i64,
+        file: &Path,
+    ) -> AppResult<StatementImport> {
+        self.record(Call::ImportStatement(
+            account_id,
+            bank_account_id,
+            file.to_path_buf(),
+        ))?;
+        Ok(StatementImport {
+            id: Self::CREATED_ID,
+            bank_account_id,
+            status: ImportStatus::Completed,
+            ..StatementImport::default()
+        })
+    }
+
+    fn list_movements(
+        &self,
+        account_id: i64,
+        filter: &MovementFilter,
+    ) -> AppResult<Vec<BankMovement>> {
+        self.record(Call::ListMovements(account_id, filter.clone()))?;
+        Ok(self.movements.borrow().clone())
+    }
+
+    fn set_movement_status(
+        &self,
+        account_id: i64,
+        movement_id: i64,
+        status: MovementStatus,
+    ) -> AppResult<BankMovement> {
+        self.record(Call::SetMovementStatus(account_id, movement_id, status))?;
+        Ok(bank_movement(movement_id, "2026-11-30", 0, status))
+    }
+
+    fn invoice_links(&self, account_id: i64, invoice_id: i64) -> AppResult<InvoiceLinks> {
+        self.record(Call::InvoiceLinks(account_id, invoice_id))?;
+        Ok(self.links.borrow().clone())
+    }
+
+    fn link_movement(
+        &self,
+        account_id: i64,
+        invoice_id: i64,
+        request: &LinkRequest,
+    ) -> AppResult<InvoiceLinks> {
+        self.record(Call::LinkMovement(account_id, invoice_id, request.clone()))?;
+        Ok(self.links.borrow().clone())
+    }
+
+    fn unlink_movement(&self, account_id: i64, invoice_id: i64, movement_id: i64) -> AppResult<()> {
+        self.record(Call::UnlinkMovement(account_id, invoice_id, movement_id))
     }
 }
 

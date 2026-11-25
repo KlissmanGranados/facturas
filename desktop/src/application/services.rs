@@ -16,7 +16,7 @@ use crate::domain::{
 /// Wall clock format sent as `local_timestamp` when requesting an export.
 pub const LOCAL_TIMESTAMP_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 
-fn ensure_writable(account: &AccountAccess) -> AppResult<()> {
+pub(super) fn ensure_writable(account: &AccountAccess) -> AppResult<()> {
     if account.is_writable() {
         Ok(())
     } else {
@@ -922,6 +922,8 @@ mod tests {
             source: "BCV".into(),
             source_url: "https://www.bcv.org.ve/".into(),
             fetched_at: "2026-11-25T12:00:00Z".into(),
+            age_seconds: None,
+            stale: false,
         }
     }
 

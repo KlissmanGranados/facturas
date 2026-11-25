@@ -11,15 +11,16 @@ use super::ids;
 use super::labels;
 use super::selection::Selection;
 use super::theme::{self, ACCOUNT_BAR_HEIGHT, NAV_HEIGHT, Palette, SPACE_MD, SPACE_SM};
+use super::views::{BanksState, ReconState};
 use super::widgets;
 use crate::application::expiry::{ExpiryState, countdown, expiry_state};
 use crate::application::login_flow::LoginFlow;
 use crate::application::ports::{AppResult, DocumentPort};
 use crate::application::security::SecurityState;
 use crate::application::{
-    AccountService, AppError, AuthService, BackupService, ClientService, ExportService,
-    InvoiceService, SecurityService, Session, SettingsService, SignIn, TaxService, UserService,
-    WithholdingService,
+    AccountService, AppError, AuthService, BackupService, BankService, ClientService,
+    ExportService, InvoiceService, SecurityService, Session, SettingsService, SignIn, TaxService,
+    UserService, WithholdingService,
 };
 use crate::domain::export::ReloadOutage;
 use crate::domain::{
@@ -46,6 +47,7 @@ pub(crate) enum View {
     Clients,
     Taxes,
     Withholdings,
+    Banks,
     Sharing,
     Users,
     Backups,
@@ -78,6 +80,10 @@ pub(crate) enum ConfirmAction {
     DeleteWithholding(i64),
     DeleteExport(i64),
     DeleteBackup(i64),
+    DeleteBankAccount(i64),
+    DeleteStatement(i64),
+    /// An invoice and the movement to unlink from it.
+    UnlinkMovement(i64, i64),
     RevokeReader(i64),
     DiscardDraft(AfterDiscard),
 }
@@ -106,6 +112,8 @@ pub(crate) struct EditorState {
     pub error: Option<String>,
     /// Automatic suggestion that filled the rate, kept for its source line.
     pub rate_suggestion: Option<RateSuggestion>,
+    /// When the suggestion was received; the age label counts from here.
+    pub rate_received_at: Option<Instant>,
     /// The last automatic lookup failed: the rate is entered by hand.
     pub rate_unavailable: bool,
     snapshot: (Invoice, Vec<InvoiceItem>),
@@ -126,6 +134,7 @@ impl EditorState {
             client_query: String::new(),
             error: None,
             rate_suggestion: None,
+            rate_received_at: None,
             rate_unavailable: false,
         }
     }
@@ -146,6 +155,7 @@ impl EditorState {
             client_query: String::new(),
             error: None,
             rate_suggestion: None,
+            rate_received_at: None,
             rate_unavailable: false,
         }
     }
@@ -158,18 +168,27 @@ impl EditorState {
     /// while the field still holds its value (see `shown_suggestion`).
     pub fn apply_rate_fill(&mut self, fill: RateFill) {
         self.rate_suggestion = None;
+        self.rate_received_at = None;
         self.rate_unavailable = false;
         match fill {
             RateFill::Same => self.invoice.exchange_rate = 1.0,
             RateFill::Suggested(suggestion) => {
                 self.invoice.exchange_rate = suggestion.rate;
                 self.rate_suggestion = Some(suggestion);
+                self.rate_received_at = Some(Instant::now());
             }
             RateFill::Manual => {
                 self.invoice.exchange_rate = 0.0;
                 self.rate_unavailable = true;
             }
         }
+    }
+
+    /// Age in seconds of the shown suggestion: the server age plus the time
+    /// elapsed since it was received (monotonic clock, never `fetched_at`).
+    pub fn shown_rate_age_seconds(&self) -> Option<u64> {
+        let elapsed = self.rate_received_at?.elapsed().as_secs();
+        self.shown_suggestion()?.age_seconds_at(elapsed)
     }
 
     /// The suggestion, only while the rate field still equals it: editing
@@ -279,6 +298,7 @@ pub struct Services {
     pub invoices: InvoiceService,
     pub exports: ExportService,
     pub backups: BackupService,
+    pub banks: BankService,
     pub settings: SettingsService,
     pub taxes: TaxService,
     pub withholdings: WithholdingService,
@@ -294,6 +314,7 @@ pub struct FacturadorApp {
     pub(crate) invoice_service: InvoiceService,
     pub(crate) export_service: ExportService,
     pub(crate) backup_service: BackupService,
+    pub(crate) bank_service: BankService,
     pub(crate) settings_service: SettingsService,
     pub(crate) tax_service: TaxService,
     pub(crate) withholding_service: WithholdingService,
@@ -346,6 +367,8 @@ pub struct FacturadorApp {
     pub(crate) users: UsersState,
     pub(crate) exports: ExportsState,
     pub(crate) backups: BackupsState,
+    pub(crate) banks: BanksState,
+    pub(crate) recon: ReconState,
     pub(crate) security: SecurityState,
     pub(crate) security_qr: Option<egui::TextureHandle>,
     toasts: Vec<Toast>,
@@ -353,6 +376,11 @@ pub struct FacturadorApp {
 }
 
 pub(crate) fn error_text(error: &AppError) -> String {
+    if let AppError::Server { code, .. } = error
+        && let Some(key) = crate::domain::bank::error_key(code)
+    {
+        return t(key);
+    }
     match error.server_message() {
         Some(message) if !message.trim().is_empty() => message.to_string(),
         _ => {
@@ -387,6 +415,7 @@ impl FacturadorApp {
             invoice_service: services.invoices,
             export_service: services.exports,
             backup_service: services.backups,
+            bank_service: services.banks,
             settings_service: services.settings,
             tax_service: services.taxes,
             withholding_service: services.withholdings,
@@ -439,6 +468,8 @@ impl FacturadorApp {
             users: UsersState::default(),
             exports: ExportsState::default(),
             backups: BackupsState::default(),
+            banks: BanksState::default(),
+            recon: ReconState::default(),
             security: SecurityState::default(),
             security_qr: None,
             toasts: Vec::new(),
@@ -726,6 +757,8 @@ impl FacturadorApp {
         self.sharing = SharingState::default();
         self.users = UsersState::default();
         self.backups = BackupsState::default();
+        self.banks = BanksState::default();
+        self.recon = ReconState::default();
         self.confirm = None;
         self.editor = EditorState::new(Invoice::new());
         self.view = View::Dashboard;
@@ -759,6 +792,8 @@ impl FacturadorApp {
         self.withholding_form = None;
         self.detail = None;
         self.exports = ExportsState::default();
+        self.banks = BanksState::default();
+        self.recon = ReconState::default();
     }
 
     pub(crate) fn switch_account(&mut self, account_id: i64) {
@@ -1039,11 +1074,14 @@ impl FacturadorApp {
 
     fn enter_view(&mut self, view: View) {
         self.view = view;
+        self.recon.picker = None;
+        self.recon.mismatch = None;
         match view {
             View::Sharing => self.load_sharing(),
             View::Users => self.load_users(),
             View::Exports => self.load_exports(),
             View::Backups => self.backups = BackupsState::default(),
+            View::Banks => self.load_banks(),
             _ => {}
         }
     }
@@ -1107,6 +1145,7 @@ impl FacturadorApp {
             return;
         }
         let suggested = self.next_number.clone();
+        self.recon = ReconState::default();
         self.editor = EditorState::editing(invoice, attachments, suggested);
         self.detail = None;
         self.view = View::Editor;
@@ -1223,6 +1262,11 @@ impl FacturadorApp {
                 }
                 self.load_backups();
             }
+            ConfirmAction::DeleteBankAccount(id) => self.delete_bank_account(id),
+            ConfirmAction::DeleteStatement(id) => self.delete_statement(id),
+            ConfirmAction::UnlinkMovement(invoice_id, movement_id) => {
+                self.unlink_movement(invoice_id, movement_id)
+            }
             ConfirmAction::RevokeReader(reader_id) => {
                 let result = self.account_service.revoke(reader_id);
                 if self.take(result).is_some() {
@@ -1266,6 +1310,7 @@ impl FacturadorApp {
         let attachments = self.invoice_service.attachments(&account, id);
         let attachments = self.take(attachments).unwrap_or_default();
         if self.session.is_some() {
+            self.recon = ReconState::default();
             self.detail = Some(DetailState {
                 invoice,
                 attachments,
@@ -1317,6 +1362,22 @@ impl FacturadorApp {
         }
     }
 
+    /// Updates every loaded copy of the invoice with a status changed on the
+    /// server.
+    pub(crate) fn sync_invoice_status(&mut self, invoice_id: i64, status: InvoiceStatus) {
+        for invoice in self
+            .invoices
+            .iter_mut()
+            .chain(self.received_invoices.iter_mut())
+            .chain(self.invoice_results.iter_mut())
+            .chain(self.detail.as_mut().map(|d| &mut d.invoice))
+            .filter(|i| i.id == Some(invoice_id))
+        {
+            invoice.status = status;
+        }
+        self.editor.sync_status(invoice_id, status);
+    }
+
     /// Changes the payment status and updates every loaded copy of the invoice.
     pub(crate) fn set_invoice_status(&mut self, invoice_id: i64, status: InvoiceStatus) {
         let Some(account) = self.account() else {
@@ -1328,16 +1389,7 @@ impl FacturadorApp {
         let Some(updated) = self.take(result) else {
             return;
         };
-        for invoice in self
-            .invoices
-            .iter_mut()
-            .chain(self.invoice_results.iter_mut())
-            .chain(self.detail.as_mut().map(|d| &mut d.invoice))
-            .filter(|i| i.id == Some(invoice_id))
-        {
-            invoice.status = updated.status;
-        }
-        self.editor.sync_status(invoice_id, updated.status);
+        self.sync_invoice_status(invoice_id, updated.status);
         self.toast_ok(t_with(
             keys::TOAST_STATUS_UPDATED,
             &[
@@ -1454,6 +1506,7 @@ impl FacturadorApp {
                     (NavEntry::Tab(View::Clients), t(keys::NAV_CLIENTS)),
                     (NavEntry::Tab(View::Taxes), t(keys::NAV_TAXES)),
                     (NavEntry::Tab(View::Withholdings), t(keys::NAV_WITHHOLDINGS)),
+                    (NavEntry::Tab(View::Banks), t(keys::NAV_BANKS)),
                     (NavEntry::Tab(View::Sharing), t(keys::NAV_SHARING)),
                 ];
                 if self.is_admin() {
@@ -1858,6 +1911,7 @@ impl FacturadorApp {
                                     View::Sharing => self.sharing_view(ui),
                                     View::Users => self.users_view(ui),
                                     View::Backups => self.backups_view(ui),
+                                    View::Banks => self.banks_view(ui),
                                     View::Settings => self.settings_view(ui),
                                 }
                                 ui.add_space(SPACE_MD);
@@ -1870,9 +1924,14 @@ impl FacturadorApp {
             self.client_form_modal(ctx);
             self.tax_form_modal(ctx);
             self.withholding_form_modal(ctx);
+            self.bank_account_form_modal(ctx);
+            self.bank_import_modal(ctx);
+            self.recon_modals(ctx);
             if self.client_form.is_none()
                 && self.tax_form.is_none()
                 && self.withholding_form.is_none()
+                && self.banks.account_form.is_none()
+                && self.banks.import.is_none()
             {
                 self.detail_modal(ctx);
             }
@@ -1937,7 +1996,25 @@ mod editor_rate_tests {
             source: "BCV".into(),
             source_url: "https://www.bcv.org.ve/".into(),
             fetched_at: "2026-11-25T12:00:00Z".into(),
+            age_seconds: None,
+            stale: false,
         }
+    }
+
+    #[test]
+    fn shown_age_counts_from_receipt_and_needs_the_server_age() {
+        let mut editor = EditorState::new(Invoice::new());
+        let mut aged = quote(36.5);
+        aged.age_seconds = Some(240);
+        editor.apply_rate_fill(RateFill::Suggested(aged));
+        let age = editor.shown_rate_age_seconds().unwrap();
+        assert!((240..245).contains(&age));
+        editor.rate_received_at = Some(Instant::now() - Duration::from_secs(60));
+        assert!(editor.shown_rate_age_seconds().unwrap() >= 300);
+        editor.invoice.exchange_rate = 40.0;
+        assert_eq!(editor.shown_rate_age_seconds(), None);
+        editor.apply_rate_fill(RateFill::Suggested(quote(36.5)));
+        assert_eq!(editor.shown_rate_age_seconds(), None);
     }
 
     #[test]

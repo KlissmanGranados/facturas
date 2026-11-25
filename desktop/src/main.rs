@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use application::ports::DocumentPort;
 use application::{
-    AccountService, AuthService, BackupService, ClientService, ExportService, InvoiceService,
-    SecurityService, SettingsService, TaxService, UserService, WithholdingService,
+    AccountService, AuthService, BackupService, BankService, ClientService, ExportService,
+    InvoiceService, SecurityService, SettingsService, TaxService, UserService, WithholdingService,
 };
 use domain::Locale;
 use infrastructure::{HttpApi, KeyringStore, LocalFiles};
@@ -42,6 +42,7 @@ fn services() -> Result<ui::Services, String> {
         invoices: InvoiceService::new(api.clone(), api.clone(), documents.clone()),
         exports: ExportService::new(api.clone(), documents.clone()),
         backups: BackupService::new(api.clone(), documents.clone()),
+        banks: BankService::new(api.clone()),
         settings: SettingsService::new(api.clone()),
         taxes: TaxService::new(api.clone()),
         withholdings: WithholdingService::new(api.clone()),

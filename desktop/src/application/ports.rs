@@ -1,6 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use super::AppError;
+use crate::domain::bank::{
+    BankAccount, BankMovement, ImportPreview, InvoiceLinks, LinkRequest, MovementFilter,
+    MovementStatus, StatementImport,
+};
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
     InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, RateSuggestion, Tax, User,
@@ -208,6 +212,57 @@ pub trait BackupPort {
     /// The `.tar.gz` of a succeeded backup.
     fn download_backup(&self, backup_id: i64) -> AppResult<Vec<u8>>;
     fn delete_backup(&self, backup_id: i64) -> AppResult<()>;
+}
+
+/// Bank accounts, statement imports, movements and invoice reconciliation.
+/// Reads are open to readers; writes are owner only on the server.
+pub trait BankPort {
+    fn list_bank_accounts(&self, account_id: i64) -> AppResult<Vec<BankAccount>>;
+    fn create_bank_account(&self, account_id: i64, bank: &BankAccount) -> AppResult<BankAccount>;
+    fn update_bank_account(&self, account_id: i64, bank: &BankAccount) -> AppResult<BankAccount>;
+    fn delete_bank_account(&self, account_id: i64, bank_account_id: i64) -> AppResult<()>;
+    /// The import history of a bank account, newest first.
+    fn list_statements(
+        &self,
+        account_id: i64,
+        bank_account_id: i64,
+    ) -> AppResult<Vec<StatementImport>>;
+    fn delete_statement(&self, account_id: i64, statement_id: i64) -> AppResult<()>;
+    /// Parses the file and reports what an import would do (`dry_run=true`);
+    /// nothing is stored.
+    fn preview_statement(
+        &self,
+        account_id: i64,
+        bank_account_id: i64,
+        file: &Path,
+    ) -> AppResult<ImportPreview>;
+    fn import_statement(
+        &self,
+        account_id: i64,
+        bank_account_id: i64,
+        file: &Path,
+    ) -> AppResult<StatementImport>;
+    fn list_movements(
+        &self,
+        account_id: i64,
+        filter: &MovementFilter,
+    ) -> AppResult<Vec<BankMovement>>;
+    /// Ignores (`Ignored`) or restores (`Unmatched`) a movement.
+    fn set_movement_status(
+        &self,
+        account_id: i64,
+        movement_id: i64,
+        status: MovementStatus,
+    ) -> AppResult<BankMovement>;
+    fn invoice_links(&self, account_id: i64, invoice_id: i64) -> AppResult<InvoiceLinks>;
+    /// Links a movement and answers the invoice's links after it.
+    fn link_movement(
+        &self,
+        account_id: i64,
+        invoice_id: i64,
+        request: &LinkRequest,
+    ) -> AppResult<InvoiceLinks>;
+    fn unlink_movement(&self, account_id: i64, invoice_id: i64, movement_id: i64) -> AppResult<()>;
 }
 
 pub trait AttachmentPort {

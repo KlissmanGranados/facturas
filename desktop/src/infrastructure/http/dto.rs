@@ -834,6 +834,10 @@ pub struct RateSuggestionDto {
     pub source_url: String,
     #[serde(default)]
     pub fetched_at: String,
+    #[serde(default)]
+    pub age_seconds: Option<u64>,
+    #[serde(default)]
+    pub stale: bool,
 }
 
 impl RateSuggestionDto {
@@ -843,6 +847,8 @@ impl RateSuggestionDto {
             source: self.source,
             source_url: self.source_url,
             fetched_at: self.fetched_at,
+            age_seconds: self.age_seconds,
+            stale: self.stale,
         })
     }
 }

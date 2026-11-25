@@ -1,6 +1,7 @@
 pub mod account;
 pub mod attachment;
 pub mod backup;
+pub mod bank;
 pub mod client;
 pub mod currency;
 pub mod exchange_rate;
@@ -19,7 +20,7 @@ pub use attachment::Attachment;
 pub use backup::{Backup, BackupSettings};
 pub use client::Client;
 pub use currency::PRESET_CURRENCIES;
-pub use exchange_rate::{RateFill, RateSuggestion};
+pub use exchange_rate::{RateAge, RateFill, RateSuggestion};
 pub use export::{Export, ExportStatus};
 pub use filter::InvoiceFilter;
 pub use invoice::{

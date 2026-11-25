@@ -725,10 +725,31 @@ fn suggestion_maps_a_success_and_queries_rate_currency_first() {
     assert_eq!(suggestion.source, "BCV");
     assert_eq!(suggestion.source_url, "https://www.bcv.org.ve/");
     assert_eq!(suggestion.fetched_at, "2026-11-25T12:00:00Z");
+    assert_eq!(suggestion.age_seconds, None);
+    assert!(!suggestion.stale);
     assert_eq!(
         requests.recv().unwrap().target,
         "/api/v1/exchange-rates/suggestion?from=USD&to=VES"
     );
+}
+
+#[test]
+fn suggestion_carries_the_age_and_stale_flag() {
+    let (address, _requests) = serve(vec![
+        json(
+            200,
+            r#"{"available":true,"from":"USD","to":"VES","rate":36.5,"source":"BCV","source_url":"u","fetched_at":"t","age_seconds":240,"stale":false}"#,
+        ),
+        json(
+            200,
+            r#"{"available":true,"from":"USD","to":"VES","rate":36.5,"source":"BCV","source_url":"u","fetched_at":"t","age_seconds":4000,"stale":true}"#,
+        ),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    let fresh = client.suggest_exchange_rate("USD", "VES").unwrap();
+    assert_eq!((fresh.age_seconds, fresh.stale), (Some(240), false));
+    let old = client.suggest_exchange_rate("USD", "VES").unwrap();
+    assert_eq!((old.age_seconds, old.stale), (Some(4000), true));
 }
 
 #[test]
@@ -1264,4 +1285,288 @@ fn backup_errors_keep_the_code_and_message() {
         .put_backup_settings(&crate::domain::BackupSettings::default())
         .unwrap_err();
     assert_eq!(error.server_message(), Some("Hora inválida."));
+}
+
+const MOVEMENT_JSON: &str = r#"{"id":9,"bank_account_id":3,"import_id":1,"booked_on":"2026-11-30","reference":"000123","description":"PAGO","amount":-100.5,"amount_cents":-10050,"direction":"debit","balance":null,"balance_cents":null,"bank_tx_code":null,"line_no":1,"reconciliation_status":"MATCHED","linked_invoice_id":5}"#;
+
+#[test]
+fn bank_accounts_use_the_contract_paths_and_bodies() {
+    use crate::application::ports::BankPort;
+    use crate::domain::bank::BankAccount;
+    let account = r#"{"id":3,"bank_code":"0134","bank_name":"Banesco","alias":"Main","account_mask":"0134****1234","currency_code":"VES","created_at":"2026-11-20T10:00:00Z"}"#;
+    let (address, requests) = serve(vec![
+        json(200, &format!("[{account}]")),
+        json(201, account),
+        json(200, account),
+        Canned {
+            status: 204,
+            content_type: "text/plain",
+            body: Vec::new(),
+        },
+    ]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let list = api.list_bank_accounts(2).unwrap();
+    assert_eq!(list[0].id, Some(3));
+    assert_eq!(list[0].bank_name.as_deref(), Some("Banesco"));
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("GET", "/api/v1/accounts/2/bank-accounts")
+    );
+
+    let mut form = BankAccount {
+        alias: " Main ".into(),
+        account_mask: "0134****1234".into(),
+        ..BankAccount::default()
+    };
+    api.create_bank_account(2, &form).unwrap();
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "POST");
+    let sent: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(sent["bank_code"], "0134");
+    assert_eq!(sent["alias"], "Main");
+    assert_eq!(sent["currency_code"], "VES");
+
+    form.id = Some(3);
+    api.update_bank_account(2, &form).unwrap();
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("PUT", "/api/v1/accounts/2/bank-accounts/3")
+    );
+    api.delete_bank_account(2, 3).unwrap();
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("DELETE", "/api/v1/accounts/2/bank-accounts/3")
+    );
+}
+
+#[test]
+fn statement_preview_is_a_dry_run_multipart_and_import_is_not() {
+    use crate::application::ports::BankPort;
+    let dir = std::env::temp_dir().join(format!("facturador-bank-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("statement.txt");
+    std::fs::write(&file, b"row data").unwrap();
+    let (address, requests) = serve(vec![
+        json(
+            200,
+            r#"{"dry_run":true,"format":"BANESCO_TXT","period_from":"2026-11-01","period_to":"2026-11-30","opening_balance_cents":1000,"closing_balance_cents":2000,"rows_total":2,"rows_new":1,"rows_duplicated":1,"total_credits_cents":5000,"total_debits_cents":-4000,"rows":[{"line_no":1,"booked_on":"2026-11-30","reference":"000123","description":"PAGO","amount_cents":5000,"direction":"credit","is_duplicate":false},{"line_no":2,"booked_on":"2026-11-29","reference":"000124","description":"CARGO","amount_cents":-4000,"direction":"debit","is_duplicate":true}]}"#,
+        ),
+        json(
+            201,
+            r#"{"id":4,"bank_account_id":3,"format":"BANESCO_TXT","file_name":"statement.txt","file_sha256":"x","status":"COMPLETED","period_from":"2026-11-01","period_to":"2026-11-30","rows_total":2,"rows_inserted":1,"rows_duplicated":1,"error_code":null,"error_line":null,"uploaded_at":"2026-11-30T10:00:00Z"}"#,
+        ),
+        json(
+            409,
+            r#"{"error":{"code":"statement.already_imported","message":"Ya importado"}}"#,
+        ),
+    ]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let preview = api.preview_statement(2, 3, &file).unwrap();
+    assert_eq!(preview.format, "BANESCO_TXT");
+    assert_eq!(preview.rows_new, 1);
+    assert_eq!(preview.total_debits_cents, -4000);
+    assert!(preview.rows[1].is_duplicate);
+    assert_eq!(preview.rows[0].booked_on, "2026-11-30");
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(
+        request.target,
+        "/api/v1/accounts/2/bank-accounts/3/statements?dry_run=true"
+    );
+    assert!(
+        request
+            .headers
+            .get("content-type")
+            .is_some_and(|v| v.starts_with("multipart/form-data"))
+    );
+    let text = String::from_utf8_lossy(&request.body);
+    assert!(text.contains("name=\"file\""), "{text}");
+    assert!(text.contains("filename=\"statement.txt\""), "{text}");
+    assert!(text.contains("row data"));
+
+    let imported = api.import_statement(2, 3, &file).unwrap();
+    assert_eq!(imported.id, 4);
+    assert_eq!(imported.rows_inserted, 1);
+    assert_eq!(imported.rows_duplicated, 1);
+    assert_eq!(
+        imported.status,
+        crate::domain::bank::ImportStatus::Completed
+    );
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        request.target,
+        "/api/v1/accounts/2/bank-accounts/3/statements"
+    );
+
+    let error = api.import_statement(2, 3, &file).unwrap_err();
+    assert!(error.has_code("statement.already_imported"));
+    requests.recv().unwrap();
+    let missing = api
+        .preview_statement(2, 3, &dir.join("missing.txt"))
+        .unwrap_err();
+    assert!(matches!(missing, AppError::LocalFile { .. }));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn statement_history_and_delete_use_their_paths() {
+    use crate::application::ports::BankPort;
+    let (address, requests) = serve(vec![
+        json(
+            200,
+            r#"[{"id":4,"bank_account_id":3,"format":null,"file_name":"a.pdf","file_sha256":"x","status":"FAILED","period_from":null,"period_to":null,"rows_total":0,"rows_inserted":0,"rows_duplicated":0,"error_code":"statement.validation_failed","error_line":7,"uploaded_at":"2026-11-30T10:00:00Z"}]"#,
+        ),
+        Canned {
+            status: 204,
+            content_type: "text/plain",
+            body: Vec::new(),
+        },
+    ]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let history = api.list_statements(2, 3).unwrap();
+    assert_eq!(history[0].status, crate::domain::bank::ImportStatus::Failed);
+    assert_eq!(history[0].error_line, Some(7));
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/accounts/2/bank-accounts/3/statements"
+    );
+    api.delete_statement(2, 4).unwrap();
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("DELETE", "/api/v1/accounts/2/statements/4")
+    );
+}
+
+#[test]
+fn movements_send_only_the_filters_that_are_set_and_parse_the_status() {
+    use crate::application::ports::BankPort;
+    use crate::domain::bank::{MovementDirection, MovementFilter, MovementStatus};
+    let (address, requests) = serve(vec![
+        json(200, &format!("[{MOVEMENT_JSON}]")),
+        json(200, "[]"),
+        json(200, MOVEMENT_JSON),
+    ]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let filter = MovementFilter {
+        status: Some(MovementStatus::Unmatched),
+        direction: Some(MovementDirection::Credit),
+        query: " 0123 ".into(),
+        amount: "92.072,43".into(),
+        date_from: "2026-11-01".into(),
+        bank_account_id: Some(3),
+        limit: Some(100),
+        offset: Some(200),
+        ..MovementFilter::default()
+    };
+    let movements = api.list_movements(2, &filter).unwrap();
+    assert_eq!(movements[0].amount_cents, -10050);
+    assert_eq!(movements[0].booked_on, "2026-11-30");
+    assert_eq!(movements[0].status, MovementStatus::Matched);
+    assert_eq!(movements[0].linked_invoice_id, Some(5));
+    let target = requests.recv().unwrap().target;
+    let (path, query) = target.split_once('?').unwrap();
+    assert_eq!(path, "/api/v1/accounts/2/bank-movements");
+    for pair in [
+        "status=UNMATCHED",
+        "direction=credit",
+        "q=0123",
+        "from=2026-11-01",
+        "bank_account_id=3",
+        "limit=100",
+        "offset=200",
+    ] {
+        assert!(query.split('&').any(|p| p == pair), "{pair} in {query}");
+    }
+    assert!(query.contains("amount=92.072%2C43") || query.contains("amount=92.072,43"));
+    assert!(!query.contains("to="), "{query}");
+
+    api.list_movements(2, &MovementFilter::default()).unwrap();
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/accounts/2/bank-movements"
+    );
+
+    api.set_movement_status(2, 9, MovementStatus::Ignored)
+        .unwrap();
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("PATCH", "/api/v1/accounts/2/bank-movements/9")
+    );
+    let sent: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(sent["status"], "IGNORED");
+}
+
+#[test]
+fn bank_links_parse_the_summary_and_send_the_confirm_flag() {
+    use crate::application::ports::BankPort;
+    use crate::domain::bank::LinkRequest;
+    let summary = format!(
+        r#"{{"currency_code":"VES","links":[{{"id":1,"invoice_id":5,"movement_id":9,"linked_by":1,"linked_at":"2026-11-30T10:00:00Z","movement":{MOVEMENT_JSON}}}],"applied":100.5,"applied_cents":10050,"amount_due":null,"amount_due_cents":null,"remaining":null,"remaining_cents":null}}"#
+    );
+    let full = summary.replace(
+        r#""amount_due_cents":null,"remaining":null,"remaining_cents":null"#,
+        r#""amount_due_cents":20000,"remaining":0,"remaining_cents":9950"#,
+    );
+    let (address, requests) = serve(vec![
+        json(200, &full),
+        json(
+            422,
+            r#"{"error":{"code":"reconciliation.amount_mismatch","message":"No coincide"}}"#,
+        ),
+        json(201, &summary),
+        Canned {
+            status: 204,
+            content_type: "text/plain",
+            body: Vec::new(),
+        },
+    ]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let links = api.invoice_links(2, 5).unwrap();
+    assert_eq!(links.applied_cents, 10050);
+    assert_eq!(links.amount_due_cents, Some(20000));
+    assert_eq!(links.remaining_cents, Some(9950));
+    assert_eq!(links.links[0].movement.reference, "000123");
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/accounts/2/invoices/5/bank-links"
+    );
+
+    let first = LinkRequest {
+        movement_id: 9,
+        confirm_amount_mismatch: false,
+        mark_paid: true,
+    };
+    let error = api.link_movement(2, 5, &first).unwrap_err();
+    assert!(error.has_code(crate::domain::bank::ERROR_AMOUNT_MISMATCH));
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("POST", "/api/v1/accounts/2/invoices/5/bank-links")
+    );
+    let sent: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(sent["movement_id"], 9);
+    assert_eq!(sent["confirm_amount_mismatch"], false);
+    assert_eq!(sent["mark_paid"], true);
+
+    let confirmed = LinkRequest {
+        confirm_amount_mismatch: true,
+        ..first
+    };
+    let links = api.link_movement(2, 5, &confirmed).unwrap();
+    assert_eq!(links.amount_due_cents, None);
+    assert_eq!(links.remaining_cents, None);
+    let sent: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert_eq!(sent["confirm_amount_mismatch"], true);
+
+    api.unlink_movement(2, 5, 9).unwrap();
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("DELETE", "/api/v1/accounts/2/invoices/5/bank-links/9")
+    );
 }
