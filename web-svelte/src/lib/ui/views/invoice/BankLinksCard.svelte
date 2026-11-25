@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { amount, displayDate, type BankLinks, type Invoice } from '#lib/domain';
+	import { amount, displayDate, type BankAccount, type BankLinks, type Invoice } from '#lib/domain';
 	import { bankErrorMessage } from '#lib/application/banks';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
@@ -15,6 +15,8 @@
 
 	const store = app();
 	let links = $state<BankLinks | null>(null);
+	let accounts = $state<BankAccount[]>([]);
+	const bankLabel = $derived(new Map(accounts.map((item) => [item.id, item.alias])));
 	let picking = $state(false);
 	const invoiceId = $derived(invoice.id);
 	const actionable = $derived(store.canWrite && invoice.status !== 'ANULADA');
@@ -24,10 +26,11 @@
 		const account = store.account;
 		if (id === null || !account) return;
 		let current = true;
-		store.bankService
-			.links(account, id)
-			.then((loaded) => {
-				if (current) links = loaded;
+		Promise.all([store.bankService.links(account, id), store.bankService.accounts(account)])
+			.then(([loaded, banks]) => {
+				if (!current) return;
+				links = loaded;
+				accounts = banks;
 			})
 			.catch((error) => {
 				if (current) store.report(error);
@@ -104,6 +107,7 @@
 						<tr>
 							<th>{t('col.date')}</th>
 							<th>{t('banks.col_reference')}</th>
+							<th>{t('banks.col_bank')}</th>
 							<th>{t('banks.col_description')}</th>
 							<th>{t('col.amount')}</th>
 							{#if actionable}<th></th>{/if}
@@ -114,6 +118,7 @@
 							<tr>
 								<td class="nowrap">{displayDate(link.movement.bookedOn)}</td>
 								<td class="nowrap">{link.movement.reference}</td>
+								<td class="nowrap">{bankLabel.get(link.movement.bankAccountId) ?? icons.emptyCell}</td>
 								<td>{link.movement.description}</td>
 								<td class="nowrap">{money(link.movement.amountCents, Math.abs(link.movement.amount))}</td>
 								{#if actionable}

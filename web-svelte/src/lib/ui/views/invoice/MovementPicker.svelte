@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { amount, canMarkPaid, displayDate, emptyMovementFilter, movementDirectionFor, type BankLinks, type BankMovement, type Invoice } from '#lib/domain';
+	import { amount, canMarkPaid, displayDate, emptyMovementFilter, movementDirectionFor, type BankAccount, type BankLinks, type BankMovement, type Invoice } from '#lib/domain';
 	import { bankErrorMessage, isConfirmableLinkError } from '#lib/application/banks';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
@@ -28,9 +28,28 @@
 	let mismatch = $state<{ movement: BankMovement; message: string } | null>(null);
 	let busy = $state(false);
 	let generation = 0;
+	let accounts = $state<BankAccount[]>([]);
+	const bankLabel = $derived(new Map(accounts.map((item) => [item.id, item.alias])));
 
 	$effect(() => {
 		void search();
+	});
+
+	$effect(() => {
+		const account = store.account;
+		if (!account) return;
+		let current = true;
+		store.bankService
+			.accounts(account)
+			.then((loaded) => {
+				if (current) accounts = loaded;
+			})
+			.catch((failure) => {
+				if (current) store.report(failure);
+			});
+		return () => {
+			current = false;
+		};
 	});
 
 	async function search() {
@@ -138,6 +157,7 @@
 						<tr>
 							<th>{t('col.date')}</th>
 							<th>{t('banks.col_reference')}</th>
+							<th>{t('banks.col_bank')}</th>
 							<th>{t('banks.col_description')}</th>
 							<th>{t('col.amount')} ({currencyCode})</th>
 							<th></th>
@@ -148,6 +168,7 @@
 							<tr>
 								<td class="nowrap">{displayDate(movement.bookedOn)}</td>
 								<td class="nowrap">{movement.reference}</td>
+								<td class="nowrap">{bankLabel.get(movement.bankAccountId) ?? icons.emptyCell}</td>
 								<td>{movement.description}</td>
 								<td class="nowrap num">{amount(Math.abs(movement.amount))}</td>
 								<td><button type="button" class="btn btn-primary" disabled={busy} onclick={() => link(movement, false)}>{t('picker.select')}</button></td>
