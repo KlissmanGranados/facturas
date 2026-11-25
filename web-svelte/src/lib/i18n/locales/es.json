@@ -265,7 +265,7 @@
   "sheet.no_number": "Sin número",
   "sheet.number": "N.º {number}",
   "sheet.select_client": "Selecciona un cliente",
-  "sheet.title": "FACTURA",
+  "sheet.title": "RECIBO DE PAGO",
   "startup.error_title": "No se pudo iniciar Facturador",
   "status.draft": "Borrador",
   "status.issued": "Emitida",

@@ -263,7 +263,7 @@
   "sheet.no_number": "No number",
   "sheet.number": "No. {number}",
   "sheet.select_client": "Select a client",
-  "sheet.title": "INVOICE",
+  "sheet.title": "PAYMENT RECEIPT",
   "startup.error_title": "Facturador could not start",
   "status.draft": "Draft",
   "status.issued": "Issued",
