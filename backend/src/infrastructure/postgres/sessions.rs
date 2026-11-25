@@ -116,4 +116,23 @@ impl SessionRepository for PgSessionRepository {
         .map_err(failure)?;
         Ok(())
     }
+
+    async fn revoke_all(
+        &self,
+        user_id: i64,
+        keep: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> DomainResult<()> {
+        sqlx::query(
+            "UPDATE auth_sessions SET revoked_at = $2 \
+             WHERE user_id = $1 AND revoked_at IS NULL AND ($3::bigint IS NULL OR id <> $3)",
+        )
+        .bind(user_id)
+        .bind(now)
+        .bind(keep)
+        .execute(&self.pool)
+        .await
+        .map_err(failure)?;
+        Ok(())
+    }
 }

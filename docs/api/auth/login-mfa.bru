@@ -36,7 +36,7 @@ docs {
   - `200`: exactly the normal login response (`{ "token", "expires_at", "user", "refresh_token" }`) plus the `facturador_refresh` cookie.
   - `401 mfa.token_invalid`: the `mfa_token` is malformed, expired (5 minutes), signed for another purpose (an access JWT is rejected), or the account no longer has 2FA.
   - `422 mfa.code_invalid`: wrong code, or a code whose 30 s step was already used (replay protection).
-  - `429 auth.rate_limited` with `Retry-After`: 5 wrong codes in 15 minutes per account.
+  - `429 auth.rate_limited` with `Retry-After`: 5 wrong codes in 15 minutes per `mfa_token`, or 20 per account.
   - `503 mfa.unavailable`: `MFA_ENCRYPTION_KEY` is not configured on the server.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).

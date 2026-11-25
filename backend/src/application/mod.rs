@@ -87,6 +87,7 @@ impl Services {
             ports.tokens.clone(),
             ports.hasher.clone(),
             ports.settings.clone(),
+            ports.sessions.clone(),
             ports.rate_limiter.clone(),
         ));
         Self {

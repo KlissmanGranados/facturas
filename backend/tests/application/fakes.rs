@@ -7,10 +7,10 @@ use chrono::{DateTime, Utc};
 use facturas_backend::application::ports::{
     AttachmentRepository, ClientRepository, EmailCodeRepository, EmailMessage, ExportArchiver,
     ExportBundle, ExportQueue, ExportRepository, FileStorage, GrantRepository, InvoiceRepository,
-    InvoiceView, IssuedToken, Mailer, NewEmailCode, NewSession, NewUserRecord, PasswordHasher,
-    SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository, StoredEmailCode,
-    StoredSession, TaxRepository, TokenClaims, TokenService, UploadSource, UserCredentials,
-    UserRepository, WithholdingRepository,
+    InvoiceView, IssuedToken, Mailer, MfaTokenClaims, NewEmailCode, NewSession, NewUserRecord,
+    PasswordHasher, SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository,
+    StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService, UploadSource,
+    UserCredentials, UserRepository, WithholdingRepository,
 };
 use facturas_backend::application::{Ports, Services};
 use facturas_backend::domain::access::Grant;
@@ -1184,10 +1184,14 @@ impl TokenService for Memory {
         })
     }
 
-    fn verify_mfa(&self, token: &str) -> DomainResult<i64> {
+    fn verify_mfa(&self, token: &str) -> DomainResult<MfaTokenClaims> {
         token
             .strip_prefix("mfa-")
             .and_then(|id| id.parse().ok())
+            .map(|user_id| MfaTokenClaims {
+                user_id,
+                token_id: token.to_string(),
+            })
             .ok_or(Failure::new(ErrorCode::MfaTokenInvalid))
     }
 
@@ -1280,6 +1284,35 @@ impl SessionRepository for Memory {
         }
         Ok(())
     }
+
+    async fn revoke_all(
+        &self,
+        user_id: i64,
+        keep: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> DomainResult<()> {
+        let mut state = self.state.lock().unwrap();
+        for session in &mut state.sessions {
+            if session.user_id == user_id
+                && session.revoked_at.is_none()
+                && Some(session.id) != keep
+            {
+                session.revoked_at = Some(now);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Memory {
+    pub fn active_sessions_of(&self, user_id: i64) -> usize {
+        let state = self.state.lock().unwrap();
+        state
+            .sessions
+            .iter()
+            .filter(|s| s.user_id == user_id && s.revoked_at.is_none())
+            .count()
+    }
 }
 
 pub struct FakeUpload {
@@ -1311,13 +1344,6 @@ impl SecurityRepository for Memory {
 
     async fn set_email(&self, user_id: i64, email: &str) -> DomainResult<()> {
         let mut state = self.state.lock().unwrap();
-        if state
-            .security
-            .iter()
-            .any(|(id, record)| *id != user_id && record.email.as_deref() == Some(email))
-        {
-            return Err(ErrorCode::EmailTaken.into());
-        }
         let record = state.security.entry(user_id).or_default();
         record.email = Some(email.to_string());
         record.email_verified = false;
@@ -1333,6 +1359,11 @@ impl SecurityRepository for Memory {
         _now: DateTime<Utc>,
     ) -> DomainResult<bool> {
         let mut state = self.state.lock().unwrap();
+        if state.security.iter().any(|(id, record)| {
+            *id != user_id && record.email_verified && record.email.as_deref() == Some(email)
+        }) {
+            return Err(ErrorCode::EmailTaken.into());
+        }
         let record = state.security.entry(user_id).or_default();
         if record.email.as_deref() != Some(email) {
             return Ok(false);

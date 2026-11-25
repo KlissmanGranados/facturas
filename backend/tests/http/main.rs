@@ -2814,6 +2814,26 @@ async fn failed_login_from(app: &TestApp, username: &str, forwarded: &str) -> St
 }
 
 #[tokio::test]
+async fn failures_from_many_addresses_hit_the_per_username_limit() {
+    let Some(app) = support::app_with_proxy_trust(true).await else {
+        return;
+    };
+    let (user, _) = app.admin().await;
+    for index in 0..20 {
+        let forwarded = format!("10.1.0.{index}");
+        assert_eq!(
+            failed_login_from(&app, &user.username, &forwarded).await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        failed_login_from(&app, &user.username, "10.1.0.200").await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    app.cleanup().await;
+}
+
+#[tokio::test]
 async fn the_forwarded_address_only_counts_when_proxy_headers_are_trusted() {
     let Some(ignored) = app().await else { return };
     let (user, _) = ignored.admin().await;

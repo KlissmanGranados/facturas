@@ -170,30 +170,102 @@ async fn email_is_stored_unverified_then_verified_with_the_mailed_code() {
 }
 
 #[tokio::test]
-async fn invalid_and_taken_emails_are_rejected() {
+async fn invalid_emails_are_rejected_and_unauthenticated_calls_refused() {
     let Some(app) = app().await else { return };
     let (_, admin_token) = app.admin().await;
     let (_, first) = app.user(&admin_token, "first").await;
-    let (_, second) = app.user(&admin_token, "second").await;
     let invalid = put_email(&app, &first, "nonsense").await;
     assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(invalid.code(), "email.invalid");
     assert_eq!(app.mailer.count(), 0);
-    let email = format!("{}@example.com", app.prefix);
-    assert_eq!(put_email(&app, &first, &email).await.status, StatusCode::OK);
-    let taken = put_email(&app, &second, &email.to_uppercase()).await;
-    assert_eq!(taken.status, StatusCode::CONFLICT);
-    assert_eq!(taken.code(), "email.taken");
     let unauthenticated = app
         .send(
             Method::PUT,
             "/me/email",
             None,
             None,
-            Some(json!({ "email": email })),
+            Some(json!({ "email": "x@example.com" })),
         )
         .await;
     assert_eq!(unauthenticated.status, StatusCode::UNAUTHORIZED);
+    app.cleanup().await;
+}
+
+fn shape(reply: &Reply) -> Vec<String> {
+    let mut keys: Vec<String> = reply.json().as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    keys
+}
+
+#[tokio::test]
+async fn setting_an_address_verified_elsewhere_looks_like_any_unused_address() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (_, owner) = app.user(&admin_token, "owner").await;
+    let (_, probe) = app.user(&admin_token, "probe").await;
+    let taken = format!("taken{}@example.com", app.prefix);
+    put_email(&app, &owner, &taken).await;
+    let code = app.mailer.last_code();
+    assert_eq!(
+        verify_email_code(&app, &owner, &code).await.status,
+        StatusCode::OK
+    );
+
+    let fresh = put_email(&app, &probe, &format!("fresh{}@example.com", app.prefix)).await;
+    let before = app.mailer.count();
+    let probed = put_email(&app, &probe, &taken.to_uppercase()).await;
+    assert_eq!(probed.status, StatusCode::OK, "{:?}", probed.json());
+    assert_eq!(probed.status, fresh.status);
+    assert_eq!(shape(&probed), shape(&fresh));
+    assert_eq!(probed.json()["email"], taken);
+    assert_eq!(probed.json()["email_verified"], false);
+    assert_eq!(app.mailer.count(), before + 1);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn an_unverified_address_does_not_reserve_it_and_only_the_first_verifier_keeps_it() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (_, first) = app.user(&admin_token, "first").await;
+    let (_, second) = app.user(&admin_token, "second").await;
+    let email = format!("shared{}@example.com", app.prefix);
+    assert_eq!(put_email(&app, &first, &email).await.status, StatusCode::OK);
+    let first_code = app.mailer.last_code();
+    assert_eq!(
+        put_email(&app, &second, &email).await.status,
+        StatusCode::OK
+    );
+    let second_code = app.mailer.last_code();
+    let verified = verify_email_code(&app, &second, &second_code).await;
+    assert_eq!(verified.status, StatusCode::OK, "{:?}", verified.json());
+    assert_eq!(verified.json()["email_verified"], true);
+
+    let conflict = verify_email_code(&app, &first, &first_code).await;
+    assert_eq!(
+        conflict.status,
+        StatusCode::CONFLICT,
+        "{:?}",
+        conflict.json()
+    );
+    assert_eq!(conflict.code(), "email.taken");
+    let me = app.send(Method::GET, "/me", Some(&first), None, None).await;
+    assert_eq!(me.json()["email_verified"], false);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn failed_email_attempts_count_against_the_send_limit() {
+    let Some(app) = app().await else { return };
+    let account = account(&app).await;
+    for _ in 0..3 {
+        let reply = put_email(&app, &account.token, "nonsense").await;
+        assert_eq!(reply.code(), "email.invalid");
+    }
+    let blocked = put_email(&app, &account.token, &email_of(&app)).await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(blocked.code(), "auth.rate_limited");
+    assert_eq!(app.mailer.count(), 0);
     app.cleanup().await;
 }
 
@@ -786,5 +858,117 @@ async fn new_errors_are_localized() {
         .await;
     assert_eq!(token.code(), "mfa.token_invalid");
     assert!(token.message().contains("expired"));
+    app.cleanup().await;
+}
+
+async fn open_second_session(
+    app: &TestApp,
+    account: &Account,
+    secret: &str,
+    offset: i64,
+) -> String {
+    let mfa_token = challenge(app, account).await;
+    let session = login_mfa(app, &mfa_token, &code_at(secret, offset)).await;
+    assert_eq!(session.status, StatusCode::OK, "{:?}", session.json());
+    session.json()["token"].as_str().unwrap().to_string()
+}
+
+async fn me_status(app: &TestApp, token: &str) -> Reply {
+    app.send(Method::GET, "/me", Some(token), None, None).await
+}
+
+#[tokio::test]
+async fn recovering_through_email_revokes_every_earlier_session() {
+    let Some(app) = app().await else { return };
+    let (account, secret) = enabled_account(&app).await;
+    let second = open_second_session(&app, &account, &secret, 1).await;
+    assert_eq!(me_status(&app, &second).await.status, StatusCode::OK);
+    assert_eq!(me_status(&app, &account.token).await.status, StatusCode::OK);
+
+    let mfa_token = challenge(&app, &account).await;
+    let sent = post(
+        &app,
+        "/auth/login/mfa/email",
+        None,
+        json!({ "mfa_token": mfa_token }),
+    )
+    .await;
+    assert_eq!(sent.status, StatusCode::OK);
+    let recovered = post(
+        &app,
+        "/auth/login/mfa/recover",
+        None,
+        json!({ "mfa_token": mfa_token, "code": app.mailer.last_code() }),
+    )
+    .await;
+    assert_eq!(recovered.status, StatusCode::OK, "{:?}", recovered.json());
+    let fresh = recovered.json()["token"].as_str().unwrap().to_string();
+
+    for stale in [&second, &account.token] {
+        let reply = me_status(&app, stale).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+        assert_eq!(reply.code(), "auth.token_invalid");
+    }
+    assert_eq!(me_status(&app, &fresh).await.status, StatusCode::OK);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn disabling_two_factor_revokes_the_other_sessions_but_keeps_the_caller() {
+    let Some(app) = app().await else { return };
+    let (account, secret) = enabled_account(&app).await;
+    let second = open_second_session(&app, &account, &secret, 1).await;
+    forget_last_step(&app, account.id).await;
+    let disabled = post(
+        &app,
+        "/me/mfa/disable",
+        Some(&account.token),
+        json!({ "password": PASSWORD, "code": code_at(&secret, 1) }),
+    )
+    .await;
+    assert_eq!(disabled.status, StatusCode::OK, "{:?}", disabled.json());
+    let reply = me_status(&app, &second).await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(reply.code(), "auth.token_invalid");
+    assert_eq!(me_status(&app, &account.token).await.status, StatusCode::OK);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn bad_codes_block_only_their_own_mfa_token() {
+    let Some(app) = app().await else { return };
+    let (account, secret) = enabled_account(&app).await;
+    let burned = challenge(&app, &account).await;
+    for _ in 0..5 {
+        assert_eq!(
+            login_mfa(&app, &burned, "000000").await.code(),
+            "mfa.code_invalid"
+        );
+    }
+    let blocked = login_mfa(&app, &burned, &code_at(&secret, 1)).await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    let fresh = challenge(&app, &account).await;
+    let allowed = login_mfa(&app, &fresh, &code_at(&secret, 1)).await;
+    assert_eq!(allowed.status, StatusCode::OK, "{:?}", allowed.json());
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn many_mfa_tokens_still_hit_the_per_user_code_limit() {
+    let Some(app) = app().await else { return };
+    let (account, secret) = enabled_account(&app).await;
+    for _ in 0..4 {
+        let token = challenge(&app, &account).await;
+        for _ in 0..5 {
+            assert_eq!(
+                login_mfa(&app, &token, "000000").await.code(),
+                "mfa.code_invalid"
+            );
+        }
+    }
+    let fresh = challenge(&app, &account).await;
+    let blocked = login_mfa(&app, &fresh, &code_at(&secret, 1)).await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(blocked.code(), "auth.rate_limited");
     app.cleanup().await;
 }

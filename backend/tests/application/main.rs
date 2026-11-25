@@ -1951,10 +1951,8 @@ async fn email_codes_allow_five_attempts_and_a_new_code_replaces_the_old_one() {
         code(mfa.set_email(&w.owner, "not-an-email").await),
         ErrorCode::EmailInvalid
     );
-    assert_eq!(
-        code(mfa.set_email(&w.reader, "OWNER@example.com").await),
-        ErrorCode::EmailTaken
-    );
+    let probe = mfa.set_email(&w.reader, "OWNER@example.com").await;
+    assert_eq!(probe.unwrap().email.as_deref(), Some("owner@example.com"));
 }
 
 #[tokio::test]
@@ -2018,6 +2016,7 @@ async fn second_factor_login_and_email_recovery() {
         ErrorCode::MfaCodeInvalid
     );
 
+    assert_eq!(w.memory.active_sessions_of(owner.id), 1);
     let notice = auth.login_mfa_email(&mfa_token).await.unwrap();
     assert_eq!(notice.email_hint, "o***@example.com");
     let recovered = auth
@@ -2025,6 +2024,7 @@ async fn second_factor_login_and_email_recovery() {
         .await
         .unwrap();
     assert!(!recovered.user.mfa_enabled);
+    assert_eq!(w.memory.active_sessions_of(owner.id), 1);
     assert!(matches!(
         auth.login("owner", "password-owner", &client("1.1.1.1"))
             .await

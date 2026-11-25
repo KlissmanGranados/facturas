@@ -275,12 +275,18 @@ pub struct TokenClaims {
     pub session_id: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MfaTokenClaims {
+    pub user_id: i64,
+    pub token_id: String,
+}
+
 pub trait TokenService: Send + Sync {
     fn issue(&self, user_id: i64, session_id: i64) -> DomainResult<IssuedToken>;
     /// Short-lived token that only proves the password step of a login.
     fn issue_mfa(&self, user_id: i64) -> DomainResult<IssuedToken>;
-    /// User id of a valid, unexpired MFA token; anything else is invalid.
-    fn verify_mfa(&self, token: &str) -> DomainResult<i64>;
+    /// Claims of a valid, unexpired MFA token; anything else is invalid.
+    fn verify_mfa(&self, token: &str) -> DomainResult<MfaTokenClaims>;
     /// Random numeric one-time code.
     fn new_email_code(&self) -> DomainResult<String>;
     fn hash_email_code(&self, user_id: i64, purpose: EmailPurpose, code: &str) -> String;
@@ -334,13 +340,23 @@ pub trait SessionRepository: Send + Sync {
         now: DateTime<Utc>,
     ) -> DomainResult<bool>;
     async fn revoke(&self, id: i64, user_id: i64, now: DateTime<Utc>) -> DomainResult<()>;
+    /// Revokes every active session of the user except `keep`, when given.
+    async fn revoke_all(
+        &self,
+        user_id: i64,
+        keep: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> DomainResult<()>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RateScope {
     Login,
+    LoginUser,
     Refresh,
     MfaVerify,
+    MfaToken,
+    MfaUser,
     EmailSend,
     EmailVerify,
 }
@@ -354,17 +370,21 @@ pub struct RatePolicy {
 const RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 impl RateScope {
-    pub const ALL: [RateScope; 5] = [
+    pub const ALL: [RateScope; 8] = [
         Self::Login,
+        Self::LoginUser,
         Self::Refresh,
         Self::MfaVerify,
+        Self::MfaToken,
+        Self::MfaUser,
         Self::EmailSend,
         Self::EmailVerify,
     ];
 
     pub fn default_policy(self) -> RatePolicy {
         let max_failures = match self {
-            Self::Login | Self::Refresh | Self::MfaVerify => 5,
+            Self::Login | Self::Refresh | Self::MfaVerify | Self::MfaToken => 5,
+            Self::LoginUser | Self::MfaUser => 20,
             Self::EmailSend => 3,
             Self::EmailVerify => 10,
         };
@@ -397,9 +417,10 @@ pub struct SecurityRecord {
 #[async_trait]
 pub trait SecurityRepository: Send + Sync {
     async fn find(&self, user_id: i64) -> DomainResult<SecurityRecord>;
-    /// Stores an unverified email; `EmailTaken` when another account has it.
+    /// Stores an unverified email; any number of accounts may hold the same one.
     async fn set_email(&self, user_id: i64, email: &str) -> DomainResult<()>;
-    /// Verifies `email` only while it is still the account's email.
+    /// Verifies `email` only while it is still the account's email;
+    /// `EmailTaken` when another account already verified it.
     async fn mark_email_verified(
         &self,
         user_id: i64,

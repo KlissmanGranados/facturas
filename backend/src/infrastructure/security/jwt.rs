@@ -6,7 +6,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, deco
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::application::ports::{IssuedToken, TokenClaims, TokenService};
+use crate::application::ports::{IssuedToken, MfaTokenClaims, TokenClaims, TokenService};
 use crate::domain::error::{DomainResult, ErrorCode, Failure};
 use crate::domain::mfa::{CODE_DIGITS, EmailPurpose, MFA_TOKEN_TTL_MINUTES};
 
@@ -119,16 +119,21 @@ impl TokenService for JwtTokenService {
         })
     }
 
-    fn verify_mfa(&self, token: &str) -> DomainResult<i64> {
+    fn verify_mfa(&self, token: &str) -> DomainResult<MfaTokenClaims> {
         let data = decode::<MfaClaims>(token, &self.decoding, &self.validation)
             .map_err(|_| Failure::new(ErrorCode::MfaTokenInvalid))?;
         if data.claims.typ != MFA_TOKEN_TYPE {
             return Err(ErrorCode::MfaTokenInvalid.into());
         }
-        data.claims
+        let user_id = data
+            .claims
             .sub
             .parse::<i64>()
-            .map_err(|_| Failure::new(ErrorCode::MfaTokenInvalid))
+            .map_err(|_| Failure::new(ErrorCode::MfaTokenInvalid))?;
+        Ok(MfaTokenClaims {
+            user_id,
+            token_id: data.claims.jti,
+        })
     }
 
     fn new_email_code(&self) -> DomainResult<String> {
@@ -244,7 +249,7 @@ mod tests {
     fn mfa_tokens_only_verify_as_mfa_tokens() {
         let service = JwtTokenService::new(SECRET, 5).unwrap();
         let mfa = service.issue_mfa(42).unwrap();
-        assert_eq!(service.verify_mfa(&mfa.token).unwrap(), 42);
+        assert_eq!(service.verify_mfa(&mfa.token).unwrap().user_id, 42);
         assert!(mfa.expires_at > Utc::now() + Duration::minutes(4));
         assert_eq!(
             service.verify(&mfa.token).unwrap_err().code,

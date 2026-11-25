@@ -38,7 +38,7 @@ docs {
   - `200 { "token", "expires_at", "user": User, "refresh_token" }`. `token` is a JWT that lives `JWT_TTL_MINUTES` (default 60) and carries the session id (`sid`). The post-response script stores `token` and `refreshToken` and sets `accountId` to the caller's own account.
   - Also sets `Set-Cookie: facturador_refresh=<refresh_token>; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth; Max-Age=<seconds until the session expires>` (`Secure` is dropped when `REFRESH_COOKIE_SECURE=false`). Desktop clients use the body value.
   - Accounts with two-step verification enabled get `200 { "mfa_required": true, "mfa_token": "<JWT>", "mfa_expires_at": "<RFC3339>" }` instead, with NO session and NO cookie. `mfa_token` lives 5 minutes and is only accepted by `POST /auth/login/mfa`, `/auth/login/mfa/email` and `/auth/login/mfa/recover`; every other endpoint answers `401 auth.token_invalid`. The post-response script stores it as `mfaToken`.
-  - `429 auth.rate_limited` with a `Retry-After` header (seconds) after 5 failed attempts in 15 minutes for the same client IP and username; a successful login resets the counter.
+  - `429 auth.rate_limited` with a `Retry-After` header (seconds) after 5 failed attempts in 15 minutes for the same client IP and username, or 20 failed attempts in 15 minutes for the same username from any address; a successful login resets the IP+username counter.
   - `401 auth.invalid_credentials`: same message for an unknown user and a wrong password.
   - `400 request.malformed_json`: the body is not valid JSON.
 

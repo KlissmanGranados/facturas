@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 use crate::application::ports::{RateLimiter, RatePolicy, RateScope};
 
 const PRUNE_THRESHOLD: usize = 4096;
+const MAX_ENTRIES: usize = 10_000;
+const EVICTION_BATCH: usize = MAX_ENTRIES / 10;
 
 struct Window {
     started: Instant,
@@ -58,6 +60,18 @@ impl InMemoryRateLimiter {
             windows.retain(|(entry_scope, _), window| {
                 now.duration_since(window.started) < self.policy(*entry_scope).window
             });
+        }
+        if windows.len() >= MAX_ENTRIES {
+            let mut by_expiry: Vec<_> = windows
+                .iter()
+                .map(|(entry, window)| {
+                    (window.started + self.policy(entry.0).window, entry.clone())
+                })
+                .collect();
+            by_expiry.sort_by_key(|(expiry, _)| *expiry);
+            for (_, entry) in by_expiry.into_iter().take(EVICTION_BATCH) {
+                windows.remove(&entry);
+            }
         }
         let window = windows.entry((scope, key.to_string())).or_insert(Window {
             started: now,
@@ -140,5 +154,25 @@ mod tests {
         let later = start + Duration::from_secs(61);
         limiter.record_failure_at(RateScope::Login, "a", later);
         assert!(limiter.check_at(RateScope::Login, "a", later).is_ok());
+    }
+
+    #[test]
+    fn the_map_never_grows_past_its_cap() {
+        let limiter = limiter();
+        let start = Instant::now();
+        for index in 0..(MAX_ENTRIES + 2_000) {
+            let now = start + Duration::from_millis(index as u64);
+            limiter.record_failure_at(RateScope::Login, &format!("key-{index}"), now);
+        }
+        let len = limiter.windows.lock().unwrap().len();
+        assert!(len <= MAX_ENTRIES, "{len}");
+        let newest = format!("key-{}", MAX_ENTRIES + 1_999);
+        assert!(
+            limiter
+                .windows
+                .lock()
+                .unwrap()
+                .contains_key(&(RateScope::Login, newest))
+        );
     }
 }

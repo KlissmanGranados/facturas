@@ -29,9 +29,9 @@ docs {
 
   - Body: `{ "email" }`; trimmed and lowercased.
   - `200 User` (`email_verified: false`). Re-sending the same unverified email issues a new code and invalidates the previous one. Re-sending the already verified email is a no-op.
-  - `409 email.taken`: another account uses it (case-insensitive).
+  - The response never reveals whether another account uses the address: any valid address gets the same `200` and a code. Uniqueness is enforced among VERIFIED addresses only, at `POST /me/email/verify`.
   - `422 email.invalid`; `422 mfa.email_locked`: 2FA is enabled, disable it first so the recovery address stays stable.
-  - `429 auth.rate_limited`: 3 code emails per 15 minutes per account.
+  - `429 auth.rate_limited`: 3 code emails or rejected addresses (`email.invalid`) per 15 minutes per account.
   - `503 mfa.email_unavailable`: `SMTP_HOST` is not configured (also `email.send_failed` if the SMTP server refuses the message).
 
   Every error uses `{ "error": { "code", "message" } }`.

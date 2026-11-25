@@ -30,6 +30,7 @@ docs {
 
   - Body: `{ "password", "code" }`.
   - `200 User` with `mfa_enabled: false`.
+  - Every other session of the account is revoked; the calling session stays valid.
   - `409 mfa.not_enabled`; `422 mfa.password_invalid`; `422 mfa.code_invalid` (wrong code or replayed step); `429 auth.rate_limited`.
   - `503 mfa.unavailable`.
 }

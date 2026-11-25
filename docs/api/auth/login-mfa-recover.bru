@@ -33,7 +33,7 @@ docs {
   Signs in with the email recovery code and turns two-step verification off. No authentication beyond the `mfa_token`.
 
   - Body: `{ "mfa_token", "code" }` where `code` is the 6-digit code from `POST /auth/login/mfa/email`.
-  - `200`: the normal login response plus `"mfa_reset": true` (clients should prompt to set up 2FA again) and the `facturador_refresh` cookie. 2FA is disabled and a "recovery login" notification email is sent.
+  - `200`: the normal login response plus `"mfa_reset": true` (clients should prompt to set up 2FA again) and the `facturador_refresh` cookie. 2FA is disabled, ALL earlier sessions of the account are revoked, and a "recovery login" notification email is sent.
   - `401 mfa.token_invalid`: bad or expired token, or the account no longer has 2FA.
   - `422 mfa.code_invalid`: wrong, expired, used or exhausted (5 attempts) code.
   - `429 auth.rate_limited` with `Retry-After`.

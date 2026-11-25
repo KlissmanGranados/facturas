@@ -13,8 +13,8 @@ use super::auth::{constant_time_eq, rate_limited};
 use super::notifications::{Notice, compose};
 use super::ports::{
     EmailCodeRepository, Mailer, NewEmailCode, PasswordHasher, RateLimiter, RateScope,
-    SecurityRecord, SecurityRepository, SettingsRepository, StoredEmailCode, TokenService,
-    TotpEngine, UserRepository,
+    SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository, StoredEmailCode,
+    TokenService, TotpEngine, UserRepository,
 };
 
 const KEY_SEPARATOR: char = '|';
@@ -43,6 +43,7 @@ pub struct MfaService {
     tokens: Arc<dyn TokenService>,
     hasher: Arc<dyn PasswordHasher>,
     settings: Arc<dyn SettingsRepository>,
+    sessions: Arc<dyn SessionRepository>,
     limiter: Arc<dyn RateLimiter>,
 }
 
@@ -61,6 +62,7 @@ impl MfaService {
         tokens: Arc<dyn TokenService>,
         hasher: Arc<dyn PasswordHasher>,
         settings: Arc<dyn SettingsRepository>,
+        sessions: Arc<dyn SessionRepository>,
         limiter: Arc<dyn RateLimiter>,
     ) -> Self {
         Self {
@@ -72,13 +74,24 @@ impl MfaService {
             tokens,
             hasher,
             settings,
+            sessions,
             limiter,
         }
     }
 
     pub async fn set_email(&self, actor: &User, raw: &str) -> DomainResult<User> {
         self.require_mailer()?;
-        let email = normalize_email(raw)?;
+        let key = scoped_key(VERIFY_KEY, actor.id);
+        self.limiter
+            .check(RateScope::EmailSend, &key)
+            .map_err(rate_limited)?;
+        let email = match normalize_email(raw) {
+            Ok(email) => email,
+            Err(failure) => {
+                self.limiter.record_failure(RateScope::EmailSend, &key);
+                return Err(failure);
+            }
+        };
         let record = self.security.find(actor.id).await?;
         if record.mfa_enabled {
             return Err(ErrorCode::MfaEmailLocked.into());
@@ -87,10 +100,6 @@ impl MfaService {
         if unchanged && record.email_verified {
             return self.reload(actor.id).await;
         }
-        let key = scoped_key(VERIFY_KEY, actor.id);
-        self.limiter
-            .check(RateScope::EmailSend, &key)
-            .map_err(rate_limited)?;
         if !unchanged {
             self.security.set_email(actor.id, &email).await?;
         }
@@ -172,7 +181,13 @@ impl MfaService {
         self.reload(actor.id).await
     }
 
-    pub async fn disable(&self, actor: &User, password: &str, code: &str) -> DomainResult<User> {
+    pub async fn disable(
+        &self,
+        actor: &User,
+        keep_session: i64,
+        password: &str,
+        code: &str,
+    ) -> DomainResult<User> {
         self.require_totp()?;
         let record = self.security.find(actor.id).await?;
         let Some(secret) = record.mfa_secret.as_deref().filter(|_| record.mfa_enabled) else {
@@ -189,18 +204,31 @@ impl MfaService {
             self.limiter.record_failure(RateScope::MfaVerify, &key);
             return Err(ErrorCode::MfaPasswordInvalid.into());
         }
-        self.claim_code(actor.id, secret, code, &key).await?;
+        if !self.claim_code(actor.id, secret, code).await? {
+            return Err(self.reject_code(RateScope::MfaVerify, &key));
+        }
         self.security.disable_mfa(actor.id).await?;
+        self.sessions
+            .revoke_all(actor.id, Some(keep_session), Utc::now())
+            .await?;
         self.limiter.reset(RateScope::MfaVerify, &key);
         self.notify(&record, Notice::MfaDisabled, actor.id).await;
         self.reload(actor.id).await
     }
 
-    pub async fn confirm_login_code(&self, user_id: i64, code: &str) -> DomainResult<User> {
+    pub async fn confirm_login_code(
+        &self,
+        user_id: i64,
+        token_id: &str,
+        code: &str,
+    ) -> DomainResult<User> {
         self.require_totp()?;
         let key = user_id.to_string();
         self.limiter
-            .check(RateScope::MfaVerify, &key)
+            .check(RateScope::MfaToken, token_id)
+            .map_err(rate_limited)?;
+        self.limiter
+            .check(RateScope::MfaUser, &key)
             .map_err(rate_limited)?;
         let user = self.challenged_user(user_id).await?;
         let record = self.security.find(user_id).await?;
@@ -208,8 +236,13 @@ impl MfaService {
             .mfa_secret
             .as_deref()
             .ok_or(Failure::new(ErrorCode::MfaTokenInvalid))?;
-        self.claim_code(user_id, secret, code, &key).await?;
-        self.limiter.reset(RateScope::MfaVerify, &key);
+        if !self.claim_code(user_id, secret, code).await? {
+            self.limiter.record_failure(RateScope::MfaToken, token_id);
+            self.limiter.record_failure(RateScope::MfaUser, &key);
+            return Err(ErrorCode::MfaCodeInvalid.into());
+        }
+        self.limiter.reset(RateScope::MfaToken, token_id);
+        self.limiter.reset(RateScope::MfaUser, &key);
         Ok(user)
     }
 
@@ -252,6 +285,7 @@ impl MfaService {
         self.settle(RateScope::EmailVerify, &key, outcome)?;
         let record = self.security.find(user_id).await?;
         self.security.disable_mfa(user_id).await?;
+        self.sessions.revoke_all(user_id, None, Utc::now()).await?;
         self.notify(&record, Notice::MfaRecoveryLogin, user_id)
             .await;
         self.reload(user_id).await
@@ -293,24 +327,13 @@ impl MfaService {
         Failure::new(ErrorCode::MfaCodeInvalid)
     }
 
-    async fn claim_code(
-        &self,
-        user_id: i64,
-        secret: &[u8],
-        code: &str,
-        key: &str,
-    ) -> DomainResult<()> {
+    async fn claim_code(&self, user_id: i64, secret: &[u8], code: &str) -> DomainResult<bool> {
         let step = self
             .totp
             .verify(secret, &normalize_code(code), Utc::now())?;
-        let accepted = match step {
-            Some(step) => self.security.claim_step(user_id, step).await?,
-            None => false,
-        };
-        if accepted {
-            Ok(())
-        } else {
-            Err(self.reject_code(RateScope::MfaVerify, key))
+        match step {
+            Some(step) => self.security.claim_step(user_id, step).await,
+            None => Ok(false),
         }
     }
 

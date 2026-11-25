@@ -29,6 +29,7 @@ docs {
 
   - Body: `{ "code" }` (6 digits, spaces ignored).
   - `200 User` with `email_verified: true`.
+  - `409 email.taken`: another account already verified this address (case-insensitive); the caller's address stays unverified.
   - `422 email.code_invalid`: wrong, expired (10 minutes), used, replaced by a newer code, or 5 attempts already spent on it.
   - `429 auth.rate_limited`: 10 wrong attempts in 15 minutes.
 }

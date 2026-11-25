@@ -114,11 +114,16 @@ impl AuthService {
         self.limiter
             .check(RateScope::Login, &key)
             .map_err(rate_limited)?;
+        self.limiter
+            .check(RateScope::LoginUser, &normalized)
+            .map_err(rate_limited)?;
         let credentials = match self.verify_credentials(&normalized, password).await {
             Ok(credentials) => credentials,
             Err(failure) => {
                 if failure.code == ErrorCode::AuthInvalidCredentials {
                     self.limiter.record_failure(RateScope::Login, &key);
+                    self.limiter
+                        .record_failure(RateScope::LoginUser, &normalized);
                 }
                 return Err(failure);
             }
@@ -139,14 +144,17 @@ impl AuthService {
         code: &str,
         client: &ClientContext,
     ) -> DomainResult<Session> {
-        let user_id = self.tokens.verify_mfa(mfa_token)?;
-        let user = self.mfa.confirm_login_code(user_id, code).await?;
+        let claims = self.tokens.verify_mfa(mfa_token)?;
+        let user = self
+            .mfa
+            .confirm_login_code(claims.user_id, &claims.token_id, code)
+            .await?;
         self.open_session(user, client).await
     }
 
     pub async fn login_mfa_email(&self, mfa_token: &str) -> DomainResult<RecoveryNotice> {
-        let user_id = self.tokens.verify_mfa(mfa_token)?;
-        self.mfa.send_recovery_code(user_id).await
+        let claims = self.tokens.verify_mfa(mfa_token)?;
+        self.mfa.send_recovery_code(claims.user_id).await
     }
 
     pub async fn login_mfa_recover(
@@ -155,8 +163,8 @@ impl AuthService {
         code: &str,
         client: &ClientContext,
     ) -> DomainResult<Session> {
-        let user_id = self.tokens.verify_mfa(mfa_token)?;
-        let user = self.mfa.recover(user_id, code).await?;
+        let claims = self.tokens.verify_mfa(mfa_token)?;
+        let user = self.mfa.recover(claims.user_id, code).await?;
         self.open_session(user, client).await
     }
 
@@ -222,6 +230,10 @@ impl AuthService {
     }
 
     /// An expired but correctly signed token may still end its own session.
+    pub fn session_id_of(&self, token: &str) -> DomainResult<i64> {
+        self.tokens.verify(token).map(|claims| claims.session_id)
+    }
+
     pub async fn logout(&self, token: &str) -> DomainResult<()> {
         let claims = self.tokens.verify_ignoring_expiry(token)?;
         self.sessions

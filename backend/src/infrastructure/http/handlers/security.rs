@@ -5,7 +5,7 @@ use crate::infrastructure::http::dto::{
     CodeRequest, DisableMfaRequest, MfaSetupDto, SetEmailRequest, UserDto,
 };
 use crate::infrastructure::http::error::ApiError;
-use crate::infrastructure::http::extractors::{ApiJson, CurrentUser};
+use crate::infrastructure::http::extractors::{ApiJson, BearerToken, CurrentUser};
 use crate::infrastructure::http::state::AppState;
 
 pub async fn set_email(
@@ -50,12 +50,14 @@ pub async fn enable(
 pub async fn disable(
     State(state): State<AppState>,
     CurrentUser(actor): CurrentUser,
+    BearerToken(token): BearerToken,
     ApiJson(request): ApiJson<DisableMfaRequest>,
 ) -> Result<Json<UserDto>, ApiError> {
+    let session_id = state.services.auth.session_id_of(&token)?;
     let user = state
         .services
         .mfa
-        .disable(&actor, &request.password, &request.code)
+        .disable(&actor, session_id, &request.password, &request.code)
         .await?;
     Ok(Json(user.into()))
 }
