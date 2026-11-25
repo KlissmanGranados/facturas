@@ -20,15 +20,16 @@ auth:bearer {
 
 body:json {
   {
+    "password": "change-me-please",
     "code": "123456"
   }
 }
 
 docs {
-  Confirms the pending secret with a code from the authenticator app, turns 2FA on and mails a notification.
+  Confirms the pending secret with a code from the authenticator app and the account password, turns 2FA on and mails a notification.
 
-  - Body: `{ "code" }`.
+  - Body: `{ "password", "code" }`. The password is checked first.
   - `200 User` with `mfa_enabled: true`. From now on every login needs the second step.
-  - `409 mfa.setup_required` (no pending secret) or `mfa.already_enabled`; `422 mfa.code_invalid`; `429 auth.rate_limited` (5 wrong codes per 15 minutes).
+  - `409 mfa.setup_required` (no pending secret) or `mfa.already_enabled`; `422 mfa.password_invalid` (wrong or missing password, counts as a failure); `422 mfa.code_invalid`; `429 auth.rate_limited` (5 wrong passwords or codes per 15 minutes).
   - `503 mfa.unavailable` (no `MFA_ENCRYPTION_KEY`) or `mfa.email_unavailable` (no SMTP).
 }

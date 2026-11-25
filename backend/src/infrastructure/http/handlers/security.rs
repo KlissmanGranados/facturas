@@ -2,7 +2,8 @@ use axum::Json;
 use axum::extract::State;
 
 use crate::infrastructure::http::dto::{
-    CodeRequest, DisableMfaRequest, MfaSetupDto, SetEmailRequest, UserDto,
+    CodeRequest, DisableMfaRequest, EnableMfaRequest, MfaSetupDto, RecoveryNoticeDto,
+    SetEmailRequest, UserDto,
 };
 use crate::infrastructure::http::error::ApiError;
 use crate::infrastructure::http::extractors::{ApiJson, BearerToken, CurrentUser};
@@ -41,9 +42,13 @@ pub async fn setup(
 pub async fn enable(
     State(state): State<AppState>,
     CurrentUser(actor): CurrentUser,
-    ApiJson(request): ApiJson<CodeRequest>,
+    ApiJson(request): ApiJson<EnableMfaRequest>,
 ) -> Result<Json<UserDto>, ApiError> {
-    let user = state.services.mfa.enable(&actor, &request.code).await?;
+    let user = state
+        .services
+        .mfa
+        .enable(&actor, &request.password, &request.code)
+        .await?;
     Ok(Json(user.into()))
 }
 
@@ -57,7 +62,15 @@ pub async fn disable(
     let user = state
         .services
         .mfa
-        .disable(&actor, session_id, &request.password, &request.code)
+        .disable(&actor, session_id, &request.password, &request.email_code)
         .await?;
     Ok(Json(user.into()))
+}
+
+pub async fn disable_email(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+) -> Result<Json<RecoveryNoticeDto>, ApiError> {
+    let notice = state.services.mfa.send_disable_code(&actor).await?;
+    Ok(Json(notice.into()))
 }

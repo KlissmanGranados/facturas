@@ -5,6 +5,7 @@ use crate::domain::settings::Language;
 pub enum Notice<'a> {
     VerifyEmail { code: &'a str },
     MfaRecoveryCode { code: &'a str },
+    MfaDisableCode { code: &'a str },
     MfaEnabled,
     MfaDisabled,
     MfaRecoveryLogin,
@@ -36,6 +37,12 @@ fn english(notice: &Notice<'_>) -> (String, String) {
                 "Your recovery code is {code}.\n\nIt expires in {CODE_TTL_MINUTES} minutes. Using it turns off two-step verification on your account. If you did not request it, someone knows your password: change it now.\n"
             ),
         ),
+        Notice::MfaDisableCode { code } => (
+            "Facturador: code to turn off two-step verification".into(),
+            format!(
+                "Your code to turn off two-step verification is {code}.\n\nIt expires in {CODE_TTL_MINUTES} minutes. You also need your password to use it. If you did not request it, someone knows your password: change it now.\n"
+            ),
+        ),
         Notice::MfaEnabled => (
             "Facturador: two-step verification enabled".into(),
             "Two-step verification was enabled on your account.\n\nIf this was not you, change your password and contact your administrator.\n".into(),
@@ -63,6 +70,12 @@ fn spanish(notice: &Notice<'_>) -> (String, String) {
             "Facturador: código de recuperación de la verificación en dos pasos".into(),
             format!(
                 "Tu código de recuperación es {code}.\n\nExpira en {CODE_TTL_MINUTES} minutos. Al usarlo se desactiva la verificación en dos pasos de tu cuenta. Si no lo solicitaste, alguien conoce tu contraseña: cámbiala ahora.\n"
+            ),
+        ),
+        Notice::MfaDisableCode { code } => (
+            "Facturador: código para desactivar la verificación en dos pasos".into(),
+            format!(
+                "Tu código para desactivar la verificación en dos pasos es {code}.\n\nExpira en {CODE_TTL_MINUTES} minutos. También necesitas tu contraseña para usarlo. Si no lo solicitaste, alguien conoce tu contraseña: cámbiala ahora.\n"
             ),
         ),
         Notice::MfaEnabled => (
@@ -101,6 +114,7 @@ mod tests {
         assert!(en.subject.contains("verify") && en.body.contains("123456"));
         let notices = [
             Notice::MfaRecoveryCode { code: "654321" },
+            Notice::MfaDisableCode { code: "654321" },
             Notice::MfaEnabled,
             Notice::MfaDisabled,
             Notice::MfaRecoveryLogin,

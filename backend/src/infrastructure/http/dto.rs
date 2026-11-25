@@ -156,6 +156,13 @@ pub struct CodeRequest {
 #[serde(default)]
 pub struct DisableMfaRequest {
     pub password: String,
+    pub email_code: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct EnableMfaRequest {
+    pub password: String,
     pub code: String,
 }
 

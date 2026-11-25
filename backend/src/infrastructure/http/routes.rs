@@ -13,6 +13,7 @@ pub const MY_EMAIL_VERIFY: &str = "/me/email/verify";
 pub const MY_MFA_SETUP: &str = "/me/mfa/setup";
 pub const MY_MFA_ENABLE: &str = "/me/mfa/enable";
 pub const MY_MFA_DISABLE: &str = "/me/mfa/disable";
+pub const MY_MFA_DISABLE_EMAIL: &str = "/me/mfa/disable/email";
 pub const MY_GRANTS: &str = "/me/grants";
 pub const MY_GRANT: &str = "/me/grants/{reader_id}";
 pub const USERS: &str = "/users";

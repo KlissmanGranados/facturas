@@ -1,0 +1,28 @@
+meta {
+  name: MFA disable code
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/me/mfa/disable/email
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Mails a one-time code (purpose `mfa_disable`) to the verified email so the user can turn 2FA off with `POST /me/mfa/disable`.
+
+  - No body. The code is 6 digits, expires in 10 minutes, allows 5 attempts and is single use; a new request invalidates the previous code.
+  - `200 { "email_hint": "k***@domain.com", "expires_at": "<RFC3339>" }`.
+  - `409 mfa.not_enabled`; `429 auth.rate_limited` (3 codes per window).
+  - `503 mfa.email_unavailable` (no SMTP).
+}

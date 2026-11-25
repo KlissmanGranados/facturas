@@ -8,6 +8,7 @@ pub const CODE_MAX_ATTEMPTS: i32 = 5;
 pub const MFA_TOKEN_TTL_MINUTES: i64 = 5;
 const PURPOSE_VERIFY_EMAIL: &str = "verify_email";
 const PURPOSE_MFA_RECOVERY: &str = "mfa_recovery";
+const PURPOSE_MFA_DISABLE: &str = "mfa_disable";
 const EMAIL_SEPARATOR: char = '@';
 const HINT_MASK: &str = "***";
 
@@ -15,6 +16,7 @@ const HINT_MASK: &str = "***";
 pub enum EmailPurpose {
     VerifyEmail,
     MfaRecovery,
+    MfaDisable,
 }
 
 impl EmailPurpose {
@@ -22,6 +24,7 @@ impl EmailPurpose {
         match self {
             Self::VerifyEmail => PURPOSE_VERIFY_EMAIL,
             Self::MfaRecovery => PURPOSE_MFA_RECOVERY,
+            Self::MfaDisable => PURPOSE_MFA_DISABLE,
         }
     }
 }

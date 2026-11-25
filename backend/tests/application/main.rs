@@ -1982,7 +1982,7 @@ async fn second_factor_login_and_email_recovery() {
     let owner = user_with_verified_email(&w).await;
     let setup = mfa.setup(&owner).await.unwrap();
     let enabled = mfa
-        .enable(&owner, &totp_code(&setup.secret, 0))
+        .enable(&owner, "password-owner", &totp_code(&setup.secret, 0))
         .await
         .unwrap();
     assert!(enabled.mfa_enabled);

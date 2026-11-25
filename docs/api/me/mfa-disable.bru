@@ -21,16 +21,15 @@ auth:bearer {
 body:json {
   {
     "password": "change-me-please",
-    "code": "123456"
+    "email_code": "123456"
   }
 }
 
 docs {
-  Turns 2FA off; needs the account password and a fresh TOTP code. Mails a notification.
+  Turns 2FA off; needs the account password and the code mailed by `POST /me/mfa/disable/email`. The TOTP code is no longer accepted. Mails a notification.
 
-  - Body: `{ "password", "code" }`.
+  - Body: `{ "password", "email_code" }`.
   - `200 User` with `mfa_enabled: false`.
   - Every other session of the account is revoked; the calling session stays valid.
-  - `409 mfa.not_enabled`; `422 mfa.password_invalid`; `422 mfa.code_invalid` (wrong code or replayed step); `429 auth.rate_limited`.
-  - `503 mfa.unavailable`.
+  - `409 mfa.not_enabled`; `422 mfa.password_invalid`; `422 email.code_invalid` (wrong, expired, used or missing email code; a recovery code is not valid here); `429 auth.rate_limited`.
 }

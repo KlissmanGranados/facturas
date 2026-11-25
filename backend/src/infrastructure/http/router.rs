@@ -21,8 +21,8 @@ use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENTS, CLIENT, CLIENTS, EXPORT, EXPORT_DOWNLOAD,
     EXPORTS, HEALTH, INVOICE, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS,
     INVOICES, INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, ME,
-    MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_ENABLE, MY_MFA_SETUP,
-    REFRESH, SETTINGS, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
+    MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL,
+    MY_MFA_ENABLE, MY_MFA_SETUP, REFRESH, SETTINGS, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -74,6 +74,7 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
         .route(MY_MFA_SETUP, post(security::setup))
         .route(MY_MFA_ENABLE, post(security::enable))
         .route(MY_MFA_DISABLE, post(security::disable))
+        .route(MY_MFA_DISABLE_EMAIL, post(security::disable_email))
         .route(ME, get(auth::me))
         .route(MY_GRANTS, get(accounts::grants).post(accounts::grant))
         .route(MY_GRANT, delete(accounts::revoke))

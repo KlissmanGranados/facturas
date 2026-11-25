@@ -20,6 +20,7 @@ use super::ports::{
 const KEY_SEPARATOR: char = '|';
 const VERIFY_KEY: &str = "verify";
 const RECOVERY_KEY: &str = "recovery";
+const DISABLE_KEY: &str = "disable";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MfaSetup {
@@ -152,7 +153,7 @@ impl MfaService {
         })
     }
 
-    pub async fn enable(&self, actor: &User, code: &str) -> DomainResult<User> {
+    pub async fn enable(&self, actor: &User, password: &str, code: &str) -> DomainResult<User> {
         self.require_totp()?;
         self.require_mailer()?;
         let record = self.security.find(actor.id).await?;
@@ -167,6 +168,7 @@ impl MfaService {
         self.limiter
             .check(RateScope::MfaVerify, &key)
             .map_err(rate_limited)?;
+        self.check_password(actor, password, &key).await?;
         let step = self
             .totp
             .verify(pending, &normalize_code(code), Utc::now())?;
@@ -186,27 +188,29 @@ impl MfaService {
         actor: &User,
         keep_session: i64,
         password: &str,
-        code: &str,
+        email_code: &str,
     ) -> DomainResult<User> {
-        self.require_totp()?;
         let record = self.security.find(actor.id).await?;
-        let Some(secret) = record.mfa_secret.as_deref().filter(|_| record.mfa_enabled) else {
+        if !record.mfa_enabled {
             return Err(ErrorCode::MfaNotEnabled.into());
-        };
+        }
         let key = actor.id.to_string();
         self.limiter
             .check(RateScope::MfaVerify, &key)
             .map_err(rate_limited)?;
-        let credentials = self.users.find_credentials(&actor.username).await?;
-        let password_ok = credentials
-            .is_some_and(|credentials| self.hasher.verify(password, &credentials.password_hash));
-        if !password_ok {
+        self.check_password(actor, password, &key).await?;
+        let outcome = self
+            .check_code(
+                actor.id,
+                EmailPurpose::MfaDisable,
+                email_code,
+                ErrorCode::EmailCodeInvalid,
+            )
+            .await;
+        if outcome.is_err() {
             self.limiter.record_failure(RateScope::MfaVerify, &key);
-            return Err(ErrorCode::MfaPasswordInvalid.into());
         }
-        if !self.claim_code(actor.id, secret, code).await? {
-            return Err(self.reject_code(RateScope::MfaVerify, &key));
-        }
+        outcome?;
         self.security.disable_mfa(actor.id).await?;
         self.sessions
             .revoke_all(actor.id, Some(keep_session), Utc::now())
@@ -214,6 +218,30 @@ impl MfaService {
         self.limiter.reset(RateScope::MfaVerify, &key);
         self.notify(&record, Notice::MfaDisabled, actor.id).await;
         self.reload(actor.id).await
+    }
+
+    pub async fn send_disable_code(&self, actor: &User) -> DomainResult<RecoveryNotice> {
+        self.require_mailer()?;
+        let record = self.security.find(actor.id).await?;
+        if !record.mfa_enabled {
+            return Err(ErrorCode::MfaNotEnabled.into());
+        }
+        let email = record
+            .email
+            .as_deref()
+            .filter(|_| record.email_verified)
+            .ok_or(Failure::new(ErrorCode::MfaEmailUnverified))?;
+        let key = scoped_key(DISABLE_KEY, actor.id);
+        self.limiter
+            .check(RateScope::EmailSend, &key)
+            .map_err(rate_limited)?;
+        let expires_at = self
+            .send_code(actor.id, EmailPurpose::MfaDisable, email, &key)
+            .await?;
+        Ok(RecoveryNotice {
+            email_hint: mask_email(email),
+            expires_at,
+        })
     }
 
     pub async fn confirm_login_code(
@@ -289,6 +317,18 @@ impl MfaService {
         self.notify(&record, Notice::MfaRecoveryLogin, user_id)
             .await;
         self.reload(user_id).await
+    }
+
+    async fn check_password(&self, actor: &User, password: &str, key: &str) -> DomainResult<()> {
+        let credentials = self.users.find_credentials(&actor.username).await?;
+        let password_ok = credentials
+            .is_some_and(|credentials| self.hasher.verify(password, &credentials.password_hash));
+        if password_ok {
+            Ok(())
+        } else {
+            self.limiter.record_failure(RateScope::MfaVerify, key);
+            Err(ErrorCode::MfaPasswordInvalid.into())
+        }
     }
 
     fn require_mailer(&self) -> DomainResult<()> {
@@ -391,6 +431,7 @@ impl MfaService {
         let notice = match purpose {
             EmailPurpose::VerifyEmail => Notice::VerifyEmail { code: &code },
             EmailPurpose::MfaRecovery => Notice::MfaRecoveryCode { code: &code },
+            EmailPurpose::MfaDisable => Notice::MfaDisableCode { code: &code },
         };
         let language = self.language_of(user_id).await;
         self.mailer.send(compose(email, language, &notice)).await?;

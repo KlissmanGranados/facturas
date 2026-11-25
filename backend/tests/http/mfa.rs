@@ -85,19 +85,11 @@ async fn enabled_account(app: &TestApp) -> (Account, String) {
         app,
         "/me/mfa/enable",
         Some(&account.token),
-        json!({ "code": code_at(&secret, 0) }),
+        json!({ "password": PASSWORD, "code": code_at(&secret, 0) }),
     )
     .await;
     assert_eq!(enabled.status, StatusCode::OK, "{:?}", enabled.json());
     (account, secret)
-}
-
-async fn forget_last_step(app: &TestApp, user_id: i64) {
-    sqlx::query("UPDATE users SET mfa_last_step = NULL WHERE id = $1")
-        .bind(user_id)
-        .execute(&app.pool)
-        .await
-        .unwrap();
 }
 
 async fn challenge(app: &TestApp, account: &Account) -> String {
@@ -381,7 +373,7 @@ async fn without_smtp_or_encryption_key_the_endpoints_answer_503() {
             &no_key,
             path,
             Some(&account_b.token),
-            json!({ "code": "123456" }),
+            json!({ "password": PASSWORD, "code": "123456" }),
         )
         .await;
         assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
@@ -445,7 +437,7 @@ async fn enabling_needs_the_right_code_and_locks_the_email() {
         &app,
         "/me/mfa/enable",
         Some(&account.token),
-        json!({ "code": "123456" }),
+        json!({ "password": PASSWORD, "code": "123456" }),
     )
     .await;
     assert_eq!(premature.status, StatusCode::CONFLICT);
@@ -456,7 +448,7 @@ async fn enabling_needs_the_right_code_and_locks_the_email() {
         &app,
         "/me/mfa/enable",
         Some(&account.token),
-        json!({ "code": "abcdef" }),
+        json!({ "password": PASSWORD, "code": "abcdef" }),
     )
     .await;
     assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -466,7 +458,7 @@ async fn enabling_needs_the_right_code_and_locks_the_email() {
         &app,
         "/me/mfa/enable",
         Some(&account.token),
-        json!({ "code": code_at(&secret, 0) }),
+        json!({ "password": PASSWORD, "code": code_at(&secret, 0) }),
     )
     .await;
     assert_eq!(enabled.status, StatusCode::OK, "{:?}", enabled.json());
@@ -750,48 +742,144 @@ async fn account_with_mfa_in_db(app: &TestApp) -> Account {
     account
 }
 
-#[tokio::test]
-async fn disabling_needs_the_password_and_a_fresh_code() {
-    let Some(app) = app().await else { return };
-    let (account, secret) = enabled_account(&app).await;
-    let path = "/me/mfa/disable";
-    let missing = post(
-        &app,
-        path,
-        Some(&account.token),
-        json!({ "code": code_at(&secret, 1) }),
+async fn request_disable_code(app: &TestApp, token: &str) -> Reply {
+    post(app, "/me/mfa/disable/email", Some(token), json!({})).await
+}
+
+async fn disable_with(app: &TestApp, token: &str, password: &str, email_code: &str) -> Reply {
+    post(
+        app,
+        "/me/mfa/disable",
+        Some(token),
+        json!({ "password": password, "email_code": email_code }),
     )
-    .await;
+    .await
+}
+
+async fn is_enabled(app: &TestApp, id: i64) -> bool {
+    sqlx::query_scalar::<_, bool>("SELECT mfa_enabled_at IS NOT NULL FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn enabling_needs_the_account_password_before_the_code() {
+    let Some(app) = app().await else { return };
+    let account = verified_account(&app).await;
+    let setup = post(&app, "/me/mfa/setup", Some(&account.token), json!({})).await;
+    let secret = setup.json()["secret"].as_str().unwrap().to_string();
+    let code = code_at(&secret, 0);
+    let path = "/me/mfa/enable";
+    let missing = post(&app, path, Some(&account.token), json!({ "code": code })).await;
     assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(missing.code(), "mfa.password_invalid");
-    let bad_password = post(
+    let wrong = post(
         &app,
         path,
         Some(&account.token),
-        json!({ "password": "nope-nope-nope", "code": code_at(&secret, 1) }),
+        json!({ "password": "nope-nope-nope", "code": code }),
     )
     .await;
-    assert_eq!(bad_password.code(), "mfa.password_invalid");
-    let bad_code = post(
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(wrong.code(), "mfa.password_invalid");
+    assert!(!is_enabled(&app, account.id).await);
+    let enabled = post(
         &app,
         path,
         Some(&account.token),
-        json!({ "password": PASSWORD, "code": "000000" }),
+        json!({ "password": PASSWORD, "code": code }),
     )
     .await;
-    assert_eq!(bad_code.code(), "mfa.code_invalid");
+    assert_eq!(enabled.status, StatusCode::OK, "{:?}", enabled.json());
+    assert!(is_enabled(&app, account.id).await);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn failed_enable_passwords_count_toward_the_limiter() {
+    let Some(app) = app().await else { return };
+    let account = verified_account(&app).await;
+    let setup = post(&app, "/me/mfa/setup", Some(&account.token), json!({})).await;
+    let secret = setup.json()["secret"].as_str().unwrap().to_string();
+    for _ in 0..5 {
+        let reply = post(
+            &app,
+            "/me/mfa/enable",
+            Some(&account.token),
+            json!({ "password": "nope-nope-nope", "code": code_at(&secret, 0) }),
+        )
+        .await;
+        assert_eq!(reply.code(), "mfa.password_invalid");
+    }
+    let blocked = post(
+        &app,
+        "/me/mfa/enable",
+        Some(&account.token),
+        json!({ "password": PASSWORD, "code": code_at(&secret, 0) }),
+    )
+    .await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(blocked.code(), "auth.rate_limited");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn disabling_needs_the_password_and_an_emailed_code() {
+    let Some(app) = app().await else { return };
+    let (account, _) = enabled_account(&app).await;
     let before = app.mailer.count();
-    let disabled = post(
+    let sent = request_disable_code(&app, &account.token).await;
+    assert_eq!(sent.status, StatusCode::OK, "{:?}", sent.json());
+    assert_eq!(sent.json()["email_hint"], "a***@example.com");
+    assert!(sent.json()["expires_at"].is_string());
+    assert_eq!(app.mailer.count(), before + 1);
+    let message = app.mailer.last();
+    assert_eq!(message.to, email_of(&app));
+    assert!(
+        message.subject.contains("desactivar"),
+        "{}",
+        message.subject
+    );
+    let code = app.mailer.last_code();
+    let stored: String = sqlx::query_scalar(
+        "SELECT purpose FROM email_codes WHERE user_id = $1 AND used_at IS NULL",
+    )
+    .bind(account.id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, "mfa_disable");
+
+    let missing_password = post(
         &app,
-        path,
+        "/me/mfa/disable",
         Some(&account.token),
-        json!({ "password": PASSWORD, "code": code_at(&secret, 1) }),
+        json!({ "email_code": code }),
     )
     .await;
+    assert_eq!(missing_password.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(missing_password.code(), "mfa.password_invalid");
+    let bad_password = disable_with(&app, &account.token, "nope-nope-nope", &code).await;
+    assert_eq!(bad_password.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_password.code(), "mfa.password_invalid");
+    assert!(is_enabled(&app, account.id).await);
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let bad_code = disable_with(&app, &account.token, PASSWORD, wrong).await;
+    assert_eq!(bad_code.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_code.code(), "email.code_invalid");
+    let no_code = disable_with(&app, &account.token, PASSWORD, "").await;
+    assert_eq!(no_code.code(), "email.code_invalid");
+    assert!(is_enabled(&app, account.id).await);
+
+    let before = app.mailer.count();
+    let disabled = disable_with(&app, &account.token, PASSWORD, &code).await;
     assert_eq!(disabled.status, StatusCode::OK, "{:?}", disabled.json());
     assert_eq!(disabled.json()["mfa_enabled"], false);
     assert_eq!(app.mailer.count(), before + 1);
     assert!(app.mailer.last().subject.contains("desactivada"));
+    assert!(!is_enabled(&app, account.id).await);
     let stored: (Option<Vec<u8>>, Option<i64>) =
         sqlx::query_as("SELECT mfa_secret_enc, mfa_last_step FROM users WHERE id = $1")
             .bind(account.id)
@@ -801,16 +889,154 @@ async fn disabling_needs_the_password_and_a_fresh_code() {
     assert_eq!(stored, (None, None));
     let login = app.login_reply(&account.username, PASSWORD).await;
     assert!(login.json()["token"].is_string());
-    let again = post(
+    let reused = disable_with(&app, &account.token, PASSWORD, &code).await;
+    assert_eq!(reused.status, StatusCode::CONFLICT);
+    assert_eq!(reused.code(), "mfa.not_enabled");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn disable_codes_expire() {
+    let Some(app) = app().await else { return };
+    let (account, _) = enabled_account(&app).await;
+    request_disable_code(&app, &account.token).await;
+    let expired = app.mailer.last_code();
+    sqlx::query(
+        "UPDATE email_codes SET expires_at = now() - interval '1 minute' WHERE user_id = $1",
+    )
+    .bind(account.id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let late = disable_with(&app, &account.token, PASSWORD, &expired).await;
+    assert_eq!(late.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(late.code(), "email.code_invalid");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn disable_codes_allow_five_attempts_and_are_replaced_by_newer_ones() {
+    let Some(app) = app().await else { return };
+    let (account, _) = enabled_account(&app).await;
+    request_disable_code(&app, &account.token).await;
+    let old = app.mailer.last_code();
+    request_disable_code(&app, &account.token).await;
+    let fresh = app.mailer.last_code();
+    if old != fresh {
+        let stale = disable_with(&app, &account.token, PASSWORD, &old).await;
+        assert_eq!(stale.code(), "email.code_invalid");
+    }
+    let wrong = if fresh == "000000" {
+        "111111"
+    } else {
+        "000000"
+    };
+    for _ in 0..4 {
+        let reply = disable_with(&app, &account.token, PASSWORD, wrong).await;
+        assert_eq!(reply.code(), "email.code_invalid");
+    }
+    disable_with(&app, &account.token, PASSWORD, wrong).await;
+    let used_up = disable_with(&app, &account.token, PASSWORD, &fresh).await;
+    assert_ne!(used_up.status, StatusCode::OK, "{:?}", used_up.json());
+    assert!(is_enabled(&app, account.id).await);
+    let attempts: i32 = sqlx::query_scalar(
+        "SELECT attempts FROM email_codes WHERE user_id = $1 AND used_at IS NULL",
+    )
+    .bind(account.id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert!(attempts >= 5);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_recovery_code_cannot_disable_two_factor_and_vice_versa() {
+    let Some(app) = app().await else { return };
+    let (account, _) = enabled_account(&app).await;
+    let mfa_token = challenge(&app, &account).await;
+    let sent = post(
         &app,
-        path,
+        "/auth/login/mfa/email",
+        None,
+        json!({ "mfa_token": mfa_token }),
+    )
+    .await;
+    assert_eq!(sent.status, StatusCode::OK);
+    let recovery = app.mailer.last_code();
+    let crossed = disable_with(&app, &account.token, PASSWORD, &recovery).await;
+    assert_eq!(crossed.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(crossed.code(), "email.code_invalid");
+    assert!(is_enabled(&app, account.id).await);
+
+    let sent = request_disable_code(&app, &account.token).await;
+    assert_eq!(sent.status, StatusCode::OK);
+    let disable_code = app.mailer.last_code();
+    let recovered = post(
+        &app,
+        "/auth/login/mfa/recover",
+        None,
+        json!({ "mfa_token": mfa_token, "code": disable_code }),
+    )
+    .await;
+    assert_eq!(recovered.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(recovered.code(), "mfa.code_invalid");
+    assert!(is_enabled(&app, account.id).await);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_totp_code_no_longer_disables_two_factor() {
+    let Some(app) = app().await else { return };
+    let (account, secret) = enabled_account(&app).await;
+    let old_body = post(
+        &app,
+        "/me/mfa/disable",
         Some(&account.token),
         json!({ "password": PASSWORD, "code": code_at(&secret, 1) }),
     )
     .await;
-    assert_eq!(again.status, StatusCode::CONFLICT);
-    assert_eq!(again.code(), "mfa.not_enabled");
-    forget_last_step(&app, account.id).await;
+    assert_eq!(old_body.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(old_body.code(), "email.code_invalid");
+    assert!(is_enabled(&app, account.id).await);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn disable_email_needs_two_factor_and_a_mailer() {
+    let Some(app) = app().await else { return };
+    let account = verified_account(&app).await;
+    let reply = request_disable_code(&app, &account.token).await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert_eq!(reply.code(), "mfa.not_enabled");
+    let unauthenticated = post(&app, "/me/mfa/disable/email", None, json!({})).await;
+    assert_eq!(unauthenticated.status, StatusCode::UNAUTHORIZED);
+    app.cleanup().await;
+
+    let Some(no_mail) = app_with(AppOptions {
+        mailer: false,
+        ..AppOptions::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let account = account_with_mfa_in_db(&no_mail).await;
+    let offline = request_disable_code(&no_mail, &account.token).await;
+    assert_eq!(offline.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(offline.code(), "mfa.email_unavailable");
+    no_mail.cleanup().await;
+}
+
+#[tokio::test]
+async fn disable_codes_are_rate_limited() {
+    let Some(app) = app().await else { return };
+    let (account, _) = enabled_account(&app).await;
+    let mut last = StatusCode::OK;
+    for _ in 0..8 {
+        last = request_disable_code(&app, &account.token).await.status;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
     app.cleanup().await;
 }
 
@@ -918,14 +1144,8 @@ async fn disabling_two_factor_revokes_the_other_sessions_but_keeps_the_caller() 
     let Some(app) = app().await else { return };
     let (account, secret) = enabled_account(&app).await;
     let second = open_second_session(&app, &account, &secret, 1).await;
-    forget_last_step(&app, account.id).await;
-    let disabled = post(
-        &app,
-        "/me/mfa/disable",
-        Some(&account.token),
-        json!({ "password": PASSWORD, "code": code_at(&secret, 1) }),
-    )
-    .await;
+    request_disable_code(&app, &account.token).await;
+    let disabled = disable_with(&app, &account.token, PASSWORD, &app.mailer.last_code()).await;
     assert_eq!(disabled.status, StatusCode::OK, "{:?}", disabled.json());
     let reply = me_status(&app, &second).await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
