@@ -637,10 +637,31 @@ impl InvoiceLayout<'_> {
             self.writer.new_page();
         }
 
-        let label_x = TOTALS_X + CELL_PADDING;
+        // Long withholding labels widen the whole block to the left, so every
+        // label keeps the same left edge instead of jutting out on its own.
+        let bold_font = |index: usize| {
+            if index == 0 {
+                Font::Bold
+            } else {
+                Font::Regular
+            }
+        };
+        let widest = bold_rows
+            .iter()
+            .enumerate()
+            .map(|(index, (label, value))| {
+                let font = bold_font(index);
+                font.width(label, BODY_SIZE) + LONG_LABEL_GAP + font.width(value, BODY_SIZE)
+            })
+            .fold(0.0_f32, f32::max);
+        let block_x = (AMOUNT_RIGHT - widest - CELL_PADDING)
+            .floor()
+            .clamp(MARGIN, TOTALS_X);
+        let block_width = RIGHT - block_x;
+        let label_x = block_x + CELL_PADDING;
         for (label, value) in rows {
             let top = self.writer.top + 4.0;
-            let label = fit(&label, Font::Regular, BODY_SIZE, TOTALS_WIDTH - 110.0);
+            let label = fit(&label, Font::Regular, BODY_SIZE, block_width - 110.0);
             self.writer
                 .text(label_x, top, Font::Regular, BODY_SIZE, MUTED, &label);
             self.writer
@@ -650,21 +671,12 @@ impl InvoiceLayout<'_> {
 
         for (index, (label, value)) in bold_rows.into_iter().enumerate() {
             let top = self.writer.top + 4.0;
-            let font = if index == 0 {
-                Font::Bold
-            } else {
-                Font::Regular
-            };
+            let font = bold_font(index);
             let (label_color, value_color) = if index == 0 { (INK, INK) } else { (MUTED, INK) };
-            if font.width(&label, BODY_SIZE) <= TOTALS_WIDTH - 110.0 {
-                self.writer
-                    .text(label_x, top, font, BODY_SIZE, label_color, &label);
-            } else {
-                let right = AMOUNT_RIGHT - font.width(&value, BODY_SIZE) - LONG_LABEL_GAP;
-                let label = fit(&label, font, BODY_SIZE, right - MARGIN);
-                self.writer
-                    .text_right(right, top, font, BODY_SIZE, label_color, &label);
-            }
+            let room = AMOUNT_RIGHT - font.width(&value, BODY_SIZE) - LONG_LABEL_GAP - label_x;
+            let label = fit(&label, font, BODY_SIZE, room);
+            self.writer
+                .text(label_x, top, font, BODY_SIZE, label_color, &label);
             self.writer
                 .text_right(AMOUNT_RIGHT, top, font, BODY_SIZE, value_color, &value);
             self.writer.top += TOTALS_ROW;
@@ -672,7 +684,7 @@ impl InvoiceLayout<'_> {
 
         let top = self.writer.top + 2.0;
         self.writer
-            .rect(TOTALS_X, top, TOTALS_WIDTH, TOTAL_BAND - 4.0, ACCENT);
+            .rect(block_x, top, block_width, TOTAL_BAND - 4.0, ACCENT);
         let text_top = top + (TOTAL_BAND - 4.0 - 11.0) / 2.0;
         let band_label = if has_withholdings {
             labels.net_due
@@ -983,6 +995,43 @@ mod tests {
                 .with_subtrahend(Some(100.0), "VES", "Bs"),
         ];
         document
+    }
+
+    /// PDF x of the string drawn as `(needle...`.
+    fn x_of(content: &str, needle: &str) -> f32 {
+        let end = content
+            .find(&format!(" Td ({needle}"))
+            .unwrap_or_else(|| panic!("missing {needle}"));
+        let tokens: Vec<&str> = content[..end].split_whitespace().collect();
+        tokens[tokens.len() - 2].parse().unwrap()
+    }
+
+    #[test]
+    fn long_withholding_labels_stay_left_aligned_with_the_other_totals() {
+        let mut document = sample(2, Language::Es);
+        document.view.invoice.withholdings =
+            vec![
+                InvoiceWithholding::new(None, "ISLR", 3.0, WithholdingBase::Subtotal)
+                    .with_subtrahend(Some(107.5), "VES", "Bs"),
+                InvoiceWithholding::new(None, "Ret. IVA", 75.0, WithholdingBase::Taxes)
+                    .with_subtrahend(Some(100.0), "VES", "Bs"),
+            ];
+        let content = text(&render(&document));
+        assert!(content.contains("(Ret. ISLR \\(3\u{a0}% - sustraendo Bs 107,50\\))"));
+        let subtotal = x_of(&content, "Subtotal)");
+        for needle in [
+            "IVA \\(16",
+            "Total)",
+            "Ret. ISLR",
+            "Ret. IVA",
+            "NETO A PAGAR",
+        ] {
+            let x = x_of(&content, needle);
+            assert!(
+                (x - subtotal).abs() < 0.01,
+                "{needle} at x={x}, subtotal at {subtotal}"
+            );
+        }
     }
 
     #[test]
