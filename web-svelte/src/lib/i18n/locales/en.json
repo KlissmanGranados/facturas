@@ -517,10 +517,10 @@
   "security.verify_hint": "Enter the code we sent to {email}.",
   "security.send_email_code": "Send code to my email",
   "security.email_code": "Code sent to your email",
-  "editor.subtrahend_needs_ves": "The subtrahend is in bolívares: the invoice needs VES as its currency or as its rate currency. ({name})",
+  "editor.subtrahend_currency_unavailable": "The subtrahend is in {currency}: the invoice needs {currency} as its currency or as its rate currency. ({name})",
   "totals.withholding_subtrahend": "{name} ({percent} − subtrahend {subtrahend})",
   "totals.withholding_subtrahend_taxes": "{name} ({percent} of taxes − subtrahend {subtrahend})",
   "withholdings.col_subtrahend": "Subtrahend",
-  "withholdings.field_subtrahend": "Subtrahend (Bs, optional)",
-  "withholdings.subtrahend_hint": "Amount in bolívares subtracted from the withholding; converted with each invoice's rate. Empty = no subtrahend."
+  "withholdings.field_subtrahend": "Subtrahend (optional)",
+  "withholdings.subtrahend_hint": "Amount subtracted from the withholding, in the chosen currency; converted with each invoice's rate when it is the rate currency. Empty = no subtrahend."
 }

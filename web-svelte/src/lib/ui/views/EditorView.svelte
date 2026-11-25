@@ -2,7 +2,7 @@
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { parseInvoiceDirection, withholdingsNeedingVes } from '#lib/domain';
+	import { parseInvoiceDirection, withholdingsWithUnavailableCurrency } from '#lib/domain';
 	import { AppError } from '#lib/application/errors';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, errorText } from '#lib/ui/app.svelte';
@@ -37,7 +37,7 @@
 		t(editor.isDirty ? 'editor.subtitle_dirty' : editor.isEditing ? 'editor.subtitle_clean' : 'editor.subtitle_new')
 	);
 
-	const blockedBySubtrahend = $derived(withholdingsNeedingVes(editor.invoice).length > 0);
+	const blockedBySubtrahend = $derived(withholdingsWithUnavailableCurrency(editor.invoice).length > 0);
 	let width = $state(TWO_PANE_MIN_WIDTH);
 	let saving = $state(false);
 	const twoPanes = $derived(width >= TWO_PANE_MIN_WIDTH);

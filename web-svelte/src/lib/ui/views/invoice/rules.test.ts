@@ -19,6 +19,7 @@ import {
 	toggleTax,
 	toggleWithholding,
 	withholdingChoices,
+	prefixedWithholdingName,
 	withholdingLabel,
 	validOrEmpty
 } from './rules';
@@ -228,7 +229,7 @@ describe('withholdings in the editor', () => {
 
 	it('toggles a withholding keeping its base and flags inactive applied ones', () => {
 		const on = toggleWithholding([], withholding());
-		expect(on).toEqual([{ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: null }]);
+		expect(on).toEqual([{ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: null, subtrahendCurrencyCode: null, subtrahendCurrencySymbol: null }]);
 		expect(toggleWithholding(on, withholding())).toEqual([]);
 		const choices = withholdingChoices([withholding({ active: false })], on);
 		expect(choices.catalog).toEqual([]);
@@ -237,18 +238,27 @@ describe('withholdings in the editor', () => {
 
 	it('labels the base of a withholding on taxes', () => {
 		const t = (key: string, params?: Record<string, string | number>) => `${key}:${params?.percent}`;
-		expect(withholdingLabel({ name: 'X', rate: 2, base: 'subtotal' }, t)).toBe('totals.withholding:2 %');
-		expect(withholdingLabel({ name: 'X', rate: 75, base: 'taxes' }, t)).toBe('totals.withholding_taxes:75 %');
+		expect(withholdingLabel({ name: 'Ret. X', rate: 2, base: 'subtotal' }, t)).toBe('totals.withholding:2 %');
+		expect(withholdingLabel({ name: 'Ret. X', rate: 75, base: 'taxes' }, t)).toBe('totals.withholding_taxes:75 %');
 	});
 
-	it('labels a withholding with its subtrahend, and the converted amount off VES', () => {
-		const t = (key: string, params?: Record<string, string | number>) => `${key}|${params?.percent}|${params?.subtrahend}`;
-		const w = { name: 'ISLR', rate: 3, base: 'subtotal' as const, subtrahend: 400 };
-		const ves = invoice({ currencyCode: 'VES', currencySymbol: 'Bs', exchangeRate: 1, rateCurrencyCode: 'VES' });
-		const usd = invoice({ currencyCode: 'USD', currencySymbol: '$', exchangeRate: 0.025, rateCurrencyCode: 'VES' });
-		expect(withholdingLabel(w, t, ves)).toBe('totals.withholding_subtrahend|3 %|Bs 400,00');
-		expect(withholdingLabel(w, t, usd)).toBe('totals.withholding_subtrahend|3 %|Bs 400,00 ≈ $10,00');
-		expect(withholdingLabel({ ...w, base: 'taxes' }, t, ves)).toBe('totals.withholding_subtrahend_taxes|3 %|Bs 400,00');
-		expect(withholdingLabel({ ...w, subtrahend: null }, t, usd)).toBe('totals.withholding|3 %|undefined');
+	it('prefixes every withholding row with "Ret." unless the name already has it', () => {
+		expect(prefixedWithholdingName('ISLR')).toBe('Ret. ISLR');
+		expect(prefixedWithholdingName('Ret. ISLR')).toBe('Ret. ISLR');
+		expect(prefixedWithholdingName('  ret. iva')).toBe('ret. iva');
+		const t = (key: string, params?: Record<string, string | number>) => `${key}|${params?.name}`;
+		expect(withholdingLabel({ name: 'ISLR', rate: 2, base: 'subtotal' }, t)).toBe('totals.withholding|Ret. ISLR');
+		expect(withholdingLabel({ name: 'Ret. ISLR', rate: 2, base: 'taxes' }, t)).toBe('totals.withholding_taxes|Ret. ISLR');
+	});
+
+	it('labels a withholding with its subtrahend, and the converted amount when it is in the rate currency', () => {
+		const t = (key: string, params?: Record<string, string | number>) => `${key}|${params?.name}|${params?.percent}|${params?.subtrahend}`;
+		const w = { name: 'ISLR', rate: 3, base: 'subtotal' as const, subtrahend: 10, subtrahendCurrencyCode: 'USD', subtrahendCurrencySymbol: '$' };
+		const usd = invoice({ currencyCode: 'USD', currencySymbol: '$', exchangeRate: 1, rateCurrencyCode: 'USD' });
+		const ves = invoice({ currencyCode: 'VES', currencySymbol: 'Bs', exchangeRate: 40, rateCurrencyCode: 'USD' });
+		expect(withholdingLabel(w, t, usd)).toBe('totals.withholding_subtrahend|Ret. ISLR|3 %|$10,00');
+		expect(withholdingLabel(w, t, ves)).toBe('totals.withholding_subtrahend|Ret. ISLR|3 %|$10,00 ≈ Bs 400,00');
+		expect(withholdingLabel({ ...w, base: 'taxes' }, t, usd)).toBe('totals.withholding_subtrahend_taxes|Ret. ISLR|3 %|$10,00');
+		expect(withholdingLabel({ ...w, subtrahend: null }, t, usd)).toBe('totals.withholding|Ret. ISLR|3 %|undefined');
 	});
 });

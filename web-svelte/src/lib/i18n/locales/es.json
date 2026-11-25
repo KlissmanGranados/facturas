@@ -517,10 +517,10 @@
   "security.verify_hint": "Ingresa el código que enviamos a {email}.",
   "security.send_email_code": "Enviar código a mi correo",
   "security.email_code": "Código enviado a tu correo",
-  "editor.subtrahend_needs_ves": "El sustraendo está en bolívares: la factura necesita VES como moneda o como moneda de la tasa. ({name})",
+  "editor.subtrahend_currency_unavailable": "El sustraendo está en {currency}: la factura necesita {currency} como moneda o como moneda de la tasa. ({name})",
   "totals.withholding_subtrahend": "{name} ({percent} − sustraendo {subtrahend})",
   "totals.withholding_subtrahend_taxes": "{name} ({percent} de impuestos − sustraendo {subtrahend})",
   "withholdings.col_subtrahend": "Sustraendo",
-  "withholdings.field_subtrahend": "Sustraendo (Bs, opcional)",
-  "withholdings.subtrahend_hint": "Monto en bolívares que se resta de la retención; se convierte con la tasa de cada factura. Vacío = sin sustraendo."
+  "withholdings.field_subtrahend": "Sustraendo (opcional)",
+  "withholdings.subtrahend_hint": "Monto que se resta de la retención, en la moneda elegida; se convierte con la tasa de cada factura si es la moneda de su tasa. Vacío = sin sustraendo."
 }

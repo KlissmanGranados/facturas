@@ -114,9 +114,9 @@ export function withholdingsTotal(invoice: Invoice): number {
 	return roundMoney(invoice.withholdings.reduce((acc, item) => acc + withholdingAmount(item, base, taxes, invoice), 0));
 }
 
-/** Withholdings with a subtrahend that cannot be converted: neither currency is VES. */
-export function withholdingsNeedingVes(invoice: Invoice): InvoiceWithholding[] {
-	return subtrahendConvertible(invoice) ? [] : invoice.withholdings.filter(hasSubtrahend);
+/** Withholdings with a subtrahend in a currency that is neither the invoice's nor its rate currency. */
+export function withholdingsWithUnavailableCurrency(invoice: Invoice): InvoiceWithholding[] {
+	return invoice.withholdings.filter((item) => hasSubtrahend(item) && !subtrahendConvertible(item, invoice));
 }
 
 /** What is actually owed: the total minus the withholdings. */

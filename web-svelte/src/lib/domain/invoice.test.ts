@@ -17,7 +17,7 @@ import {
 	amountDueIn,
 	amountDueInRateCurrency,
 	withholdingsTotal,
-	withholdingsNeedingVes,
+	withholdingsWithUnavailableCurrency,
 	type Invoice
 } from './invoice';
 import { roundMoney } from './money';
@@ -183,35 +183,45 @@ describe('withholdings and net due', () => {
 	});
 });
 
-describe('withholding subtrahend (VES) converted with the invoice rate', () => {
-	const sub = (subtrahend: number | null, base: 'subtotal' | 'taxes' = 'subtotal') => ({
-		id: null, withholdingId: 1, name: 'Ret. ISLR', rate: 3, base, subtrahend
+describe('withholding subtrahend in its own currency, converted with the invoice rate', () => {
+	const sub = (subtrahend: number | null, code: string | null = 'VES', symbol: string | null = 'Bs', base: 'subtotal' | 'taxes' = 'subtotal') => ({
+		id: null, withholdingId: 1, name: 'Ret. ISLR', rate: 3, base, subtrahend, subtrahendCurrencyCode: code, subtrahendCurrencySymbol: symbol
 	});
 
-	it('VES invoice subtracts the subtrahend as is', () => {
+	it('same currency as the invoice subtracts as is', () => {
 		const inv = { ...priced(['VES', 'Bs'], 1, 'VES', 1000), withholdings: [sub(10)] };
 		expect(withholdingsTotal(inv)).toBe(20);
 		expect(amountDue(inv)).toBe(980);
+		const eur = { ...priced(['EUR', '€'], 0.9, 'USD', 1000), withholdings: [sub(10, 'eur', '€')] };
+		expect(subtrahendConverted(eur.withholdings[0], eur)).toBe(10);
+		expect(withholdingsTotal(eur)).toBe(20);
 	});
 
-	it('USD invoice with VES rate currency converts with the exchange rate (Bs 400 -> 10.00 -> 20.00)', () => {
+	it('rate currency: USD 10 on a VES invoice at 40 -> 400 -> amount 2600', () => {
+		const inv = { ...priced(['VES', 'Bs'], 40, 'USD', 100000), withholdings: [sub(10, 'USD', '$')] };
+		expect(subtrahendConverted(inv.withholdings[0], inv)).toBe(400);
+		expect(withholdingsTotal(inv)).toBe(2600);
+		expect(withholdingsWithUnavailableCurrency(inv)).toEqual([]);
+	});
+
+	it('VES subtrahend on a USD invoice with VES rate currency converts (Bs 400 -> 10.00 -> 20.00)', () => {
 		const inv = { ...priced(['USD', '$'], 0.025, 'VES', 1000), withholdings: [sub(400)] };
 		expect(subtrahendConverted(inv.withholdings[0], inv)).toBe(10);
 		expect(withholdingsTotal(inv)).toBe(20);
-		expect(amountDue(inv)).toBe(980);
 	});
 
-	it('changing the rate recalculates from the VES snapshot', () => {
+	it('changing the rate recalculates from the snapshot', () => {
 		const inv = { ...priced(['USD', '$'], 0.02, 'VES', 1000), withholdings: [sub(400)] };
 		expect(withholdingsTotal(inv)).toBe(22);
 	});
 
-	it('is not convertible without VES; the amount ignores it and it is reported', () => {
-		const inv = { ...priced(['USD', '$'], 0.9, 'EUR', 1000), withholdings: [sub(400), sub(null)] };
+	it('a currency that is neither the invoice nor the rate one is not convertible and blocks saving', () => {
+		const inv = { ...priced(['USD', '$'], 0.9, 'VES', 1000), withholdings: [sub(5, 'EUR', '€'), sub(null)] };
 		expect(subtrahendConverted(inv.withholdings[0], inv)).toBeNull();
 		expect(withholdingsTotal(inv)).toBe(60);
-		expect(withholdingsNeedingVes(inv)).toEqual([inv.withholdings[0]]);
-		expect(withholdingsNeedingVes({ ...inv, currencyCode: 'ves' })).toEqual([]);
+		expect(withholdingsWithUnavailableCurrency(inv)).toEqual([inv.withholdings[0]]);
+		expect(withholdingsWithUnavailableCurrency({ ...inv, currencyCode: 'eur' })).toEqual([]);
+		expect(withholdingsWithUnavailableCurrency({ ...inv, withholdings: [sub(5, null, null)] })).toHaveLength(1);
 	});
 
 	it('a subtrahend larger than the amount leaves 0', () => {
@@ -221,8 +231,8 @@ describe('withholding subtrahend (VES) converted with the invoice rate', () => {
 	});
 
 	it('without subtrahend (null, undefined or 0) nothing changes', () => {
-		const inv = { ...priced(['VES', 'Bs'], 1, 'VES', 1000), withholdings: [sub(null), { ...sub(0) }, { ...sub(null), subtrahend: undefined }] };
+		const inv = { ...priced(['VES', 'Bs'], 1, 'VES', 1000), withholdings: [sub(null, null, null), sub(0), { ...sub(null), subtrahend: undefined }] };
 		expect(withholdingsTotal(inv)).toBe(90);
-		expect(withholdingsNeedingVes(inv)).toEqual([]);
+		expect(withholdingsWithUnavailableCurrency(inv)).toEqual([]);
 	});
 });

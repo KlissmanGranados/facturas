@@ -2,7 +2,6 @@ import {
 	billableItems,
 	hasSubtrahend,
 	money,
-	SUBTRAHEND_CURRENCY,
 	subtrahendConverted,
 	type RateContext,
 	newInvoice,
@@ -257,25 +256,32 @@ export function toggleWithholding(applied: InvoiceWithholding[], withholding: Wi
 	return position >= 0 ? applied.filter((_, i) => i !== position) : [...applied, toInvoiceWithholding(withholding)];
 }
 
+/** Prefix of every withholding row; the same in every language. */
+const WITHHOLDING_PREFIX = 'Ret.';
+
+/** `Ret. {name}`, unless the name already starts with "Ret." (any case). */
+export function prefixedWithholdingName(name: string): string {
+	const trimmed = name.trim();
+	return trimmed.toLowerCase().startsWith(WITHHOLDING_PREFIX.toLowerCase()) ? trimmed : `${WITHHOLDING_PREFIX} ${trimmed}`;
+}
+
 /**
  * Row label of a withholding in the totals: `Ret. ISLR (2 %)`, `... (75 % de impuestos)` on taxes.
- * With a subtrahend and the invoice currencies: `Ret. ISLR (3 % − sustraendo Bs 400,00)`, plus
- * ` ≈ $10,00` when the invoice is not in VES.
+ * With a subtrahend in the invoice currency: `Ret. ISLR (3 % − sustraendo $10,00)`; in the rate
+ * currency: `Ret. ISLR (3 % − sustraendo Bs 400,00 ≈ $10,00)`.
  */
 export function withholdingLabel(
-	withholding: Pick<InvoiceWithholding, 'name' | 'rate' | 'base' | 'subtrahend'>,
+	withholding: Pick<InvoiceWithholding, 'name' | 'rate' | 'base' | 'subtrahend' | 'subtrahendCurrencyCode' | 'subtrahendCurrencySymbol'>,
 	t: (key: string, params?: Params) => string,
 	invoice?: RateContext & { currencySymbol: string }
 ): string {
 	const taxes = withholding.base === 'taxes';
-	const common = { name: withholding.name, percent: percent(withholding.rate) };
+	const common = { name: prefixedWithholdingName(withholding.name), percent: percent(withholding.rate) };
 	if (!invoice || !hasSubtrahend(withholding)) return t(taxes ? 'totals.withholding_taxes' : 'totals.withholding', common);
-	let subtrahend = money(withholding.subtrahend as number, SUBTRAHEND_CURRENCY_SYMBOL);
-	if (invoice.currencyCode.trim().toUpperCase() !== SUBTRAHEND_CURRENCY) {
+	let subtrahend = money(withholding.subtrahend as number, withholding.subtrahendCurrencySymbol ?? withholding.subtrahendCurrencyCode ?? '');
+	if (!sameCurrency(withholding.subtrahendCurrencyCode ?? '', invoice.currencyCode)) {
 		const converted = subtrahendConverted(withholding, invoice);
 		if (converted !== null) subtrahend += ` ≈ ${money(converted, invoice.currencySymbol)}`;
 	}
 	return t(taxes ? 'totals.withholding_subtrahend_taxes' : 'totals.withholding_subtrahend', { ...common, subtrahend });
 }
-
-const SUBTRAHEND_CURRENCY_SYMBOL = 'Bs';

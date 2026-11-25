@@ -16,14 +16,19 @@ export interface Withholding {
 	name: string;
 	rate: number;
 	base: WithholdingBase;
-	/** Optional amount in VES subtracted from the withholding; null/0 = none. */
+	/** Optional amount subtracted from the withholding, in its own currency; null/0 = none. */
 	subtrahend?: number | null;
+	subtrahendCurrencyCode?: string | null;
+	subtrahendCurrencySymbol?: string | null;
 	isDefault: boolean;
 	active: boolean;
 }
 
+/** Currency the catalog form starts with for a new subtrahend. */
+export const DEFAULT_SUBTRAHEND_CURRENCY = ['VES', 'Bs'] as const;
+
 export function newWithholding(): Withholding {
-	return { id: null, name: '', rate: 0, base: DEFAULT_WITHHOLDING_BASE, subtrahend: null, isDefault: false, active: true };
+	return { id: null, name: '', rate: 0, base: DEFAULT_WITHHOLDING_BASE, subtrahend: null, subtrahendCurrencyCode: DEFAULT_SUBTRAHEND_CURRENCY[0], subtrahendCurrencySymbol: DEFAULT_SUBTRAHEND_CURRENCY[1], isDefault: false, active: true };
 }
 
 /** A copy of a catalog withholding stored on an invoice. */
@@ -33,8 +38,10 @@ export interface InvoiceWithholding {
 	name: string;
 	rate: number;
 	base: WithholdingBase;
-	/** VES amount snapshot; converted with the invoice's own rate. */
+	/** Snapshot of the subtrahend in its own currency; converted with the invoice's own rate. */
 	subtrahend?: number | null;
+	subtrahendCurrencyCode?: string | null;
+	subtrahendCurrencySymbol?: string | null;
 }
 
 export function toInvoiceWithholding(withholding: Withholding): InvoiceWithholding {
@@ -44,14 +51,13 @@ export function toInvoiceWithholding(withholding: Withholding): InvoiceWithholdi
 		name: withholding.name,
 		rate: withholding.rate,
 		base: withholding.base,
-		subtrahend: withholding.subtrahend ?? null
+		subtrahend: withholding.subtrahend ?? null,
+		subtrahendCurrencyCode: withholding.subtrahendCurrencyCode ?? null,
+		subtrahendCurrencySymbol: withholding.subtrahendCurrencySymbol ?? null
 	};
 }
 
-/** The currency the subtrahend is stated in; the backend contract. */
-export const SUBTRAHEND_CURRENCY = 'VES';
-
-/** The invoice currencies that decide how the VES subtrahend converts. */
+/** The invoice currencies that decide how a subtrahend converts. */
 export interface RateContext {
 	currencyCode: string;
 	rateCurrencyCode: string;
@@ -59,28 +65,30 @@ export interface RateContext {
 	exchangeRate: number;
 }
 
-const isVes = (code: string) => code.trim().toUpperCase() === SUBTRAHEND_CURRENCY;
+type SubtrahendFields = Pick<InvoiceWithholding, 'subtrahend' | 'subtrahendCurrencyCode'>;
+
+const sameCode = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
 
 export function hasSubtrahend(withholding: Pick<InvoiceWithholding, 'subtrahend'>): boolean {
 	return (withholding.subtrahend ?? 0) > 0;
 }
 
-/** The invoice has VES as its currency or as its rate currency, so a subtrahend converts. */
-export function subtrahendConvertible(context: RateContext): boolean {
-	return isVes(context.currencyCode) || isVes(context.rateCurrencyCode);
+/** The subtrahend is in the invoice currency or in its rate currency, so it converts. */
+export function subtrahendConvertible(withholding: SubtrahendFields, context: RateContext): boolean {
+	const code = withholding.subtrahendCurrencyCode ?? '';
+	return code.trim() !== '' && (sameCode(code, context.currencyCode) || sameCode(code, context.rateCurrencyCode));
 }
 
 /** The subtrahend in the invoice currency, unrounded; null when there is none or it cannot be converted. */
-export function subtrahendConvertedRaw(withholding: Pick<InvoiceWithholding, 'subtrahend'>, context: RateContext): number | null {
-	if (!hasSubtrahend(withholding)) return null;
+export function subtrahendConvertedRaw(withholding: SubtrahendFields, context: RateContext): number | null {
+	if (!hasSubtrahend(withholding) || !subtrahendConvertible(withholding, context)) return null;
 	const value = withholding.subtrahend as number;
-	if (isVes(context.currencyCode)) return value;
-	if (isVes(context.rateCurrencyCode)) return value * context.exchangeRate;
-	return null;
+	const code = withholding.subtrahendCurrencyCode as string;
+	return sameCode(code, context.currencyCode) ? value : value * context.exchangeRate;
 }
 
 /** As `subtrahendConvertedRaw`, rounded to cents (what is shown). */
-export function subtrahendConverted(withholding: Pick<InvoiceWithholding, 'subtrahend'>, context: RateContext): number | null {
+export function subtrahendConverted(withholding: SubtrahendFields, context: RateContext): number | null {
 	const raw = subtrahendConvertedRaw(withholding, context);
 	return raw === null ? null : roundMoney(raw);
 }

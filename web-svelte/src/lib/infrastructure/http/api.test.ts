@@ -165,8 +165,8 @@ describe('HttpApi', () => {
 	});
 
 	describe('withholdings', () => {
-		const wire = { id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, is_default: true, active: true };
-		const item: Withholding = { id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, isDefault: true, active: true };
+		const wire = { id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, subtrahend_currency_code: 'USD', subtrahend_currency_symbol: '$', is_default: true, active: true };
+		const item: Withholding = { id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, subtrahendCurrencyCode: 'USD', subtrahendCurrencySymbol: '$', isDefault: true, active: true };
 
 		it('lists, creates, updates and deletes catalog withholdings', async () => {
 			const list = fakeServer(200, [wire]);
@@ -176,7 +176,7 @@ describe('HttpApi', () => {
 			await api.createWithholding(2, { ...item, id: null });
 			await api.updateWithholding(2, item);
 			await api.deleteWithholding(2, 4);
-			const body = { name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, is_default: true, active: true };
+			const body = { name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, subtrahend_currency_code: 'USD', subtrahend_currency_symbol: '$', is_default: true, active: true };
 			expect(calls[0]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/withholdings', method: 'POST', body });
 			expect(calls[1]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/withholdings/4', method: 'PUT', body });
 			expect(calls[2]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/withholdings/4', method: 'DELETE' });
@@ -187,23 +187,26 @@ describe('HttpApi', () => {
 			const [a, b] = await list.api.listWithholdings(2);
 			expect(a.subtrahend).toBeNull();
 			expect(b.subtrahend).toBeNull();
+			expect(a.subtrahendCurrencyCode).toBe('USD');
+			expect(b.subtrahendCurrencyCode).toBeNull();
+			expect(b.subtrahendCurrencySymbol).toBeNull();
 			const { calls, api } = fakeServer(200, wire);
-			await api.createWithholding(2, { ...item, id: null, subtrahend: null });
-			expect(calls[0].body).toMatchObject({ subtrahend: null });
+			await api.createWithholding(2, { ...item, id: null, subtrahend: null, subtrahendCurrencyCode: null, subtrahendCurrencySymbol: null });
+			expect(calls[0].body).toMatchObject({ subtrahend: null, subtrahend_currency_code: null, subtrahend_currency_symbol: null });
 		});
 
 		it('sends the invoice withholdings snapshot and reads it back', async () => {
-			const snapshot = { id: 9, withholding_id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, subtrahend_converted: 10, amount: 12 };
+			const snapshot = { id: 9, withholding_id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, subtrahend_currency_code: 'USD', subtrahend_currency_symbol: '$', subtrahend_converted: 10, amount: 12 };
 			const { calls, api } = fakeServer(200, {
 				id: 1, invoice_number: '1', date: '2026-11-21', client_id: 3, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD',
 				withholdings: [snapshot]
 			});
 			const saved = await api.createInvoice(2, {
 				...newInvoice(),
-				withholdings: [{ id: null, withholdingId: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400 }]
+				withholdings: [{ id: null, withholdingId: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, subtrahendCurrencyCode: 'USD', subtrahendCurrencySymbol: '$' }]
 			});
-			expect(calls[0].body).toMatchObject({ withholdings: [{ withholding_id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400 }] });
-			expect(saved.withholdings).toEqual([{ id: 9, withholdingId: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400 }]);
+			expect(calls[0].body).toMatchObject({ withholdings: [{ withholding_id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, subtrahend_currency_code: 'USD', subtrahend_currency_symbol: '$' }] });
+			expect(saved.withholdings).toEqual([{ id: 9, withholdingId: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, subtrahendCurrencyCode: 'USD', subtrahendCurrencySymbol: '$' }]);
 		});
 	});
 	describe('session', () => {

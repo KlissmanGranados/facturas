@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { DEFAULT_SUBTRAHEND_CURRENCY, PRESET_CURRENCIES } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
+	import { currencyName } from '../labels';
 	import Modal from '../components/Modal.svelte';
 	import TextField from '../components/TextField.svelte';
 	import { clampRate } from './parts/forms';
@@ -15,8 +17,16 @@
 	const editing = form.withholding.id !== null;
 	/** The rate as typed; it is kept between 0 and 100 % when it is committed. */
 	let rate = $state<number | null>(form.withholding.rate);
-	/** The subtrahend as typed (VES); empty or 0 means none. */
+	/** The subtrahend as typed; empty or 0 means none. */
 	let subtrahend = $state<number | null>(form.withholding.subtrahend ?? null);
+	/** Currency of the subtrahend; VES / Bs until the user picks another. */
+	let currencyCode = $state(form.withholding.subtrahendCurrencyCode || DEFAULT_SUBTRAHEND_CURRENCY[0]);
+	let currencySymbol = $state(form.withholding.subtrahendCurrencySymbol || DEFAULT_SUBTRAHEND_CURRENCY[1]);
+
+	function pickCurrency(code: string, symbol: string) {
+		currencyCode = code;
+		currencySymbol = symbol;
+	}
 	let busy = $state(false);
 
 	function commitRate() {
@@ -34,7 +44,10 @@
 		const current = store.withholdingForm;
 		if (!account || !current || busy) return;
 		commitRate();
-		form.withholding.subtrahend = subtrahend !== null && Number.isFinite(subtrahend) && subtrahend > 0 ? subtrahend : null;
+		const has = subtrahend !== null && Number.isFinite(subtrahend) && subtrahend > 0;
+		form.withholding.subtrahend = has ? subtrahend : null;
+		form.withholding.subtrahendCurrencyCode = has ? currencyCode.trim().toUpperCase() : null;
+		form.withholding.subtrahendCurrencySymbol = has ? currencySymbol.trim() : null;
 		const wasEditing = current.withholding.id !== null;
 		busy = true;
 		try {
@@ -75,6 +88,21 @@
 		<div class="field rate">
 			<label class="field-label" for="withholding-form-subtrahend">{t('withholdings.field_subtrahend')}</label>
 			<input id="withholding-form-subtrahend" class="input" type="number" min="0" step="0.01" bind:value={subtrahend} />
+			<div class="choices">
+				{#each PRESET_CURRENCIES as [code, symbol] (code)}
+					<button
+						type="button"
+						class="choice"
+						title={currencyName(code)}
+						aria-pressed={currencyCode.trim().toUpperCase() === code && currencySymbol === symbol}
+						onclick={() => pickCurrency(code, symbol)}>{symbol}&nbsp;&nbsp;{code}</button
+					>
+				{/each}
+			</div>
+			<div class="currency">
+				<div class="short"><TextField label={t('settings.code')} bind:value={currencyCode} placeholder="USD" /></div>
+				<div class="short"><TextField label={t('settings.symbol')} bind:value={currencySymbol} placeholder="$" /></div>
+			</div>
 			<p class="muted hint">{t('withholdings.subtrahend_hint')}</p>
 		</div>
 		<label class="checkbox"><input type="checkbox" bind:checked={form.withholding.active} /> {t('withholdings.active_check')}</label>
@@ -101,6 +129,38 @@
 
 	.rate input {
 		width: 140px;
+	}
+
+	.choices {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-sm);
+	}
+
+	.choice {
+		min-height: 32px;
+		padding: 0 12px;
+		border-radius: var(--radius-md);
+		border: 1px solid var(--border);
+		background: var(--surface-alt);
+		color: var(--text-muted);
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.choice[aria-pressed='true'] {
+		border: 1.5px solid var(--accent);
+		background: var(--accent-soft);
+		color: var(--text);
+	}
+
+	.currency {
+		display: flex;
+		gap: var(--space-sm);
+	}
+
+	.currency .short {
+		width: 110px;
 	}
 
 	.checkbox.disabled {
