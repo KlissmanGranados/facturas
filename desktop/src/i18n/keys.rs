@@ -471,7 +471,7 @@ define_keys! {
     TOTALS_WITHHOLDING_TAXES = "totals.withholding_taxes";
     TOTALS_WITHHOLDING_TAXES_RATE = "totals.withholding_taxes_rate";
     TOTALS_WITHHOLDING_SUBTRAHEND = "totals.withholding_subtrahend";
-    EDITOR_WITHHOLDING_SUBTRAHEND_NEEDS_VES = "editor.withholding_subtrahend_needs_ves";
+    EDITOR_WITHHOLDING_SUBTRAHEND_UNAVAILABLE = "editor.withholding_subtrahend_unavailable";
     WITHHOLDINGS_COL_SUBTRAHEND = "withholdings.col_subtrahend";
     WITHHOLDINGS_FIELD_SUBTRAHEND = "withholdings.field_subtrahend";
     TOTALS_AMOUNT_DUE = "totals.amount_due";
@@ -560,6 +560,7 @@ pub const P_PATH: &str = "path";
 pub const P_PERCENT: &str = "percent";
 pub const P_RATE: &str = "rate";
 pub const P_SUBTRAHEND: &str = "subtrahend";
+pub const P_CURRENCY: &str = "currency";
 pub const P_CONVERTED: &str = "converted";
 pub const P_STATUS: &str = "status";
 pub const P_TIME: &str = "time";

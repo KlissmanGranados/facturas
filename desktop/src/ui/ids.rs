@@ -33,6 +33,7 @@ pub const TAX_FORM: &str = "tax_form";
 pub const WITHHOLDINGS_TABLE: &str = "withholdings_table";
 pub const WITHHOLDING_FORM: &str = "withholding_form";
 pub const WITHHOLDING_BASE: &str = "withholding_base";
+pub const WITHHOLDING_SUBTRAHEND_CURRENCY: &str = "withholding_subtrahend_currency";
 pub const GRANTS_TABLE: &str = "grants_table";
 pub const SHARED_TABLE: &str = "shared_table";
 pub const USERS_TABLE: &str = "users_table";

@@ -390,6 +390,10 @@ pub struct WithholdingDto {
     #[serde(default)]
     pub subtrahend: Option<f64>,
     #[serde(default)]
+    pub subtrahend_currency_code: Option<String>,
+    #[serde(default)]
+    pub subtrahend_currency_symbol: Option<String>,
+    #[serde(default)]
     pub is_default: bool,
     #[serde(default)]
     pub active: bool,
@@ -403,6 +407,8 @@ impl From<WithholdingDto> for Withholding {
             rate: dto.rate,
             base: WithholdingBase::parse(&dto.base),
             subtrahend: dto.subtrahend,
+            subtrahend_currency_code: dto.subtrahend_currency_code.unwrap_or_default(),
+            subtrahend_currency_symbol: dto.subtrahend_currency_symbol.unwrap_or_default(),
             is_default: dto.is_default,
             active: dto.active,
         }
@@ -415,6 +421,8 @@ pub struct WithholdingInput<'a> {
     pub rate: f64,
     pub base: &'static str,
     pub subtrahend: Option<f64>,
+    pub subtrahend_currency_code: Option<&'a str>,
+    pub subtrahend_currency_symbol: Option<&'a str>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -426,6 +434,12 @@ impl<'a> From<&'a Withholding> for WithholdingInput<'a> {
             rate: w.rate,
             base: w.base.as_str(),
             subtrahend: w.effective_subtrahend(),
+            subtrahend_currency_code: w
+                .effective_subtrahend()
+                .map(|_| w.subtrahend_currency_code.trim()),
+            subtrahend_currency_symbol: w
+                .effective_subtrahend()
+                .map(|_| w.subtrahend_currency_symbol.trim()),
             is_default: w.is_default,
             active: w.active,
         }
@@ -453,6 +467,10 @@ pub struct InvoiceWithholdingDto {
     pub base: String,
     #[serde(default)]
     pub subtrahend: Option<f64>,
+    #[serde(default)]
+    pub subtrahend_currency_code: Option<String>,
+    #[serde(default)]
+    pub subtrahend_currency_symbol: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -539,6 +557,8 @@ impl From<InvoiceDto> for Invoice {
                     rate: w.rate,
                     base: WithholdingBase::parse(&w.base),
                     subtrahend: w.subtrahend,
+                    subtrahend_currency_code: w.subtrahend_currency_code.unwrap_or_default(),
+                    subtrahend_currency_symbol: w.subtrahend_currency_symbol.unwrap_or_default(),
                 })
                 .collect(),
             status: InvoiceStatus::parse(&dto.status),
@@ -623,6 +643,8 @@ pub struct InvoiceWithholdingInput<'a> {
     pub rate: f64,
     pub base: &'static str,
     pub subtrahend: Option<f64>,
+    pub subtrahend_currency_code: Option<&'a str>,
+    pub subtrahend_currency_symbol: Option<&'a str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -684,6 +706,12 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
                     rate: w.rate,
                     base: w.base.as_str(),
                     subtrahend: w.effective_subtrahend(),
+                    subtrahend_currency_code: w
+                        .effective_subtrahend()
+                        .map(|_| w.subtrahend_currency_code.trim()),
+                    subtrahend_currency_symbol: w
+                        .effective_subtrahend()
+                        .map(|_| w.subtrahend_currency_symbol.trim()),
                 })
                 .collect(),
         }

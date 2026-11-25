@@ -263,6 +263,8 @@ fn create_invoice_sends_withholdings_in_the_body() {
             rate: 75.0,
             base: crate::domain::WithholdingBase::Taxes,
             subtrahend: None,
+            subtrahend_currency_code: String::new(),
+            subtrahend_currency_symbol: String::new(),
         }],
         ..Invoice::new()
     };
@@ -1042,11 +1044,11 @@ fn withholding_subtrahend_round_trips_and_defaults_to_none() {
     let (address, requests) = serve(vec![
         json(
             200,
-            r#"[{"id":3,"name":"ISLR","rate":3,"base":"subtotal","subtrahend":400,"is_default":false,"active":true},{"id":4,"name":"IVA","rate":75,"base":"taxes","subtrahend":null,"is_default":false,"active":true},{"id":5,"name":"Old","rate":1,"base":"subtotal","is_default":false,"active":true}]"#,
+            r#"[{"id":3,"name":"ISLR","rate":3,"base":"subtotal","subtrahend":400,"subtrahend_currency_code":"USD","subtrahend_currency_symbol":"$","is_default":false,"active":true},{"id":4,"name":"IVA","rate":75,"base":"taxes","subtrahend":null,"is_default":false,"active":true},{"id":5,"name":"Old","rate":1,"base":"subtotal","is_default":false,"active":true}]"#,
         ),
         json(
             201,
-            r#"{"id":6,"name":"ISLR","rate":3,"base":"subtotal","subtrahend":400,"is_default":false,"active":true}"#,
+            r#"{"id":6,"name":"ISLR","rate":3,"base":"subtotal","subtrahend":400,"subtrahend_currency_code":"USD","subtrahend_currency_symbol":"$","is_default":false,"active":true}"#,
         ),
         json(
             201,
@@ -1056,18 +1058,21 @@ fn withholding_subtrahend_round_trips_and_defaults_to_none() {
     let client = api(&address, Some("t"), Locale::Es);
     let all = client.list_withholdings(9).unwrap();
     assert_eq!(all[0].subtrahend, Some(400.0));
+    assert_eq!(all[0].subtrahend_currency_code, "USD");
+    assert_eq!(all[0].subtrahend_currency_symbol, "$");
     assert_eq!(all[1].subtrahend, None);
     assert_eq!(all[2].subtrahend, None);
     let with = Withholding {
         name: "ISLR".into(),
         rate: 3.0,
         subtrahend: Some(400.0),
+        subtrahend_currency_code: "USD".into(),
+        subtrahend_currency_symbol: "$".into(),
         ..Withholding::new()
     };
-    assert_eq!(
-        client.create_withholding(9, &with).unwrap().subtrahend,
-        Some(400.0)
-    );
+    let created = client.create_withholding(9, &with).unwrap();
+    assert_eq!(created.subtrahend, Some(400.0));
+    assert_eq!(created.subtrahend_currency_code, "USD");
     let without = Withholding {
         name: "X".into(),
         ..Withholding::new()
@@ -1076,8 +1081,12 @@ fn withholding_subtrahend_round_trips_and_defaults_to_none() {
     let _list = requests.recv().unwrap();
     let first: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
     assert_eq!(first["subtrahend"], 400.0);
+    assert_eq!(first["subtrahend_currency_code"], "USD");
+    assert_eq!(first["subtrahend_currency_symbol"], "$");
     let second: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
     assert!(second["subtrahend"].is_null());
+    assert!(second["subtrahend_currency_code"].is_null());
+    assert!(second["subtrahend_currency_symbol"].is_null());
 }
 
 #[test]
@@ -1085,7 +1094,7 @@ fn invoice_withholding_subtrahend_is_read_and_sent() {
     let (address, requests) = serve(vec![
         json(
             200,
-            r#"[{"id":1,"invoice_number":"1","date":"2026-11-20","client_id":4,"currency_code":"USD","exchange_rate":0.025,"rate_currency_code":"VES","items":[{"description":"x","quantity":1,"unit_price":1000}],"withholdings":[{"id":7,"withholding_id":3,"name":"ISLR","rate":3,"base":"subtotal","subtrahend":400,"subtrahend_converted":10,"amount":20}]}]"#,
+            r#"[{"id":1,"invoice_number":"1","date":"2026-11-20","client_id":4,"currency_code":"VES","exchange_rate":40,"rate_currency_code":"USD","items":[{"description":"x","quantity":1,"unit_price":1000}],"withholdings":[{"id":7,"withholding_id":3,"name":"ISLR","rate":3,"base":"subtotal","subtrahend":10,"subtrahend_currency_code":"USD","subtrahend_currency_symbol":"$","subtrahend_converted":400,"amount":20}]}]"#,
         ),
         json(
             201,
@@ -1096,8 +1105,10 @@ fn invoice_withholding_subtrahend_is_read_and_sent() {
     let invoices = client
         .search_invoices(9, &InvoiceFilter::default())
         .unwrap();
-    assert_eq!(invoices[0].withholdings[0].subtrahend, Some(400.0));
-    assert_eq!(invoices[0].withholdings_total(), 20.0);
+    assert_eq!(invoices[0].withholdings[0].subtrahend, Some(10.0));
+    assert_eq!(invoices[0].withholdings[0].subtrahend_currency_code, "USD");
+    assert_eq!(invoices[0].withholdings[0].subtrahend_currency_symbol, "$");
+    assert_eq!(invoices[0].withholdings_total(), 0.0);
     let _search = requests.recv().unwrap();
     let invoice = Invoice {
         invoice_number: "F1".into(),
@@ -1107,5 +1118,7 @@ fn invoice_withholding_subtrahend_is_read_and_sent() {
     };
     client.create_invoice(9, &invoice).unwrap();
     let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
-    assert_eq!(body["withholdings"][0]["subtrahend"], 400.0);
+    assert_eq!(body["withholdings"][0]["subtrahend"], 10.0);
+    assert_eq!(body["withholdings"][0]["subtrahend_currency_code"], "USD");
+    assert_eq!(body["withholdings"][0]["subtrahend_currency_symbol"], "$");
 }

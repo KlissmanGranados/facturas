@@ -1,7 +1,7 @@
 use egui::{DragValue, Margin, RichText, Ui};
 
 use crate::domain::format;
-use crate::domain::{SUBTRAHEND_SYMBOL, Withholding, WithholdingBase};
+use crate::domain::{PRESET_CURRENCIES, Withholding, WithholdingBase};
 use crate::i18n::{keys, t, t_with};
 use crate::ui::app::{Confirm, ConfirmAction, FacturadorApp, WithholdingFormState};
 use crate::ui::theme::{SPACE_LG, SPACE_MD, SPACE_SM};
@@ -101,7 +101,10 @@ impl FacturadorApp {
                         ui.label(labels::withholding_base_name(withholding.base));
                         match withholding.effective_subtrahend() {
                             Some(value) => {
-                                ui.label(format::money(value, SUBTRAHEND_SYMBOL));
+                                ui.label(format::money(
+                                    value,
+                                    &withholding.subtrahend_currency_symbol,
+                                ));
                             }
                             None => {
                                 ui.label(icons::EMPTY_CELL);
@@ -310,6 +313,57 @@ impl FacturadorApp {
                         .max_decimals(2),
                 );
                 withholding.subtrahend = (subtrahend > 0.0).then_some(subtrahend);
+                ui.add_space(SPACE_SM);
+                widgets::field_label(ui, &p, &t(keys::SHEET_CURRENCY), false);
+                egui::ComboBox::from_id_salt(ids::WITHHOLDING_SUBTRAHEND_CURRENCY)
+                    .selected_text(format!(
+                        "{}  {}",
+                        withholding.subtrahend_currency_symbol,
+                        withholding.subtrahend_currency_code
+                    ))
+                    .width(260.0)
+                    .show_ui(ui, |ui| {
+                        for (code, symbol) in PRESET_CURRENCIES {
+                            let selected = withholding
+                                .subtrahend_currency_code
+                                .eq_ignore_ascii_case(code);
+                            if ui
+                                .selectable_label(
+                                    selected,
+                                    format!(
+                                        "{symbol}  {code} \u{2014} {}",
+                                        labels::currency_name(code)
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                withholding.subtrahend_currency_code = code.to_string();
+                                withholding.subtrahend_currency_symbol = symbol.to_string();
+                            }
+                        }
+                    });
+                ui.add_space(SPACE_SM);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_MD;
+                    widgets::text_field(
+                        ui,
+                        &p,
+                        &t(keys::SETTINGS_CODE),
+                        &mut withholding.subtrahend_currency_code,
+                        "USD",
+                        false,
+                        120.0,
+                    );
+                    widgets::text_field(
+                        ui,
+                        &p,
+                        &t(keys::SETTINGS_SYMBOL),
+                        &mut withholding.subtrahend_currency_symbol,
+                        "$",
+                        false,
+                        100.0,
+                    );
+                });
                 ui.add_space(SPACE_MD);
                 ui.checkbox(&mut withholding.active, t(keys::WITHHOLDINGS_ACTIVE_CHECK));
                 ui.add_enabled_ui(withholding.active, |ui| {

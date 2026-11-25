@@ -81,11 +81,12 @@ impl FacturadorApp {
             |ui| {
                 save |= ui
                     .add_enabled(!blocked, widgets::primary_button(&p, &t(keys::EDITOR_SAVE)))
-                    .on_hover_text(t(if blocked {
-                        keys::EDITOR_WITHHOLDING_SUBTRAHEND_NEEDS_VES
-                    } else {
-                        keys::EDITOR_SAVE_SHORTCUT
-                    }))
+                    .on_hover_text(
+                        match self.editor.invoice.unconvertible_withholdings().first() {
+                            Some(w) => labels::subtrahend_unavailable_message(w),
+                            None => t(keys::EDITOR_SAVE_SHORTCUT),
+                        },
+                    )
                     .clicked();
                 cancel = ui
                     .add(widgets::secondary_button(&p, &t(keys::ACTION_CANCEL)))
@@ -568,7 +569,8 @@ impl FacturadorApp {
                         let changed_in_catalog = position.is_some()
                             && ((current.rate - w.rate).abs() > f64::EPSILON
                                 || current.base != w.base
-                                || current.subtrahend != w.subtrahend);
+                                || current.subtrahend != w.subtrahend
+                                || current.subtrahend_currency_code != w.subtrahend_currency_code);
                         if changed_in_catalog {
                             response.clone().on_hover_text(t_with(
                                 keys::EDITOR_WITHHOLDING_RATE_CHANGED,
@@ -617,25 +619,13 @@ impl FacturadorApp {
                     }
                 },
             );
-            for w in applied.iter().filter(|w| w.subtrahend_needs_ves(&ctx)) {
+            for w in applied.iter().filter(|w| w.subtrahend_unavailable(&ctx)) {
                 ui.add_space(SPACE_SM);
                 ui.label(
                     RichText::new(format!(
                         "{}: {}",
                         w.name,
-                        t(keys::EDITOR_WITHHOLDING_SUBTRAHEND_NEEDS_VES)
-                    ))
-                    .size(12.5)
-                    .color(p.danger),
-                );
-            }
-            for w in applied.iter().filter(|w| w.subtrahend_needs_ves(&ctx)) {
-                ui.add_space(SPACE_SM);
-                ui.label(
-                    RichText::new(format!(
-                        "{}: {}",
-                        w.name,
-                        t(keys::EDITOR_WITHHOLDING_SUBTRAHEND_NEEDS_VES)
+                        labels::subtrahend_unavailable_message(w)
                     ))
                     .size(12.5)
                     .color(p.danger),

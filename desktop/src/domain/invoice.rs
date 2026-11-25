@@ -164,13 +164,13 @@ impl Invoice {
         )
     }
 
-    /// Withholdings whose VES subtrahend cannot be converted: neither the
-    /// invoice currency nor the rate currency is VES.
+    /// Withholdings whose subtrahend currency is neither the invoice currency
+    /// nor the rate currency.
     pub fn unconvertible_withholdings(&self) -> Vec<&InvoiceWithholding> {
         let ctx = self.rate_context();
         self.withholdings
             .iter()
-            .filter(|w| w.subtrahend_needs_ves(&ctx))
+            .filter(|w| w.subtrahend_unavailable(&ctx))
             .collect()
     }
 
@@ -571,6 +571,8 @@ mod tests {
             rate,
             base,
             subtrahend: None,
+            subtrahend_currency_code: String::new(),
+            subtrahend_currency_symbol: String::new(),
         }
     }
 

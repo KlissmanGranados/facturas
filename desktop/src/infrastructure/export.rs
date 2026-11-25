@@ -251,6 +251,8 @@ mod tests {
             rate: 2.0,
             base: crate::domain::WithholdingBase::Subtotal,
             subtrahend: None,
+            subtrahend_currency_code: String::new(),
+            subtrahend_currency_symbol: String::new(),
         }];
         let render = |locale: Locale| {
             crate::i18n::set_locale(locale);
