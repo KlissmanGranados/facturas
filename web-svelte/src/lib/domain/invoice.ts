@@ -2,7 +2,7 @@ import { DEFAULT_CURRENCY_CODE, DEFAULT_CURRENCY_SYMBOL } from './currency';
 import { isoDate } from './format';
 import { roundMoney } from './money';
 import { taxAmount, type InvoiceTax } from './tax';
-import { withholdingAmount, type InvoiceWithholding } from './withholding';
+import { hasSubtrahend, subtrahendConvertible, withholdingAmount, type InvoiceWithholding } from './withholding';
 
 /** Payment status; the wire values are the backend contract. */
 export const INVOICE_STATUSES = ['PENDIENTE', 'PAGADA', 'ANULADA'] as const;
@@ -111,7 +111,12 @@ export function totalInRateCurrency(invoice: Invoice): number {
 export function withholdingsTotal(invoice: Invoice): number {
 	const base = subtotal(invoice);
 	const taxes = taxesTotal(invoice);
-	return roundMoney(invoice.withholdings.reduce((acc, item) => acc + withholdingAmount(item, base, taxes), 0));
+	return roundMoney(invoice.withholdings.reduce((acc, item) => acc + withholdingAmount(item, base, taxes, invoice), 0));
+}
+
+/** Withholdings with a subtrahend that cannot be converted: neither currency is VES. */
+export function withholdingsNeedingVes(invoice: Invoice): InvoiceWithholding[] {
+	return subtrahendConvertible(invoice) ? [] : invoice.withholdings.filter(hasSubtrahend);
 }
 
 /** What is actually owed: the total minus the withholdings. */

@@ -228,7 +228,7 @@ describe('withholdings in the editor', () => {
 
 	it('toggles a withholding keeping its base and flags inactive applied ones', () => {
 		const on = toggleWithholding([], withholding());
-		expect(on).toEqual([{ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'taxes' }]);
+		expect(on).toEqual([{ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: null }]);
 		expect(toggleWithholding(on, withholding())).toEqual([]);
 		const choices = withholdingChoices([withholding({ active: false })], on);
 		expect(choices.catalog).toEqual([]);
@@ -239,5 +239,16 @@ describe('withholdings in the editor', () => {
 		const t = (key: string, params?: Record<string, string | number>) => `${key}:${params?.percent}`;
 		expect(withholdingLabel({ name: 'X', rate: 2, base: 'subtotal' }, t)).toBe('totals.withholding:2 %');
 		expect(withholdingLabel({ name: 'X', rate: 75, base: 'taxes' }, t)).toBe('totals.withholding_taxes:75 %');
+	});
+
+	it('labels a withholding with its subtrahend, and the converted amount off VES', () => {
+		const t = (key: string, params?: Record<string, string | number>) => `${key}|${params?.percent}|${params?.subtrahend}`;
+		const w = { name: 'ISLR', rate: 3, base: 'subtotal' as const, subtrahend: 400 };
+		const ves = invoice({ currencyCode: 'VES', currencySymbol: 'Bs', exchangeRate: 1, rateCurrencyCode: 'VES' });
+		const usd = invoice({ currencyCode: 'USD', currencySymbol: '$', exchangeRate: 0.025, rateCurrencyCode: 'VES' });
+		expect(withholdingLabel(w, t, ves)).toBe('totals.withholding_subtrahend|3 %|Bs 400,00');
+		expect(withholdingLabel(w, t, usd)).toBe('totals.withholding_subtrahend|3 %|Bs 400,00 ≈ $10,00');
+		expect(withholdingLabel({ ...w, base: 'taxes' }, t, ves)).toBe('totals.withholding_subtrahend_taxes|3 %|Bs 400,00');
+		expect(withholdingLabel({ ...w, subtrahend: null }, t, usd)).toBe('totals.withholding|3 %|undefined');
 	});
 });

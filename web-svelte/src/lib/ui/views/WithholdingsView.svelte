@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { percent, type Withholding } from '#lib/domain';
+	import { amount, percent, type Withholding } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
@@ -70,6 +70,7 @@
 							<th>{t('withholdings.col_withholding')}</th>
 							<th>{t('withholdings.col_rate')}</th>
 							<th>{t('withholdings.col_base')}</th>
+							<th>{t('withholdings.col_subtrahend')}</th>
 							<th>{t('withholdings.col_default')}</th>
 							<th>{t('col.status')}</th>
 							<th>{t('withholdings.col_used_in')}</th>
@@ -83,6 +84,7 @@
 								<td class="strong">{withholding.name}</td>
 								<td class="nowrap">{percent(withholding.rate)}</td>
 								<td class="muted">{t(withholding.base === 'taxes' ? 'withholdings.base_taxes' : 'withholdings.base_subtotal')}</td>
+								<td class="nowrap muted">{(withholding.subtrahend ?? 0) > 0 ? `Bs ${amount(withholding.subtrahend ?? 0)}` : icons.emptyCell}</td>
 								<td>{withholding.isDefault ? t('yes.') : icons.emptyCell}</td>
 								<td>
 									{#if withholding.active}

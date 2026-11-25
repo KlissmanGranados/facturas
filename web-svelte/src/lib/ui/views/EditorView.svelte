@@ -2,7 +2,7 @@
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { parseInvoiceDirection } from '#lib/domain';
+	import { parseInvoiceDirection, withholdingsNeedingVes } from '#lib/domain';
 	import { AppError } from '#lib/application/errors';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, errorText } from '#lib/ui/app.svelte';
@@ -37,6 +37,7 @@
 		t(editor.isDirty ? 'editor.subtitle_dirty' : editor.isEditing ? 'editor.subtitle_clean' : 'editor.subtitle_new')
 	);
 
+	const blockedBySubtrahend = $derived(withholdingsNeedingVes(editor.invoice).length > 0);
 	let width = $state(TWO_PANE_MIN_WIDTH);
 	let saving = $state(false);
 	const twoPanes = $derived(width >= TWO_PANE_MIN_WIDTH);
@@ -77,6 +78,7 @@
 			store.toastError(text);
 			return;
 		}
+		if (blockedBySubtrahend) return;
 		saving = true;
 		let outcome;
 		try {
@@ -130,7 +132,7 @@
 	<PageHeader {title} {subtitle}>
 		{#snippet badge()}<EditorStatusBadge status={editor.status} direction={editor.invoice.direction} />{/snippet}
 		{#snippet actions()}
-			<button type="button" class="btn btn-primary" title={t('editor.save_shortcut')} disabled={saving} onclick={save}>{t('editor.save')}</button>
+			<button type="button" class="btn btn-primary" title={t('editor.save_shortcut')} disabled={saving || blockedBySubtrahend} onclick={save}>{t('editor.save')}</button>
 			<button type="button" class="btn" onclick={cancel}>{t('action.cancel')}</button>
 			{#if !twoPanes}
 				<div class="segmented" role="group">

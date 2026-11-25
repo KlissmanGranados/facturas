@@ -17,9 +17,11 @@ import {
 	amountDueIn,
 	amountDueInRateCurrency,
 	withholdingsTotal,
+	withholdingsNeedingVes,
 	type Invoice
 } from './invoice';
 import { roundMoney } from './money';
+import { subtrahendConverted } from './withholding';
 
 function priced(currency: [string, string], rate: number, rateCurrency: string, price: number): Invoice {
 	return {
@@ -178,5 +180,49 @@ describe('withholdings and net due', () => {
 		expect(amountDueIn(withheld, 'EUR')).toBeNull();
 		const totals = displayTotals([withheld, priced(['VES', 'Bs'], 1, 'VES', 100)], 'VES');
 		expect(totals.converted).toBe(1120);
+	});
+});
+
+describe('withholding subtrahend (VES) converted with the invoice rate', () => {
+	const sub = (subtrahend: number | null, base: 'subtotal' | 'taxes' = 'subtotal') => ({
+		id: null, withholdingId: 1, name: 'Ret. ISLR', rate: 3, base, subtrahend
+	});
+
+	it('VES invoice subtracts the subtrahend as is', () => {
+		const inv = { ...priced(['VES', 'Bs'], 1, 'VES', 1000), withholdings: [sub(10)] };
+		expect(withholdingsTotal(inv)).toBe(20);
+		expect(amountDue(inv)).toBe(980);
+	});
+
+	it('USD invoice with VES rate currency converts with the exchange rate (Bs 400 -> 10.00 -> 20.00)', () => {
+		const inv = { ...priced(['USD', '$'], 0.025, 'VES', 1000), withholdings: [sub(400)] };
+		expect(subtrahendConverted(inv.withholdings[0], inv)).toBe(10);
+		expect(withholdingsTotal(inv)).toBe(20);
+		expect(amountDue(inv)).toBe(980);
+	});
+
+	it('changing the rate recalculates from the VES snapshot', () => {
+		const inv = { ...priced(['USD', '$'], 0.02, 'VES', 1000), withholdings: [sub(400)] };
+		expect(withholdingsTotal(inv)).toBe(22);
+	});
+
+	it('is not convertible without VES; the amount ignores it and it is reported', () => {
+		const inv = { ...priced(['USD', '$'], 0.9, 'EUR', 1000), withholdings: [sub(400), sub(null)] };
+		expect(subtrahendConverted(inv.withholdings[0], inv)).toBeNull();
+		expect(withholdingsTotal(inv)).toBe(60);
+		expect(withholdingsNeedingVes(inv)).toEqual([inv.withholdings[0]]);
+		expect(withholdingsNeedingVes({ ...inv, currencyCode: 'ves' })).toEqual([]);
+	});
+
+	it('a subtrahend larger than the amount leaves 0', () => {
+		const inv = { ...priced(['VES', 'Bs'], 1, 'VES', 1000), withholdings: [sub(500)] };
+		expect(withholdingsTotal(inv)).toBe(0);
+		expect(amountDue(inv)).toBe(1000);
+	});
+
+	it('without subtrahend (null, undefined or 0) nothing changes', () => {
+		const inv = { ...priced(['VES', 'Bs'], 1, 'VES', 1000), withholdings: [sub(null), { ...sub(0) }, { ...sub(null), subtrahend: undefined }] };
+		expect(withholdingsTotal(inv)).toBe(90);
+		expect(withholdingsNeedingVes(inv)).toEqual([]);
 	});
 });

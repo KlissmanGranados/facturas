@@ -109,6 +109,7 @@ export interface WithholdingDto {
 	name: string;
 	rate: number;
 	base?: string;
+	subtrahend?: number | null;
 	is_default?: boolean;
 	active?: boolean;
 }
@@ -127,7 +128,7 @@ export interface InvoiceDto {
 	rate_currency_symbol?: string;
 	items?: { id?: number | null; description: string; quantity: number; unit_price: number }[];
 	taxes?: { id?: number | null; tax_id?: number | null; name: string; rate: number }[];
-	withholdings?: { id?: number | null; withholding_id?: number | null; name: string; rate: number; base?: string }[];
+	withholdings?: { id?: number | null; withholding_id?: number | null; name: string; rate: number; base?: string; subtrahend?: number | null; subtrahend_converted?: number | null; amount?: number }[];
 	status?: string;
 }
 
@@ -250,6 +251,7 @@ export const toWithholding = (dto: WithholdingDto): Withholding => ({
 	name: dto.name,
 	rate: dto.rate,
 	base: parseWithholdingBase(dto.base ?? ''),
+	subtrahend: dto.subtrahend ?? null,
 	isDefault: dto.is_default ?? false,
 	active: dto.active ?? false
 });
@@ -258,6 +260,7 @@ export const fromWithholding = (withholding: Withholding) => ({
 	name: withholding.name,
 	rate: withholding.rate,
 	base: withholding.base,
+	subtrahend: withholding.subtrahend ?? null,
 	is_default: withholding.isDefault,
 	active: withholding.active
 });
@@ -292,7 +295,8 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 		withholdingId: item.withholding_id ?? null,
 		name: item.name,
 		rate: item.rate,
-		base: parseWithholdingBase(item.base ?? '')
+		base: parseWithholdingBase(item.base ?? ''),
+		subtrahend: item.subtrahend ?? null
 	})),
 	status: parseInvoiceStatus(dto.status ?? '')
 });
@@ -318,7 +322,8 @@ export const fromInvoice = (invoice: Invoice) => ({
 		withholding_id: item.withholdingId,
 		name: item.name,
 		rate: item.rate,
-		base: item.base
+		base: item.base,
+		subtrahend: item.subtrahend ?? null
 	}))
 });
 

@@ -15,6 +15,8 @@
 	const editing = form.withholding.id !== null;
 	/** The rate as typed; it is kept between 0 and 100 % when it is committed. */
 	let rate = $state<number | null>(form.withholding.rate);
+	/** The subtrahend as typed (VES); empty or 0 means none. */
+	let subtrahend = $state<number | null>(form.withholding.subtrahend ?? null);
 	let busy = $state(false);
 
 	function commitRate() {
@@ -32,6 +34,7 @@
 		const current = store.withholdingForm;
 		if (!account || !current || busy) return;
 		commitRate();
+		form.withholding.subtrahend = subtrahend !== null && Number.isFinite(subtrahend) && subtrahend > 0 ? subtrahend : null;
 		const wasEditing = current.withholding.id !== null;
 		busy = true;
 		try {
@@ -68,6 +71,11 @@
 				<option value="subtotal">{t('withholdings.base_subtotal')}</option>
 				<option value="taxes">{t('withholdings.base_taxes')}</option>
 			</select>
+		</div>
+		<div class="field rate">
+			<label class="field-label" for="withholding-form-subtrahend">{t('withholdings.field_subtrahend')}</label>
+			<input id="withholding-form-subtrahend" class="input" type="number" min="0" step="0.01" bind:value={subtrahend} />
+			<p class="muted hint">{t('withholdings.subtrahend_hint')}</p>
 		</div>
 		<label class="checkbox"><input type="checkbox" bind:checked={form.withholding.active} /> {t('withholdings.active_check')}</label>
 		<label class="checkbox" class:disabled={!form.withholding.active}>

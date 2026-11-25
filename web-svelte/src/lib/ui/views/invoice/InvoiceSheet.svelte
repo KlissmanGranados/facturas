@@ -138,8 +138,8 @@
 			</div>
 			{#each invoice.withholdings as item, i (i)}
 				<div class="total-row">
-					<span class="paper-muted">{withholdingLabel(item, t)}</span>
-					<span class="num">-{cash(withholdingAmount(item, base, taxesBase))}</span>
+					<span class="paper-muted">{withholdingLabel(item, t, invoice)}</span>
+					<span class="num">-{cash(withholdingAmount(item, base, taxesBase, invoice))}</span>
 				</div>
 			{/each}
 			<div class="total-row grand">

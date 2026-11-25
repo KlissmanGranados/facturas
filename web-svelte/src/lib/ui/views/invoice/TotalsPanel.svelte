@@ -44,8 +44,8 @@
 	{#if withheld}
 		{#each invoice.withholdings as item, i (i)}
 			<div class="line">
-				<span class="muted">{withholdingLabel(item, t)}</span>
-				<span class="num">-{cash(withholdingAmount(item, base, taxesBase))}</span>
+				<span class="muted">{withholdingLabel(item, t, invoice)}</span>
+				<span class="num">-{cash(withholdingAmount(item, base, taxesBase, invoice))}</span>
 			</div>
 		{/each}
 		<div class="line grand">
