@@ -1,11 +1,12 @@
 use axum::Json;
 use axum::extract::{Request, State};
+use axum::http::HeaderValue;
 use axum::http::StatusCode;
-use axum::http::header::ACCEPT_LANGUAGE;
+use axum::http::header::{ACCEPT_LANGUAGE, RETRY_AFTER};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-use crate::domain::error::{ErrorCategory, ErrorCode, Failure};
+use crate::domain::error::{ErrorCategory, ErrorCode, ErrorParam, Failure};
 
 use super::dto::{ErrorBodyDto, ErrorEnvelopeDto};
 use super::state::AppState;
@@ -35,6 +36,7 @@ pub fn status_of(category: ErrorCategory) -> StatusCode {
         ErrorCategory::Gone => StatusCode::GONE,
         ErrorCategory::Validation => StatusCode::UNPROCESSABLE_ENTITY,
         ErrorCategory::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        ErrorCategory::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
         ErrorCategory::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -82,5 +84,13 @@ pub async fn localize_errors(
                 .message(language, failure.code, &failure.params),
         },
     };
-    (status_of(failure.category()), Json(envelope)).into_response()
+    let mut rebuilt = (status_of(failure.category()), Json(envelope)).into_response();
+    if let Some(seconds) = failure
+        .param(ErrorParam::Seconds)
+        .and_then(|value| HeaderValue::from_str(value).ok())
+        .filter(|_| failure.code == ErrorCode::AuthRateLimited)
+    {
+        rebuilt.headers_mut().insert(RETRY_AFTER, seconds);
+    }
+    rebuilt
 }

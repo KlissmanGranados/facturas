@@ -20,8 +20,8 @@ use super::handlers::{
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENTS, CLIENT, CLIENTS, EXPORT, EXPORT_DOWNLOAD,
     EXPORTS, HEALTH, INVOICE, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS,
-    INVOICES, INVOICES_EXPORT, LOGIN, ME, MY_GRANT, MY_GRANTS, SETTINGS, TAX, TAXES, USERS,
-    WITHHOLDING, WITHHOLDINGS,
+    INVOICES, INVOICES_EXPORT, LOGIN, LOGOUT, ME, MY_GRANT, MY_GRANTS, REFRESH, SETTINGS, TAX,
+    TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -63,6 +63,8 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
     let api = Router::new()
         .route(HEALTH, get(health::health))
         .route(LOGIN, post(auth::login))
+        .route(REFRESH, post(auth::refresh))
+        .route(LOGOUT, post(auth::logout))
         .route(ME, get(auth::me))
         .route(MY_GRANTS, get(accounts::grants).post(accounts::grant))
         .route(MY_GRANT, delete(accounts::revoke))

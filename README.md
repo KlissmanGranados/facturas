@@ -72,7 +72,10 @@ POSTGRES_USER=facturas
 POSTGRES_PASSWORD=una-clave-para-la-base
 POSTGRES_DB=facturas
 JWT_SECRET=un-secreto-aleatorio-de-al-menos-32-bytes
-JWT_TTL_MINUTES=720
+JWT_TTL_MINUTES=60
+SESSION_MAX_DAYS=30
+REFRESH_COOKIE_SECURE=true
+TRUST_PROXY_HEADERS=true
 CORS_ALLOWED_ORIGINS=http://localhost:8081
 MAX_UPLOAD_BYTES=10485760
 DEFAULT_LOCALE=es
@@ -80,6 +83,17 @@ ADMIN_USERNAME=admin
 ADMIN_PASSWORD=una-clave-segura
 ADMIN_DISPLAY_NAME=Administrador
 ```
+
+Variables de sesión (todas opcionales):
+
+| Variable | Defecto | Descripción |
+| --- | --- | --- |
+| `JWT_TTL_MINUTES` | `60` | Vida del JWT de acceso. |
+| `SESSION_MAX_DAYS` | `30` | Vida máxima de una sesión; el refresh token no puede extenderla. |
+| `REFRESH_COOKIE_SECURE` | `true` | Marca la cookie `facturador_refresh` como `Secure`. Pon `false` solo en desarrollo con `http://localhost`. |
+| `TRUST_PROXY_HEADERS` | `false` | Usa el último valor de `X-Forwarded-For` como IP del cliente en el límite de intentos. Actívalo solo detrás de un proxy que lo sobrescriba o añada (el nginx de `web` lo hace); con `false` se usa la IP de la conexión. |
+
+Con `docker compose`, el tráfico llega al backend a través de nginx, por eso el ejemplo de `.env` activa `TRUST_PROXY_HEADERS`. Sin él, todos los clientes compartirían la IP del proxy en el límite de intentos de login (5 fallos por IP y usuario cada 15 min).
 
 Las variables `POSTGRES_*` son opcionales (por defecto `facturas`/`facturas`/`facturas`). El compose las usa para armar `DATABASE_URL` del backend, por lo que un `DATABASE_URL` en `.env` se ignora dentro de Docker. El usuario admin se crea solo si no existe ninguno.
 

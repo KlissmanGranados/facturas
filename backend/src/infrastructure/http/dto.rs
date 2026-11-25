@@ -71,6 +71,7 @@ pub struct LoginResponse {
     pub token: String,
     pub expires_at: String,
     pub user: UserDto,
+    pub refresh_token: String,
 }
 
 impl From<Session> for LoginResponse {
@@ -79,6 +80,7 @@ impl From<Session> for LoginResponse {
             token: session.token.token,
             expires_at: timestamp(session.token.expires_at),
             user: session.user.into(),
+            refresh_token: session.refresh_token,
         }
     }
 }
@@ -702,4 +704,10 @@ pub struct AttachmentPath {
 #[derive(Deserialize)]
 pub struct ReaderPath {
     pub reader_id: i64,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct RefreshRequest {
+    pub refresh_token: Option<String>,
 }

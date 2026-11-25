@@ -268,7 +268,93 @@ pub trait PasswordHasher: Send + Sync {
     fn verify(&self, password: &str, hash: &str) -> bool;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenClaims {
+    pub user_id: i64,
+    pub session_id: i64,
+}
+
 pub trait TokenService: Send + Sync {
-    fn issue(&self, user_id: i64) -> DomainResult<IssuedToken>;
-    fn verify(&self, token: &str) -> DomainResult<i64>;
+    fn issue(&self, user_id: i64, session_id: i64) -> DomainResult<IssuedToken>;
+    fn verify(&self, token: &str) -> DomainResult<TokenClaims>;
+    fn verify_ignoring_expiry(&self, token: &str) -> DomainResult<TokenClaims>;
+    fn new_refresh_token(&self) -> DomainResult<String>;
+    fn hash_refresh_token(&self, token: &str) -> String;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewSession {
+    pub user_id: i64,
+    pub refresh_token_hash: String,
+    pub expires_at: DateTime<Utc>,
+    pub client_label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredSession {
+    pub id: i64,
+    pub user_id: i64,
+    pub refresh_token_hash: String,
+    pub expires_at: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+impl StoredSession {
+    pub fn is_active(&self, now: DateTime<Utc>) -> bool {
+        self.revoked_at.is_none() && self.expires_at > now
+    }
+}
+
+#[async_trait]
+pub trait SessionRepository: Send + Sync {
+    async fn create(&self, session: NewSession) -> DomainResult<StoredSession>;
+    async fn find(&self, id: i64) -> DomainResult<Option<StoredSession>>;
+    /// Loads the owner of a session that is neither revoked nor expired.
+    async fn find_active_user(
+        &self,
+        id: i64,
+        user_id: i64,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<User>>;
+    /// Swaps the refresh hash only while the session is active and still
+    /// holds `current_hash`; returns whether this call performed the swap.
+    async fn rotate(
+        &self,
+        id: i64,
+        current_hash: &str,
+        new_hash: &str,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool>;
+    async fn revoke(&self, id: i64, user_id: i64, now: DateTime<Utc>) -> DomainResult<()>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RateScope {
+    Login,
+    Refresh,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RatePolicy {
+    pub max_failures: u32,
+    pub window: std::time::Duration,
+}
+
+impl RateScope {
+    pub fn default_policy(self) -> RatePolicy {
+        match self {
+            Self::Login | Self::Refresh => RatePolicy {
+                max_failures: 5,
+                window: std::time::Duration::from_secs(15 * 60),
+            },
+        }
+    }
+}
+
+/// Counts failed attempts per scope and key inside a fixed window.
+pub trait RateLimiter: Send + Sync {
+    /// `Err(retry_after)` while the key has used up its failures.
+    fn check(&self, scope: RateScope, key: &str) -> Result<(), std::time::Duration>;
+    fn record_failure(&self, scope: RateScope, key: &str);
+    fn reset(&self, scope: RateScope, key: &str);
 }

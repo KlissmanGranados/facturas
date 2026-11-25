@@ -4,6 +4,7 @@ pub mod errors;
 pub mod exports;
 pub mod grants;
 pub mod invoices;
+pub mod sessions;
 pub mod settings;
 pub mod taxes;
 pub mod users;
@@ -32,6 +33,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), MigrateError> {
 
 pub struct PostgresRepositories {
     pub users: Arc<users::PgUserRepository>,
+    pub sessions: Arc<sessions::PgSessionRepository>,
     pub grants: Arc<grants::PgGrantRepository>,
     pub clients: Arc<clients::PgClientRepository>,
     pub taxes: Arc<taxes::PgTaxRepository>,
@@ -46,6 +48,7 @@ impl PostgresRepositories {
     pub fn new(pool: PgPool) -> Self {
         Self {
             users: Arc::new(users::PgUserRepository::new(pool.clone())),
+            sessions: Arc::new(sessions::PgSessionRepository::new(pool.clone())),
             grants: Arc::new(grants::PgGrantRepository::new(pool.clone())),
             clients: Arc::new(clients::PgClientRepository::new(pool.clone())),
             taxes: Arc::new(taxes::PgTaxRepository::new(pool.clone())),

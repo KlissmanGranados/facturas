@@ -8,6 +8,7 @@ use crate::application::{Ports, Services};
 use super::postgres::PostgresRepositories;
 use super::security::argon::Argon2Hasher;
 use super::security::jwt::JwtTokenService;
+use super::security::rate_limit::InMemoryRateLimiter;
 
 pub fn postgres_services(
     pool: PgPool,
@@ -16,6 +17,7 @@ pub fn postgres_services(
     queue: Arc<dyn ExportQueue>,
     jwt_secret: &str,
     jwt_ttl_minutes: i64,
+    session_max_days: i64,
 ) -> Result<Services, jsonwebtoken::errors::Error> {
     let tokens = Arc::new(JwtTokenService::new(jwt_secret, jwt_ttl_minutes)?);
     let repositories = PostgresRepositories::new(pool);
@@ -34,5 +36,8 @@ pub fn postgres_services(
         queue,
         hasher: Arc::new(Argon2Hasher::new()),
         tokens,
+        sessions: repositories.sessions,
+        rate_limiter: Arc::new(InMemoryRateLimiter::default()),
+        session_lifetime: chrono::Duration::days(session_max_days),
     }))
 }

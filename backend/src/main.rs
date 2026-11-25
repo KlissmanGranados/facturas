@@ -51,6 +51,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         queue.clone(),
         &config.jwt_secret,
         config.jwt_ttl_minutes,
+        config.session_max_days,
     )?);
     if let Some(admin) = &config.admin {
         match services.users.bootstrap_admin(admin).await {
@@ -64,14 +65,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
         services,
         catalog: Arc::new(catalog),
         max_upload_bytes: config.max_upload_bytes,
+        refresh_cookie_secure: config.refresh_cookie_secure,
+        trust_proxy_headers: config.trust_proxy_headers,
         exports: archiver,
     };
     let app = router(state, &config.cors_allowed_origins);
     let listener = TcpListener::bind(&config.bind_address).await?;
     tracing::info!(address = %config.bind_address, "listening");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     Ok(())
 }
 

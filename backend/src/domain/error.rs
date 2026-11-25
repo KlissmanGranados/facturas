@@ -13,6 +13,7 @@ pub enum ErrorCategory {
     Gone,
     Validation,
     PayloadTooLarge,
+    TooManyRequests,
     Internal,
 }
 
@@ -28,6 +29,9 @@ pub enum ErrorCode {
     AuthInvalidCredentials,
     AuthTokenMissing,
     AuthTokenInvalid,
+    AuthTokenExpired,
+    AuthRefreshInvalid,
+    AuthRateLimited,
     AccessAdminRequired,
     AccessReadOnly,
     AccessDenied,
@@ -102,6 +106,9 @@ impl ErrorCode {
             Self::AuthInvalidCredentials => "auth.invalid_credentials",
             Self::AuthTokenMissing => "auth.token_missing",
             Self::AuthTokenInvalid => "auth.token_invalid",
+            Self::AuthTokenExpired => "auth.token_expired",
+            Self::AuthRefreshInvalid => "auth.refresh_invalid",
+            Self::AuthRateLimited => "auth.rate_limited",
             Self::AccessAdminRequired => "access.admin_required",
             Self::AccessReadOnly => "access.read_only",
             Self::AccessDenied => "access.denied",
@@ -172,9 +179,12 @@ impl ErrorCode {
             | Self::RequestInvalidMultipart
             | Self::AttachmentFileMissing => ErrorCategory::BadRequest,
             Self::RequestBodyTooLarge | Self::AttachmentTooLarge => ErrorCategory::PayloadTooLarge,
-            Self::AuthInvalidCredentials | Self::AuthTokenMissing | Self::AuthTokenInvalid => {
-                ErrorCategory::Unauthorized
-            }
+            Self::AuthInvalidCredentials
+            | Self::AuthTokenMissing
+            | Self::AuthTokenInvalid
+            | Self::AuthTokenExpired
+            | Self::AuthRefreshInvalid => ErrorCategory::Unauthorized,
+            Self::AuthRateLimited => ErrorCategory::TooManyRequests,
             Self::AccessAdminRequired | Self::AccessReadOnly | Self::AccessDenied => {
                 ErrorCategory::Forbidden
             }
@@ -255,6 +265,7 @@ pub enum ErrorParam {
     DocumentNumber,
     FileName,
     Max,
+    Seconds,
 }
 
 impl ErrorParam {
@@ -269,6 +280,7 @@ impl ErrorParam {
             Self::DocumentNumber => "document_number",
             Self::FileName => "file_name",
             Self::Max => "max",
+            Self::Seconds => "seconds",
         }
     }
 }

@@ -1,0 +1,44 @@
+meta {
+  name: Refresh
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/auth/refresh
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "refresh_token": "{{refreshToken}}"
+  }
+}
+
+script:post-response {
+  if (res.status === 200) {
+    bru.setEnvVar("token", res.body.token);
+    bru.setEnvVar("refreshToken", res.body.refresh_token);
+  }
+}
+
+docs {
+  Rotates the refresh token and issues a new JWT for the same session.
+
+  - Requires a valid, NOT expired Bearer JWT. An expired JWT answers `401 auth.token_expired` (sign in again).
+  - The refresh token comes from the JSON body `{ "refresh_token" }`; when the body has none, from the `facturador_refresh` cookie. The body may be empty when the cookie is present.
+  - `200`: same shape as login (`{ "token", "expires_at", "user", "refresh_token" }`) and a new `Set-Cookie`. The session keeps its original expiry (`SESSION_MAX_DAYS`); the previous refresh token stops working.
+  - `401 auth.refresh_invalid`: missing token, or a token that is not the current one. Presenting an old (already rotated) token also revokes the whole session.
+  - `401 auth.token_invalid`: the JWT is invalid, or its session is revoked or past its expiry.
+  - `429 auth.rate_limited` (`Retry-After`): 5 failed refreshes in 15 minutes for the session.
+  - `400 request.malformed_json`: the body is present but not valid JSON.
+}

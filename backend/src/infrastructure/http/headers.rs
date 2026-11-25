@@ -1,5 +1,8 @@
 pub const BEARER_SCHEME: &str = "bearer";
 pub const AUTH_SCHEME_SEPARATOR: char = ' ';
+pub const X_FORWARDED_FOR: &str = "x-forwarded-for";
+pub const FORWARDED_SEPARATOR: char = ',';
+pub const REFRESH_COOKIE: &str = "facturador_refresh";
 pub const MULTIPART_FILE_FIELD: &str = "file";
 const DISPOSITION_ATTACHMENT: &str = "attachment";
 const DISPOSITION_FILENAME: &str = "filename";
@@ -10,6 +13,22 @@ const QUOTE: char = '"';
 const SPACE: char = ' ';
 const BACKSLASH: char = '\\';
 const RFC5987_SAFE_SYMBOLS: &str = "!#$&+-.^_`|~";
+
+pub fn refresh_cookie(value: &str, max_age_seconds: i64, secure: bool, path: &str) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!(
+        "{REFRESH_COOKIE}={value}; HttpOnly{secure}; SameSite=Strict; Path={path}; Max-Age={max_age_seconds}"
+    )
+}
+
+pub fn read_cookie<'a>(header: &'a str, name: &str) -> Option<&'a str> {
+    header
+        .split(';')
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value.trim())
+        .filter(|value| !value.is_empty())
+}
 
 fn ascii_fallback(file_name: &str) -> String {
     file_name
@@ -53,6 +72,31 @@ pub fn content_disposition(file_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_cookie_carries_the_hardening_attributes() {
+        assert_eq!(
+            refresh_cookie("abc", 60, true, "/api/v1/auth"),
+            "facturador_refresh=abc; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth; Max-Age=60"
+        );
+        assert_eq!(
+            refresh_cookie("", 0, false, "/p"),
+            "facturador_refresh=; HttpOnly; SameSite=Strict; Path=/p; Max-Age=0"
+        );
+    }
+
+    #[test]
+    fn cookies_are_read_by_name() {
+        assert_eq!(
+            read_cookie("a=1; facturador_refresh=xyz; b=2", "facturador_refresh"),
+            Some("xyz")
+        );
+        assert_eq!(read_cookie("a=1", "facturador_refresh"), None);
+        assert_eq!(
+            read_cookie("facturador_refresh=", "facturador_refresh"),
+            None
+        );
+    }
 
     #[test]
     fn ascii_names_are_quoted_as_is() {

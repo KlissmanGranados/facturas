@@ -7,8 +7,9 @@ use chrono::{DateTime, Utc};
 use facturas_backend::application::ports::{
     AttachmentRepository, ClientRepository, ExportArchiver, ExportBundle, ExportQueue,
     ExportRepository, FileStorage, GrantRepository, InvoiceRepository, InvoiceView, IssuedToken,
-    NewUserRecord, PasswordHasher, SettingsRepository, TaxRepository, TokenService, UploadSource,
-    UserCredentials, UserRepository, WithholdingRepository,
+    NewSession, NewUserRecord, PasswordHasher, SessionRepository, SettingsRepository,
+    StoredSession, TaxRepository, TokenClaims, TokenService, UploadSource, UserCredentials,
+    UserRepository, WithholdingRepository,
 };
 use facturas_backend::application::{Ports, Services};
 use facturas_backend::domain::access::Grant;
@@ -25,6 +26,7 @@ use facturas_backend::domain::settings::Settings;
 use facturas_backend::domain::tax::{Tax, TaxDraft};
 use facturas_backend::domain::user::{Role, User, UserSummary};
 use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
+use facturas_backend::infrastructure::security::rate_limit::InMemoryRateLimiter;
 
 const HASH_PREFIX: &str = "hashed:";
 const TOKEN_PREFIX: &str = "token-";
@@ -34,6 +36,8 @@ const STORED_PREFIX: &str = "stored-";
 struct State {
     next_id: i64,
     users: Vec<(User, String)>,
+    sessions: Vec<StoredSession>,
+    refresh_counter: u64,
     grants: Vec<(i64, i64, DateTime<Utc>)>,
     clients: Vec<(i64, Client)>,
     taxes: Vec<(i64, Tax)>,
@@ -79,7 +83,10 @@ impl Memory {
             archiver: shared.clone(),
             queue: shared.clone(),
             hasher: shared.clone(),
-            tokens: shared,
+            tokens: shared.clone(),
+            sessions: shared,
+            rate_limiter: Arc::new(InMemoryRateLimiter::default()),
+            session_lifetime: chrono::Duration::days(30),
         })
     }
 
@@ -1112,18 +1119,108 @@ impl PasswordHasher for Memory {
 }
 
 impl TokenService for Memory {
-    fn issue(&self, user_id: i64) -> DomainResult<IssuedToken> {
+    fn issue(&self, user_id: i64, session_id: i64) -> DomainResult<IssuedToken> {
         Ok(IssuedToken {
-            token: format!("{TOKEN_PREFIX}{user_id}"),
+            token: format!("{TOKEN_PREFIX}{user_id}-{session_id}"),
             expires_at: Utc::now(),
         })
     }
 
-    fn verify(&self, token: &str) -> DomainResult<i64> {
+    fn verify(&self, token: &str) -> DomainResult<TokenClaims> {
         token
             .strip_prefix(TOKEN_PREFIX)
-            .and_then(|id| id.parse().ok())
+            .and_then(|rest| rest.split_once('-'))
+            .and_then(|(user, session)| {
+                Some(TokenClaims {
+                    user_id: user.parse().ok()?,
+                    session_id: session.parse().ok()?,
+                })
+            })
             .ok_or(Failure::new(ErrorCode::AuthTokenInvalid))
+    }
+
+    fn verify_ignoring_expiry(&self, token: &str) -> DomainResult<TokenClaims> {
+        TokenService::verify(self, token)
+    }
+
+    fn new_refresh_token(&self) -> DomainResult<String> {
+        let mut state = self.state.lock().unwrap();
+        state.refresh_counter += 1;
+        Ok(format!("refresh-{}", state.refresh_counter))
+    }
+
+    fn hash_refresh_token(&self, token: &str) -> String {
+        format!("sha:{token}")
+    }
+}
+
+#[async_trait]
+impl SessionRepository for Memory {
+    async fn create(&self, session: NewSession) -> DomainResult<StoredSession> {
+        let mut state = self.state.lock().unwrap();
+        let stored = StoredSession {
+            id: state.id(),
+            user_id: session.user_id,
+            refresh_token_hash: session.refresh_token_hash,
+            expires_at: session.expires_at,
+            revoked_at: None,
+        };
+        state.sessions.push(stored.clone());
+        Ok(stored)
+    }
+
+    async fn find(&self, id: i64) -> DomainResult<Option<StoredSession>> {
+        let state = self.state.lock().unwrap();
+        Ok(state.sessions.iter().find(|s| s.id == id).cloned())
+    }
+
+    async fn find_active_user(
+        &self,
+        id: i64,
+        user_id: i64,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<User>> {
+        let state = self.state.lock().unwrap();
+        let active = state
+            .sessions
+            .iter()
+            .any(|s| s.id == id && s.user_id == user_id && s.is_active(now));
+        Ok(state
+            .users
+            .iter()
+            .find(|(user, _)| active && user.id == user_id)
+            .map(|(user, _)| user.clone()))
+    }
+
+    async fn rotate(
+        &self,
+        id: i64,
+        current_hash: &str,
+        new_hash: &str,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        match state
+            .sessions
+            .iter_mut()
+            .find(|s| s.id == id && s.refresh_token_hash == current_hash && s.is_active(now))
+        {
+            Some(session) => {
+                session.refresh_token_hash = new_hash.to_string();
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    async fn revoke(&self, id: i64, user_id: i64, now: DateTime<Utc>) -> DomainResult<()> {
+        let mut state = self.state.lock().unwrap();
+        for session in &mut state.sessions {
+            if session.id == id && session.user_id == user_id && session.revoked_at.is_none() {
+                session.revoked_at = Some(now);
+            }
+        }
+        Ok(())
     }
 }
 

@@ -22,8 +22,9 @@ use grants::GrantService;
 use invoices::InvoiceService;
 use ports::{
     AttachmentRepository, ClientRepository, ExportArchiver, ExportQueue, ExportRepository,
-    FileStorage, GrantRepository, InvoiceRepository, PasswordHasher, SettingsRepository,
-    TaxRepository, TokenService, UserRepository, WithholdingRepository,
+    FileStorage, GrantRepository, InvoiceRepository, PasswordHasher, RateLimiter,
+    SessionRepository, SettingsRepository, TaxRepository, TokenService, UserRepository,
+    WithholdingRepository,
 };
 use settings::SettingsService;
 use taxes::TaxService;
@@ -46,6 +47,9 @@ pub struct Ports {
     pub queue: Arc<dyn ExportQueue>,
     pub hasher: Arc<dyn PasswordHasher>,
     pub tokens: Arc<dyn TokenService>,
+    pub sessions: Arc<dyn SessionRepository>,
+    pub rate_limiter: Arc<dyn RateLimiter>,
+    pub session_lifetime: chrono::Duration,
 }
 
 pub struct Services {
@@ -71,6 +75,9 @@ impl Services {
                 ports.users.clone(),
                 ports.hasher.clone(),
                 ports.tokens.clone(),
+                ports.sessions.clone(),
+                ports.rate_limiter.clone(),
+                ports.session_lifetime,
             ),
             users: UserService::new(ports.users.clone(), ports.hasher.clone()),
             grants: GrantService::new(ports.users.clone(), ports.grants.clone()),

@@ -7,6 +7,9 @@ use crate::domain::settings::Language;
 pub const ENV_DATABASE_URL: &str = "DATABASE_URL";
 pub const ENV_JWT_SECRET: &str = "JWT_SECRET";
 pub const ENV_JWT_TTL_MINUTES: &str = "JWT_TTL_MINUTES";
+pub const ENV_SESSION_MAX_DAYS: &str = "SESSION_MAX_DAYS";
+pub const ENV_REFRESH_COOKIE_SECURE: &str = "REFRESH_COOKIE_SECURE";
+pub const ENV_TRUST_PROXY_HEADERS: &str = "TRUST_PROXY_HEADERS";
 pub const ENV_BIND_ADDRESS: &str = "BIND_ADDRESS";
 pub const ENV_CORS_ALLOWED_ORIGINS: &str = "CORS_ALLOWED_ORIGINS";
 pub const ENV_ATTACHMENTS_DIR: &str = "ATTACHMENTS_DIR";
@@ -17,7 +20,8 @@ pub const ENV_ADMIN_USERNAME: &str = "ADMIN_USERNAME";
 pub const ENV_ADMIN_PASSWORD: &str = "ADMIN_PASSWORD";
 pub const ENV_ADMIN_DISPLAY_NAME: &str = "ADMIN_DISPLAY_NAME";
 
-pub const DEFAULT_JWT_TTL_MINUTES: i64 = 720;
+pub const DEFAULT_JWT_TTL_MINUTES: i64 = 60;
+pub const DEFAULT_SESSION_MAX_DAYS: i64 = 30;
 pub const DEFAULT_BIND_ADDRESS: &str = "0.0.0.0:8080";
 pub const DEFAULT_CORS_ALLOWED_ORIGINS: &str = "http://localhost:8081";
 pub const DEFAULT_ATTACHMENTS_DIR: &str = "./storage/attachments";
@@ -42,6 +46,9 @@ pub struct Config {
     pub database_url: String,
     pub jwt_secret: String,
     pub jwt_ttl_minutes: i64,
+    pub session_max_days: i64,
+    pub refresh_cookie_secure: bool,
+    pub trust_proxy_headers: bool,
     pub bind_address: String,
     pub cors_allowed_origins: Vec<String>,
     pub attachments_dir: PathBuf,
@@ -57,6 +64,9 @@ impl std::fmt::Debug for Config {
             .field("database_url", &REDACTED)
             .field("jwt_secret", &REDACTED)
             .field("jwt_ttl_minutes", &self.jwt_ttl_minutes)
+            .field("session_max_days", &self.session_max_days)
+            .field("refresh_cookie_secure", &self.refresh_cookie_secure)
+            .field("trust_proxy_headers", &self.trust_proxy_headers)
             .field("bind_address", &self.bind_address)
             .field("cors_allowed_origins", &self.cors_allowed_origins)
             .field("attachments_dir", &self.attachments_dir)
@@ -99,6 +109,24 @@ impl Config {
                 .ok_or(ConfigError::Invalid(ENV_JWT_TTL_MINUTES))?,
             None => DEFAULT_JWT_TTL_MINUTES,
         };
+        let session_max_days = match get(ENV_SESSION_MAX_DAYS) {
+            Some(value) => value
+                .parse::<i64>()
+                .ok()
+                .filter(|days| *days > 0)
+                .ok_or(ConfigError::Invalid(ENV_SESSION_MAX_DAYS))?,
+            None => DEFAULT_SESSION_MAX_DAYS,
+        };
+        let flag = |name: &'static str, default: bool| match get(name) {
+            Some(value) => match value.to_lowercase().as_str() {
+                "true" | "1" => Ok(true),
+                "false" | "0" => Ok(false),
+                _ => Err(ConfigError::Invalid(name)),
+            },
+            None => Ok(default),
+        };
+        let refresh_cookie_secure = flag(ENV_REFRESH_COOKIE_SECURE, true)?;
+        let trust_proxy_headers = flag(ENV_TRUST_PROXY_HEADERS, false)?;
         let max_upload_bytes = match get(ENV_MAX_UPLOAD_BYTES) {
             Some(value) => value
                 .parse::<usize>()
@@ -131,6 +159,9 @@ impl Config {
             database_url: required(ENV_DATABASE_URL)?,
             jwt_secret,
             jwt_ttl_minutes,
+            session_max_days,
+            refresh_cookie_secure,
+            trust_proxy_headers,
             bind_address: get(ENV_BIND_ADDRESS)
                 .unwrap_or(DEFAULT_BIND_ADDRESS)
                 .to_string(),
@@ -166,7 +197,10 @@ mod tests {
             (ENV_JWT_SECRET, SECRET),
         ]))
         .unwrap();
-        assert_eq!(config.jwt_ttl_minutes, 720);
+        assert_eq!(config.jwt_ttl_minutes, 60);
+        assert_eq!(config.session_max_days, 30);
+        assert!(config.refresh_cookie_secure);
+        assert!(!config.trust_proxy_headers);
         assert_eq!(config.bind_address, "0.0.0.0:8080");
         assert_eq!(config.cors_allowed_origins, vec!["http://localhost:8081"]);
         assert_eq!(
@@ -201,6 +235,36 @@ mod tests {
             ]))
             .unwrap_err(),
             ConfigError::Invalid(ENV_DEFAULT_LOCALE)
+        );
+    }
+
+    #[test]
+    fn session_and_proxy_options_are_parsed_and_validated() {
+        let base = [(ENV_DATABASE_URL, "x"), (ENV_JWT_SECRET, SECRET)];
+        let with = |extra: (&str, &str)| {
+            let mut pairs = base.to_vec();
+            pairs.push(extra);
+            Config::from_map(&vars(&pairs))
+        };
+        let config = with((ENV_SESSION_MAX_DAYS, "7")).unwrap();
+        assert_eq!(config.session_max_days, 7);
+        assert!(
+            !with((ENV_REFRESH_COOKIE_SECURE, "false"))
+                .unwrap()
+                .refresh_cookie_secure
+        );
+        assert!(
+            with((ENV_TRUST_PROXY_HEADERS, "TRUE"))
+                .unwrap()
+                .trust_proxy_headers
+        );
+        assert_eq!(
+            with((ENV_SESSION_MAX_DAYS, "0")).unwrap_err(),
+            ConfigError::Invalid(ENV_SESSION_MAX_DAYS)
+        );
+        assert_eq!(
+            with((ENV_TRUST_PROXY_HEADERS, "maybe")).unwrap_err(),
+            ConfigError::Invalid(ENV_TRUST_PROXY_HEADERS)
         );
     }
 

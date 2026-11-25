@@ -5,7 +5,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::Row;
 
-use support::{JWT_SECRET, MAX_UPLOAD_BYTES, PASSWORD, TestApp, app};
+use support::{JWT_SECRET, MAX_UPLOAD_BYTES, PASSWORD, Reply, TestApp, app};
 
 fn client_body(name: &str, document: &str) -> Value {
     json!({
@@ -2480,4 +2480,372 @@ async fn invoice_direction_scopes_lists_numbers_rates_and_exports() {
     assert_eq!(default_export.status, StatusCode::ACCEPTED);
     assert_eq!(default_export.json()["direction"], "issued");
     app.cleanup().await;
+}
+
+const REFRESH_COOKIE_NAME: &str = "facturador_refresh";
+
+fn set_cookie(reply: &Reply) -> String {
+    reply
+        .headers
+        .get("set-cookie")
+        .expect("set-cookie header")
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
+fn cookie_value(cookie: &str) -> String {
+    cookie
+        .strip_prefix(&format!("{REFRESH_COOKIE_NAME}="))
+        .and_then(|rest| rest.split(';').next())
+        .unwrap()
+        .to_string()
+}
+
+async fn session_for(app: &TestApp) -> (String, Value, String) {
+    let (admin, _) = app.admin().await;
+    let reply = app.login_reply(&admin.username, PASSWORD).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let cookie = set_cookie(&reply);
+    (admin.username, reply.json(), cookie)
+}
+
+#[tokio::test]
+async fn login_returns_a_refresh_token_and_a_hardened_cookie() {
+    let Some(app) = app().await else { return };
+    let (_, body, cookie) = session_for(&app).await;
+    let refresh = body["refresh_token"].as_str().unwrap();
+    assert_eq!(refresh.len(), 43);
+    assert!(
+        body["token"].is_string() && body["expires_at"].is_string() && body["user"].is_object()
+    );
+    assert_eq!(cookie_value(&cookie), refresh);
+    for attribute in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/api/v1/auth"] {
+        assert!(cookie.contains(attribute), "{cookie}");
+    }
+    let max_age: i64 = cookie.split("Max-Age=").nth(1).unwrap().parse().unwrap();
+    let thirty_days = 30 * 24 * 3600;
+    assert!(
+        (thirty_days - 60..=thirty_days).contains(&max_age),
+        "{max_age}"
+    );
+    let expires =
+        chrono::DateTime::parse_from_rfc3339(body["expires_at"].as_str().unwrap()).unwrap();
+    let ttl = (expires.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_seconds();
+    assert!((3500..=3600).contains(&ttl), "{ttl}");
+    let stored: (i64, Option<String>) = sqlx::query_as(
+        "SELECT count(*), max(client_label) FROM auth_sessions WHERE refresh_token_hash = $1",
+    )
+    .bind(refresh)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored.0, 0, "the refresh token is stored hashed only");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn refresh_rotates_tokens_and_reusing_an_old_one_revokes_the_session() {
+    let Some(app) = app().await else { return };
+    let (_, first, _) = session_for(&app).await;
+    let jwt = first["token"].as_str().unwrap();
+    let refresh = first["refresh_token"].as_str().unwrap();
+    let rotated = app
+        .send(
+            Method::POST,
+            "/auth/refresh",
+            Some(jwt),
+            None,
+            Some(json!({ "refresh_token": refresh })),
+        )
+        .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{:?}", rotated.json());
+    let second = rotated.json();
+    assert_ne!(second["refresh_token"], first["refresh_token"]);
+    assert_eq!(
+        cookie_value(&set_cookie(&rotated)),
+        second["refresh_token"].as_str().unwrap()
+    );
+    assert_eq!(second["user"]["id"], first["user"]["id"]);
+    let new_jwt = second["token"].as_str().unwrap();
+    let me = app
+        .send(Method::GET, "/me", Some(new_jwt), None, None)
+        .await;
+    assert_eq!(me.status, StatusCode::OK);
+
+    let replay = app
+        .send(
+            Method::POST,
+            "/auth/refresh",
+            Some(new_jwt),
+            None,
+            Some(json!({ "refresh_token": refresh })),
+        )
+        .await;
+    assert_eq!(replay.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(replay.code(), "auth.refresh_invalid");
+    for token in [jwt, new_jwt] {
+        let reply = app.send(Method::GET, "/me", Some(token), None, None).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+        assert_eq!(reply.code(), "auth.token_invalid");
+    }
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn refresh_accepts_the_cookie_and_rejects_a_missing_or_foreign_token() {
+    let Some(app) = app().await else { return };
+    let (_, first, cookie) = session_for(&app).await;
+    let jwt = first["token"].as_str().unwrap();
+    let missing = app
+        .send_with_headers(Method::POST, "/auth/refresh", Some(jwt), &[], None)
+        .await;
+    assert_eq!(missing.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(missing.code(), "auth.refresh_invalid");
+    let malformed = app
+        .send_with_headers(Method::POST, "/auth/refresh", Some(jwt), &[], Some("{"))
+        .await;
+    assert_eq!(malformed.code(), "request.malformed_json");
+    let no_bearer = app
+        .send_with_headers(
+            Method::POST,
+            "/auth/refresh",
+            None,
+            &[("cookie", &format!("{REFRESH_COOKIE_NAME}=x"))],
+            None,
+        )
+        .await;
+    assert_eq!(no_bearer.code(), "auth.token_missing");
+    let pair = format!("{REFRESH_COOKIE_NAME}={}", cookie_value(&cookie));
+    let ok = app
+        .send_with_headers(
+            Method::POST,
+            "/auth/refresh",
+            Some(jwt),
+            &[("cookie", &pair)],
+            Some("{}"),
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
+    assert_ne!(ok.json()["refresh_token"], first["refresh_token"]);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn refresh_requires_a_non_expired_jwt() {
+    let Some(app) = app().await else { return };
+    let (_, first, _) = session_for(&app).await;
+    let user_id = first["user"]["id"].as_i64().unwrap();
+    let sid: i64 = sqlx::query_scalar("SELECT max(id) FROM auth_sessions WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let expired = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &json!({ "sub": user_id.to_string(), "sid": sid, "iat": now - 7200, "exp": now - 3600 }),
+        &jsonwebtoken::EncodingKey::from_secret(JWT_SECRET.as_bytes()).unwrap(),
+    )
+    .unwrap();
+    let refresh = first["refresh_token"].as_str().unwrap();
+    let reply = app
+        .send(
+            Method::POST,
+            "/auth/refresh",
+            Some(&expired),
+            None,
+            Some(json!({ "refresh_token": refresh })),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(reply.code(), "auth.token_expired");
+    let on_api = app
+        .send(Method::GET, "/me", Some(&expired), None, None)
+        .await;
+    assert_eq!(on_api.code(), "auth.token_expired");
+    let forged = app
+        .send(
+            Method::POST,
+            "/auth/refresh",
+            Some("garbage"),
+            None,
+            Some(json!({ "refresh_token": refresh })),
+        )
+        .await;
+    assert_eq!(forged.code(), "auth.token_invalid");
+    sqlx::query("UPDATE auth_sessions SET expires_at = now() - interval '1 second' WHERE id = $1")
+        .bind(sid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let jwt = first["token"].as_str().unwrap();
+    let past_session = app.send(Method::GET, "/me", Some(jwt), None, None).await;
+    assert_eq!(past_session.code(), "auth.token_invalid");
+    let refresh_past = app
+        .send(
+            Method::POST,
+            "/auth/refresh",
+            Some(jwt),
+            None,
+            Some(json!({ "refresh_token": refresh })),
+        )
+        .await;
+    assert_eq!(refresh_past.code(), "auth.token_invalid");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn logout_revokes_the_session_clears_the_cookie_and_allows_expired_tokens() {
+    let Some(app) = app().await else { return };
+    let (username, first, _) = session_for(&app).await;
+    let jwt = first["token"].as_str().unwrap();
+    let refresh = first["refresh_token"].as_str().unwrap();
+    let unauthenticated = app
+        .send(Method::POST, "/auth/logout", None, None, None)
+        .await;
+    assert_eq!(unauthenticated.code(), "auth.token_missing");
+    let out = app
+        .send(Method::POST, "/auth/logout", Some(jwt), None, None)
+        .await;
+    assert_eq!(out.status, StatusCode::NO_CONTENT);
+    assert!(out.bytes.is_empty());
+    let cookie = set_cookie(&out);
+    assert!(
+        cookie.starts_with(&format!("{REFRESH_COOKIE_NAME}=;")),
+        "{cookie}"
+    );
+    assert!(cookie.contains("Max-Age=0") && cookie.contains("Path=/api/v1/auth"));
+    let me = app.send(Method::GET, "/me", Some(jwt), None, None).await;
+    assert_eq!(me.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(me.code(), "auth.token_invalid");
+    let refreshed = app
+        .send(
+            Method::POST,
+            "/auth/refresh",
+            Some(jwt),
+            None,
+            Some(json!({ "refresh_token": refresh })),
+        )
+        .await;
+    assert_eq!(refreshed.status, StatusCode::UNAUTHORIZED);
+    let again = app
+        .send(Method::POST, "/auth/logout", Some(jwt), None, None)
+        .await;
+    assert_eq!(again.status, StatusCode::NO_CONTENT);
+    let forged = app
+        .send(Method::POST, "/auth/logout", Some("garbage"), None, None)
+        .await;
+    assert_eq!(forged.code(), "auth.token_invalid");
+
+    let second = app.login_reply(&username, PASSWORD).await.json();
+    let user_id = second["user"]["id"].as_i64().unwrap();
+    let sid: i64 = sqlx::query_scalar("SELECT max(id) FROM auth_sessions WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let expired = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &json!({ "sub": user_id.to_string(), "sid": sid, "iat": now - 7200, "exp": now - 3600 }),
+        &jsonwebtoken::EncodingKey::from_secret(JWT_SECRET.as_bytes()).unwrap(),
+    )
+    .unwrap();
+    let out = app
+        .send(Method::POST, "/auth/logout", Some(&expired), None, None)
+        .await;
+    assert_eq!(out.status, StatusCode::NO_CONTENT);
+    let revoked: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT revoked_at FROM auth_sessions WHERE id = $1")
+            .bind(sid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(revoked.is_some());
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn repeated_login_failures_answer_429_with_retry_after_and_reset_on_success() {
+    let Some(app) = app().await else { return };
+    let (admin, _) = app.admin().await;
+    for _ in 0..4 {
+        let reply = app.login_reply(&admin.username, "wrong-password").await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(
+        app.login_reply(&admin.username, PASSWORD).await.status,
+        StatusCode::OK
+    );
+    for _ in 0..5 {
+        let reply = app.login_reply(&admin.username, "wrong-password").await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    }
+    let blocked = app.login_reply(&admin.username, PASSWORD).await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(blocked.code(), "auth.rate_limited");
+    let retry: u64 = blocked
+        .headers
+        .get("retry-after")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=900).contains(&retry), "{retry}");
+    assert!(blocked.message().contains(&retry.to_string()));
+    let other_user = app.login_reply(&app.username("someone-else"), "x").await;
+    assert_eq!(other_user.status, StatusCode::UNAUTHORIZED);
+    app.cleanup().await;
+}
+
+async fn failed_login_from(app: &TestApp, username: &str, forwarded: &str) -> StatusCode {
+    app.send_with_headers(
+        Method::POST,
+        "/auth/login",
+        None,
+        &[("x-forwarded-for", forwarded)],
+        Some(&json!({ "username": username, "password": "wrong-password" }).to_string()),
+    )
+    .await
+    .status
+}
+
+#[tokio::test]
+async fn the_forwarded_address_only_counts_when_proxy_headers_are_trusted() {
+    let Some(ignored) = app().await else { return };
+    let (user, _) = ignored.admin().await;
+    for index in 0..5 {
+        let spoofed = format!("9.9.9.{index}");
+        assert_eq!(
+            failed_login_from(&ignored, &user.username, &spoofed).await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        failed_login_from(&ignored, &user.username, "9.9.9.200").await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    ignored.cleanup().await;
+
+    let Some(trusted) = support::app_with_proxy_trust(true).await else {
+        return;
+    };
+    let (user, _) = trusted.admin().await;
+    for _ in 0..5 {
+        assert_eq!(
+            failed_login_from(&trusted, &user.username, "spoof, 8.8.8.8").await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        failed_login_from(&trusted, &user.username, "other, 8.8.8.8").await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        failed_login_from(&trusted, &user.username, "8.8.4.4").await,
+        StatusCode::UNAUTHORIZED
+    );
+    trusted.cleanup().await;
 }

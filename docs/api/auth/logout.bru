@@ -1,0 +1,28 @@
+meta {
+  name: Logout
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/auth/logout
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Revokes the session of the Bearer JWT immediately.
+
+  - A correctly signed JWT is accepted even when it has already expired, so a user can always sign out. Calling it again is harmless.
+  - `204` with no body and `Set-Cookie: facturador_refresh=; Max-Age=0; Path=/api/v1/auth` to clear the cookie.
+  - After logout the same JWT gets `401 auth.token_invalid` on every endpoint, and its refresh token no longer works.
+  - `401 auth.token_missing` / `auth.token_invalid`: no Bearer token, or a forged one.
+}

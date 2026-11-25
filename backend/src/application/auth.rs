@@ -1,23 +1,71 @@
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
-use crate::domain::error::{DomainResult, ErrorCode, Failure};
+use chrono::{DateTime, Utc};
+
+use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::user::{User, normalize_username};
 
-use super::ports::{IssuedToken, PasswordHasher, TokenService, UserRepository};
+use super::ports::{
+    IssuedToken, NewSession, PasswordHasher, RateLimiter, RateScope, SessionRepository,
+    StoredSession, TokenService, UserCredentials, UserRepository,
+};
 
 const TIMING_DECOY_PASSWORD: &str = "timing-decoy-password";
+const CLIENT_LABEL_MAX_CHARS: usize = 120;
+const UNKNOWN_CLIENT: &str = "unknown";
+const KEY_SEPARATOR: char = '|';
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
     pub token: IssuedToken,
+    pub refresh_token: String,
+    pub session_expires_at: DateTime<Utc>,
     pub user: User,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClientContext {
+    pub ip: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+impl ClientContext {
+    fn address(&self) -> &str {
+        self.ip.as_deref().unwrap_or(UNKNOWN_CLIENT)
+    }
+
+    fn label(&self) -> Option<String> {
+        self.user_agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|agent| !agent.is_empty())
+            .map(|agent| agent.chars().take(CLIENT_LABEL_MAX_CHARS).collect())
+    }
 }
 
 pub struct AuthService {
     users: Arc<dyn UserRepository>,
     hasher: Arc<dyn PasswordHasher>,
     tokens: Arc<dyn TokenService>,
+    sessions: Arc<dyn SessionRepository>,
+    limiter: Arc<dyn RateLimiter>,
+    session_lifetime: chrono::Duration,
     decoy_hash: OnceLock<Option<String>>,
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut difference = a.len() ^ b.len();
+    for index in 0..a.len().max(b.len()) {
+        difference |=
+            usize::from(a.get(index).copied().unwrap_or(0) ^ b.get(index).copied().unwrap_or(0));
+    }
+    difference == 0
+}
+
+fn rate_limited(retry_after: Duration) -> Failure {
+    Failure::new(ErrorCode::AuthRateLimited).with(ErrorParam::Seconds, retry_after.as_secs().max(1))
 }
 
 impl AuthService {
@@ -25,39 +73,159 @@ impl AuthService {
         users: Arc<dyn UserRepository>,
         hasher: Arc<dyn PasswordHasher>,
         tokens: Arc<dyn TokenService>,
+        sessions: Arc<dyn SessionRepository>,
+        limiter: Arc<dyn RateLimiter>,
+        session_lifetime: chrono::Duration,
     ) -> Self {
         Self {
             users,
             hasher,
             tokens,
+            sessions,
+            limiter,
+            session_lifetime,
             decoy_hash: OnceLock::new(),
         }
     }
 
-    pub async fn login(&self, username: &str, password: &str) -> DomainResult<Session> {
-        let credentials = self
-            .users
-            .find_credentials(&normalize_username(username))
+    pub async fn login(
+        &self,
+        username: &str,
+        password: &str,
+        client: &ClientContext,
+    ) -> DomainResult<Session> {
+        let normalized = normalize_username(username);
+        let key = format!("{}{KEY_SEPARATOR}{normalized}", client.address());
+        self.limiter
+            .check(RateScope::Login, &key)
+            .map_err(rate_limited)?;
+        let credentials = match self.verify_credentials(&normalized, password).await {
+            Ok(credentials) => credentials,
+            Err(failure) => {
+                if failure.code == ErrorCode::AuthInvalidCredentials {
+                    self.limiter.record_failure(RateScope::Login, &key);
+                }
+                return Err(failure);
+            }
+        };
+        self.limiter.reset(RateScope::Login, &key);
+        self.open_session(credentials.user, client).await
+    }
+
+    pub async fn authenticate(&self, token: &str) -> DomainResult<User> {
+        let claims = self.tokens.verify(token)?;
+        self.sessions
+            .find_active_user(claims.session_id, claims.user_id, Utc::now())
+            .await?
+            .ok_or(Failure::new(ErrorCode::AuthTokenInvalid))
+    }
+
+    pub async fn refresh(&self, token: &str, refresh_token: Option<&str>) -> DomainResult<Session> {
+        let claims = self.tokens.verify(token)?;
+        let key = claims.session_id.to_string();
+        self.limiter
+            .check(RateScope::Refresh, &key)
+            .map_err(rate_limited)?;
+        let now = Utc::now();
+        let session = self
+            .active_session(claims.session_id, claims.user_id, now)
             .await?;
-        let Some(credentials) = credentials else {
+        let presented = refresh_token
+            .map(str::trim)
+            .filter(|presented| !presented.is_empty())
+            .map(|presented| self.tokens.hash_refresh_token(presented));
+        let Some(presented) = presented else {
+            self.limiter.record_failure(RateScope::Refresh, &key);
+            return Err(ErrorCode::AuthRefreshInvalid.into());
+        };
+        if !constant_time_eq(&presented, &session.refresh_token_hash) {
+            self.sessions
+                .revoke(session.id, session.user_id, now)
+                .await?;
+            self.limiter.record_failure(RateScope::Refresh, &key);
+            return Err(ErrorCode::AuthRefreshInvalid.into());
+        }
+        let next_refresh = self.tokens.new_refresh_token()?;
+        let rotated = self
+            .sessions
+            .rotate(
+                session.id,
+                &session.refresh_token_hash,
+                &self.tokens.hash_refresh_token(&next_refresh),
+                now,
+            )
+            .await?;
+        if !rotated {
+            return Err(ErrorCode::AuthRefreshInvalid.into());
+        }
+        let user = self
+            .users
+            .find_by_id(session.user_id)
+            .await?
+            .ok_or(Failure::new(ErrorCode::AuthTokenInvalid))?;
+        let token = self.tokens.issue(user.id, session.id)?;
+        self.limiter.reset(RateScope::Refresh, &key);
+        Ok(Session {
+            token,
+            refresh_token: next_refresh,
+            session_expires_at: session.expires_at,
+            user,
+        })
+    }
+
+    /// An expired but correctly signed token may still end its own session.
+    pub async fn logout(&self, token: &str) -> DomainResult<()> {
+        let claims = self.tokens.verify_ignoring_expiry(token)?;
+        self.sessions
+            .revoke(claims.session_id, claims.user_id, Utc::now())
+            .await
+    }
+
+    async fn verify_credentials(
+        &self,
+        normalized_username: &str,
+        password: &str,
+    ) -> DomainResult<UserCredentials> {
+        let Some(credentials) = self.users.find_credentials(normalized_username).await? else {
             self.spend_decoy_verification(password);
             return Err(ErrorCode::AuthInvalidCredentials.into());
         };
         if !self.hasher.verify(password, &credentials.password_hash) {
             return Err(ErrorCode::AuthInvalidCredentials.into());
         }
-        let token = self.tokens.issue(credentials.user.id)?;
+        Ok(credentials)
+    }
+
+    async fn open_session(&self, user: User, client: &ClientContext) -> DomainResult<Session> {
+        let refresh_token = self.tokens.new_refresh_token()?;
+        let stored = self
+            .sessions
+            .create(NewSession {
+                user_id: user.id,
+                refresh_token_hash: self.tokens.hash_refresh_token(&refresh_token),
+                expires_at: Utc::now() + self.session_lifetime,
+                client_label: client.label(),
+            })
+            .await?;
+        let token = self.tokens.issue(user.id, stored.id)?;
         Ok(Session {
             token,
-            user: credentials.user,
+            refresh_token,
+            session_expires_at: stored.expires_at,
+            user,
         })
     }
 
-    pub async fn authenticate(&self, token: &str) -> DomainResult<User> {
-        let user_id = self.tokens.verify(token)?;
-        self.users
-            .find_by_id(user_id)
+    async fn active_session(
+        &self,
+        session_id: i64,
+        user_id: i64,
+        now: DateTime<Utc>,
+    ) -> DomainResult<StoredSession> {
+        self.sessions
+            .find(session_id)
             .await?
+            .filter(|session| session.user_id == user_id && session.is_active(now))
             .ok_or(Failure::new(ErrorCode::AuthTokenInvalid))
     }
 

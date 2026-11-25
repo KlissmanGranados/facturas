@@ -1,6 +1,7 @@
 mod fakes;
 
 use facturas_backend::application::Services;
+use facturas_backend::application::auth::ClientContext;
 use facturas_backend::application::exports::MAX_EXPORT_INVOICES;
 use facturas_backend::application::ports::{ExportArchiver, ExportRepository};
 use facturas_backend::application::users::AdminBootstrap;
@@ -251,36 +252,160 @@ async fn bootstrap_creates_the_admin_only_when_none_exists() {
     );
 }
 
+fn client(ip: &str) -> ClientContext {
+    ClientContext {
+        ip: Some(ip.to_string()),
+        user_agent: Some("tests".to_string()),
+    }
+}
+
 #[tokio::test]
 async fn login_does_not_reveal_whether_the_user_exists() {
     let w = world();
-    let session = w
-        .services
-        .auth
-        .login(" OWNER ", "password-owner")
+    let auth = &w.services.auth;
+    let session = auth
+        .login(" OWNER ", "password-owner", &client("1.1.1.1"))
         .await
         .unwrap();
     assert_eq!(session.user.id, w.owner.id);
+    assert!(!session.refresh_token.is_empty());
     assert_eq!(
-        w.services
-            .auth
-            .authenticate(&session.token.token)
-            .await
-            .unwrap()
-            .id,
+        auth.authenticate(&session.token.token).await.unwrap().id,
         w.owner.id
     );
-    let wrong = w.services.auth.login("owner", "nope").await.unwrap_err();
-    let unknown = w.services.auth.login("ghost", "nope").await.unwrap_err();
+    let wrong = auth
+        .login("owner", "nope", &client("1.1.1.1"))
+        .await
+        .unwrap_err();
+    let unknown = auth
+        .login("ghost", "nope", &client("1.1.1.1"))
+        .await
+        .unwrap_err();
     assert_eq!(wrong, unknown);
     assert_eq!(wrong.code, ErrorCode::AuthInvalidCredentials);
     assert_eq!(
-        code(w.services.auth.authenticate("garbage").await),
+        code(auth.authenticate("garbage").await),
         ErrorCode::AuthTokenInvalid
     );
     assert_eq!(
-        code(w.services.auth.authenticate("token-9999").await),
+        code(auth.authenticate("token-9999-1").await),
         ErrorCode::AuthTokenInvalid
+    );
+}
+
+#[tokio::test]
+async fn refresh_rotates_the_token_and_reuse_revokes_the_session() {
+    let w = world();
+    let auth = &w.services.auth;
+    let first = auth
+        .login("owner", "password-owner", &client("1.1.1.1"))
+        .await
+        .unwrap();
+    let second = auth
+        .refresh(&first.token.token, Some(&first.refresh_token))
+        .await
+        .unwrap();
+    assert_ne!(second.refresh_token, first.refresh_token);
+    assert_eq!(second.user.id, w.owner.id);
+    assert_eq!(second.session_expires_at, first.session_expires_at);
+    let replay = auth
+        .refresh(&second.token.token, Some(&first.refresh_token))
+        .await
+        .unwrap_err();
+    assert_eq!(replay.code, ErrorCode::AuthRefreshInvalid);
+    assert_eq!(
+        code(auth.authenticate(&second.token.token).await),
+        ErrorCode::AuthTokenInvalid
+    );
+    assert_eq!(
+        code(
+            auth.refresh(&second.token.token, Some(&second.refresh_token))
+                .await
+        ),
+        ErrorCode::AuthTokenInvalid
+    );
+}
+
+#[tokio::test]
+async fn refresh_without_a_token_is_rejected_and_logout_revokes() {
+    let w = world();
+    let auth = &w.services.auth;
+    let session = auth
+        .login("owner", "password-owner", &client("1.1.1.1"))
+        .await
+        .unwrap();
+    assert_eq!(
+        code(auth.refresh(&session.token.token, None).await),
+        ErrorCode::AuthRefreshInvalid
+    );
+    auth.authenticate(&session.token.token).await.unwrap();
+    auth.logout(&session.token.token).await.unwrap();
+    auth.logout(&session.token.token).await.unwrap();
+    assert_eq!(
+        code(auth.authenticate(&session.token.token).await),
+        ErrorCode::AuthTokenInvalid
+    );
+    assert_eq!(
+        code(
+            auth.refresh(&session.token.token, Some(&session.refresh_token))
+                .await
+        ),
+        ErrorCode::AuthTokenInvalid
+    );
+}
+
+#[tokio::test]
+async fn login_failures_are_limited_per_address_and_user_and_reset_on_success() {
+    let w = world();
+    let auth = &w.services.auth;
+    for _ in 0..4 {
+        auth.login("owner", "nope", &client("1.1.1.1"))
+            .await
+            .unwrap_err();
+    }
+    auth.login("owner", "password-owner", &client("1.1.1.1"))
+        .await
+        .unwrap();
+    for _ in 0..5 {
+        assert_eq!(
+            auth.login("owner", "nope", &client("1.1.1.1"))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::AuthInvalidCredentials
+        );
+    }
+    let blocked = auth
+        .login("owner", "password-owner", &client("1.1.1.1"))
+        .await
+        .unwrap_err();
+    assert_eq!(blocked.code, ErrorCode::AuthRateLimited);
+    assert!(blocked.param(ErrorParam::Seconds).is_some());
+    auth.login("owner", "password-owner", &client("2.2.2.2"))
+        .await
+        .unwrap();
+    auth.login("reader", "password-reader", &client("1.1.1.1"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn refresh_failures_are_limited_per_session() {
+    let w = world();
+    let auth = &w.services.auth;
+    let session = auth
+        .login("owner", "password-owner", &client("1.1.1.1"))
+        .await
+        .unwrap();
+    for _ in 0..5 {
+        let _ = auth.refresh(&session.token.token, None).await;
+    }
+    assert_eq!(
+        code(
+            auth.refresh(&session.token.token, Some(&session.refresh_token))
+                .await
+        ),
+        ErrorCode::AuthRateLimited
     );
 }
 
@@ -897,6 +1022,8 @@ async fn cors_preflight_allows_the_web_client() {
         services: Arc::new(Memory::default().services()),
         catalog: Arc::new(Catalog::load(Language::Es).unwrap()),
         max_upload_bytes: 1024,
+        refresh_cookie_secure: true,
+        trust_proxy_headers: false,
         exports: Arc::new(
             LocalExportArchiver::new(scratch.join("e"), storage)
                 .await

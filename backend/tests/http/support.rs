@@ -32,6 +32,7 @@ pub const MAX_UPLOAD_BYTES: usize = 1024;
 pub const BOUNDARY: &str = "facturas-test-boundary";
 pub const JWT_SECRET: &str = "integration-test-secret-0123456789abcdef";
 const JWT_TTL_MINUTES: i64 = 60;
+const SESSION_MAX_DAYS: i64 = 30;
 const POOL_SIZE: u32 = 4;
 const BEARER: &str = "Bearer ";
 const JSON_CONTENT_TYPE: &str = "application/json";
@@ -82,6 +83,10 @@ impl Reply {
 }
 
 pub async fn app() -> Option<TestApp> {
+    app_with_proxy_trust(false).await
+}
+
+pub async fn app_with_proxy_trust(trust_proxy_headers: bool) -> Option<TestApp> {
     let Ok(url) = std::env::var(TEST_DATABASE_URL) else {
         eprintln!("skipping HTTP integration test: {TEST_DATABASE_URL} is not set");
         return None;
@@ -108,6 +113,7 @@ pub async fn app() -> Option<TestApp> {
             Arc::new(NotifyQueue::default()),
             JWT_SECRET,
             JWT_TTL_MINUTES,
+            SESSION_MAX_DAYS,
         )
         .expect("services"),
     );
@@ -115,6 +121,8 @@ pub async fn app() -> Option<TestApp> {
         services: services.clone(),
         catalog: Arc::new(Catalog::load(Language::Es).expect("catalog")),
         max_upload_bytes: MAX_UPLOAD_BYTES,
+        refresh_cookie_secure: true,
+        trust_proxy_headers,
         exports: archiver,
     };
     let prefix = Uuid::new_v4().simple().to_string()[..10].to_string();
@@ -203,6 +211,41 @@ impl TestApp {
             None => builder.body(Body::empty()).unwrap(),
         };
         self.dispatch(request).await
+    }
+
+    pub async fn send_with_headers(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        headers: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> Reply {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(format!("{API}{path}"));
+        if let Some(token) = token {
+            builder = builder.header(AUTHORIZATION, format!("{BEARER}{token}"));
+        }
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        if body.is_some() {
+            builder = builder.header(CONTENT_TYPE, JSON_CONTENT_TYPE);
+        }
+        let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
+        self.dispatch(builder.body(body).unwrap()).await
+    }
+
+    pub async fn login_reply(&self, username: &str, password: &str) -> Reply {
+        self.send(
+            Method::POST,
+            "/auth/login",
+            None,
+            None,
+            Some(json!({ "username": username, "password": password })),
+        )
+        .await
     }
 
     pub async fn send_raw(

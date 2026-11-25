@@ -1,6 +1,9 @@
 pub const API_PREFIX: &str = "/api/v1";
 pub const HEALTH: &str = "/health";
 pub const LOGIN: &str = "/auth/login";
+pub const REFRESH: &str = "/auth/refresh";
+pub const LOGOUT: &str = "/auth/logout";
+pub const AUTH_COOKIE_PATH: &str = "/api/v1/auth";
 pub const ME: &str = "/me";
 pub const MY_GRANTS: &str = "/me/grants";
 pub const MY_GRANT: &str = "/me/grants/{reader_id}";

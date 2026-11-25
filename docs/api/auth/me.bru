@@ -22,7 +22,7 @@ docs {
   Returns the authenticated `User`.
 
   - `200 User`.
-  - `401` when the token is missing, invalid or expired.
+  - `401 auth.token_missing`, `auth.token_invalid` (forged, or its session was revoked/expired) or `auth.token_expired` (JWT past its expiry: refresh it with a still-valid JWT, or sign in again).
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }
