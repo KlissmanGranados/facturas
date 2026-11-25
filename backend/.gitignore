@@ -10,7 +10,7 @@ target/
 .sqlx/
 
 # ---------- Storage (archivos subidos, etc.) ----------
-storage/
+/storage/
 
 # ---------- Entorno y secretos ----------
 .env
