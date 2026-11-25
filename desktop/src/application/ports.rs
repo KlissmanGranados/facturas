@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use super::AppError;
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
-    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User, Withholding,
+    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, RateSuggestion, Tax, User,
+    Withholding,
 };
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -152,14 +153,14 @@ pub trait InvoicePort {
     fn get_invoice(&self, account_id: i64, invoice_id: i64) -> AppResult<Invoice>;
     /// Next number of the account sequence. Issued invoices only.
     fn next_invoice_number(&self, account_id: i64) -> AppResult<String>;
-    /// Last rate used between the two currencies by invoices of `direction`.
-    fn last_exchange_rate(
+    /// Suggested rate of 1 `rate_currency_code` in `currency_code`. Any
+    /// failure (network, server, unsupported pair) is `None`: the user then
+    /// enters the rate manually.
+    fn suggest_exchange_rate(
         &self,
-        account_id: i64,
-        direction: InvoiceDirection,
-        currency_code: &str,
         rate_currency_code: &str,
-    ) -> AppResult<Option<f64>>;
+        currency_code: &str,
+    ) -> Option<RateSuggestion>;
     fn create_invoice(&self, account_id: i64, invoice: &Invoice) -> AppResult<Invoice>;
     fn update_invoice(&self, account_id: i64, invoice: &Invoice) -> AppResult<Invoice>;
     fn delete_invoice(&self, account_id: i64, invoice_id: i64) -> AppResult<()>;

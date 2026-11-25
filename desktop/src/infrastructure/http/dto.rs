@@ -6,8 +6,8 @@ use crate::domain::backup::{BackupKind, BackupStatus, Frequency, Weekday};
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, ExportStatus,
     Grant, Invoice, InvoiceDirection, InvoiceItem, InvoiceStatus, InvoiceTax, InvoiceWithholding,
-    Locale, NewUser, Permission, Role, Tax, ThemeMode, User, UserSummary, Withholding,
-    WithholdingBase,
+    Locale, NewUser, Permission, RateSuggestion, Role, Tax, ThemeMode, User, UserSummary,
+    Withholding, WithholdingBase,
 };
 
 #[derive(Debug, Deserialize)]
@@ -821,10 +821,30 @@ pub struct NextNumberDto {
     pub invoice_number: String,
 }
 
+/// `available: false` (or any incomplete payload) is "no suggestion".
 #[derive(Debug, Deserialize)]
-pub struct LastRateDto {
+pub struct RateSuggestionDto {
     #[serde(default)]
-    pub exchange_rate: Option<f64>,
+    pub available: bool,
+    #[serde(default)]
+    pub rate: f64,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub source_url: String,
+    #[serde(default)]
+    pub fetched_at: String,
+}
+
+impl RateSuggestionDto {
+    pub fn into_suggestion(self) -> Option<RateSuggestion> {
+        (self.available && self.rate.is_finite() && self.rate > 0.0).then_some(RateSuggestion {
+            rate: self.rate,
+            source: self.source,
+            source_url: self.source_url,
+            fetched_at: self.fetched_at,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -713,31 +713,54 @@ fn received_invoice_is_created_with_its_direction() {
 }
 
 #[test]
-fn last_rate_is_scoped_by_direction_only_for_received() {
-    let (address, requests) = serve(vec![
-        json(200, r#"{"exchange_rate":40.0}"#),
-        json(200, r#"{"exchange_rate":null}"#),
+fn suggestion_maps_a_success_and_queries_rate_currency_first() {
+    let (address, requests) = serve(vec![json(
+        200,
+        r#"{"available":true,"from":"USD","to":"VES","rate":36.5,"source":"BCV","source_url":"https://www.bcv.org.ve/","fetched_at":"2026-11-25T12:00:00Z","is_suggested":true,"disclaimer":"x"}"#,
+    )]);
+    let suggestion = api(&address, Some("t"), Locale::Es)
+        .suggest_exchange_rate("USD", "VES")
+        .unwrap();
+    assert_eq!(suggestion.rate, 36.5);
+    assert_eq!(suggestion.source, "BCV");
+    assert_eq!(suggestion.source_url, "https://www.bcv.org.ve/");
+    assert_eq!(suggestion.fetched_at, "2026-11-25T12:00:00Z");
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/exchange-rates/suggestion?from=USD&to=VES"
+    );
+}
+
+#[test]
+fn suggestion_is_unavailable_when_the_server_says_so_or_fails() {
+    let (address, _requests) = serve(vec![
+        json(
+            200,
+            r#"{"available":false,"from":"USD","to":"VES","reason":"source_unavailable","disclaimer":"x"}"#,
+        ),
+        json(500, r#"{"error":{"code":"internal","message":"boom"}}"#),
+        json(200, "<html>nope</html>"),
+        json(
+            200,
+            r#"{"available":true,"from":"USD","to":"VES","rate":0,"source":"BCV","source_url":"u","fetched_at":"t"}"#,
+        ),
+        json(401, r#"{"error":{"code":"unauthorized","message":"x"}}"#),
     ]);
     let client = api(&address, Some("t"), Locale::Es);
+    for _ in 0..5 {
+        assert_eq!(client.suggest_exchange_rate("USD", "VES"), None);
+    }
+}
+
+#[test]
+fn suggestion_is_unavailable_when_the_server_is_unreachable() {
+    let address = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
     assert_eq!(
-        client
-            .last_exchange_rate(9, InvoiceDirection::Issued, "VES", "USD")
-            .unwrap(),
-        Some(40.0)
-    );
-    assert_eq!(
-        client
-            .last_exchange_rate(9, InvoiceDirection::Received, "VES", "USD")
-            .unwrap(),
+        api(&address, Some("t"), Locale::Es).suggest_exchange_rate("USD", "VES"),
         None
-    );
-    assert_eq!(
-        requests.recv().unwrap().target,
-        "/api/v1/accounts/9/invoices/last-rate?currency_code=VES&rate_currency_code=USD"
-    );
-    assert_eq!(
-        requests.recv().unwrap().target,
-        "/api/v1/accounts/9/invoices/last-rate?currency_code=VES&rate_currency_code=USD&direction=received"
     );
 }
 

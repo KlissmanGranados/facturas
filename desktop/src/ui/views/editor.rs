@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use egui::{Button, CornerRadius, DragValue, Frame, Margin, RichText, Stroke, Ui, Vec2};
 
+use crate::domain::format;
 use crate::domain::invoice::billable_items;
 use crate::domain::{Attachment, Invoice, InvoiceItem, PRESET_CURRENCIES, Tax, Withholding};
 use crate::i18n::{keys, t, t_with};
@@ -344,7 +345,6 @@ impl FacturadorApp {
         }
 
         let current = self.editor.invoice.currency_code.clone();
-        let direction = self.editor.invoice.direction;
         let mut picked = None;
         egui::ComboBox::from_id_salt(ids::EDITOR_CURRENCY)
             .width(width)
@@ -372,18 +372,10 @@ impl FacturadorApp {
         if let Some((code, symbol)) = picked
             && !code.eq_ignore_ascii_case(&current)
         {
-            self.editor.invoice.exchange_rate = if code.eq_ignore_ascii_case(&base_code) {
-                1.0
-            } else {
-                let rate = self.account().map(|account| {
-                    self.invoice_service
-                        .last_exchange_rate(&account, direction, &code, &base_code)
-                });
-                match rate {
-                    Some(result) => self.take(result).flatten().unwrap_or(0.0),
-                    None => 0.0,
-                }
-            };
+            // Synchronous like every other request of the app; stale answers
+            // cannot arrive, and the editor was just changed by the user.
+            let fill = self.invoice_service.rate_for_currency(&code, &base_code);
+            self.editor.apply_rate_fill(fill);
             self.editor.invoice.currency_code = code;
             self.editor.invoice.currency_symbol = symbol;
         }
@@ -406,11 +398,35 @@ impl FacturadorApp {
             );
             ui.label(RichText::new(&code).strong());
         });
+        if let Some(suggestion) = self.editor.shown_suggestion() {
+            let source = t_with(
+                keys::EDITOR_RATE_SOURCE,
+                &[
+                    (keys::P_SOURCE, &suggestion.source),
+                    (
+                        keys::P_TIME,
+                        &format::display_local_timestamp(&suggestion.fetched_at),
+                    ),
+                ],
+            );
+            ui.add(egui::Label::new(RichText::new(source).size(12.5).color(p.text_muted)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(t(keys::EDITOR_RATE_SUGGESTED))
+                        .size(12.5)
+                        .color(p.text_muted),
+                )
+                .wrap(),
+            );
+            return;
+        }
         let (hint, color) = if self.editor.invoice.exchange_rate > 0.0 {
             (
                 t_with(keys::EDITOR_RATE_HINT, &[(keys::P_CODE, &base)]),
                 p.text_muted,
             )
+        } else if self.editor.rate_unavailable {
+            (t(keys::EDITOR_RATE_UNAVAILABLE), p.danger)
         } else {
             (t(keys::EDITOR_RATE_MISSING), p.danger)
         };

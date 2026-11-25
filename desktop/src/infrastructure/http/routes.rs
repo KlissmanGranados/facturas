@@ -21,7 +21,9 @@ pub const TAXES: &str = "/taxes";
 pub const WITHHOLDINGS: &str = "/withholdings";
 pub const INVOICES: &str = "/invoices";
 pub const NEXT_NUMBER: &str = "/next-number";
-pub const LAST_RATE: &str = "/last-rate";
+pub const EXCHANGE_RATE_SUGGESTION: &str = "/exchange-rates/suggestion";
+pub const QUERY_FROM: &str = "from";
+pub const QUERY_TO: &str = "to";
 pub const ATTACHMENTS: &str = "/attachments";
 pub const EXPORT: &str = "/export";
 pub const STATUS: &str = "/status";
@@ -35,8 +37,6 @@ pub const QUERY_NUMBER: &str = "number";
 pub const QUERY_CLIENT_DOCUMENT: &str = "client_document";
 pub const QUERY_DATE_FROM: &str = "date_from";
 pub const QUERY_DATE_TO: &str = "date_to";
-pub const QUERY_CURRENCY_CODE: &str = "currency_code";
-pub const QUERY_RATE_CURRENCY_CODE: &str = "rate_currency_code";
 
 pub const MULTIPART_FILE_FIELD: &str = "file";
 pub const BEARER_PREFIX: &str = "Bearer ";
@@ -113,10 +113,6 @@ mod tests {
         assert_eq!(
             invoice_action(2, NEXT_NUMBER),
             "/accounts/2/invoices/next-number"
-        );
-        assert_eq!(
-            invoice_action(2, LAST_RATE),
-            "/accounts/2/invoices/last-rate"
         );
         assert_eq!(attachment(2, 5, 7), "/accounts/2/invoices/5/attachments/7");
         assert_eq!(invoice_status(2, 5), "/accounts/2/invoices/5/status");

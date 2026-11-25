@@ -9,7 +9,8 @@ use super::ports::{
 use crate::domain::invoice::billable_items;
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
-    InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, NewUser, Tax, User, Withholding,
+    InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, NewUser, RateFill, Tax, User,
+    Withholding,
 };
 
 /// Wall clock format sent as `local_timestamp` when requesting an export.
@@ -242,15 +243,20 @@ impl InvoiceService {
         }
     }
 
-    pub fn last_exchange_rate(
-        &self,
-        account: &AccountAccess,
-        direction: InvoiceDirection,
-        currency_code: &str,
-        rate_currency_code: &str,
-    ) -> AppResult<Option<f64>> {
-        self.invoices
-            .last_exchange_rate(account.id(), direction, currency_code, rate_currency_code)
+    /// Rate to fill when the invoice currency becomes `currency_code`.
+    /// The reference currency needs no request; otherwise the suggestion is
+    /// requested, and its absence means the user enters the rate manually.
+    pub fn rate_for_currency(&self, currency_code: &str, rate_currency_code: &str) -> RateFill {
+        if currency_code.eq_ignore_ascii_case(rate_currency_code) {
+            return RateFill::Same;
+        }
+        match self
+            .invoices
+            .suggest_exchange_rate(rate_currency_code, currency_code)
+        {
+            Some(suggestion) => RateFill::Suggested(suggestion),
+            None => RateFill::Manual,
+        }
     }
 
     pub fn delete(&self, account: &AccountAccess, invoice_id: i64) -> AppResult<()> {
@@ -443,7 +449,9 @@ impl ExportService {
 mod tests {
     use super::*;
     use crate::application::fakes::{Call, FakeApi, account, attachment};
-    use crate::domain::{ExportStatus, InvoiceDirection, InvoiceStatus, Permission};
+    use crate::domain::{
+        ExportStatus, InvoiceDirection, InvoiceStatus, Permission, RateSuggestion,
+    };
 
     fn owner() -> AccountAccess {
         account(1, "ana", Permission::Owner)
@@ -888,9 +896,6 @@ mod tests {
         let api = Rc::new(FakeApi::default());
         let service = invoice_service(&api);
         service.all(&owner(), InvoiceDirection::Received).unwrap();
-        service
-            .last_exchange_rate(&owner(), InvoiceDirection::Received, "VES", "USD")
-            .unwrap();
         export_service(&api)
             .request(&owner(), InvoiceDirection::Received, &[3], local_time())
             .unwrap();
@@ -905,11 +910,49 @@ mod tests {
                 }
             )
         );
-        assert_eq!(calls[1], Call::LastRate(1, InvoiceDirection::Received));
         assert!(matches!(
-            &calls[2],
+            &calls[1],
             Call::RequestExport(1, InvoiceDirection::Received, ids, _) if ids == &[3]
         ));
+    }
+
+    fn quote() -> RateSuggestion {
+        RateSuggestion {
+            rate: 36.5,
+            source: "BCV".into(),
+            source_url: "https://www.bcv.org.ve/".into(),
+            fetched_at: "2026-11-25T12:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn reference_currency_is_rate_one_without_a_request() {
+        let api = Rc::new(FakeApi::default());
+        let service = invoice_service(&api);
+        assert_eq!(service.rate_for_currency("usd", "USD"), RateFill::Same);
+        assert!(api.calls().is_empty());
+    }
+
+    #[test]
+    fn other_currency_requests_the_suggestion_of_rate_over_invoice_currency() {
+        let api = Rc::new(FakeApi::default());
+        *api.suggestion.borrow_mut() = Some(quote());
+        let service = invoice_service(&api);
+        assert_eq!(
+            service.rate_for_currency("VES", "USD"),
+            RateFill::Suggested(quote())
+        );
+        assert_eq!(
+            api.calls(),
+            vec![Call::SuggestRate("USD".into(), "VES".into())]
+        );
+    }
+
+    #[test]
+    fn failed_suggestion_leaves_the_rate_for_manual_entry() {
+        let api = Rc::new(FakeApi::default());
+        let service = invoice_service(&api);
+        assert_eq!(service.rate_for_currency("VES", "USD"), RateFill::Manual);
     }
 
     #[test]

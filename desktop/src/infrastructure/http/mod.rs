@@ -18,8 +18,8 @@ use self::dto::{
     AccountDto, AttachmentDto, BackupDto, BackupSettingsDto, BackupSettingsRequest, ClientDto,
     ClientInput, CodeRequest, EmailCodeSentDto, EmailRequest, ErrorEnvelope, ExportDto,
     ExportRequest, GrantDto, GrantRequest, InvoiceDto, InvoiceInput, InvoiceStatusRequest,
-    LastRateDto, LoginRequest, LoginResponse, MfaCodeRequest, MfaDisableRequest, MfaEnableRequest,
-    MfaSetupDto, MfaTokenRequest, NewUserRequest, NextNumberDto, RefreshRequest, SettingsDto,
+    LoginRequest, LoginResponse, MfaCodeRequest, MfaDisableRequest, MfaEnableRequest, MfaSetupDto,
+    MfaTokenRequest, NewUserRequest, NextNumberDto, RateSuggestionDto, RefreshRequest, SettingsDto,
     TaxDto, TaxInput, UserDto, WithholdingDto, WithholdingInput,
 };
 use crate::application::AppError;
@@ -30,11 +30,15 @@ use crate::application::ports::{
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
-    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User, Withholding,
+    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, RateSuggestion, Tax, User,
+    Withholding,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// The editor waits for a suggested rate on the UI thread, so it gets far
+/// less time than other requests before falling back to manual entry.
+const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct Connection {
     base_url: String,
@@ -461,29 +465,21 @@ impl InvoicePort for HttpApi {
             .map(|dto| dto.invoice_number)
     }
 
-    fn last_exchange_rate(
+    fn suggest_exchange_rate(
         &self,
-        account_id: i64,
-        direction: InvoiceDirection,
-        currency_code: &str,
         rate_currency_code: &str,
-    ) -> AppResult<Option<f64>> {
-        let query: Vec<(&str, &str)> = [
-            (routes::QUERY_CURRENCY_CODE, currency_code),
-            (routes::QUERY_RATE_CURRENCY_CODE, rate_currency_code),
-            (
-                routes::QUERY_DIRECTION,
-                direction.wire_unless_default().unwrap_or_default(),
-            ),
-        ]
-        .into_iter()
-        .filter(|(name, value)| *name != routes::QUERY_DIRECTION || !value.is_empty())
-        .collect();
-        self.get_with::<LastRateDto>(
-            &routes::invoice_action(account_id, routes::LAST_RATE),
-            &query,
-        )
-        .map(|dto| dto.exchange_rate)
+        currency_code: &str,
+    ) -> Option<RateSuggestion> {
+        let request = self
+            .request(Method::GET, routes::EXCHANGE_RATE_SUGGESTION)
+            .ok()?
+            .query(&[
+                (routes::QUERY_FROM, rate_currency_code),
+                (routes::QUERY_TO, currency_code),
+            ])
+            .timeout(SUGGESTION_TIMEOUT);
+        let dto = Self::read::<RateSuggestionDto>(self.send(request).ok()?).ok()?;
+        dto.into_suggestion()
     }
 
     fn create_invoice(&self, account_id: i64, invoice: &Invoice) -> AppResult<Invoice> {

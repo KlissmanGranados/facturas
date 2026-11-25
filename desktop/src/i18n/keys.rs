@@ -143,6 +143,9 @@ define_keys! {
     EDITOR_RATE_HINT = "editor.rate_hint";
     EDITOR_RATE_MISSING = "editor.rate_missing";
     EDITOR_RATE_REFERENCE = "editor.rate_reference";
+    EDITOR_RATE_SOURCE = "editor.rate_source";
+    EDITOR_RATE_SUGGESTED = "editor.rate_suggested";
+    EDITOR_RATE_UNAVAILABLE = "editor.rate_unavailable";
     EDITOR_REMOVE_LINE = "editor.remove_line";
     EDITOR_SAVE = "editor.save";
     EDITOR_SAVE_SHORTCUT = "editor.save_shortcut";
@@ -617,6 +620,7 @@ pub const P_RATE: &str = "rate";
 pub const P_SUBTRAHEND: &str = "subtrahend";
 pub const P_CURRENCY: &str = "currency";
 pub const P_CONVERTED: &str = "converted";
+pub const P_SOURCE: &str = "source";
 pub const P_STATUS: &str = "status";
 pub const P_TIME: &str = "time";
 pub const P_TO: &str = "to";

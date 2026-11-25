@@ -11,7 +11,7 @@ use super::ports::{
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, ExportStatus,
     Grant, Invoice, InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, Permission,
-    Role, Tax, User, UserSummary, Withholding,
+    RateSuggestion, Role, Tax, User, UserSummary, Withholding,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,7 +53,7 @@ pub enum Call {
     SearchInvoices(i64, InvoiceFilter),
     GetInvoice(i64, i64),
     NextNumber(i64),
-    LastRate(i64, InvoiceDirection),
+    SuggestRate(String, String),
     CreateInvoice(i64, Invoice),
     UpdateInvoice(i64, Invoice),
     DeleteInvoice(i64, i64),
@@ -91,6 +91,7 @@ pub struct FakeApi {
     pub mfa: RefCell<Option<MfaChallenge>>,
     pub expires_at: RefCell<String>,
     pub settings: RefCell<AppSettings>,
+    pub suggestion: RefCell<Option<RateSuggestion>>,
 }
 
 pub fn user(id: i64, username: &str) -> User {
@@ -485,15 +486,10 @@ impl InvoicePort for FakeApi {
         Ok(String::new())
     }
 
-    fn last_exchange_rate(
-        &self,
-        account_id: i64,
-        direction: InvoiceDirection,
-        _: &str,
-        _: &str,
-    ) -> AppResult<Option<f64>> {
-        self.record(Call::LastRate(account_id, direction))?;
-        Ok(None)
+    fn suggest_exchange_rate(&self, rate_code: &str, code: &str) -> Option<RateSuggestion> {
+        self.record(Call::SuggestRate(rate_code.into(), code.into()))
+            .ok()?;
+        self.suggestion.borrow().clone()
     }
 
     fn create_invoice(&self, account_id: i64, invoice: &Invoice) -> AppResult<Invoice> {

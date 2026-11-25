@@ -24,8 +24,8 @@ use crate::application::{
 use crate::domain::export::ReloadOutage;
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, DisplayTotals, Export, Grant, Invoice,
-    InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, Locale, NewUser, Tax, ThemeMode,
-    User, Withholding,
+    InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, Locale, NewUser, RateFill,
+    RateSuggestion, Tax, ThemeMode, User, Withholding,
 };
 use crate::domain::{Backup, BackupSettings};
 use crate::i18n::{self, keys, t, t_with};
@@ -104,6 +104,10 @@ pub(crate) struct EditorState {
     pub suggested_number: String,
     pub client_query: String,
     pub error: Option<String>,
+    /// Automatic suggestion that filled the rate, kept for its source line.
+    pub rate_suggestion: Option<RateSuggestion>,
+    /// The last automatic lookup failed: the rate is entered by hand.
+    pub rate_unavailable: bool,
     snapshot: (Invoice, Vec<InvoiceItem>),
 }
 
@@ -121,6 +125,8 @@ impl EditorState {
             suggested_number,
             client_query: String::new(),
             error: None,
+            rate_suggestion: None,
+            rate_unavailable: false,
         }
     }
 
@@ -139,11 +145,39 @@ impl EditorState {
             suggested_number,
             client_query: String::new(),
             error: None,
+            rate_suggestion: None,
+            rate_unavailable: false,
         }
     }
 
     pub fn is_editing(&self) -> bool {
         self.invoice.id.is_some()
+    }
+
+    /// Sets the rate after a currency change. The suggestion is only kept
+    /// while the field still holds its value (see `shown_suggestion`).
+    pub fn apply_rate_fill(&mut self, fill: RateFill) {
+        self.rate_suggestion = None;
+        self.rate_unavailable = false;
+        match fill {
+            RateFill::Same => self.invoice.exchange_rate = 1.0,
+            RateFill::Suggested(suggestion) => {
+                self.invoice.exchange_rate = suggestion.rate;
+                self.rate_suggestion = Some(suggestion);
+            }
+            RateFill::Manual => {
+                self.invoice.exchange_rate = 0.0;
+                self.rate_unavailable = true;
+            }
+        }
+    }
+
+    /// The suggestion, only while the rate field still equals it: editing
+    /// the value by hand makes it no longer the suggested one.
+    pub fn shown_suggestion(&self) -> Option<&RateSuggestion> {
+        self.rate_suggestion
+            .as_ref()
+            .filter(|s| s.rate == self.invoice.exchange_rate)
     }
 
     /// Keeps an open invoice in step with a status changed elsewhere,
@@ -1890,5 +1924,56 @@ impl eframe::App for StartupError {
                 ui.label(&self.0);
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod editor_rate_tests {
+    use super::*;
+
+    fn quote(rate: f64) -> RateSuggestion {
+        RateSuggestion {
+            rate,
+            source: "BCV".into(),
+            source_url: "https://www.bcv.org.ve/".into(),
+            fetched_at: "2026-11-25T12:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn suggestion_fills_the_rate_and_is_shown() {
+        let mut editor = EditorState::new(Invoice::new());
+        editor.apply_rate_fill(RateFill::Suggested(quote(36.5)));
+        assert_eq!(editor.invoice.exchange_rate, 36.5);
+        assert_eq!(editor.shown_suggestion().map(|s| s.rate), Some(36.5));
+        assert!(!editor.rate_unavailable);
+    }
+
+    #[test]
+    fn editing_the_rate_hides_the_suggestion() {
+        let mut editor = EditorState::new(Invoice::new());
+        editor.apply_rate_fill(RateFill::Suggested(quote(36.5)));
+        editor.invoice.exchange_rate = 37.0;
+        assert!(editor.shown_suggestion().is_none());
+    }
+
+    #[test]
+    fn failed_suggestion_leaves_the_rate_empty_with_the_manual_message() {
+        let mut editor = EditorState::new(Invoice::new());
+        editor.apply_rate_fill(RateFill::Suggested(quote(36.5)));
+        editor.apply_rate_fill(RateFill::Manual);
+        assert_eq!(editor.invoice.exchange_rate, 0.0);
+        assert!(editor.rate_unavailable);
+        assert!(editor.shown_suggestion().is_none());
+    }
+
+    #[test]
+    fn reference_currency_resets_to_rate_one_and_drops_the_previous_suggestion() {
+        let mut editor = EditorState::new(Invoice::new());
+        editor.apply_rate_fill(RateFill::Suggested(quote(36.5)));
+        editor.apply_rate_fill(RateFill::Same);
+        assert_eq!(editor.invoice.exchange_rate, 1.0);
+        assert!(editor.shown_suggestion().is_none());
+        assert!(!editor.rate_unavailable);
     }
 }
