@@ -3,6 +3,11 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use facturas_backend::application::ports::Mailer;
+use facturas_backend::infrastructure::backup::files::LocalBackupFiles;
+use facturas_backend::infrastructure::backup::pg_dump::PgDumpArchiver;
+use facturas_backend::infrastructure::backup::queue::{
+    BackupNotifyQueue, POLL_INTERVAL as BACKUP_POLL_INTERVAL, spawn_backup_worker,
+};
 use facturas_backend::infrastructure::config::Config;
 use facturas_backend::infrastructure::export::files::LocalExportArchiver;
 use facturas_backend::infrastructure::export::queue::{
@@ -14,7 +19,9 @@ use facturas_backend::infrastructure::i18n::Catalog;
 use facturas_backend::infrastructure::mail::{SmtpMailer, UnavailableMailer};
 use facturas_backend::infrastructure::postgres::{self, DEFAULT_MAX_CONNECTIONS};
 use facturas_backend::infrastructure::storage::local::LocalFileStorage;
-use facturas_backend::infrastructure::wiring::{SecurityOptions, postgres_services};
+use facturas_backend::infrastructure::wiring::{
+    BackupAdapters, SecurityOptions, postgres_services,
+};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -46,6 +53,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let archiver =
         Arc::new(LocalExportArchiver::new(config.exports_dir.clone(), storage.clone()).await?);
     let queue = Arc::new(NotifyQueue::default());
+    let backup_files = Arc::new(LocalBackupFiles::new(config.backups_dir.clone()).await?);
+    let backup_archiver = Arc::new(PgDumpArchiver::new(
+        config.pg_dump_path.clone(),
+        &config.database_url,
+        config.attachments_dir.clone(),
+    )?);
+    let backup_queue = Arc::new(BackupNotifyQueue::default());
     let mailer: Arc<dyn Mailer> = match &config.smtp {
         Some(smtp) => Arc::new(SmtpMailer::new(smtp)?),
         None => {
@@ -63,6 +77,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         storage,
         archiver.clone(),
         queue.clone(),
+        BackupAdapters {
+            files: backup_files,
+            archiver: backup_archiver,
+            queue: backup_queue.clone(),
+            timeout: std::time::Duration::from_secs(config.backup_timeout_minutes * 60),
+        },
         &config.jwt_secret,
         config.jwt_ttl_minutes,
         config.session_max_days,
@@ -79,6 +99,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     spawn_worker(services.export_worker.clone(), queue, DEFAULT_POLL_INTERVAL);
+    spawn_backup_worker(
+        services.backup_worker.clone(),
+        backup_queue,
+        BACKUP_POLL_INTERVAL,
+    );
     let state = AppState {
         services,
         catalog: Arc::new(catalog),

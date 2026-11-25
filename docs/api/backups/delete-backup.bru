@@ -1,0 +1,30 @@
+meta {
+  name: Delete backup
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/admin/backups/{{backupId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes the backup file and its row. Admin only.
+
+  - `204`.
+  - `409 backup.in_progress` while pending or running.
+  - `404 backup.not_found`.
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

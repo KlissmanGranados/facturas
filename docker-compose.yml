@@ -25,11 +25,13 @@ services:
       BIND_ADDRESS: 0.0.0.0:8080
       ATTACHMENTS_DIR: /data/attachments
       EXPORTS_DIR: /data/exports
+      BACKUPS_DIR: /data/backups
     ports:
       - "${BACKEND_PORT:-8080}:8080"
     volumes:
       - attachments:/data/attachments
       - exports:/data/exports
+      - backups:/data/backups
     depends_on:
       db:
         condition: service_healthy
@@ -48,3 +50,4 @@ volumes:
   pgdata:
   attachments:
   exports:
+  backups:

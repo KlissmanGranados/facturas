@@ -9,6 +9,7 @@ pub const WITHHOLDINGS_NAME_KEY: &str = "withholdings_name_key";
 pub const INVOICES_NUMBER_KEY: &str = "invoices_number_key";
 pub const INVOICES_RECEIVED_NUMBER_KEY: &str = "invoices_received_number_key";
 pub const INVOICES_CLIENT_FKEY: &str = "invoices_client_fkey";
+pub const BACKUPS_ACTIVE_KEY: &str = "backups_active_key";
 
 fn constraint_code(constraint: &str) -> Option<ErrorCode> {
     match constraint {
@@ -22,6 +23,7 @@ fn constraint_code(constraint: &str) -> Option<ErrorCode> {
             Some(ErrorCode::InvoiceNumberDuplicated)
         }
         INVOICES_CLIENT_FKEY => Some(ErrorCode::ClientHasInvoices),
+        BACKUPS_ACTIVE_KEY => Some(ErrorCode::BackupAlreadyRunning),
         _ => None,
     }
 }

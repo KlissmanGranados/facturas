@@ -5,7 +5,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
 use facturas_backend::application::ports::{
-    AttachmentRepository, ClientRepository, EmailCodeRepository, EmailMessage, ExportArchiver,
+    ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
+    BackupRepository, ClientRepository, EmailCodeRepository, EmailMessage, ExportArchiver,
     ExportBundle, ExportQueue, ExportRepository, FileStorage, GrantRepository, InvoiceRepository,
     InvoiceView, IssuedToken, Mailer, MfaTokenClaims, NewEmailCode, NewSession, NewUserRecord,
     PasswordHasher, SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository,
@@ -16,6 +17,9 @@ use facturas_backend::application::{Ports, Services};
 use facturas_backend::domain::access::Grant;
 use facturas_backend::domain::attachment::{
     Attachment, NewAttachment, StoredAttachment, UploadedFile,
+};
+use facturas_backend::domain::backup::{
+    Backup, BackupKind, BackupSchedule, BackupSettings, BackupStatus,
 };
 use facturas_backend::domain::client::{Client, ClientDraft};
 use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
@@ -76,6 +80,7 @@ pub struct Memory {
 impl Memory {
     pub fn services(&self) -> Services {
         let shared = Arc::new(self.clone());
+        let backups = FakeBackups::default();
         Services::new(Ports {
             users: shared.clone(),
             grants: shared.clone(),
@@ -89,6 +94,10 @@ impl Memory {
             exports: shared.clone(),
             archiver: shared.clone(),
             queue: shared.clone(),
+            backups: backups.repository(),
+            backup_files: backups.files(),
+            backup_archiver: backups.archiver(),
+            backup_queue: backups.queue(),
             hasher: shared.clone(),
             tokens: shared.clone(),
             sessions: shared.clone(),
@@ -1497,5 +1506,439 @@ impl Mailer for Memory {
     async fn send(&self, message: EmailMessage) -> DomainResult<()> {
         self.state.lock().unwrap().mails.push(message);
         Ok(())
+    }
+}
+
+/// In-memory backup repository, archiver, file store and queue in one.
+#[derive(Clone, Default)]
+pub struct FakeBackups {
+    state: Arc<Mutex<BackupState>>,
+}
+
+#[derive(Default)]
+struct BackupState {
+    next_id: i64,
+    settings: BackupSettings,
+    backups: Vec<Backup>,
+    leases: HashMap<i64, DateTime<Utc>>,
+    /// Final files on "disk".
+    files: std::collections::HashSet<String>,
+    /// Ids that have a temporary file on "disk".
+    temps: std::collections::HashSet<i64>,
+    archive_failure: Option<Failure>,
+    disable_while_archiving: bool,
+    archive_calls: usize,
+    wakes: usize,
+    archive_delay: Option<std::time::Duration>,
+    lease_renewals: Vec<DateTime<Utc>>,
+    /// Final files whose removal fails.
+    stuck_files: std::collections::HashSet<String>,
+}
+
+impl FakeBackups {
+    pub fn repository(&self) -> Arc<dyn BackupRepository> {
+        Arc::new(self.clone())
+    }
+
+    pub fn files(&self) -> Arc<dyn BackupFiles> {
+        Arc::new(self.clone())
+    }
+
+    pub fn archiver(&self) -> Arc<dyn BackupArchiver> {
+        Arc::new(self.clone())
+    }
+
+    pub fn queue(&self) -> Arc<dyn BackupQueue> {
+        Arc::new(self.clone())
+    }
+
+    pub fn set_settings(&self, schedule: BackupSchedule, next_run_at: Option<DateTime<Utc>>) {
+        self.state.lock().unwrap().settings = BackupSettings {
+            schedule,
+            next_run_at,
+        };
+    }
+
+    /// Makes the archiver take this long, to exercise the lease heartbeat.
+    pub fn set_archive_delay(&self, delay: std::time::Duration) {
+        self.state.lock().unwrap().archive_delay = Some(delay);
+    }
+
+    /// Makes removing this final file fail.
+    pub fn fail_removing(&self, file_name: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .stuck_files
+            .insert(file_name.to_string());
+    }
+
+    /// Every lease end the heartbeat stored, in order.
+    pub fn lease_renewals(&self) -> Vec<DateTime<Utc>> {
+        self.state.lock().unwrap().lease_renewals.clone()
+    }
+
+    pub fn current_settings(&self) -> BackupSettings {
+        self.state.lock().unwrap().settings
+    }
+
+    /// Adds a finished (or any-status) backup and, when it has a file, the
+    /// file.
+    pub fn seed(
+        &self,
+        kind: BackupKind,
+        status: BackupStatus,
+        created_at: DateTime<Utc>,
+    ) -> Backup {
+        let mut state = self.state.lock().unwrap();
+        state.next_id += 1;
+        let id = state.next_id;
+        let file_name = (status == BackupStatus::Succeeded).then(|| format!("seed-{id}.tar.gz"));
+        if let Some(name) = &file_name {
+            state.files.insert(name.clone());
+        }
+        let backup = Backup {
+            id,
+            kind,
+            status,
+            file_name,
+            size_bytes: None,
+            sha256: None,
+            error: None,
+            created_by: None,
+            created_at,
+            started_at: None,
+            finished_at: None,
+        };
+        state.backups.push(backup.clone());
+        backup
+    }
+
+    /// Makes a running backup's lease end at `until`.
+    pub fn set_lease(&self, id: i64, until: DateTime<Utc>) {
+        self.state.lock().unwrap().leases.insert(id, until);
+        self.state.lock().unwrap().temps.insert(id);
+    }
+
+    pub fn fail_next_archive(&self, failure: Failure) {
+        self.state.lock().unwrap().archive_failure = Some(failure);
+    }
+
+    pub fn disable_while_archiving(&self) {
+        self.state.lock().unwrap().disable_while_archiving = true;
+    }
+
+    pub fn backups(&self) -> Vec<Backup> {
+        self.state.lock().unwrap().backups.clone()
+    }
+
+    pub fn backup(&self, id: i64) -> Option<Backup> {
+        self.backups().into_iter().find(|backup| backup.id == id)
+    }
+
+    pub fn has_file(&self, name: &str) -> bool {
+        self.state.lock().unwrap().files.contains(name)
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.state.lock().unwrap().files.len()
+    }
+
+    pub fn temp_count(&self) -> usize {
+        self.state.lock().unwrap().temps.len()
+    }
+
+    pub fn archive_calls(&self) -> usize {
+        self.state.lock().unwrap().archive_calls
+    }
+
+    pub fn wakes(&self) -> usize {
+        self.state.lock().unwrap().wakes
+    }
+}
+
+fn running(
+    state: &mut BackupState,
+    kind: BackupKind,
+    now: DateTime<Utc>,
+    lease: DateTime<Utc>,
+) -> Backup {
+    state.next_id += 1;
+    let backup = Backup {
+        id: state.next_id,
+        kind,
+        status: BackupStatus::Running,
+        file_name: None,
+        size_bytes: None,
+        sha256: None,
+        error: None,
+        created_by: None,
+        created_at: now,
+        started_at: Some(now),
+        finished_at: None,
+    };
+    state.leases.insert(backup.id, lease);
+    state.backups.push(backup.clone());
+    backup
+}
+
+#[async_trait]
+impl BackupRepository for FakeBackups {
+    async fn settings(&self) -> DomainResult<BackupSettings> {
+        Ok(self.state.lock().unwrap().settings)
+    }
+
+    async fn save_settings(
+        &self,
+        schedule: &BackupSchedule,
+        next_run_at: Option<DateTime<Utc>>,
+    ) -> DomainResult<BackupSettings> {
+        let mut state = self.state.lock().unwrap();
+        state.settings = BackupSettings {
+            schedule: *schedule,
+            next_run_at,
+        };
+        Ok(state.settings)
+    }
+
+    async fn update_schedule(
+        &self,
+        schedule: &BackupSchedule,
+        now: DateTime<Utc>,
+    ) -> DomainResult<BackupSettings> {
+        let mut state = self.state.lock().unwrap();
+        let next_run_at = schedule.next_run_when_saved(&state.settings, now);
+        state.settings = BackupSettings {
+            schedule: *schedule,
+            next_run_at,
+        };
+        Ok(state.settings)
+    }
+
+    async fn claim_scheduled(
+        &self,
+        now: DateTime<Utc>,
+        lease_until: DateTime<Utc>,
+    ) -> DomainResult<Option<Backup>> {
+        let mut state = self.state.lock().unwrap();
+        let due = state.settings.schedule.enabled
+            && state.settings.next_run_at.is_some_and(|at| at <= now);
+        if !due || state.backups.iter().any(|backup| backup.status.is_active()) {
+            return Ok(None);
+        }
+        state.settings.next_run_at = state.settings.schedule.next_run_after(now);
+        Ok(Some(running(
+            &mut state,
+            BackupKind::Scheduled,
+            now,
+            lease_until,
+        )))
+    }
+
+    async fn enqueue_manual(&self, created_by: i64) -> DomainResult<Backup> {
+        let mut state = self.state.lock().unwrap();
+        if state.backups.iter().any(|backup| backup.status.is_active()) {
+            return Err(ErrorCode::BackupAlreadyRunning.into());
+        }
+        state.next_id += 1;
+        let backup = Backup {
+            id: state.next_id,
+            kind: BackupKind::Manual,
+            status: BackupStatus::Pending,
+            file_name: None,
+            size_bytes: None,
+            sha256: None,
+            error: None,
+            created_by: Some(created_by),
+            created_at: Utc::now(),
+            started_at: None,
+            finished_at: None,
+        };
+        state.backups.push(backup.clone());
+        Ok(backup)
+    }
+
+    async fn claim_manual(
+        &self,
+        now: DateTime<Utc>,
+        lease_until: DateTime<Utc>,
+    ) -> DomainResult<Option<Backup>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(index) = state
+            .backups
+            .iter()
+            .position(|backup| backup.status == BackupStatus::Pending)
+        else {
+            return Ok(None);
+        };
+        state.backups[index].status = BackupStatus::Running;
+        state.backups[index].started_at = Some(now);
+        let claimed = state.backups[index].clone();
+        state.leases.insert(claimed.id, lease_until);
+        Ok(Some(claimed))
+    }
+
+    async fn mark_succeeded(
+        &self,
+        id: i64,
+        file_name: &str,
+        size_bytes: i64,
+        sha256: &str,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let Some(backup) = state
+            .backups
+            .iter_mut()
+            .find(|backup| backup.id == id && backup.status == BackupStatus::Running)
+        else {
+            return Ok(false);
+        };
+        backup.status = BackupStatus::Succeeded;
+        backup.file_name = Some(file_name.to_string());
+        backup.size_bytes = Some(size_bytes);
+        backup.sha256 = Some(sha256.to_string());
+        backup.finished_at = Some(now);
+        state.leases.remove(&id);
+        Ok(true)
+    }
+
+    async fn mark_failed(&self, id: i64, error: &str, now: DateTime<Utc>) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let Some(backup) = state
+            .backups
+            .iter_mut()
+            .find(|backup| backup.id == id && matches!(backup.status, BackupStatus::Running))
+        else {
+            return Ok(false);
+        };
+        backup.status = BackupStatus::Failed;
+        backup.error = Some(error.to_string());
+        backup.finished_at = Some(now);
+        state.leases.remove(&id);
+        Ok(true)
+    }
+
+    async fn renew_lease(&self, id: i64, lease_until: DateTime<Utc>) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let running = state
+            .backups
+            .iter()
+            .any(|backup| backup.id == id && backup.status == BackupStatus::Running);
+        if running {
+            state.leases.insert(id, lease_until);
+            state.lease_renewals.push(lease_until);
+        }
+        Ok(running)
+    }
+
+    async fn expire_stale(&self, now: DateTime<Utc>) -> DomainResult<Vec<i64>> {
+        let mut state = self.state.lock().unwrap();
+        let leases = state.leases.clone();
+        let mut expired = Vec::new();
+        for backup in state.backups.iter_mut() {
+            if backup.status == BackupStatus::Running
+                && leases.get(&backup.id).is_some_and(|until| *until < now)
+            {
+                backup.status = BackupStatus::Failed;
+                backup.error = Some("lease expired".into());
+                backup.finished_at = Some(now);
+                expired.push(backup.id);
+            }
+        }
+        for id in &expired {
+            state.leases.remove(id);
+        }
+        Ok(expired)
+    }
+
+    async fn list(&self) -> DomainResult<Vec<Backup>> {
+        let mut backups = self.state.lock().unwrap().backups.clone();
+        backups.sort_by_key(|backup| std::cmp::Reverse((backup.created_at, backup.id)));
+        Ok(backups)
+    }
+
+    async fn find(&self, id: i64) -> DomainResult<Option<Backup>> {
+        Ok(self.backup(id))
+    }
+
+    async fn delete(&self, id: i64) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let before = state.backups.len();
+        state
+            .backups
+            .retain(|backup| !(backup.id == id && !backup.status.is_active()));
+        Ok(state.backups.len() < before)
+    }
+}
+
+#[async_trait]
+impl BackupArchiver for FakeBackups {
+    async fn create(&self, destination: &std::path::Path) -> DomainResult<ArchiveSummary> {
+        let id: i64 = destination
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| stem.parse().ok())
+            .expect("temp path named after the id");
+        let delay = {
+            let mut state = self.state.lock().unwrap();
+            state.archive_calls += 1;
+            state.temps.insert(id);
+            state.archive_delay
+        };
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
+        let mut state = self.state.lock().unwrap();
+        if state.disable_while_archiving {
+            state.settings.schedule.enabled = false;
+        }
+        if let Some(failure) = state.archive_failure.take() {
+            return Err(failure);
+        }
+        Ok(ArchiveSummary {
+            size_bytes: 1234,
+            sha256: "ab".repeat(32),
+        })
+    }
+}
+
+#[async_trait]
+impl BackupFiles for FakeBackups {
+    fn temp_path(&self, id: i64) -> std::path::PathBuf {
+        std::path::PathBuf::from(format!("/backups/{id}.tmp"))
+    }
+
+    async fn promote(&self, id: i64, file_name: &str) -> DomainResult<()> {
+        let mut state = self.state.lock().unwrap();
+        if !state.temps.remove(&id) {
+            return Err(Failure::internal("no temporary file to promote"));
+        }
+        state.files.insert(file_name.to_string());
+        Ok(())
+    }
+
+    async fn remove_temp(&self, id: i64) -> DomainResult<()> {
+        self.state.lock().unwrap().temps.remove(&id);
+        Ok(())
+    }
+
+    async fn remove(&self, file_name: &str) -> DomainResult<()> {
+        let mut state = self.state.lock().unwrap();
+        if state.stuck_files.contains(file_name) {
+            return Err(Failure::internal("cannot remove file"));
+        }
+        state.files.remove(file_name);
+        Ok(())
+    }
+
+    async fn open(&self, file_name: &str) -> DomainResult<tokio::fs::File> {
+        Err(Failure::internal(format!("fake cannot open {file_name}")))
+    }
+}
+
+impl BackupQueue for FakeBackups {
+    fn wake(&self) {
+        self.state.lock().unwrap().wakes += 1;
     }
 }

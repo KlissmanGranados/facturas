@@ -1,0 +1,28 @@
+meta {
+  name: Get backup settings
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/admin/backups/settings
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Backup schedule. Admin only.
+
+  - `200`: `{ enabled, frequency: daily | weekly | monthly, weekday: monday..sunday | null, day_of_month: 1..28 | null, time: "HH:MM", timezone, retention, next_run_at }`. `next_run_at` is `null` while `enabled` is `false`.
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

@@ -6,6 +6,9 @@ use crate::application::mfa::{MfaSetup, RecoveryNotice};
 use crate::application::ports::InvoiceView;
 use crate::domain::access::{AccountAccess, Grant};
 use crate::domain::attachment::Attachment;
+use crate::domain::backup::{
+    Backup, BackupScheduleInput, BackupSettings, format_time, weekday_name,
+};
 use crate::domain::client::{Client, ClientInput};
 use crate::domain::export::Export;
 use crate::domain::invoice::{
@@ -850,4 +853,106 @@ pub struct ReaderPath {
 #[serde(default)]
 pub struct RefreshRequest {
     pub refresh_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct BackupPath {
+    pub id: i64,
+}
+
+/// Body of `PUT /admin/backups/settings`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct BackupSettingsRequest {
+    pub enabled: bool,
+    /// `daily`, `weekly` or `monthly`.
+    pub frequency: String,
+    /// `monday`..`sunday`, required when weekly.
+    pub weekday: Option<String>,
+    /// 1..=28, required when monthly.
+    pub day_of_month: Option<i32>,
+    /// Local time of day, `HH:MM`.
+    pub time: String,
+    /// IANA time zone name.
+    pub timezone: String,
+    /// How many scheduled backups to keep (1..=365).
+    pub retention: i32,
+}
+
+impl From<BackupSettingsRequest> for BackupScheduleInput {
+    fn from(request: BackupSettingsRequest) -> Self {
+        Self {
+            enabled: request.enabled,
+            frequency: request.frequency,
+            weekday: request.weekday,
+            day_of_month: request.day_of_month,
+            time: request.time,
+            timezone: request.timezone,
+            retention: request.retention,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct BackupSettingsDto {
+    pub enabled: bool,
+    pub frequency: &'static str,
+    pub weekday: Option<&'static str>,
+    pub day_of_month: Option<u32>,
+    pub time: String,
+    pub timezone: String,
+    pub retention: i32,
+    /// Next scheduled run; `null` while scheduling is disabled.
+    pub next_run_at: Option<String>,
+}
+
+impl From<BackupSettings> for BackupSettingsDto {
+    fn from(settings: BackupSettings) -> Self {
+        let schedule = settings.schedule;
+        Self {
+            enabled: schedule.enabled,
+            frequency: schedule.frequency.name(),
+            weekday: schedule.frequency.weekday().map(weekday_name),
+            day_of_month: schedule.frequency.day_of_month(),
+            time: format_time(schedule.time),
+            timezone: schedule.timezone.name().to_string(),
+            retention: schedule.retention,
+            next_run_at: settings.next_run_at.map(timestamp),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct BackupDto {
+    pub id: i64,
+    /// `manual` or `scheduled`.
+    pub kind: &'static str,
+    /// `pending`, `running`, `succeeded` or `failed`.
+    pub status: &'static str,
+    pub file_name: Option<String>,
+    pub size_bytes: Option<i64>,
+    pub sha256: Option<String>,
+    pub error: Option<String>,
+    pub created_by: Option<i64>,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+}
+
+impl From<Backup> for BackupDto {
+    fn from(backup: Backup) -> Self {
+        Self {
+            id: backup.id,
+            kind: backup.kind.as_str(),
+            status: backup.status.as_str(),
+            file_name: backup.file_name,
+            size_bytes: backup.size_bytes,
+            sha256: backup.sha256,
+            error: backup.error,
+            created_by: backup.created_by,
+            created_at: timestamp(backup.created_at),
+            started_at: backup.started_at.map(timestamp),
+            finished_at: backup.finished_at.map(timestamp),
+        }
+    }
 }

@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod attachments;
 pub mod auth;
+pub mod backups;
 pub mod clients;
 pub mod exports;
 pub mod health;

@@ -14,15 +14,16 @@ use tower_http::trace::TraceLayer;
 
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
-    accounts, attachments, auth, clients, exports, health, invoices, security, settings, taxes,
-    users, withholdings,
+    accounts, attachments, auth, backups, clients, exports, health, invoices, security, settings,
+    taxes, users, withholdings,
 };
 use super::routes::{
-    ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENTS, CLIENT, CLIENTS, EXPORT, EXPORT_DOWNLOAD,
-    EXPORTS, HEALTH, INVOICE, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS,
-    INVOICES, INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, ME,
-    MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL,
-    MY_MFA_ENABLE, MY_MFA_SETUP, REFRESH, SETTINGS, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
+    ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENTS, BACKUP, BACKUP_DOWNLOAD, BACKUPS,
+    BACKUPS_SETTINGS, CLIENT, CLIENTS, EXPORT, EXPORT_DOWNLOAD, EXPORTS, HEALTH, INVOICE,
+    INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS, INVOICES, INVOICES_EXPORT,
+    LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, ME, MY_EMAIL, MY_EMAIL_VERIFY,
+    MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP,
+    REFRESH, SETTINGS, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -79,6 +80,13 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
         .route(MY_GRANTS, get(accounts::grants).post(accounts::grant))
         .route(MY_GRANT, delete(accounts::revoke))
         .route(USERS, get(users::list).post(users::create))
+        .route(
+            BACKUPS_SETTINGS,
+            get(backups::get_settings).put(backups::save_settings),
+        )
+        .route(BACKUPS, get(backups::list).post(backups::trigger))
+        .route(BACKUP, delete(backups::delete))
+        .route(BACKUP_DOWNLOAD, get(backups::download))
         .route(ACCOUNTS, get(accounts::list))
         .route(SETTINGS, get(settings::get).put(settings::save))
         .route(CLIENTS, get(clients::list).post(clients::create))

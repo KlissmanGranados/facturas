@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use sqlx::PgPool;
 
-use crate::application::ports::{ExportArchiver, ExportQueue, FileStorage, Mailer};
+use crate::application::backups::BackupWorker;
+use crate::application::ports::{
+    BackupArchiver, BackupFiles, BackupQueue, ExportArchiver, ExportQueue, FileStorage, Mailer,
+};
 use crate::application::{Ports, Services};
 
 use super::postgres::PostgresRepositories;
@@ -16,12 +19,22 @@ pub struct SecurityOptions {
     pub mfa_key: Option<[u8; KEY_BYTES]>,
 }
 
+/// The adapters behind the backup ports.
+pub struct BackupAdapters {
+    pub files: Arc<dyn BackupFiles>,
+    pub archiver: Arc<dyn BackupArchiver>,
+    pub queue: Arc<dyn BackupQueue>,
+    /// Longest a backup may run before it is failed.
+    pub timeout: std::time::Duration,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn postgres_services(
     pool: PgPool,
     storage: Arc<dyn FileStorage>,
     archiver: Arc<dyn ExportArchiver>,
     queue: Arc<dyn ExportQueue>,
+    backups: BackupAdapters,
     jwt_secret: &str,
     jwt_ttl_minutes: i64,
     session_max_days: i64,
@@ -29,7 +42,13 @@ pub fn postgres_services(
 ) -> Result<Services, jsonwebtoken::errors::Error> {
     let tokens = Arc::new(JwtTokenService::new(jwt_secret, jwt_ttl_minutes)?);
     let repositories = PostgresRepositories::new(pool);
-    Ok(Services::new(Ports {
+    let backup_worker = (
+        repositories.backups.clone(),
+        backups.archiver.clone(),
+        backups.files.clone(),
+    );
+    let backup_timeout = backups.timeout;
+    let mut services = Services::new(Ports {
         users: repositories.users,
         grants: repositories.grants,
         clients: repositories.clients,
@@ -42,6 +61,10 @@ pub fn postgres_services(
         exports: repositories.exports,
         archiver,
         queue,
+        backups: repositories.backups,
+        backup_files: backups.files,
+        backup_archiver: backups.archiver,
+        backup_queue: backups.queue,
         hasher: Arc::new(Argon2Hasher::new()),
         tokens,
         sessions: repositories.sessions,
@@ -51,5 +74,9 @@ pub fn postgres_services(
         totp: Arc::new(Aes256GcmTotp::new(security.mfa_key)),
         rate_limiter: Arc::new(InMemoryRateLimiter::default()),
         session_lifetime: chrono::Duration::days(session_max_days),
-    }))
+    });
+    let (repository, archiver, files) = backup_worker;
+    services.backup_worker =
+        Arc::new(BackupWorker::new(repository, archiver, files).with_timeout(backup_timeout));
+    Ok(services)
 }

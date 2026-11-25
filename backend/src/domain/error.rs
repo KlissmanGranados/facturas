@@ -94,6 +94,15 @@ pub enum ErrorCode {
     ExportArchiveTooLarge,
     ExportInvoicesMissing,
     ExportAttemptsExhausted,
+    BackupNotFound,
+    BackupAlreadyRunning,
+    BackupInProgress,
+    BackupFrequencyInvalid,
+    BackupWeekdayInvalid,
+    BackupDayOfMonthInvalid,
+    BackupTimeInvalid,
+    BackupTimezoneInvalid,
+    BackupRetentionInvalid,
     EmailTaken,
     MfaAlreadyEnabled,
     MfaNotEnabled,
@@ -190,6 +199,15 @@ impl ErrorCode {
             Self::ExportArchiveTooLarge => "export.archive_too_large",
             Self::ExportInvoicesMissing => "export.invoices_missing",
             Self::ExportAttemptsExhausted => "export.attempts_exhausted",
+            Self::BackupNotFound => "backup.not_found",
+            Self::BackupAlreadyRunning => "backup.already_running",
+            Self::BackupInProgress => "backup.in_progress",
+            Self::BackupFrequencyInvalid => "backup.frequency_invalid",
+            Self::BackupWeekdayInvalid => "backup.weekday_invalid",
+            Self::BackupDayOfMonthInvalid => "backup.day_of_month_invalid",
+            Self::BackupTimeInvalid => "backup.time_invalid",
+            Self::BackupTimezoneInvalid => "backup.timezone_invalid",
+            Self::BackupRetentionInvalid => "backup.retention_invalid",
             Self::EmailTaken => "email.taken",
             Self::MfaAlreadyEnabled => "mfa.already_enabled",
             Self::MfaNotEnabled => "mfa.not_enabled",
@@ -234,7 +252,8 @@ impl ErrorCode {
             | Self::WithholdingNotFound
             | Self::InvoiceNotFound
             | Self::AttachmentNotFound
-            | Self::ExportNotFound => ErrorCategory::NotFound,
+            | Self::ExportNotFound
+            | Self::BackupNotFound => ErrorCategory::NotFound,
             Self::UserUsernameTaken
             | Self::GrantDuplicated
             | Self::ClientDocumentDuplicated
@@ -244,6 +263,8 @@ impl ErrorCode {
             | Self::InvoiceNumberDuplicated
             | Self::ExportNotReady
             | Self::ExportFailed
+            | Self::BackupAlreadyRunning
+            | Self::BackupInProgress
             | Self::EmailTaken
             | Self::MfaAlreadyEnabled
             | Self::MfaNotEnabled
@@ -292,6 +313,12 @@ impl ErrorCode {
             | Self::InvoiceExportEmpty
             | Self::InvoiceExportTooMany
             | Self::ExportTimestampInvalid
+            | Self::BackupFrequencyInvalid
+            | Self::BackupWeekdayInvalid
+            | Self::BackupDayOfMonthInvalid
+            | Self::BackupTimeInvalid
+            | Self::BackupTimezoneInvalid
+            | Self::BackupRetentionInvalid
             | Self::MfaEmailUnverified
             | Self::MfaEmailLocked
             | Self::EmailInvalid

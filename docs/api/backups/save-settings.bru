@@ -1,0 +1,42 @@
+meta {
+  name: Save backup settings
+  type: http
+  seq: 2
+}
+
+put {
+  url: {{baseUrl}}/admin/backups/settings
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "enabled": true,
+    "frequency": "weekly",
+    "weekday": "friday",
+    "day_of_month": null,
+    "time": "02:00",
+    "timezone": "America/Caracas",
+    "retention": 7
+  }
+}
+
+docs {
+  Replaces the backup schedule. Admin only.
+
+  - Body: `{ enabled, frequency, weekday, day_of_month, time, timezone, retention }`. `weekday` is required when `frequency` is `weekly`, `day_of_month` (1..28) when `monthly`. `time` is the local `HH:MM` in `timezone` (IANA name). `retention` (1..365) is how many scheduled backups are kept.
+  - `200`: the same shape as Get backup settings. Enabling, or changing frequency, time or timezone while enabled, recomputes `next_run_at` from now; disabling clears it.
+  - `422 backup.frequency_invalid | backup.weekday_invalid | backup.day_of_month_invalid | backup.time_invalid | backup.timezone_invalid | backup.retention_invalid`.
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

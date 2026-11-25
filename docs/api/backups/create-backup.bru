@@ -1,0 +1,35 @@
+meta {
+  name: Back up now
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/admin/backups
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+script:post-response {
+  if (res.status === 202) {
+    bru.setEnvVar("backupId", res.body.id);
+  }
+}
+
+docs {
+  Queues a manual backup and wakes the worker. Works while scheduling is disabled. Admin only.
+
+  - `202 Backup` with `status: pending`.
+  - `409 backup.already_running` when another backup is pending or running.
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

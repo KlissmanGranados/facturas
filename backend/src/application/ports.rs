@@ -1,8 +1,11 @@
+use std::path::{Path, PathBuf};
+
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDateTime, Utc};
 
 use crate::domain::access::Grant;
 use crate::domain::attachment::{Attachment, NewAttachment, StoredAttachment, UploadedFile};
+use crate::domain::backup::{Backup, BackupSchedule, BackupSettings};
 use crate::domain::client::{Client, ClientDraft};
 use crate::domain::error::{DomainResult, ErrorCode};
 use crate::domain::export::{Export, NewExport};
@@ -501,4 +504,104 @@ pub trait TotpEngine: Send + Sync {
         code: &str,
         now: DateTime<Utc>,
     ) -> DomainResult<Option<i64>>;
+}
+
+/// Durable backup settings, history and queue. At most one backup is pending
+/// or running at a time; every time-dependent method takes `now` so the
+/// worker and its tests share one clock.
+#[async_trait]
+pub trait BackupRepository: Send + Sync {
+    async fn settings(&self) -> DomainResult<BackupSettings>;
+    /// Replaces the schedule and the persisted next run (`None` clears it).
+    async fn save_settings(
+        &self,
+        schedule: &BackupSchedule,
+        next_run_at: Option<DateTime<Utc>>,
+    ) -> DomainResult<BackupSettings>;
+    /// Saves the schedule and computes the next run in one transaction that
+    /// locks the settings row (see `BackupSchedule::next_run_when_saved`), so
+    /// a concurrent claim cannot be overwritten with a stale value.
+    async fn update_schedule(
+        &self,
+        schedule: &BackupSchedule,
+        now: DateTime<Utc>,
+    ) -> DomainResult<BackupSettings>;
+    /// Atomically, when scheduling is enabled and `next_run_at <= now` and
+    /// no backup is pending or running: moves `next_run_at` to the schedule's
+    /// next run after `now` (one catch-up run, whatever slots were missed)
+    /// and inserts a running scheduled backup holding a lease until
+    /// `lease_until`. `None` when nothing is due or another backup is active
+    /// (the due run stays due).
+    async fn claim_scheduled(
+        &self,
+        now: DateTime<Utc>,
+        lease_until: DateTime<Utc>,
+    ) -> DomainResult<Option<Backup>>;
+    /// Queues a manual backup as pending; `backup.already_running` when one
+    /// is already pending or running.
+    async fn enqueue_manual(&self, created_by: i64) -> DomainResult<Backup>;
+    /// Takes the oldest pending backup, marks it running with a lease.
+    async fn claim_manual(
+        &self,
+        now: DateTime<Utc>,
+        lease_until: DateTime<Utc>,
+    ) -> DomainResult<Option<Backup>>;
+    /// Fenced by the running status: `false` when the backup is no longer
+    /// running (its lease expired and it was failed, or it was deleted).
+    async fn mark_succeeded(
+        &self,
+        id: i64,
+        file_name: &str,
+        size_bytes: i64,
+        sha256: &str,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool>;
+    async fn mark_failed(&self, id: i64, error: &str, now: DateTime<Utc>) -> DomainResult<bool>;
+    /// Extends the lease of a running backup (heartbeat while it is being
+    /// written); `false` when the backup is no longer running.
+    async fn renew_lease(&self, id: i64, lease_until: DateTime<Utc>) -> DomainResult<bool>;
+    /// Fails every running backup whose lease ended before `now`; returns
+    /// their ids (their temporary files are named after the id).
+    async fn expire_stale(&self, now: DateTime<Utc>) -> DomainResult<Vec<i64>>;
+    /// Newest first.
+    async fn list(&self) -> DomainResult<Vec<Backup>>;
+    async fn find(&self, id: i64) -> DomainResult<Option<Backup>>;
+    /// Deletes a finished backup row; `false` when it does not exist or is
+    /// still pending or running.
+    async fn delete(&self, id: i64) -> DomainResult<bool>;
+}
+
+/// What an archive written by `BackupArchiver` amounts to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveSummary {
+    pub size_bytes: i64,
+    /// Lowercase hex sha256 of the archive file.
+    pub sha256: String,
+}
+
+/// Produces one complete backup archive (`.tar.gz` with `database.dump`,
+/// `attachments/` and `manifest.json`) at `destination`.
+#[async_trait]
+pub trait BackupArchiver: Send + Sync {
+    async fn create(&self, destination: &Path) -> DomainResult<ArchiveSummary>;
+}
+
+/// Where backup files live on the server.
+#[async_trait]
+pub trait BackupFiles: Send + Sync {
+    /// Temporary path the backup `id` is written to while running.
+    fn temp_path(&self, id: i64) -> PathBuf;
+    /// Renames the temporary file of `id` to its final `file_name`.
+    async fn promote(&self, id: i64, file_name: &str) -> DomainResult<()>;
+    /// Removes the temporary file of `id`; a missing file is not an error.
+    async fn remove_temp(&self, id: i64) -> DomainResult<()>;
+    /// Removes a finished file; a missing file is not an error.
+    async fn remove(&self, file_name: &str) -> DomainResult<()>;
+    /// Opens a finished file for download.
+    async fn open(&self, file_name: &str) -> DomainResult<tokio::fs::File>;
+}
+
+/// Wakes the backup worker after a manual backup was queued.
+pub trait BackupQueue: Send + Sync {
+    fn wake(&self);
 }

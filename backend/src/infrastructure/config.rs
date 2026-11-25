@@ -19,6 +19,9 @@ pub const ENV_BIND_ADDRESS: &str = "BIND_ADDRESS";
 pub const ENV_CORS_ALLOWED_ORIGINS: &str = "CORS_ALLOWED_ORIGINS";
 pub const ENV_ATTACHMENTS_DIR: &str = "ATTACHMENTS_DIR";
 pub const ENV_EXPORTS_DIR: &str = "EXPORTS_DIR";
+pub const ENV_BACKUPS_DIR: &str = "BACKUPS_DIR";
+pub const ENV_PG_DUMP_PATH: &str = "PG_DUMP_PATH";
+pub const ENV_BACKUP_TIMEOUT_MINUTES: &str = "BACKUP_TIMEOUT_MINUTES";
 pub const ENV_MAX_UPLOAD_BYTES: &str = "MAX_UPLOAD_BYTES";
 pub const ENV_DEFAULT_LOCALE: &str = "DEFAULT_LOCALE";
 pub const ENV_MFA_ENCRYPTION_KEY: &str = "MFA_ENCRYPTION_KEY";
@@ -38,6 +41,9 @@ pub const DEFAULT_BIND_ADDRESS: &str = "0.0.0.0:8080";
 pub const DEFAULT_CORS_ALLOWED_ORIGINS: &str = "http://localhost:8081";
 pub const DEFAULT_ATTACHMENTS_DIR: &str = "./storage/attachments";
 pub const DEFAULT_EXPORTS_DIR: &str = "./storage/exports";
+pub const DEFAULT_BACKUPS_DIR: &str = "./storage/backups";
+pub const DEFAULT_PG_DUMP_PATH: &str = "pg_dump";
+pub const DEFAULT_BACKUP_TIMEOUT_MINUTES: u64 = 120;
 pub const DEFAULT_MAX_UPLOAD_BYTES: usize = 10_485_760;
 pub const JWT_SECRET_MIN_BYTES: usize = 32;
 const ORIGIN_SEPARATOR: char = ',';
@@ -65,6 +71,11 @@ pub struct Config {
     pub cors_allowed_origins: Vec<String>,
     pub attachments_dir: PathBuf,
     pub exports_dir: PathBuf,
+    pub backups_dir: PathBuf,
+    /// The `pg_dump` binary the backups run (looked up on the PATH when bare).
+    pub pg_dump_path: PathBuf,
+    /// Longest a backup may run before it is killed and failed.
+    pub backup_timeout_minutes: u64,
     pub max_upload_bytes: usize,
     pub default_locale: Language,
     pub admin: Option<AdminBootstrap>,
@@ -85,6 +96,9 @@ impl std::fmt::Debug for Config {
             .field("cors_allowed_origins", &self.cors_allowed_origins)
             .field("attachments_dir", &self.attachments_dir)
             .field("exports_dir", &self.exports_dir)
+            .field("backups_dir", &self.backups_dir)
+            .field("pg_dump_path", &self.pg_dump_path)
+            .field("backup_timeout_minutes", &self.backup_timeout_minutes)
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("default_locale", &self.default_locale)
             .field("admin", &self.admin)
@@ -146,6 +160,14 @@ impl Config {
         };
         let refresh_cookie_secure = flag(ENV_REFRESH_COOKIE_SECURE, true)?;
         let trust_proxy_headers = flag(ENV_TRUST_PROXY_HEADERS, false)?;
+        let backup_timeout_minutes = match get(ENV_BACKUP_TIMEOUT_MINUTES) {
+            Some(value) => value
+                .parse::<u64>()
+                .ok()
+                .filter(|minutes| *minutes > 0)
+                .ok_or(ConfigError::Invalid(ENV_BACKUP_TIMEOUT_MINUTES))?,
+            None => DEFAULT_BACKUP_TIMEOUT_MINUTES,
+        };
         let max_upload_bytes = match get(ENV_MAX_UPLOAD_BYTES) {
             Some(value) => value
                 .parse::<usize>()
@@ -228,6 +250,9 @@ impl Config {
                 get(ENV_ATTACHMENTS_DIR).unwrap_or(DEFAULT_ATTACHMENTS_DIR),
             ),
             exports_dir: PathBuf::from(get(ENV_EXPORTS_DIR).unwrap_or(DEFAULT_EXPORTS_DIR)),
+            backups_dir: PathBuf::from(get(ENV_BACKUPS_DIR).unwrap_or(DEFAULT_BACKUPS_DIR)),
+            pg_dump_path: PathBuf::from(get(ENV_PG_DUMP_PATH).unwrap_or(DEFAULT_PG_DUMP_PATH)),
+            backup_timeout_minutes,
             max_upload_bytes,
             default_locale,
             admin,
@@ -268,11 +293,53 @@ mod tests {
             PathBuf::from("./storage/attachments")
         );
         assert_eq!(config.exports_dir, PathBuf::from("./storage/exports"));
+        assert_eq!(config.backups_dir, PathBuf::from("./storage/backups"));
+        assert_eq!(config.pg_dump_path, PathBuf::from("pg_dump"));
         assert_eq!(config.max_upload_bytes, 10_485_760);
         assert_eq!(config.default_locale, Language::Es);
         assert!(config.admin.is_none());
         assert!(config.mfa_encryption_key.is_none());
         assert!(config.smtp.is_none());
+    }
+
+    #[test]
+    fn backup_settings_can_be_overridden() {
+        let config = Config::from_map(&vars(&[
+            (ENV_DATABASE_URL, "postgres://x"),
+            (ENV_JWT_SECRET, SECRET),
+            (ENV_BACKUPS_DIR, "/data/backups"),
+            (ENV_PG_DUMP_PATH, "/usr/lib/postgresql/17/bin/pg_dump"),
+            (ENV_BACKUP_TIMEOUT_MINUTES, "30"),
+        ]))
+        .unwrap();
+        assert_eq!(config.backup_timeout_minutes, 30);
+        assert_eq!(config.backups_dir, PathBuf::from("/data/backups"));
+        assert_eq!(
+            config.pg_dump_path,
+            PathBuf::from("/usr/lib/postgresql/17/bin/pg_dump")
+        );
+        let shown = format!("{config:?}");
+        assert!(shown.contains("/data/backups") && shown.contains("pg_dump"));
+        assert!(shown.contains("backup_timeout_minutes: 30"));
+    }
+
+    #[test]
+    fn backup_timeout_defaults_to_two_hours_and_must_be_positive() {
+        let base = [(ENV_DATABASE_URL, "x"), (ENV_JWT_SECRET, SECRET)];
+        assert_eq!(
+            Config::from_map(&vars(&base))
+                .unwrap()
+                .backup_timeout_minutes,
+            120
+        );
+        for bad in ["0", "-5", "abc"] {
+            let mut pairs = base.to_vec();
+            pairs.push((ENV_BACKUP_TIMEOUT_MINUTES, bad));
+            assert_eq!(
+                Config::from_map(&vars(&pairs)).unwrap_err(),
+                ConfigError::Invalid(ENV_BACKUP_TIMEOUT_MINUTES)
+            );
+        }
     }
 
     #[test]

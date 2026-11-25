@@ -87,5 +87,14 @@
   "email.code_invalid": "The verification code is incorrect or has expired",
   "mfa.code_invalid": "The code is incorrect or has expired",
   "mfa.password_invalid": "The password is incorrect",
-  "mfa.token_invalid": "The sign-in step has expired. Please sign in again"
+  "mfa.token_invalid": "The sign-in step has expired. Please sign in again",
+  "backup.not_found": "The backup was not found",
+  "backup.already_running": "A backup is already queued or running",
+  "backup.in_progress": "The backup is still being created and cannot be deleted yet",
+  "backup.frequency_invalid": "The frequency must be daily, weekly or monthly",
+  "backup.weekday_invalid": "The weekday must be monday, tuesday, wednesday, thursday, friday, saturday or sunday",
+  "backup.day_of_month_invalid": "The day of the month must be between 1 and 28",
+  "backup.time_invalid": "The time is not valid (use HH:MM)",
+  "backup.timezone_invalid": "The time zone is not a valid IANA name (for example America/Caracas)",
+  "backup.retention_invalid": "The number of backups to keep must be between 1 and 365"
 }

@@ -24,6 +24,7 @@ El código fuente no lleva comentarios. Toda la documentación de diseño, arqui
 | [Desktop](docs/comments/desktop.md) | Capas, dominio, sesión, estado de solo lectura, editor, exports, i18n, tema |
 | [Web](docs/comments/web.md) | Cliente web vanilla JS — estructura, puertos, rutas, decisiones, pruebas |
 | [Infraestructura](docs/comments/infrastructure.md) | Docker, volúmenes, redes, puertos |
+| [Backups](docs/backups.md) | Respaldos programados del servidor: configuración, rotación, formato y restauración por línea de comandos (en inglés) |
 
 ## Cobrar y Pagar
 

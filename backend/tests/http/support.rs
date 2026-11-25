@@ -15,11 +15,14 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use facturas_backend::application::Services;
 use facturas_backend::application::ports::{
-    EmailMessage, Mailer, NewUserRecord, PasswordHasher, UserRepository,
+    ArchiveSummary, BackupArchiver, EmailMessage, Mailer, NewUserRecord, PasswordHasher,
+    UserRepository,
 };
 use facturas_backend::domain::error::DomainResult;
 use facturas_backend::domain::settings::Language;
 use facturas_backend::domain::user::{Role, User};
+use facturas_backend::infrastructure::backup::files::LocalBackupFiles;
+use facturas_backend::infrastructure::backup::queue::BackupNotifyQueue;
 use facturas_backend::infrastructure::export::files::LocalExportArchiver;
 use facturas_backend::infrastructure::export::queue::NotifyQueue;
 use facturas_backend::infrastructure::http::router::router;
@@ -29,7 +32,9 @@ use facturas_backend::infrastructure::postgres::users::PgUserRepository;
 use facturas_backend::infrastructure::postgres::{connect, migrate};
 use facturas_backend::infrastructure::security::argon::Argon2Hasher;
 use facturas_backend::infrastructure::storage::local::LocalFileStorage;
-use facturas_backend::infrastructure::wiring::{SecurityOptions, postgres_services};
+use facturas_backend::infrastructure::wiring::{
+    BackupAdapters, SecurityOptions, postgres_services,
+};
 
 pub const TEST_DATABASE_URL: &str = "TEST_DATABASE_URL";
 pub const API: &str = "/api/v1";
@@ -47,6 +52,29 @@ const MULTIPART_CONTENT_TYPE: &str = "multipart/form-data; boundary=";
 /// Tests that run the export worker share one queue table; each holds this
 /// lock so its worker never processes (and files) another test's jobs.
 pub static EXPORT_QUEUE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Tests that touch backups share one table and one settings row; each holds
+/// this lock for its whole run.
+pub static BACKUPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// What the test archiver writes, so downloads can be compared byte for byte.
+pub const FAKE_ARCHIVE: &[u8] = b"fake backup archive bytes";
+
+/// Stands in for `pg_dump`, which the test machines do not have.
+pub struct FakeArchiver;
+
+#[async_trait]
+impl BackupArchiver for FakeArchiver {
+    async fn create(&self, destination: &std::path::Path) -> DomainResult<ArchiveSummary> {
+        tokio::fs::write(destination, FAKE_ARCHIVE)
+            .await
+            .map_err(facturas_backend::domain::error::Failure::internal)?;
+        Ok(ArchiveSummary {
+            size_bytes: FAKE_ARCHIVE.len() as i64,
+            sha256: "ab".repeat(32),
+        })
+    }
+}
 
 pub const MFA_KEY: [u8; 32] = [42; 32];
 
@@ -132,6 +160,7 @@ pub struct TestApp {
     pub services: Arc<Services>,
     pub storage_dir: PathBuf,
     pub exports_dir: PathBuf,
+    pub backups_dir: PathBuf,
     pub prefix: String,
 }
 
@@ -198,12 +227,24 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
             .await
             .expect("exports dir"),
     );
+    let backups_dir = storage_dir.with_extension("backups");
+    let backup_files = Arc::new(
+        LocalBackupFiles::new(backups_dir.clone())
+            .await
+            .expect("backups dir"),
+    );
     let services = Arc::new(
         postgres_services(
             pool.clone(),
             storage,
             archiver.clone(),
             Arc::new(NotifyQueue::default()),
+            BackupAdapters {
+                files: backup_files,
+                archiver: Arc::new(FakeArchiver),
+                queue: Arc::new(BackupNotifyQueue::default()),
+                timeout: std::time::Duration::from_secs(120 * 60),
+            },
             JWT_SECRET,
             JWT_TTL_MINUTES,
             SESSION_MAX_DAYS,
@@ -230,6 +271,7 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
         services,
         storage_dir,
         exports_dir,
+        backups_dir,
         prefix,
     })
 }
@@ -399,6 +441,7 @@ impl TestApp {
     pub async fn cleanup(self) {
         let _ = tokio::fs::remove_dir_all(&self.storage_dir).await;
         let _ = tokio::fs::remove_dir_all(&self.exports_dir).await;
+        let _ = tokio::fs::remove_dir_all(&self.backups_dir).await;
     }
 }
 

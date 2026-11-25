@@ -1,3 +1,4 @@
+mod backups;
 mod fakes;
 
 use facturas_backend::application::Services;

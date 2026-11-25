@@ -1,5 +1,6 @@
 pub mod access;
 pub mod attachment;
+pub mod backup;
 pub mod client;
 pub mod error;
 pub mod export;

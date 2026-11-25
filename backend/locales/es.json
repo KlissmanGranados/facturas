@@ -87,5 +87,14 @@
   "email.code_invalid": "El código de verificación es incorrecto o ha expirado",
   "mfa.code_invalid": "El código es incorrecto o ha expirado",
   "mfa.password_invalid": "La contraseña es incorrecta",
-  "mfa.token_invalid": "El paso de inicio de sesión expiró. Inicia sesión de nuevo"
+  "mfa.token_invalid": "El paso de inicio de sesión expiró. Inicia sesión de nuevo",
+  "backup.not_found": "No se encontró el respaldo",
+  "backup.already_running": "Ya hay un respaldo en cola o en ejecución",
+  "backup.in_progress": "El respaldo aún se está creando y no puede eliminarse todavía",
+  "backup.frequency_invalid": "La frecuencia debe ser diaria, semanal o mensual",
+  "backup.weekday_invalid": "El día de la semana debe ser monday, tuesday, wednesday, thursday, friday, saturday o sunday",
+  "backup.day_of_month_invalid": "El día del mes debe estar entre 1 y 28",
+  "backup.time_invalid": "La hora no es válida (use HH:MM)",
+  "backup.timezone_invalid": "La zona horaria no es un nombre IANA válido (por ejemplo America/Caracas)",
+  "backup.retention_invalid": "La cantidad de respaldos a conservar debe estar entre 1 y 365"
 }

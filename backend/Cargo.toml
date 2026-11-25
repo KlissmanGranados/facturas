@@ -10,6 +10,7 @@ async-trait = "0.1.92"
 axum = { version = "0.8.9", features = ["multipart", "macros"] }
 base64 = "0.23.1"
 chrono = { version = "0.4.45", features = ["serde"] }
+chrono-tz = "0.10.4"
 crc32fast = "1.5.5"
 flate2 = "1.1.11"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
@@ -21,6 +22,7 @@ serde_json = "1.0.154"
 sha2 = "0.11.1"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "migrate", "macros", "chrono"] }
 strum = { version = "0.28.0", features = ["derive"] }
+tar = { version = "0.4.46", default-features = false }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
 totp-rs = { version = "6.0.0", features = ["qr", "otpauth", "gen_secret"] }

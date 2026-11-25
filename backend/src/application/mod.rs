@@ -1,6 +1,7 @@
 pub mod access;
 pub mod attachments;
 pub mod auth;
+pub mod backups;
 pub mod clients;
 pub mod exports;
 pub mod grants;
@@ -18,16 +19,18 @@ use std::sync::Arc;
 use access::AccessService;
 use attachments::AttachmentService;
 use auth::AuthService;
+use backups::{BackupService, BackupWorker};
 use clients::ClientService;
 use exports::{ExportService, ExportWorker};
 use grants::GrantService;
 use invoices::InvoiceService;
 use mfa::MfaService;
 use ports::{
-    AttachmentRepository, ClientRepository, EmailCodeRepository, ExportArchiver, ExportQueue,
-    ExportRepository, FileStorage, GrantRepository, InvoiceRepository, Mailer, PasswordHasher,
-    RateLimiter, SecurityRepository, SessionRepository, SettingsRepository, TaxRepository,
-    TokenService, TotpEngine, UserRepository, WithholdingRepository,
+    AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue, BackupRepository,
+    ClientRepository, EmailCodeRepository, ExportArchiver, ExportQueue, ExportRepository,
+    FileStorage, GrantRepository, InvoiceRepository, Mailer, PasswordHasher, RateLimiter,
+    SecurityRepository, SessionRepository, SettingsRepository, TaxRepository, TokenService,
+    TotpEngine, UserRepository, WithholdingRepository,
 };
 use settings::SettingsService;
 use taxes::TaxService;
@@ -48,6 +51,10 @@ pub struct Ports {
     pub exports: Arc<dyn ExportRepository>,
     pub archiver: Arc<dyn ExportArchiver>,
     pub queue: Arc<dyn ExportQueue>,
+    pub backups: Arc<dyn BackupRepository>,
+    pub backup_files: Arc<dyn BackupFiles>,
+    pub backup_archiver: Arc<dyn BackupArchiver>,
+    pub backup_queue: Arc<dyn BackupQueue>,
     pub hasher: Arc<dyn PasswordHasher>,
     pub tokens: Arc<dyn TokenService>,
     pub sessions: Arc<dyn SessionRepository>,
@@ -73,6 +80,8 @@ pub struct Services {
     pub settings: SettingsService,
     pub exports: ExportService,
     pub export_worker: Arc<ExportWorker>,
+    pub backups: BackupService,
+    pub backup_worker: Arc<BackupWorker>,
 }
 
 impl Services {
@@ -137,6 +146,16 @@ impl Services {
                 ports.settings.clone(),
                 ports.attachments.clone(),
                 ports.archiver.clone(),
+            )),
+            backups: BackupService::new(
+                ports.backups.clone(),
+                ports.backup_files.clone(),
+                ports.backup_queue.clone(),
+            ),
+            backup_worker: Arc::new(BackupWorker::new(
+                ports.backups.clone(),
+                ports.backup_archiver.clone(),
+                ports.backup_files.clone(),
             )),
             access,
         }
