@@ -3,13 +3,12 @@
 
 use crate::application::invoices::InvoiceDocument;
 use crate::domain::invoice::{Invoice, InvoiceDirection, InvoiceItem, InvoiceWithholding};
-use crate::domain::withholding::{SUBTRAHEND_CURRENCY, WithholdingBase};
+use crate::domain::withholding::{WithholdingBase, prefixed_name};
 
 use super::document::{Color, Page, PdfDocument};
 use super::fonts::Font;
 use super::labels::{DirectionTexts, Labels, fill};
 
-const SUBTRAHEND_SYMBOL: &str = "Bs";
 const PAGE_WIDTH: f32 = 612.0;
 const PAGE_HEIGHT: f32 = 792.0;
 const MARGIN: f32 = 48.0;
@@ -223,7 +222,11 @@ impl InvoiceLayout<'_> {
         withholding: &InvoiceWithholding,
         label: String,
     ) -> String {
-        let Some(subtrahend) = withholding.subtrahend else {
+        let (Some(subtrahend), Some(code), Some(symbol)) = (
+            withholding.subtrahend,
+            withholding.subtrahend_currency_code.as_deref(),
+            withholding.subtrahend_currency_symbol.as_deref(),
+        ) else {
             return label;
         };
         let mut label = label;
@@ -231,11 +234,9 @@ impl InvoiceLayout<'_> {
         label.push_str(&format!(
             " - {} {}",
             self.labels.subtrahend,
-            self.labels.money(subtrahend, SUBTRAHEND_SYMBOL)
+            self.labels.money(subtrahend, symbol)
         ));
-        if !invoice
-            .currency_code
-            .eq_ignore_ascii_case(SUBTRAHEND_CURRENCY)
+        if !invoice.currency_code.eq_ignore_ascii_case(code)
             && let Some(converted) = invoice.subtrahend_converted(withholding)
         {
             label.push_str(&format!(" ~ {}", self.money(converted)));
@@ -611,11 +612,12 @@ impl InvoiceLayout<'_> {
             bold_rows.push((labels.total_row.to_string(), self.money(totals.total)));
             for withholding in &invoice.withholdings {
                 let percent = labels.percent(withholding.rate);
+                let name = prefixed_name(&withholding.name);
                 let label = match withholding.base {
-                    WithholdingBase::Subtotal => format!("{} ({percent})", withholding.name),
+                    WithholdingBase::Subtotal => format!("{name} ({percent})"),
                     WithholdingBase::Taxes => fill(
                         labels.withholding_on_taxes,
-                        &[("name", &withholding.name), ("percent", &percent)],
+                        &[("name", &name), ("percent", &percent)],
                     ),
                 };
                 let label = self.subtrahend_label(&invoice, withholding, label);
@@ -976,9 +978,9 @@ mod tests {
     fn with_subtrahend(mut document: InvoiceDocument) -> InvoiceDocument {
         document.view.invoice.withholdings = vec![
             InvoiceWithholding::new(None, "Ret. ISLR", 3.0, WithholdingBase::Subtotal)
-                .with_subtrahend(Some(400.0)),
+                .with_subtrahend(Some(400.0), "VES", "Bs"),
             InvoiceWithholding::new(None, "Ret. IVA", 75.0, WithholdingBase::Taxes)
-                .with_subtrahend(Some(100.0)),
+                .with_subtrahend(Some(100.0), "VES", "Bs"),
         ];
         document
     }
@@ -1021,6 +1023,102 @@ mod tests {
             "{content}"
         );
         assert!(content.contains("(-$20,00)"));
+    }
+
+    #[test]
+    fn subtrahend_in_the_invoice_currency_is_shown_with_its_own_symbol_and_no_conversion() {
+        for (locale, word, expected) in [
+            (
+                Language::Es,
+                "sustraendo",
+                "(Ret. ISLR \\(3\u{a0}% - sustraendo $10,00\\))",
+            ),
+            (
+                Language::En,
+                "subtrahend",
+                "(Ret. ISLR \\(3% - subtrahend $10.00\\))",
+            ),
+        ] {
+            let mut document = sample(2, locale);
+            let invoice = &mut document.view.invoice;
+            invoice.currency_code = "USD".into();
+            invoice.currency_symbol = "$".into();
+            invoice.rate_currency_code = "VES".into();
+            invoice.rate_currency_symbol = "Bs".into();
+            invoice.exchange_rate = 0.025;
+            invoice.items = vec![InvoiceItem::new("x", 1.0, 1000.0)];
+            invoice.taxes = vec![];
+            invoice.withholdings = vec![
+                InvoiceWithholding::new(None, "ISLR", 3.0, WithholdingBase::Subtotal)
+                    .with_subtrahend(Some(10.0), "USD", "$"),
+            ];
+            let content = text(&render(&document));
+            assert!(content.contains(expected), "{word}: {content}");
+            assert!(!content.contains("~"));
+            assert!(content.contains(if locale == Language::Es {
+                "(-$20,00)"
+            } else {
+                "(-$20.00)"
+            }));
+        }
+    }
+
+    #[test]
+    fn subtrahend_in_the_rate_currency_shows_both_amounts_in_both_locales() {
+        for (locale, expected) in [
+            (
+                Language::Es,
+                "(Ret. ISLR \\(3\u{a0}% - sustraendo $10,00 ~ Bs 400,00\\))",
+            ),
+            (
+                Language::En,
+                "(Ret. ISLR \\(3% - subtrahend $10.00 ~ Bs 400.00\\))",
+            ),
+        ] {
+            let mut document = sample(2, locale);
+            let invoice = &mut document.view.invoice;
+            invoice.withholdings = vec![
+                InvoiceWithholding::new(None, "ISLR", 3.0, WithholdingBase::Subtotal)
+                    .with_subtrahend(Some(10.0), "USD", "$"),
+            ];
+            invoice.rate_currency_code = "USD".into();
+            invoice.rate_currency_symbol = "$".into();
+            invoice.exchange_rate = 40.0;
+            invoice.items = vec![InvoiceItem::new("x", 1.0, 100000.0)];
+            invoice.taxes = vec![];
+            let content = text(&render(&document));
+            assert!(content.contains(expected), "{content}");
+        }
+    }
+
+    #[test]
+    fn withholding_rows_get_the_ret_prefix_once() {
+        let mut document = sample(2, Language::Es);
+        document.view.invoice.withholdings = vec![
+            InvoiceWithholding::new(None, "ISLR", 2.0, WithholdingBase::Subtotal),
+            InvoiceWithholding::new(None, "ret. iva", 75.0, WithholdingBase::Taxes),
+            InvoiceWithholding::new(None, " Ret. Municipal", 1.0, WithholdingBase::Subtotal),
+        ];
+        let content = text(&render(&document));
+        for expected in [
+            "(Ret. ISLR \\(2\u{a0}%\\))",
+            "(ret. iva \\(75\u{a0}% de impuestos\\))",
+            "(Ret. Municipal \\(1\u{a0}%\\))",
+        ] {
+            assert!(content.contains(expected), "missing {expected}");
+        }
+        assert!(!content.contains("Ret. Ret."));
+        let english = text(&render(&{
+            let mut document = sample(2, Language::En);
+            document.view.invoice.withholdings = vec![InvoiceWithholding::new(
+                None,
+                "ISLR",
+                2.0,
+                WithholdingBase::Subtotal,
+            )];
+            document
+        }));
+        assert!(english.contains("(Ret. ISLR \\(2%\\))"));
     }
 
     #[test]

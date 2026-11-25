@@ -635,6 +635,8 @@ async fn withholding_names_are_unique_case_insensitively_per_account_and_owner_o
         rate: 75.0,
         base: WithholdingBase::Taxes,
         subtrahend: None,
+        subtrahend_currency_code: None,
+        subtrahend_currency_symbol: None,
         is_default: true,
         active: true,
     };
@@ -714,6 +716,8 @@ async fn invoice_withholdings_keep_only_own_catalog_links_and_reduce_the_amount_
                 rate: 75.0,
                 base: WithholdingBase::Taxes,
                 subtrahend: None,
+                subtrahend_currency_code: None,
+                subtrahend_currency_symbol: None,
                 is_default: false,
                 active: true,
             },
@@ -738,6 +742,8 @@ async fn invoice_withholdings_keep_only_own_catalog_links_and_reduce_the_amount_
                     rate: 75.0,
                     base: WithholdingBase::Taxes,
                     subtrahend: None,
+                    subtrahend_currency_code: None,
+                    subtrahend_currency_symbol: None,
                 }],
                 ..invoice_input("1", own.id)
             },
@@ -752,7 +758,7 @@ async fn invoice_withholdings_keep_only_own_catalog_links_and_reduce_the_amount_
 }
 
 #[tokio::test]
-async fn subtrahend_needs_a_ves_currency_on_create_and_on_update() {
+async fn subtrahend_currency_must_be_the_invoice_or_the_rate_currency_on_create_and_on_update() {
     let w = world();
     let client = w
         .services
@@ -760,39 +766,63 @@ async fn subtrahend_needs_a_ves_currency_on_create_and_on_update() {
         .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
         .await
         .unwrap();
-    let subtrahend_input = |number: &str, currency: &str, rate_currency: &str| InvoiceInput {
+    let subtrahend_input = |number: &str,
+                            (currency, rate_currency, rate): (&str, &str, f64),
+                            (amount, code, symbol): (f64, &str, &str),
+                            unit_price: f64| InvoiceInput {
         currency_code: currency.into(),
         rate_currency_code: rate_currency.into(),
-        exchange_rate: 0.025,
+        exchange_rate: rate,
         items: vec![InvoiceItemInput {
             description: "Service".into(),
             quantity: 1.0,
-            unit_price: 1000.0,
+            unit_price,
         }],
         withholdings: vec![InvoiceWithholdingInput {
             withholding_id: None,
             name: "Ret. ISLR".into(),
             rate: 3.0,
             base: WithholdingBase::Subtotal,
-            subtrahend: Some(400.0),
+            subtrahend: Some(amount),
+            subtrahend_currency_code: Some(code.into()),
+            subtrahend_currency_symbol: Some(symbol.into()),
         }],
         ..invoice_input(number, client.id)
     };
     let failure = w
         .services
         .invoices
-        .create(&w.owner, w.owner.id, subtrahend_input("1", "USD", "EUR"))
+        .create(
+            &w.owner,
+            w.owner.id,
+            subtrahend_input("1", ("USD", "VES", 0.025), (5.0, "EUR", "EUR"), 1000.0),
+        )
         .await
         .unwrap_err();
-    assert_eq!(failure.code, ErrorCode::InvoiceSubtrahendNeedsVesRate);
+    assert_eq!(
+        failure.code,
+        ErrorCode::InvoiceSubtrahendCurrencyUnavailable
+    );
+    assert_eq!(failure.param(ErrorParam::Name), Some("Ret. ISLR"));
+    assert_eq!(failure.param(ErrorParam::Currency), Some("EUR"));
     let created = w
         .services
         .invoices
-        .create(&w.owner, w.owner.id, subtrahend_input("1", "USD", "VES"))
+        .create(
+            &w.owner,
+            w.owner.id,
+            subtrahend_input("1", ("USD", "VES", 0.025), (400.0, "ves", "Bs"), 1000.0),
+        )
         .await
         .unwrap();
     let totals = created.invoice.totals();
     assert_eq!(created.invoice.withholdings[0].subtrahend, Some(400.0));
+    assert_eq!(
+        created.invoice.withholdings[0]
+            .subtrahend_currency_code
+            .as_deref(),
+        Some("VES")
+    );
     assert_eq!(totals.withholdings_total, 20.0);
     assert_eq!(totals.amount_due, 980.0);
     let failure = w
@@ -802,11 +832,14 @@ async fn subtrahend_needs_a_ves_currency_on_create_and_on_update() {
             &w.owner,
             w.owner.id,
             created.invoice.id,
-            subtrahend_input("1", "USD", "EUR"),
+            subtrahend_input("1", ("USD", "VES", 0.025), (5.0, "EUR", "EUR"), 1000.0),
         )
         .await
         .unwrap_err();
-    assert_eq!(failure.code, ErrorCode::InvoiceSubtrahendNeedsVesRate);
+    assert_eq!(
+        failure.code,
+        ErrorCode::InvoiceSubtrahendCurrencyUnavailable
+    );
     let kept = w
         .services
         .invoices
@@ -814,12 +847,131 @@ async fn subtrahend_needs_a_ves_currency_on_create_and_on_update() {
             &w.owner,
             w.owner.id,
             created.invoice.id,
-            subtrahend_input("1", "VES", "USD"),
+            subtrahend_input("1", ("VES", "USD", 0.025), (400.0, "VES", "Bs"), 1000.0),
         )
         .await
         .unwrap();
     assert_eq!(kept.invoice.totals().withholdings_total, 0.0);
     assert_eq!(kept.invoice.withholdings[0].subtrahend, Some(400.0));
+}
+
+#[tokio::test]
+async fn subtrahend_in_the_rate_currency_or_the_invoice_currency_is_converted_or_taken_as_is() {
+    let w = world();
+    let client = w
+        .services
+        .clients
+        .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    let build = |number: &str,
+                 currency: &str,
+                 rate_currency: &str,
+                 rate: f64,
+                 price: f64,
+                 sub: (f64, &str, &str)| InvoiceInput {
+        currency_code: currency.into(),
+        rate_currency_code: rate_currency.into(),
+        exchange_rate: rate,
+        items: vec![InvoiceItemInput {
+            description: "Service".into(),
+            quantity: 1.0,
+            unit_price: price,
+        }],
+        withholdings: vec![InvoiceWithholdingInput {
+            withholding_id: None,
+            name: "Ret. ISLR".into(),
+            rate: 3.0,
+            base: WithholdingBase::Subtotal,
+            subtrahend: Some(sub.0),
+            subtrahend_currency_code: Some(sub.1.into()),
+            subtrahend_currency_symbol: Some(sub.2.into()),
+        }],
+        ..invoice_input(number, client.id)
+    };
+    let usd_on_ves = w
+        .services
+        .invoices
+        .create(
+            &w.owner,
+            w.owner.id,
+            build("1", "VES", "USD", 40.0, 100000.0, (10.0, "usd", "$")),
+        )
+        .await
+        .unwrap();
+    let withholding = &usd_on_ves.invoice.withholdings[0];
+    assert_eq!(
+        usd_on_ves.invoice.subtrahend_converted(withholding),
+        Some(400.0)
+    );
+    assert_eq!(usd_on_ves.invoice.totals().withholdings_total, 2600.0);
+    let eur_on_eur = w
+        .services
+        .invoices
+        .create(
+            &w.owner,
+            w.owner.id,
+            build("2", "EUR", "USD", 1.1, 1000.0, (5.0, "EUR", "EUR")),
+        )
+        .await
+        .unwrap();
+    let withholding = &eur_on_eur.invoice.withholdings[0];
+    assert_eq!(
+        eur_on_eur.invoice.subtrahend_converted(withholding),
+        Some(5.0)
+    );
+    assert_eq!(eur_on_eur.invoice.totals().withholdings_total, 25.0);
+}
+
+#[tokio::test]
+async fn withholding_subtrahend_needs_its_currency_and_clears_it_without_a_subtrahend() {
+    let w = world();
+    let input =
+        |subtrahend: Option<f64>, code: Option<&str>, symbol: Option<&str>| WithholdingInput {
+            name: "Ret. ISLR".into(),
+            rate: 3.0,
+            base: WithholdingBase::Subtotal,
+            subtrahend,
+            subtrahend_currency_code: code.map(Into::into),
+            subtrahend_currency_symbol: symbol.map(Into::into),
+            is_default: false,
+            active: true,
+        };
+    let failure = w
+        .services
+        .withholdings
+        .create(&w.owner, w.owner.id, &input(Some(10.0), Some("USD"), None))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        failure.code,
+        ErrorCode::WithholdingSubtrahendCurrencyRequired
+    );
+    let created = w
+        .services
+        .withholdings
+        .create(
+            &w.owner,
+            w.owner.id,
+            &input(Some(10.0), Some(" usd "), Some("$")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.subtrahend_currency_code.as_deref(), Some("USD"));
+    assert_eq!(created.subtrahend_currency_symbol.as_deref(), Some("$"));
+    let cleared = w
+        .services
+        .withholdings
+        .update(
+            &w.owner,
+            w.owner.id,
+            created.id,
+            &input(None, Some("USD"), Some("$")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleared.subtrahend_currency_code, None);
+    assert_eq!(cleared.subtrahend_currency_symbol, None);
 }
 
 #[tokio::test]

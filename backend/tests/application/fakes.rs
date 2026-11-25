@@ -801,6 +801,8 @@ impl WithholdingRepository for Memory {
             rate: draft.rate,
             base: draft.base,
             subtrahend: draft.subtrahend,
+            subtrahend_currency_code: draft.subtrahend_currency_code.clone(),
+            subtrahend_currency_symbol: draft.subtrahend_currency_symbol.clone(),
             is_default: draft.is_default,
             active: draft.active,
         };
@@ -828,6 +830,8 @@ impl WithholdingRepository for Memory {
             rate: draft.rate,
             base: draft.base,
             subtrahend: draft.subtrahend,
+            subtrahend_currency_code: draft.subtrahend_currency_code.clone(),
+            subtrahend_currency_symbol: draft.subtrahend_currency_symbol.clone(),
             is_default: draft.is_default,
             active: draft.active,
         };

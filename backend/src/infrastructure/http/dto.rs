@@ -412,6 +412,8 @@ pub struct WithholdingDto {
     pub rate: f64,
     pub base: WithholdingBase,
     pub subtrahend: Option<f64>,
+    pub subtrahend_currency_code: Option<String>,
+    pub subtrahend_currency_symbol: Option<String>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -424,6 +426,8 @@ impl From<Withholding> for WithholdingDto {
             rate: withholding.rate,
             base: withholding.base,
             subtrahend: withholding.subtrahend,
+            subtrahend_currency_code: withholding.subtrahend_currency_code,
+            subtrahend_currency_symbol: withholding.subtrahend_currency_symbol,
             is_default: withholding.is_default,
             active: withholding.active,
         }
@@ -441,6 +445,10 @@ pub struct WithholdingRequest {
     #[serde(default)]
     pub subtrahend: Option<f64>,
     #[serde(default)]
+    pub subtrahend_currency_code: Option<String>,
+    #[serde(default)]
+    pub subtrahend_currency_symbol: Option<String>,
+    #[serde(default)]
     pub is_default: bool,
     #[serde(default = "active_by_default")]
     pub active: bool,
@@ -453,6 +461,8 @@ impl From<WithholdingRequest> for WithholdingInput {
             rate: request.rate,
             base: request.base,
             subtrahend: request.subtrahend,
+            subtrahend_currency_code: request.subtrahend_currency_code,
+            subtrahend_currency_symbol: request.subtrahend_currency_symbol,
             is_default: request.is_default,
             active: request.active,
         }
@@ -485,6 +495,8 @@ pub struct InvoiceWithholdingDto {
     pub rate: f64,
     pub base: WithholdingBase,
     pub subtrahend: Option<f64>,
+    pub subtrahend_currency_code: Option<String>,
+    pub subtrahend_currency_symbol: Option<String>,
     pub subtrahend_converted: Option<f64>,
     pub amount: f64,
 }
@@ -631,6 +643,8 @@ impl From<InvoiceView> for InvoiceDto {
                         amount,
                         subtrahend_converted,
                         subtrahend: withholding.subtrahend,
+                        subtrahend_currency_code: withholding.subtrahend_currency_code,
+                        subtrahend_currency_symbol: withholding.subtrahend_currency_symbol,
                         withholding_id: withholding.withholding_id,
                         name: withholding.name,
                         rate: withholding.rate,
@@ -675,6 +689,8 @@ pub struct InvoiceWithholdingRequest {
     pub rate: f64,
     pub base: WithholdingBase,
     pub subtrahend: Option<f64>,
+    pub subtrahend_currency_code: Option<String>,
+    pub subtrahend_currency_symbol: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -736,6 +752,8 @@ impl From<InvoiceRequest> for InvoiceInput {
                     rate: withholding.rate,
                     base: withholding.base,
                     subtrahend: withholding.subtrahend,
+                    subtrahend_currency_code: withholding.subtrahend_currency_code,
+                    subtrahend_currency_symbol: withholding.subtrahend_currency_symbol,
                 })
                 .collect(),
         }

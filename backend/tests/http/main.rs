@@ -728,7 +728,7 @@ async fn withholdings_follow_the_tax_rules_and_reduce_the_amount_due() {
     let withholding_id = created.json()["id"].as_i64().unwrap();
     assert_eq!(
         created.json(),
-        json!({ "id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "subtrahend": null, "is_default": true, "active": true })
+        json!({ "id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "subtrahend": null, "subtrahend_currency_code": null, "subtrahend_currency_symbol": null, "is_default": true, "active": true })
     );
     let defaulted = app
         .send(
@@ -896,7 +896,7 @@ async fn withholdings_follow_the_tax_rules_and_reduce_the_amount_due() {
 }
 
 #[tokio::test]
-async fn withholding_subtrahend_round_trips_converts_and_needs_a_ves_currency() {
+async fn withholding_subtrahend_round_trips_converts_and_needs_a_convertible_currency() {
     let Some(app) = app().await else { return };
     let (_, admin_token) = app.admin().await;
     let (owner_id, token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
@@ -907,11 +907,13 @@ async fn withholding_subtrahend_round_trips_converts_and_needs_a_ves_currency() 
             &path,
             Some(&token),
             None,
-            Some(json!({ "name": "Ret. ISLR", "rate": 3.0, "subtrahend": 400.0 })),
+            Some(json!({ "name": "Ret. ISLR", "rate": 3.0, "subtrahend": 400.0, "subtrahend_currency_code": "ves", "subtrahend_currency_symbol": "Bs" })),
         )
         .await;
     assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
     assert_eq!(created.json()["subtrahend"], 400.0);
+    assert_eq!(created.json()["subtrahend_currency_code"], "VES");
+    assert_eq!(created.json()["subtrahend_currency_symbol"], "Bs");
     let id = created.json()["id"].as_i64().unwrap();
     let plain = app
         .send(
@@ -923,11 +925,25 @@ async fn withholding_subtrahend_round_trips_converts_and_needs_a_ves_currency() 
         )
         .await;
     assert_eq!(plain.json()["subtrahend"], Value::Null);
+    assert_eq!(plain.json()["subtrahend_currency_code"], Value::Null);
+    assert_eq!(plain.json()["subtrahend_currency_symbol"], Value::Null);
+    let missing = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&token),
+            Some("en"),
+            Some(json!({ "name": "Ret. Z", "rate": 1.0, "subtrahend": 5.0, "subtrahend_currency_code": "USD" })),
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(missing.code(), "withholding.subtrahend_currency_required");
     let listed = app
         .send(Method::GET, &path, Some(&token), None, None)
         .await
         .json();
     assert_eq!(listed[0]["subtrahend"], 400.0);
+    assert_eq!(listed[0]["subtrahend_currency_code"], "VES");
     assert_eq!(listed[1]["subtrahend"], Value::Null);
     for bad in [json!(-1.0), json!("x")] {
         let reply = app
@@ -947,7 +963,7 @@ async fn withholding_subtrahend_round_trips_converts_and_needs_a_ves_currency() 
             &format!("{path}/{id}"),
             Some(&token),
             Some("en"),
-            Some(json!({ "name": "Ret. ISLR", "rate": 3.0, "subtrahend": -1.0 })),
+            Some(json!({ "name": "Ret. ISLR", "rate": 3.0, "subtrahend": -1.0, "subtrahend_currency_code": "VES", "subtrahend_currency_symbol": "Bs" })),
         )
         .await;
     assert_eq!(negative.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -968,7 +984,7 @@ async fn withholding_subtrahend_round_trips_converts_and_needs_a_ves_currency() 
     body["taxes"] = json!([]);
     body["items"] = json!([{ "description": "Service", "quantity": 1.0, "unit_price": 1000.0 }]);
     body["withholdings"] = json!([
-        { "withholding_id": id, "name": "Ret. ISLR", "rate": 3.0, "base": "subtotal", "subtrahend": 400.0 },
+        { "withholding_id": id, "name": "Ret. ISLR", "rate": 3.0, "base": "subtotal", "subtrahend": 400.0, "subtrahend_currency_code": "VES", "subtrahend_currency_symbol": "Bs" },
         { "withholding_id": null, "name": "Ret. X", "rate": 1.0, "base": "subtotal" }
     ]);
     let invoice = app
@@ -982,9 +998,25 @@ async fn withholding_subtrahend_round_trips_converts_and_needs_a_ves_currency() 
         .await
         .json();
     assert_eq!(invoice["withholdings"][0]["subtrahend"], 400.0);
+    assert_eq!(
+        invoice["withholdings"][0]["subtrahend_currency_code"],
+        "VES"
+    );
+    assert_eq!(
+        invoice["withholdings"][0]["subtrahend_currency_symbol"],
+        "Bs"
+    );
     assert_eq!(invoice["withholdings"][0]["subtrahend_converted"], 10.0);
     assert_eq!(invoice["withholdings"][0]["amount"], 20.0);
     assert_eq!(invoice["withholdings"][1]["subtrahend"], Value::Null);
+    assert_eq!(
+        invoice["withholdings"][1]["subtrahend_currency_code"],
+        Value::Null
+    );
+    assert_eq!(
+        invoice["withholdings"][1]["subtrahend_currency_symbol"],
+        Value::Null
+    );
     assert_eq!(
         invoice["withholdings"][1]["subtrahend_converted"],
         Value::Null
@@ -1013,6 +1045,8 @@ async fn withholding_subtrahend_round_trips_converts_and_needs_a_ves_currency() 
     let mut euro = body.clone();
     euro["currency_code"] = json!("USD");
     euro["rate_currency_code"] = json!("EUR");
+    euro["withholdings"][0]["subtrahend_currency_code"] = json!("GBP");
+    euro["withholdings"][0]["subtrahend_currency_symbol"] = json!("L");
     for (method, target) in [
         (Method::POST, invoices.clone()),
         (Method::PUT, invoice_path.clone()),
@@ -1027,8 +1061,9 @@ async fn withholding_subtrahend_round_trips_converts_and_needs_a_ves_currency() 
             )
             .await;
         assert_eq!(rejected.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(rejected.code(), "invoice.subtrahend_needs_ves_rate");
+        assert_eq!(rejected.code(), "invoice.subtrahend_currency_unavailable");
         assert!(rejected.message().contains("Ret. ISLR"));
+        assert!(rejected.message().contains("GBP"));
     }
     let stored = app
         .send(Method::GET, &invoice_path, Some(&token), None, None)
@@ -1043,6 +1078,60 @@ async fn withholding_subtrahend_round_trips_converts_and_needs_a_ves_currency() 
         .await;
     assert_eq!(rejected.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(rejected.code(), "invoice.withholding_invalid");
+
+    let mut no_currency = body.clone();
+    no_currency["withholdings"][0]["subtrahend_currency_code"] = Value::Null;
+    let rejected = app
+        .send(
+            Method::POST,
+            &invoices,
+            Some(&token),
+            None,
+            Some(no_currency),
+        )
+        .await;
+    assert_eq!(rejected.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(rejected.code(), "invoice.withholding_invalid");
+
+    let mut usd_on_ves = invoice_body("2", "2026-01-02", client_id);
+    usd_on_ves["currency_code"] = json!("VES");
+    usd_on_ves["currency_symbol"] = json!("Bs");
+    usd_on_ves["rate_currency_code"] = json!("USD");
+    usd_on_ves["rate_currency_symbol"] = json!("$");
+    usd_on_ves["exchange_rate"] = json!(40.0);
+    usd_on_ves["taxes"] = json!([]);
+    usd_on_ves["items"] =
+        json!([{ "description": "Service", "quantity": 1.0, "unit_price": 100000.0 }]);
+    usd_on_ves["withholdings"] = json!([
+        { "withholding_id": null, "name": "Ret. ISLR", "rate": 3.0, "base": "subtotal", "subtrahend": 10.0, "subtrahend_currency_code": "usd", "subtrahend_currency_symbol": "$" }
+    ]);
+    let converted = app
+        .send(
+            Method::POST,
+            &invoices,
+            Some(&token),
+            None,
+            Some(usd_on_ves),
+        )
+        .await;
+    assert_eq!(
+        converted.status,
+        StatusCode::CREATED,
+        "{:?}",
+        converted.json()
+    );
+    let converted = converted.json();
+    assert_eq!(converted["withholdings"][0]["subtrahend"], 10.0);
+    assert_eq!(
+        converted["withholdings"][0]["subtrahend_currency_code"],
+        "USD"
+    );
+    assert_eq!(
+        converted["withholdings"][0]["subtrahend_currency_symbol"],
+        "$"
+    );
+    assert_eq!(converted["withholdings"][0]["subtrahend_converted"], 400.0);
+    assert_eq!(converted["withholdings"][0]["amount"], 2600.0);
     app.cleanup().await;
 }
 

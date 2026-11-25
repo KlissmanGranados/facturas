@@ -13,14 +13,62 @@ pub enum WithholdingBase {
     Taxes,
 }
 
-pub const SUBTRAHEND_CURRENCY: &str = "VES";
-
 pub fn is_valid_subtrahend(value: f64) -> bool {
     value.is_finite() && value >= 0.0
 }
 
 pub fn normalize_subtrahend(value: Option<f64>) -> Option<f64> {
     value.filter(|amount| *amount != 0.0)
+}
+
+pub const NAME_PREFIX: &str = "Ret.";
+
+pub fn prefixed_name(name: &str) -> String {
+    let name = name.trim();
+    let has_prefix = name
+        .get(..NAME_PREFIX.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(NAME_PREFIX));
+    if has_prefix {
+        name.to_string()
+    } else {
+        format!("{NAME_PREFIX} {name}")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SubtrahendParts {
+    pub amount: Option<f64>,
+    pub currency_code: Option<String>,
+    pub currency_symbol: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtrahendFault {
+    Invalid,
+    CurrencyRequired,
+}
+
+pub fn resolve_subtrahend(
+    amount: Option<f64>,
+    currency_code: Option<&str>,
+    currency_symbol: Option<&str>,
+) -> Result<SubtrahendParts, SubtrahendFault> {
+    if amount.is_some_and(|value| !is_valid_subtrahend(value)) {
+        return Err(SubtrahendFault::Invalid);
+    }
+    let Some(amount) = normalize_subtrahend(amount) else {
+        return Ok(SubtrahendParts::default());
+    };
+    let code = currency_code.map(str::trim).unwrap_or_default();
+    let symbol = currency_symbol.map(str::trim).unwrap_or_default();
+    if code.is_empty() || symbol.is_empty() {
+        return Err(SubtrahendFault::CurrencyRequired);
+    }
+    Ok(SubtrahendParts {
+        amount: Some(amount),
+        currency_code: Some(code.to_uppercase()),
+        currency_symbol: Some(symbol.to_string()),
+    })
 }
 
 impl WithholdingBase {
@@ -45,6 +93,8 @@ pub struct Withholding {
     pub rate: f64,
     pub base: WithholdingBase,
     pub subtrahend: Option<f64>,
+    pub subtrahend_currency_code: Option<String>,
+    pub subtrahend_currency_symbol: Option<String>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -55,6 +105,8 @@ pub struct WithholdingInput {
     pub rate: f64,
     pub base: WithholdingBase,
     pub subtrahend: Option<f64>,
+    pub subtrahend_currency_code: Option<String>,
+    pub subtrahend_currency_symbol: Option<String>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -65,6 +117,8 @@ pub struct WithholdingDraft {
     pub rate: f64,
     pub base: WithholdingBase,
     pub subtrahend: Option<f64>,
+    pub subtrahend_currency_code: Option<String>,
+    pub subtrahend_currency_symbol: Option<String>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -78,17 +132,22 @@ impl WithholdingInput {
         if !is_valid_tax_rate(self.rate) {
             return Err(ErrorCode::WithholdingRateInvalid.into());
         }
-        if self
-            .subtrahend
-            .is_some_and(|amount| !is_valid_subtrahend(amount))
-        {
-            return Err(ErrorCode::WithholdingSubtrahendInvalid.into());
-        }
+        let subtrahend = resolve_subtrahend(
+            self.subtrahend,
+            self.subtrahend_currency_code.as_deref(),
+            self.subtrahend_currency_symbol.as_deref(),
+        )
+        .map_err(|fault| match fault {
+            SubtrahendFault::Invalid => ErrorCode::WithholdingSubtrahendInvalid,
+            SubtrahendFault::CurrencyRequired => ErrorCode::WithholdingSubtrahendCurrencyRequired,
+        })?;
         Ok(WithholdingDraft {
             name,
             rate: self.rate,
             base: self.base,
-            subtrahend: normalize_subtrahend(self.subtrahend),
+            subtrahend: subtrahend.amount,
+            subtrahend_currency_code: subtrahend.currency_code,
+            subtrahend_currency_symbol: subtrahend.currency_symbol,
             is_default: self.is_default && self.active,
             active: self.active,
         })
@@ -111,6 +170,8 @@ mod tests {
             rate,
             base: WithholdingBase::Taxes,
             subtrahend: None,
+            subtrahend_currency_code: None,
+            subtrahend_currency_symbol: None,
             is_default: true,
             active: true,
         }
@@ -139,6 +200,8 @@ mod tests {
     fn subtrahend_must_be_finite_and_not_negative_and_zero_means_none() {
         let with = |subtrahend: Option<f64>| WithholdingInput {
             subtrahend,
+            subtrahend_currency_code: Some("ves".into()),
+            subtrahend_currency_symbol: Some("Bs".into()),
             ..input("X", 3.0)
         };
         for bad in [-0.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -150,6 +213,57 @@ mod tests {
         assert_eq!(with(Some(400.0)).prepare().unwrap().subtrahend, Some(400.0));
         assert_eq!(with(Some(0.0)).prepare().unwrap().subtrahend, None);
         assert_eq!(with(None).prepare().unwrap().subtrahend, None);
+    }
+
+    #[test]
+    fn subtrahend_requires_a_currency_and_stores_it_normalized() {
+        let with = |code: Option<&str>, symbol: Option<&str>| WithholdingInput {
+            subtrahend: Some(10.0),
+            subtrahend_currency_code: code.map(Into::into),
+            subtrahend_currency_symbol: symbol.map(Into::into),
+            ..input("X", 3.0)
+        };
+        for (code, symbol) in [
+            (None, None),
+            (Some("USD"), None),
+            (None, Some("$")),
+            (Some("  "), Some("$")),
+            (Some("USD"), Some(" ")),
+        ] {
+            assert_eq!(
+                with(code, symbol).prepare().unwrap_err().code,
+                ErrorCode::WithholdingSubtrahendCurrencyRequired
+            );
+        }
+        let draft = with(Some(" usd "), Some(" $ ")).prepare().unwrap();
+        assert_eq!(draft.subtrahend_currency_code.as_deref(), Some("USD"));
+        assert_eq!(draft.subtrahend_currency_symbol.as_deref(), Some("$"));
+        let plain = WithholdingInput {
+            subtrahend: None,
+            ..with(Some("USD"), Some("$"))
+        }
+        .prepare()
+        .unwrap();
+        assert_eq!(plain.subtrahend_currency_code, None);
+        assert_eq!(plain.subtrahend_currency_symbol, None);
+        let zero = WithholdingInput {
+            subtrahend: Some(0.0),
+            ..with(Some("USD"), Some("$"))
+        }
+        .prepare()
+        .unwrap();
+        assert_eq!(zero.subtrahend_currency_code, None);
+    }
+
+    #[test]
+    fn prefixed_name_adds_ret_once_ignoring_case_and_spaces() {
+        assert_eq!(prefixed_name("ISLR"), "Ret. ISLR");
+        assert_eq!(prefixed_name("  IVA "), "Ret. IVA");
+        assert_eq!(prefixed_name("Ret. ISLR"), "Ret. ISLR");
+        assert_eq!(prefixed_name(" ret. iva"), "ret. iva");
+        assert_eq!(prefixed_name("RET. X"), "RET. X");
+        assert_eq!(prefixed_name("Retención"), "Ret. Retención");
+        assert_eq!(prefixed_name("Éé"), "Ret. Éé");
     }
 
     #[test]

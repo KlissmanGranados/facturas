@@ -4,9 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::client::normalize_document;
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use super::money::round_money;
-use super::withholding::{
-    SUBTRAHEND_CURRENCY, WithholdingBase, is_valid_subtrahend, normalize_subtrahend,
-};
+use super::withholding::{SubtrahendFault, WithholdingBase, resolve_subtrahend};
 
 pub const DATE_FORMAT: &str = "%Y-%m-%d";
 pub const FIRST_INVOICE_NUMBER: &str = "000001";
@@ -85,13 +83,10 @@ impl<'a> Pricing<'a> {
         }
     }
 
-    pub fn subtrahend_in_currency(&self, subtrahend: f64) -> Option<f64> {
-        if self.currency_code.eq_ignore_ascii_case(SUBTRAHEND_CURRENCY) {
+    pub fn subtrahend_in_currency(&self, subtrahend: f64, currency_code: &str) -> Option<f64> {
+        if self.currency_code.eq_ignore_ascii_case(currency_code) {
             Some(subtrahend)
-        } else if self
-            .rate_currency_code
-            .eq_ignore_ascii_case(SUBTRAHEND_CURRENCY)
-        {
+        } else if self.rate_currency_code.eq_ignore_ascii_case(currency_code) {
             Some(subtrahend * self.exchange_rate)
         } else {
             None
@@ -107,6 +102,8 @@ pub struct InvoiceWithholding {
     pub rate: f64,
     pub base: WithholdingBase,
     pub subtrahend: Option<f64>,
+    pub subtrahend_currency_code: Option<String>,
+    pub subtrahend_currency_symbol: Option<String>,
 }
 
 impl InvoiceWithholding {
@@ -123,18 +120,26 @@ impl InvoiceWithholding {
             rate,
             base,
             subtrahend: None,
+            subtrahend_currency_code: None,
+            subtrahend_currency_symbol: None,
         }
     }
 
-    pub fn with_subtrahend(mut self, subtrahend: Option<f64>) -> Self {
+    pub fn with_subtrahend(mut self, subtrahend: Option<f64>, code: &str, symbol: &str) -> Self {
         self.subtrahend = subtrahend;
+        self.subtrahend_currency_code = subtrahend.map(|_| code.to_uppercase());
+        self.subtrahend_currency_symbol = subtrahend.map(|_| symbol.to_string());
         self
     }
 
+    fn deduction(&self, pricing: Pricing) -> Option<f64> {
+        let amount = self.subtrahend?;
+        let code = self.subtrahend_currency_code.as_deref()?;
+        pricing.subtrahend_in_currency(amount, code)
+    }
+
     pub fn subtrahend_converted(&self, pricing: Pricing) -> Option<f64> {
-        self.subtrahend
-            .and_then(|subtrahend| pricing.subtrahend_in_currency(subtrahend))
-            .map(round_money)
+        self.deduction(pricing).map(round_money)
     }
 
     pub fn amount(&self, subtotal: f64, taxes_total: f64, pricing: Pricing) -> f64 {
@@ -143,10 +148,7 @@ impl InvoiceWithholding {
             WithholdingBase::Taxes => taxes_total,
         };
         let gross = base * self.rate / PERCENT;
-        match self
-            .subtrahend
-            .and_then(|subtrahend| pricing.subtrahend_in_currency(subtrahend))
-        {
+        match self.deduction(pricing) {
             Some(deduction) => round_money((gross - deduction).max(0.0)),
             None => round_money(gross),
         }
@@ -375,6 +377,8 @@ pub struct InvoiceWithholdingInput {
     pub rate: f64,
     pub base: WithholdingBase,
     pub subtrahend: Option<f64>,
+    pub subtrahend_currency_code: Option<String>,
+    pub subtrahend_currency_symbol: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -483,23 +487,37 @@ impl InvoiceInput {
                 Failure::new(ErrorCode::InvoiceTaxInvalid).with(ErrorParam::Name, &bad.name)
             );
         }
-        if let Some(bad) = self.withholdings.iter().find(|withholding| {
-            withholding.name.trim().is_empty()
-                || !is_valid_tax_rate(withholding.rate)
-                || withholding
-                    .subtrahend
-                    .is_some_and(|amount| !is_valid_subtrahend(amount))
-        }) {
-            return Err(Failure::new(ErrorCode::InvoiceWithholdingInvalid)
-                .with(ErrorParam::Name, &bad.name));
+        let mut subtrahends = Vec::with_capacity(self.withholdings.len());
+        for withholding in &self.withholdings {
+            let invalid = || {
+                Failure::new(ErrorCode::InvoiceWithholdingInvalid)
+                    .with(ErrorParam::Name, &withholding.name)
+            };
+            if withholding.name.trim().is_empty() || !is_valid_tax_rate(withholding.rate) {
+                return Err(invalid());
+            }
+            subtrahends.push(
+                resolve_subtrahend(
+                    withholding.subtrahend,
+                    withholding.subtrahend_currency_code.as_deref(),
+                    withholding.subtrahend_currency_symbol.as_deref(),
+                )
+                .map_err(|fault| match fault {
+                    SubtrahendFault::Invalid | SubtrahendFault::CurrencyRequired => invalid(),
+                })?,
+            );
         }
         let pricing = Pricing::new(&currency_code, &rate_currency_code, exchange_rate);
-        if let Some(bad) = self.withholdings.iter().find(|withholding| {
-            normalize_subtrahend(withholding.subtrahend)
-                .is_some_and(|amount| pricing.subtrahend_in_currency(amount).is_none())
-        }) {
-            return Err(Failure::new(ErrorCode::InvoiceSubtrahendNeedsVesRate)
-                .with(ErrorParam::Name, &bad.name));
+        for (withholding, subtrahend) in self.withholdings.iter().zip(&subtrahends) {
+            if let (Some(amount), Some(code)) = (subtrahend.amount, &subtrahend.currency_code)
+                && pricing.subtrahend_in_currency(amount, code).is_none()
+            {
+                return Err(
+                    Failure::new(ErrorCode::InvoiceSubtrahendCurrencyUnavailable)
+                        .with(ErrorParam::Name, &withholding.name)
+                        .with(ErrorParam::Currency, code),
+                );
+            }
         }
         let items = billable_items(&self.items);
         if items.is_empty() {
@@ -527,14 +545,18 @@ impl InvoiceInput {
         let withholdings = self
             .withholdings
             .into_iter()
-            .map(|withholding| {
-                InvoiceWithholding::new(
+            .zip(subtrahends)
+            .map(|(withholding, subtrahend)| {
+                let mut row = InvoiceWithholding::new(
                     withholding.withholding_id,
                     withholding.name,
                     withholding.rate,
                     withholding.base,
-                )
-                .with_subtrahend(normalize_subtrahend(withholding.subtrahend))
+                );
+                row.subtrahend = subtrahend.amount;
+                row.subtrahend_currency_code = subtrahend.currency_code;
+                row.subtrahend_currency_symbol = subtrahend.currency_symbol;
+                row
             })
             .collect();
         Ok(InvoiceDraft {
@@ -884,8 +906,15 @@ mod tests {
     }
 
     fn with_subtrahend(subtrahend: f64, rate: f64) -> InvoiceWithholding {
-        InvoiceWithholding::new(None, "Ret. ISLR", rate, WithholdingBase::Subtotal)
-            .with_subtrahend(Some(subtrahend))
+        in_currency(subtrahend, rate, "VES", "Bs")
+    }
+
+    fn in_currency(subtrahend: f64, rate: f64, code: &str, symbol: &str) -> InvoiceWithholding {
+        InvoiceWithholding::new(None, "Ret. ISLR", rate, WithholdingBase::Subtotal).with_subtrahend(
+            Some(subtrahend),
+            code,
+            symbol,
+        )
     }
 
     fn single(
@@ -946,7 +975,7 @@ mod tests {
     }
 
     #[test]
-    fn subtrahend_is_not_convertible_without_ves() {
+    fn subtrahend_is_not_convertible_when_its_currency_is_neither_the_invoice_nor_the_rate_one() {
         let invoice = single(("USD", "$"), 0.9, "EUR", with_subtrahend(400.0, 3.0));
         assert_eq!(invoice.subtrahend_converted(&invoice.withholdings[0]), None);
         let plain = single(
@@ -960,6 +989,34 @@ mod tests {
     }
 
     #[test]
+    fn subtrahend_in_the_rate_currency_is_multiplied_by_the_rate() {
+        let invoice = single(
+            ("VES", "Bs"),
+            40.0,
+            "USD",
+            in_currency(10.0, 3.0, "USD", "$"),
+        );
+        let invoice = Invoice {
+            items: vec![InvoiceItem::new("x", 1.0, 100000.0)],
+            taxes: vec![],
+            ..invoice
+        };
+        let withholding = &invoice.withholdings[0];
+        assert_eq!(invoice.subtrahend_converted(withholding), Some(400.0));
+        assert_eq!(invoice.totals().withholdings_total, 2600.0);
+    }
+
+    #[test]
+    fn subtrahend_in_the_invoice_currency_is_taken_as_is_whatever_it_is() {
+        let invoice = single(("EUR", "E"), 1.1, "USD", in_currency(5.0, 3.0, "EUR", "E"));
+        assert_eq!(
+            invoice.subtrahend_converted(&invoice.withholdings[0]),
+            Some(5.0)
+        );
+        assert_eq!(invoice.totals().withholdings_total, 25.0);
+    }
+
+    #[test]
     fn subtrahend_applies_before_the_single_final_rounding() {
         let invoice = single(("USD", "$"), 0.0333, "VES", with_subtrahend(1.0, 3.333));
         let totals = invoice.totals();
@@ -968,8 +1025,11 @@ mod tests {
     }
 
     #[test]
-    fn prepare_rejects_a_subtrahend_without_a_ves_currency_and_validates_it() {
-        let with = |subtrahend: Option<f64>, currency: &str, rate_currency: &str| InvoiceInput {
+    fn prepare_rejects_a_subtrahend_currency_the_invoice_cannot_convert_and_validates_it() {
+        let with = |subtrahend: Option<f64>,
+                    sub_code: Option<&str>,
+                    currency: &str,
+                    rate_currency: &str| InvoiceInput {
             currency_code: currency.into(),
             rate_currency_code: rate_currency.into(),
             exchange_rate: 36.5,
@@ -979,27 +1039,73 @@ mod tests {
                 rate: 3.0,
                 base: WithholdingBase::Subtotal,
                 subtrahend,
+                subtrahend_currency_code: sub_code.map(Into::into),
+                subtrahend_currency_symbol: sub_code.map(|_| "S".into()),
             }],
             ..valid_input()
         };
-        let failure = with(Some(400.0), "USD", "EUR").prepare(true).unwrap_err();
-        assert_eq!(failure.code, ErrorCode::InvoiceSubtrahendNeedsVesRate);
+        let failure = with(Some(400.0), Some("VES"), "USD", "EUR")
+            .prepare(true)
+            .unwrap_err();
+        assert_eq!(
+            failure.code,
+            ErrorCode::InvoiceSubtrahendCurrencyUnavailable
+        );
         assert_eq!(
             failure.params,
-            vec![(ErrorParam::Name, "Ret. ISLR".to_string())]
+            vec![
+                (ErrorParam::Name, "Ret. ISLR".to_string()),
+                (ErrorParam::Currency, "VES".to_string())
+            ]
         );
-        assert!(with(Some(400.0), "VES", "USD").prepare(true).is_ok());
-        assert!(with(Some(400.0), "usd", "ves").prepare(true).is_ok());
-        assert!(with(None, "USD", "EUR").prepare(true).is_ok());
-        assert!(with(Some(0.0), "USD", "EUR").prepare(true).is_ok());
+        assert!(
+            with(Some(400.0), Some("VES"), "VES", "USD")
+                .prepare(true)
+                .is_ok()
+        );
+        assert!(
+            with(Some(400.0), Some("usd"), "USD", "EUR")
+                .prepare(true)
+                .is_ok()
+        );
+        assert!(
+            with(Some(400.0), Some("eur"), "USD", "EUR")
+                .prepare(true)
+                .is_ok()
+        );
+        assert!(
+            with(Some(400.0), Some("ves"), "usd", "ves")
+                .prepare(true)
+                .is_ok()
+        );
+        assert!(with(None, Some("EUR"), "USD", "VES").prepare(true).is_ok());
+        assert!(
+            with(Some(0.0), Some("EUR"), "USD", "VES")
+                .prepare(true)
+                .is_ok()
+        );
         for bad in [-1.0, f64::NAN] {
             assert_eq!(
-                code(with(Some(bad), "VES", "USD"), true),
+                code(with(Some(bad), Some("VES"), "VES", "USD"), true),
                 ErrorCode::InvoiceWithholdingInvalid
             );
         }
-        let draft = with(Some(0.0), "VES", "USD").prepare(true).unwrap();
+        assert_eq!(
+            code(with(Some(5.0), None, "VES", "USD"), true),
+            ErrorCode::InvoiceWithholdingInvalid
+        );
+        let draft = with(Some(0.0), Some("VES"), "VES", "USD")
+            .prepare(true)
+            .unwrap();
         assert_eq!(draft.withholdings[0].subtrahend, None);
+        assert_eq!(draft.withholdings[0].subtrahend_currency_code, None);
+        let draft = with(Some(5.0), Some(" eur "), "EUR", "USD")
+            .prepare(true)
+            .unwrap();
+        assert_eq!(
+            draft.withholdings[0].subtrahend_currency_code.as_deref(),
+            Some("EUR")
+        );
     }
 
     #[test]
@@ -1074,6 +1180,8 @@ mod tests {
                 rate,
                 base: WithholdingBase::Taxes,
                 subtrahend: None,
+                subtrahend_currency_code: None,
+                subtrahend_currency_symbol: None,
             }],
             ..valid_input()
         };

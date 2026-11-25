@@ -24,6 +24,8 @@ body:json {
     "rate": 75.0,
     "base": "taxes",
     "subtrahend": null,
+    "subtrahend_currency_code": null,
+    "subtrahend_currency_symbol": null,
     "is_default": true,
     "active": true
   }
@@ -34,7 +36,7 @@ docs {
 
   - `200 Withholding`; `404 withholding.not_found`.
 
-  `subtrahend` is optional (number or `null`, VES): finite and >= 0 (`422 withholding.subtrahend_invalid`); `0` is stored as `null`.
+  `subtrahend` is optional (number or `null`, in its own currency): finite and >= 0 (`422 withholding.subtrahend_invalid`); `0` is stored as `null`. When present, `subtrahend_currency_code` and `subtrahend_currency_symbol` are required (`422 withholding.subtrahend_currency_required`); without a subtrahend both become `null`.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

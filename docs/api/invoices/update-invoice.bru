@@ -49,14 +49,16 @@ body:json {
         "name": "Ret. IVA",
         "rate": 75.0,
         "base": "taxes",
-        "subtrahend": null
+        "subtrahend": null,
+        "subtrahend_currency_code": null,
+        "subtrahend_currency_symbol": null
       }
     ]
   }
 }
 
 docs {
-  Replaces an invoice, its items, its taxes and its withholdings. Owner only. Same rules as create, including the withholding `subtrahend` and `422 invoice.subtrahend_needs_ves_rate` when the new currencies leave no VES. `direction` is immutable: the stored value is kept whatever the body says.
+  Replaces an invoice, its items, its taxes and its withholdings. Owner only. Same rules as create, including the withholding `subtrahend` and `422 invoice.subtrahend_currency_unavailable` when a subtrahend currency is neither the new invoice currency nor the new rate currency. `direction` is immutable: the stored value is kept whatever the body says.
 
   - `200 Invoice`; `404 invoice.not_found`.
 

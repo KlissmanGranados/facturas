@@ -67,6 +67,7 @@ pub enum ErrorCode {
     WithholdingNameRequired,
     WithholdingRateInvalid,
     WithholdingSubtrahendInvalid,
+    WithholdingSubtrahendCurrencyRequired,
     InvoiceNumberRequired,
     InvoiceDateInvalid,
     InvoiceClientInvalid,
@@ -75,7 +76,7 @@ pub enum ErrorCode {
     InvoiceExchangeRateInvalid,
     InvoiceTaxInvalid,
     InvoiceWithholdingInvalid,
-    InvoiceSubtrahendNeedsVesRate,
+    InvoiceSubtrahendCurrencyUnavailable,
     InvoiceItemsRequired,
     InvoiceQuantityInvalid,
     InvoiceUnitPriceInvalid,
@@ -160,6 +161,9 @@ impl ErrorCode {
             Self::WithholdingNameRequired => "withholding.name_required",
             Self::WithholdingRateInvalid => "withholding.rate_invalid",
             Self::WithholdingSubtrahendInvalid => "withholding.subtrahend_invalid",
+            Self::WithholdingSubtrahendCurrencyRequired => {
+                "withholding.subtrahend_currency_required"
+            }
             Self::InvoiceNumberRequired => "invoice.number_required",
             Self::InvoiceDateInvalid => "invoice.date_invalid",
             Self::InvoiceClientInvalid => "invoice.client_invalid",
@@ -168,7 +172,7 @@ impl ErrorCode {
             Self::InvoiceExchangeRateInvalid => "invoice.exchange_rate_invalid",
             Self::InvoiceTaxInvalid => "invoice.tax_invalid",
             Self::InvoiceWithholdingInvalid => "invoice.withholding_invalid",
-            Self::InvoiceSubtrahendNeedsVesRate => "invoice.subtrahend_needs_ves_rate",
+            Self::InvoiceSubtrahendCurrencyUnavailable => "invoice.subtrahend_currency_unavailable",
             Self::InvoiceItemsRequired => "invoice.items_required",
             Self::InvoiceQuantityInvalid => "invoice.quantity_invalid",
             Self::InvoiceUnitPriceInvalid => "invoice.unit_price_invalid",
@@ -268,6 +272,7 @@ impl ErrorCode {
             | Self::WithholdingNameRequired
             | Self::WithholdingRateInvalid
             | Self::WithholdingSubtrahendInvalid
+            | Self::WithholdingSubtrahendCurrencyRequired
             | Self::InvoiceNumberRequired
             | Self::InvoiceDateInvalid
             | Self::InvoiceClientInvalid
@@ -276,7 +281,7 @@ impl ErrorCode {
             | Self::InvoiceExchangeRateInvalid
             | Self::InvoiceTaxInvalid
             | Self::InvoiceWithholdingInvalid
-            | Self::InvoiceSubtrahendNeedsVesRate
+            | Self::InvoiceSubtrahendCurrencyUnavailable
             | Self::InvoiceItemsRequired
             | Self::InvoiceQuantityInvalid
             | Self::InvoiceUnitPriceInvalid
@@ -309,6 +314,7 @@ pub enum ErrorParam {
     Count,
     Email,
     Name,
+    Currency,
     Description,
     DocumentType,
     DocumentNumber,
@@ -324,6 +330,7 @@ impl ErrorParam {
             Self::Count => "count",
             Self::Email => "email",
             Self::Name => "name",
+            Self::Currency => "currency",
             Self::Description => "description",
             Self::DocumentType => "document_type",
             Self::DocumentNumber => "document_number",
