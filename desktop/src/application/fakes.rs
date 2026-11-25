@@ -29,7 +29,8 @@ pub enum Call {
     SetEmail(String),
     VerifyEmail(String),
     MfaSetup,
-    MfaEnable(String),
+    MfaEnable(String, String),
+    MfaSendDisableEmail,
     MfaDisable(String, String),
     ListUsers,
     CreateUser(String),
@@ -282,8 +283,8 @@ impl SecurityPort for FakeApi {
         })
     }
 
-    fn mfa_enable(&self, code: &str) -> AppResult<User> {
-        self.record(Call::MfaEnable(code.into()))?;
+    fn mfa_enable(&self, password: &str, code: &str) -> AppResult<User> {
+        self.record(Call::MfaEnable(password.into(), code.into()))?;
         Ok(User {
             email: Some("a@x.com".into()),
             email_verified: true,
@@ -292,8 +293,16 @@ impl SecurityPort for FakeApi {
         })
     }
 
-    fn mfa_disable(&self, password: &str, code: &str) -> AppResult<User> {
-        self.record(Call::MfaDisable(password.into(), code.into()))?;
+    fn mfa_send_disable_email(&self) -> AppResult<EmailCodeSent> {
+        self.record(Call::MfaSendDisableEmail)?;
+        Ok(EmailCodeSent {
+            email_hint: "a***@x.com".into(),
+            expires_at: "2030-01-01T00:10:00Z".into(),
+        })
+    }
+
+    fn mfa_disable(&self, password: &str, email_code: &str) -> AppResult<User> {
+        self.record(Call::MfaDisable(password.into(), email_code.into()))?;
         Ok(User {
             email: Some("a@x.com".into()),
             email_verified: true,

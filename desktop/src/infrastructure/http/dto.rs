@@ -62,9 +62,15 @@ pub struct CodeRequest<'a> {
 }
 
 #[derive(Debug, Serialize)]
-pub struct MfaDisableRequest<'a> {
+pub struct MfaEnableRequest<'a> {
     pub password: &'a str,
     pub code: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MfaDisableRequest<'a> {
+    pub password: &'a str,
+    pub email_code: &'a str,
 }
 
 #[derive(Debug, Deserialize)]

@@ -18,8 +18,9 @@ use self::dto::{
     AccountDto, AttachmentDto, ClientDto, ClientInput, CodeRequest, EmailCodeSentDto, EmailRequest,
     ErrorEnvelope, ExportDto, ExportRequest, GrantDto, GrantRequest, InvoiceDto, InvoiceInput,
     InvoiceStatusRequest, LastRateDto, LoginRequest, LoginResponse, MfaCodeRequest,
-    MfaDisableRequest, MfaSetupDto, MfaTokenRequest, NewUserRequest, NextNumberDto, RefreshRequest,
-    SettingsDto, TaxDto, TaxInput, UserDto, WithholdingDto, WithholdingInput,
+    MfaDisableRequest, MfaEnableRequest, MfaSetupDto, MfaTokenRequest, NewUserRequest,
+    NextNumberDto, RefreshRequest, SettingsDto, TaxDto, TaxInput, UserDto, WithholdingDto,
+    WithholdingInput,
 };
 use crate::application::AppError;
 use crate::application::ports::{
@@ -261,16 +262,32 @@ impl SecurityPort for HttpApi {
         })
     }
 
-    fn mfa_enable(&self, code: &str) -> AppResult<User> {
-        self.write::<_, UserDto>(Method::POST, routes::ME_MFA_ENABLE, &CodeRequest { code })
-            .map(User::from)
+    fn mfa_enable(&self, password: &str, code: &str) -> AppResult<User> {
+        self.write::<_, UserDto>(
+            Method::POST,
+            routes::ME_MFA_ENABLE,
+            &MfaEnableRequest { password, code },
+        )
+        .map(User::from)
     }
 
-    fn mfa_disable(&self, password: &str, code: &str) -> AppResult<User> {
+    fn mfa_send_disable_email(&self) -> AppResult<EmailCodeSent> {
+        let sent: EmailCodeSentDto =
+            Self::read(self.send(self.request(Method::POST, routes::ME_MFA_DISABLE_EMAIL)?)?)?;
+        Ok(EmailCodeSent {
+            email_hint: sent.email_hint,
+            expires_at: sent.expires_at,
+        })
+    }
+
+    fn mfa_disable(&self, password: &str, email_code: &str) -> AppResult<User> {
         self.write::<_, UserDto>(
             Method::POST,
             routes::ME_MFA_DISABLE,
-            &MfaDisableRequest { password, code },
+            &MfaDisableRequest {
+                password,
+                email_code,
+            },
         )
         .map(User::from)
     }

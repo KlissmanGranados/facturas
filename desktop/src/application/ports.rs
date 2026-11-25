@@ -108,8 +108,10 @@ pub trait SecurityPort {
     fn set_email(&self, email: &str) -> AppResult<User>;
     fn verify_email(&self, code: &str) -> AppResult<User>;
     fn mfa_setup(&self) -> AppResult<MfaSetup>;
-    fn mfa_enable(&self, code: &str) -> AppResult<User>;
-    fn mfa_disable(&self, password: &str, code: &str) -> AppResult<User>;
+    fn mfa_enable(&self, password: &str, code: &str) -> AppResult<User>;
+    /// Sends the code that confirms turning the second factor off.
+    fn mfa_send_disable_email(&self) -> AppResult<EmailCodeSent>;
+    fn mfa_disable(&self, password: &str, email_code: &str) -> AppResult<User>;
 }
 
 pub trait UserPort {

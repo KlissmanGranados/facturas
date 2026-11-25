@@ -529,6 +529,11 @@ define_keys! {
     SECURITY_MFA_ENABLED_TOAST = "security.mfa_enabled_toast";
     SECURITY_MFA_DISABLE = "security.mfa_disable";
     SECURITY_MFA_DISABLE_HINT = "security.mfa_disable_hint";
+    SECURITY_MFA_ENABLE_HINT = "security.mfa_enable_hint";
+    SECURITY_MFA_DISABLE_SEND = "security.mfa_disable_send";
+    SECURITY_MFA_DISABLE_RESEND = "security.mfa_disable_resend";
+    SECURITY_MFA_DISABLE_SENT = "security.mfa_disable_sent";
+    SECURITY_MFA_DISABLE_EMAIL_CODE = "security.mfa_disable_email_code";
     SECURITY_MFA_PASSWORD = "security.mfa_password";
     SECURITY_MFA_DISABLED_TOAST = "security.mfa_disabled_toast";
     SECURITY_MFA_RESET_NOTICE = "security.mfa_reset_notice";

@@ -515,7 +515,12 @@
   "security.mfa_enable": "Turn on",
   "security.mfa_enabled_toast": "Two-step verification turned on",
   "security.mfa_disable": "Turn off",
-  "security.mfa_disable_hint": "Confirm with your password and a code from your app.",
+  "security.mfa_disable_hint": "Confirm with your password and the code we will send to your email.",
+  "security.mfa_enable_hint": "To turn it on, enter your password and the 6-digit code from your app.",
+  "security.mfa_disable_send": "Send code to my email",
+  "security.mfa_disable_resend": "Resend code",
+  "security.mfa_disable_sent": "We sent a code to {email}",
+  "security.mfa_disable_email_code": "Email code",
   "security.mfa_password": "Password",
   "security.mfa_disabled_toast": "Two-step verification turned off",
   "security.mfa_reset_notice": "You recovered your account by email, so two-step verification was turned off. Set it up again."

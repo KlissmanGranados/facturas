@@ -10,6 +10,7 @@ pub const ME_EMAIL: &str = "/me/email";
 pub const ME_EMAIL_VERIFY: &str = "/me/email/verify";
 pub const ME_MFA_SETUP: &str = "/me/mfa/setup";
 pub const ME_MFA_ENABLE: &str = "/me/mfa/enable";
+pub const ME_MFA_DISABLE_EMAIL: &str = "/me/mfa/disable/email";
 pub const ME_MFA_DISABLE: &str = "/me/mfa/disable";
 pub const USERS: &str = "/users";
 pub const ACCOUNTS: &str = "/accounts";

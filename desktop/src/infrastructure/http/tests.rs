@@ -999,17 +999,38 @@ fn second_factor_setup_posts_nothing_and_reads_secret_url_and_qr() {
 fn enabling_and_disabling_the_second_factor_send_their_bodies() {
     let (address, requests) = serve(vec![json(200, USER_JSON), json(200, USER_JSON)]);
     let api = api(&address, Some("tok"), Locale::Es);
-    assert!(api.mfa_enable("123456").unwrap().mfa_enabled);
+    assert!(api.mfa_enable("secret123", "123456").unwrap().mfa_enabled);
     let enable = requests.recv().unwrap();
     assert_eq!(enable.method, "POST");
     assert_eq!(enable.target, "/api/v1/me/mfa/enable");
-    assert_eq!(body_of(&enable), serde_json::json!({"code": "123456"}));
+    assert_eq!(
+        body_of(&enable),
+        serde_json::json!({"password": "secret123", "code": "123456"})
+    );
     api.mfa_disable("secret123", "654321").unwrap();
     let disable = requests.recv().unwrap();
     assert_eq!(disable.method, "POST");
     assert_eq!(disable.target, "/api/v1/me/mfa/disable");
     assert_eq!(
         body_of(&disable),
-        serde_json::json!({"password": "secret123", "code": "654321"})
+        serde_json::json!({"password": "secret123", "email_code": "654321"})
     );
+}
+
+#[test]
+fn asking_for_the_disable_code_posts_without_a_body_and_reads_the_hint() {
+    let (address, requests) = serve(vec![json(
+        200,
+        r#"{"email_hint":"a***@example.com","expires_at":"2030-01-01T00:10:00Z"}"#,
+    )]);
+    let sent = api(&address, Some("tok"), Locale::Es)
+        .mfa_send_disable_email()
+        .unwrap();
+    assert_eq!(sent.email_hint, "a***@example.com");
+    assert_eq!(sent.expires_at, "2030-01-01T00:10:00Z");
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.target, "/api/v1/me/mfa/disable/email");
+    assert_eq!(bearer(&request), Some("Bearer tok"));
+    assert!(request.body.is_empty());
 }

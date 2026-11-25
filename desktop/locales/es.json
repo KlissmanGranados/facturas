@@ -515,7 +515,12 @@
   "security.mfa_enable": "Activar",
   "security.mfa_enabled_toast": "Verificación en dos pasos activada",
   "security.mfa_disable": "Desactivar",
-  "security.mfa_disable_hint": "Confirma con tu contraseña y un código de tu aplicación.",
+  "security.mfa_disable_hint": "Confirma con tu contraseña y el código que te enviaremos a tu correo.",
+  "security.mfa_enable_hint": "Para activarla, ingresa tu contraseña y el código de 6 dígitos de tu aplicación.",
+  "security.mfa_disable_send": "Enviar código a mi correo",
+  "security.mfa_disable_resend": "Reenviar código",
+  "security.mfa_disable_sent": "Enviamos un código a {email}",
+  "security.mfa_disable_email_code": "Código del correo",
   "security.mfa_password": "Contraseña",
   "security.mfa_disabled_toast": "Verificación en dos pasos desactivada",
   "security.mfa_reset_notice": "Recuperaste tu cuenta con el correo, así que la verificación en dos pasos quedó desactivada. Vuelve a configurarla."

@@ -27,6 +27,7 @@ struct Actions {
     enable: bool,
     start_disable: bool,
     cancel_disable: bool,
+    send_disable_code: bool,
     disable: bool,
 }
 
@@ -240,6 +241,17 @@ impl FacturadorApp {
             }
         });
         ui.add_space(SPACE_MD);
+        ui.label(RichText::new(t(keys::SECURITY_MFA_ENABLE_HINT)).color(p.text_muted));
+        ui.add_space(SPACE_SM);
+        widgets::secret_field(
+            ui,
+            &p,
+            &t(keys::SECURITY_MFA_PASSWORD),
+            &mut self.security.enable_password,
+            true,
+            FIELD_WIDTH,
+        );
+        ui.add_space(SPACE_SM);
         widgets::text_field(
             ui,
             &p,
@@ -291,17 +303,41 @@ impl FacturadorApp {
             FIELD_WIDTH,
         );
         ui.add_space(SPACE_SM);
-        widgets::text_field(
-            ui,
-            &p,
-            &t(keys::SECURITY_MFA_CODE),
-            &mut self.security.disable_code,
-            CODE_HINT,
-            true,
-            FIELD_WIDTH,
-        );
-        ui.add_space(SPACE_SM);
+        if let Some(hint) = self.security.disable_sent_to.clone() {
+            ui.label(
+                RichText::new(t_with(
+                    keys::SECURITY_MFA_DISABLE_SENT,
+                    &[(keys::P_EMAIL, &hint)],
+                ))
+                .color(p.text_muted),
+            );
+            ui.add_space(SPACE_SM);
+            widgets::text_field(
+                ui,
+                &p,
+                &t(keys::SECURITY_MFA_DISABLE_EMAIL_CODE),
+                &mut self.security.disable_code,
+                CODE_HINT,
+                true,
+                FIELD_WIDTH,
+            );
+            ui.add_space(SPACE_SM);
+        }
         ui.horizontal(|ui| {
+            let send_label = if self.security.disable_sent_to.is_some() {
+                keys::SECURITY_MFA_DISABLE_RESEND
+            } else {
+                keys::SECURITY_MFA_DISABLE_SEND
+            };
+            if ui
+                .add_enabled(
+                    self.security.can_send_disable_code(),
+                    widgets::secondary_button(&p, &t(send_label)),
+                )
+                .clicked()
+            {
+                actions.send_disable_code = true;
+            }
             if ui
                 .add_enabled(
                     self.security.can_disable(),
@@ -364,7 +400,9 @@ impl FacturadorApp {
             self.security.mark_copied();
         }
         if a.enable {
-            let result = self.security_service.enable(&self.security.mfa_code);
+            let result = self
+                .security_service
+                .enable(&self.security.enable_password, &self.security.mfa_code);
             if let Some(user) = self.security_result(result) {
                 self.security.mfa_enabled();
                 self.security_qr = None;
@@ -377,6 +415,12 @@ impl FacturadorApp {
         }
         if a.cancel_disable {
             self.security.cancel_disable();
+        }
+        if a.send_disable_code {
+            let result = self.security_service.send_disable_code();
+            if let Some(sent) = self.security_result(result) {
+                self.security.disable_code_sent(sent.email_hint);
+            }
         }
         if a.disable {
             let result = self
