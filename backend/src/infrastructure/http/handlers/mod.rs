@@ -3,6 +3,7 @@ pub mod attachments;
 pub mod auth;
 pub mod backups;
 pub mod clients;
+pub mod exchange_rates;
 pub mod exports;
 pub mod health;
 pub mod invoices;

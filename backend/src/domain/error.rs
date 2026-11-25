@@ -103,6 +103,8 @@ pub enum ErrorCode {
     BackupTimeInvalid,
     BackupTimezoneInvalid,
     BackupRetentionInvalid,
+    ExchangeRateCurrencyInvalid,
+    ExchangeRateSameCurrency,
     EmailTaken,
     MfaAlreadyEnabled,
     MfaNotEnabled,
@@ -208,6 +210,8 @@ impl ErrorCode {
             Self::BackupTimeInvalid => "backup.time_invalid",
             Self::BackupTimezoneInvalid => "backup.timezone_invalid",
             Self::BackupRetentionInvalid => "backup.retention_invalid",
+            Self::ExchangeRateCurrencyInvalid => "exchange_rate.currency_invalid",
+            Self::ExchangeRateSameCurrency => "exchange_rate.same_currency",
             Self::EmailTaken => "email.taken",
             Self::MfaAlreadyEnabled => "mfa.already_enabled",
             Self::MfaNotEnabled => "mfa.not_enabled",
@@ -319,6 +323,8 @@ impl ErrorCode {
             | Self::BackupTimeInvalid
             | Self::BackupTimezoneInvalid
             | Self::BackupRetentionInvalid
+            | Self::ExchangeRateCurrencyInvalid
+            | Self::ExchangeRateSameCurrency
             | Self::MfaEmailUnverified
             | Self::MfaEmailLocked
             | Self::EmailInvalid

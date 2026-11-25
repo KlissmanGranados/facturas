@@ -1,0 +1,35 @@
+meta {
+  name: Get exchange rate suggestion
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/exchange-rates/suggestion?from=USD&to=VES
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  A suggested, reference-only exchange rate. Any signed-in user. `from` is the rate (reference) currency and `to` the invoice currency; `rate` is units of `to` per 1 `from` (same direction as `invoices.exchange_rate`). Pairs that include `VES` come from the BCV (https://www.bcv.org.ve/, USD, EUR, CNY, RUB and TRY); all other pairs come from Frankfurter (ECB data). Codes are case-insensitive and returned uppercase.
+
+  Results are cached in memory for 300 seconds per source and pair. A failure is never cached and an expired value is never returned.
+
+  - `200` suggestion available: `{ "available": true, "from", "to", "rate", "source", "source_url", "fetched_at" (RFC 3339), "is_suggested": true, "disclaimer" }`.
+  - `200` suggestion not available: `{ "available": false, "from", "to", "reason": "source_unavailable" | "unsupported_pair", "disclaimer" }`. The client leaves the rate empty for manual entry.
+  - `422 exchange_rate.currency_invalid`: `from` or `to` is not 3 letters (or is missing).
+  - `422 exchange_rate.same_currency`: `from` and `to` are the same currency.
+  - `401 auth.token_missing` / `auth.token_invalid` without a valid session.
+
+  `disclaimer` (English) must be shown whenever a suggested rate is displayed: the value is suggested and reference-only, may differ from or lag behind the market or the official publication, and the user must verify or adjust it before applying it.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

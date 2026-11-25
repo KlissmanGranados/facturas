@@ -6,6 +6,9 @@ use base64::engine::general_purpose::STANDARD;
 
 use crate::application::users::AdminBootstrap;
 use crate::domain::settings::Language;
+use crate::infrastructure::exchange_rates::{
+    DEFAULT_BCV_URL, DEFAULT_FRANKFURTER_URL, DEFAULT_TIMEOUT_SECONDS,
+};
 use crate::infrastructure::mail::{SmtpConfig, SmtpTls};
 use crate::infrastructure::security::totp::KEY_BYTES;
 
@@ -22,6 +25,9 @@ pub const ENV_EXPORTS_DIR: &str = "EXPORTS_DIR";
 pub const ENV_BACKUPS_DIR: &str = "BACKUPS_DIR";
 pub const ENV_PG_DUMP_PATH: &str = "PG_DUMP_PATH";
 pub const ENV_BACKUP_TIMEOUT_MINUTES: &str = "BACKUP_TIMEOUT_MINUTES";
+pub const ENV_BCV_RATES_URL: &str = "BCV_RATES_URL";
+pub const ENV_FRANKFURTER_URL: &str = "FRANKFURTER_URL";
+pub const ENV_EXCHANGE_RATE_TIMEOUT_SECONDS: &str = "EXCHANGE_RATE_TIMEOUT_SECONDS";
 pub const ENV_MAX_UPLOAD_BYTES: &str = "MAX_UPLOAD_BYTES";
 pub const ENV_DEFAULT_LOCALE: &str = "DEFAULT_LOCALE";
 pub const ENV_MFA_ENCRYPTION_KEY: &str = "MFA_ENCRYPTION_KEY";
@@ -76,6 +82,12 @@ pub struct Config {
     pub pg_dump_path: PathBuf,
     /// Longest a backup may run before it is killed and failed.
     pub backup_timeout_minutes: u64,
+    /// Page the BCV rates are read from.
+    pub bcv_rates_url: String,
+    /// Base URL of the Frankfurter API.
+    pub frankfurter_url: String,
+    /// Longest one exchange-rate request may take.
+    pub exchange_rate_timeout_seconds: u64,
     pub max_upload_bytes: usize,
     pub default_locale: Language,
     pub admin: Option<AdminBootstrap>,
@@ -99,6 +111,12 @@ impl std::fmt::Debug for Config {
             .field("backups_dir", &self.backups_dir)
             .field("pg_dump_path", &self.pg_dump_path)
             .field("backup_timeout_minutes", &self.backup_timeout_minutes)
+            .field("bcv_rates_url", &self.bcv_rates_url)
+            .field("frankfurter_url", &self.frankfurter_url)
+            .field(
+                "exchange_rate_timeout_seconds",
+                &self.exchange_rate_timeout_seconds,
+            )
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("default_locale", &self.default_locale)
             .field("admin", &self.admin)
@@ -167,6 +185,24 @@ impl Config {
                 .filter(|minutes| *minutes > 0)
                 .ok_or(ConfigError::Invalid(ENV_BACKUP_TIMEOUT_MINUTES))?,
             None => DEFAULT_BACKUP_TIMEOUT_MINUTES,
+        };
+        let url = |name: &'static str, default: &str| match get(name) {
+            Some(value) => reqwest::Url::parse(value)
+                .ok()
+                .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+                .map(|_| value.to_string())
+                .ok_or(ConfigError::Invalid(name)),
+            None => Ok(default.to_string()),
+        };
+        let bcv_rates_url = url(ENV_BCV_RATES_URL, DEFAULT_BCV_URL)?;
+        let frankfurter_url = url(ENV_FRANKFURTER_URL, DEFAULT_FRANKFURTER_URL)?;
+        let exchange_rate_timeout_seconds = match get(ENV_EXCHANGE_RATE_TIMEOUT_SECONDS) {
+            Some(value) => value
+                .parse::<u64>()
+                .ok()
+                .filter(|seconds| *seconds > 0)
+                .ok_or(ConfigError::Invalid(ENV_EXCHANGE_RATE_TIMEOUT_SECONDS))?,
+            None => DEFAULT_TIMEOUT_SECONDS,
         };
         let max_upload_bytes = match get(ENV_MAX_UPLOAD_BYTES) {
             Some(value) => value
@@ -253,6 +289,9 @@ impl Config {
             backups_dir: PathBuf::from(get(ENV_BACKUPS_DIR).unwrap_or(DEFAULT_BACKUPS_DIR)),
             pg_dump_path: PathBuf::from(get(ENV_PG_DUMP_PATH).unwrap_or(DEFAULT_PG_DUMP_PATH)),
             backup_timeout_minutes,
+            bcv_rates_url,
+            frankfurter_url,
+            exchange_rate_timeout_seconds,
             max_upload_bytes,
             default_locale,
             admin,
@@ -295,6 +334,9 @@ mod tests {
         assert_eq!(config.exports_dir, PathBuf::from("./storage/exports"));
         assert_eq!(config.backups_dir, PathBuf::from("./storage/backups"));
         assert_eq!(config.pg_dump_path, PathBuf::from("pg_dump"));
+        assert_eq!(config.bcv_rates_url, "https://www.bcv.org.ve/");
+        assert_eq!(config.frankfurter_url, "https://api.frankfurter.dev/v1");
+        assert_eq!(config.exchange_rate_timeout_seconds, 8);
         assert_eq!(config.max_upload_bytes, 10_485_760);
         assert_eq!(config.default_locale, Language::Es);
         assert!(config.admin.is_none());
@@ -470,5 +512,38 @@ mod tests {
         let admin = config.admin.unwrap();
         assert_eq!(admin.username, "root");
         assert_eq!(admin.display_name, None);
+    }
+
+    #[test]
+    fn exchange_rate_sources_are_configurable_and_validated() {
+        let base = [(ENV_DATABASE_URL, "postgres://x"), (ENV_JWT_SECRET, SECRET)];
+        let with = |extra: &[(&str, &str)]| Config::from_map(&vars(&[&base[..], extra].concat()));
+        let config = with(&[
+            (ENV_BCV_RATES_URL, "http://127.0.0.1:9000/bcv"),
+            (ENV_FRANKFURTER_URL, "http://127.0.0.1:9001"),
+            (ENV_EXCHANGE_RATE_TIMEOUT_SECONDS, "3"),
+        ])
+        .unwrap();
+        assert_eq!(config.bcv_rates_url, "http://127.0.0.1:9000/bcv");
+        assert_eq!(config.frankfurter_url, "http://127.0.0.1:9001");
+        assert_eq!(config.exchange_rate_timeout_seconds, 3);
+        for (name, value) in [
+            (ENV_BCV_RATES_URL, "not a url"),
+            (ENV_BCV_RATES_URL, "ftp://example.com"),
+            (ENV_FRANKFURTER_URL, ""),
+            (ENV_EXCHANGE_RATE_TIMEOUT_SECONDS, "0"),
+            (ENV_EXCHANGE_RATE_TIMEOUT_SECONDS, "soon"),
+        ] {
+            let result = with(&[(name, value)]);
+            if value.is_empty() {
+                assert!(result.is_ok());
+            } else {
+                assert_eq!(
+                    result.unwrap_err(),
+                    ConfigError::Invalid(name),
+                    "{name}={value}"
+                );
+            }
+        }
     }
 }

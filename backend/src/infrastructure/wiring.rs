@@ -5,9 +5,11 @@ use sqlx::PgPool;
 use crate::application::backups::BackupWorker;
 use crate::application::ports::{
     BackupArchiver, BackupFiles, BackupQueue, ExportArchiver, ExportQueue, FileStorage, Mailer,
+    RateProvider,
 };
 use crate::application::{Ports, Services};
 
+use super::exchange_rates::SystemClock;
 use super::postgres::PostgresRepositories;
 use super::security::argon::Argon2Hasher;
 use super::security::jwt::JwtTokenService;
@@ -28,6 +30,12 @@ pub struct BackupAdapters {
     pub timeout: std::time::Duration,
 }
 
+/// The adapters behind the exchange-rate sources.
+pub struct RateAdapters {
+    pub bcv: Arc<dyn RateProvider>,
+    pub frankfurter: Arc<dyn RateProvider>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn postgres_services(
     pool: PgPool,
@@ -35,6 +43,7 @@ pub fn postgres_services(
     archiver: Arc<dyn ExportArchiver>,
     queue: Arc<dyn ExportQueue>,
     backups: BackupAdapters,
+    rates: RateAdapters,
     jwt_secret: &str,
     jwt_ttl_minutes: i64,
     session_max_days: i64,
@@ -65,6 +74,9 @@ pub fn postgres_services(
         backup_files: backups.files,
         backup_archiver: backups.archiver,
         backup_queue: backups.queue,
+        bcv_rates: rates.bcv,
+        frankfurter_rates: rates.frankfurter,
+        clock: Arc::new(SystemClock),
         hasher: Arc::new(Argon2Hasher::new()),
         tokens,
         sessions: repositories.sessions,

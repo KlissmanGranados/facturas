@@ -2,6 +2,7 @@ FROM rust:1.100-slim-bookworm AS builder
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY locales ./locales
+COPY certs ./certs
 COPY src ./src
 RUN cargo build --release --locked --bin facturas-backend
 

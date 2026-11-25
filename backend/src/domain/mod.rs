@@ -3,6 +3,7 @@ pub mod attachment;
 pub mod backup;
 pub mod client;
 pub mod error;
+pub mod exchange_rate;
 pub mod export;
 pub mod invoice;
 pub mod mfa;

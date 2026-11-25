@@ -9,9 +9,9 @@ use facturas_backend::application::ports::{
     BackupRepository, ClientRepository, EmailCodeRepository, EmailMessage, ExportArchiver,
     ExportBundle, ExportQueue, ExportRepository, FileStorage, GrantRepository, InvoiceRepository,
     InvoiceView, IssuedToken, Mailer, MfaTokenClaims, NewEmailCode, NewSession, NewUserRecord,
-    PasswordHasher, SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository,
-    StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService, UploadSource,
-    UserCredentials, UserRepository, WithholdingRepository,
+    PasswordHasher, RateProvider, SecurityRecord, SecurityRepository, SessionRepository,
+    SettingsRepository, StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService,
+    UploadSource, UserCredentials, UserRepository, WithholdingRepository,
 };
 use facturas_backend::application::{Ports, Services};
 use facturas_backend::domain::access::Grant;
@@ -23,6 +23,7 @@ use facturas_backend::domain::backup::{
 };
 use facturas_backend::domain::client::{Client, ClientDraft};
 use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
+use facturas_backend::domain::exchange_rate::{RateError, RateQuote};
 use facturas_backend::domain::export::{Export, ExportState, MAX_EXPORT_ATTEMPTS, NewExport};
 use facturas_backend::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceStatus,
@@ -32,8 +33,19 @@ use facturas_backend::domain::settings::Settings;
 use facturas_backend::domain::tax::{Tax, TaxDraft};
 use facturas_backend::domain::user::{Role, User, UserSummary};
 use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
+use facturas_backend::infrastructure::exchange_rates::SystemClock;
 use facturas_backend::infrastructure::security::rate_limit::InMemoryRateLimiter;
 use facturas_backend::infrastructure::security::totp::Aes256GcmTotp;
+
+/// A rate source that never answers: these tests do not use exchange rates.
+pub struct NoRates;
+
+#[async_trait]
+impl RateProvider for NoRates {
+    async fn fetch(&self, _from: &str, _to: &str) -> Result<RateQuote, RateError> {
+        Err(RateError::SourceUnavailable)
+    }
+}
 
 const HASH_PREFIX: &str = "hashed:";
 const TOKEN_PREFIX: &str = "token-";
@@ -98,6 +110,9 @@ impl Memory {
             backup_files: backups.files(),
             backup_archiver: backups.archiver(),
             backup_queue: backups.queue(),
+            bcv_rates: Arc::new(NoRates),
+            frankfurter_rates: Arc::new(NoRates),
+            clock: Arc::new(SystemClock),
             hasher: shared.clone(),
             tokens: shared.clone(),
             sessions: shared.clone(),

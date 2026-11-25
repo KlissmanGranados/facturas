@@ -16,9 +16,10 @@ use async_trait::async_trait;
 use facturas_backend::application::Services;
 use facturas_backend::application::ports::{
     ArchiveSummary, BackupArchiver, EmailMessage, Mailer, NewUserRecord, PasswordHasher,
-    UserRepository,
+    RateProvider, UserRepository,
 };
 use facturas_backend::domain::error::DomainResult;
+use facturas_backend::domain::exchange_rate::{RateError, RateQuote};
 use facturas_backend::domain::settings::Language;
 use facturas_backend::domain::user::{Role, User};
 use facturas_backend::infrastructure::backup::files::LocalBackupFiles;
@@ -33,7 +34,7 @@ use facturas_backend::infrastructure::postgres::{connect, migrate};
 use facturas_backend::infrastructure::security::argon::Argon2Hasher;
 use facturas_backend::infrastructure::storage::local::LocalFileStorage;
 use facturas_backend::infrastructure::wiring::{
-    BackupAdapters, SecurityOptions, postgres_services,
+    BackupAdapters, RateAdapters, SecurityOptions, postgres_services,
 };
 
 pub const TEST_DATABASE_URL: &str = "TEST_DATABASE_URL";
@@ -152,7 +153,48 @@ impl Default for AppOptions {
     }
 }
 
+/// A rate source the tests steer: it answers with `outcome` and counts calls.
+pub struct FakeRates {
+    pub outcome: Mutex<Result<f64, RateError>>,
+    pub calls: std::sync::atomic::AtomicUsize,
+}
+
+impl FakeRates {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            outcome: Mutex::new(Err(RateError::SourceUnavailable)),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    pub fn answer(&self, outcome: Result<f64, RateError>) {
+        *self.outcome.lock().unwrap() = outcome;
+    }
+
+    pub fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl RateProvider for FakeRates {
+    async fn fetch(&self, from: &str, to: &str) -> Result<RateQuote, RateError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let rate = (*self.outcome.lock().unwrap())?;
+        Ok(RateQuote {
+            from: from.to_string(),
+            to: to.to_string(),
+            rate,
+            source: "Fake source".to_string(),
+            source_url: "https://rates.example/".to_string(),
+            fetched_at: chrono::Utc::now(),
+        })
+    }
+}
+
 pub struct TestApp {
+    pub bcv: Arc<FakeRates>,
+    pub frankfurter: Arc<FakeRates>,
     pub mailer: Arc<FakeMailer>,
     pub router: Router,
     pub pool: PgPool,
@@ -233,6 +275,8 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
             .await
             .expect("backups dir"),
     );
+    let bcv = FakeRates::new();
+    let frankfurter = FakeRates::new();
     let services = Arc::new(
         postgres_services(
             pool.clone(),
@@ -244,6 +288,10 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
                 archiver: Arc::new(FakeArchiver),
                 queue: Arc::new(BackupNotifyQueue::default()),
                 timeout: std::time::Duration::from_secs(120 * 60),
+            },
+            RateAdapters {
+                bcv: bcv.clone(),
+                frankfurter: frankfurter.clone(),
             },
             JWT_SECRET,
             JWT_TTL_MINUTES,
@@ -265,6 +313,8 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
     };
     let prefix = Uuid::new_v4().simple().to_string()[..10].to_string();
     Some(TestApp {
+        bcv,
+        frankfurter,
         mailer,
         router: router(state, &["http://localhost:8081".to_string()]),
         pool,

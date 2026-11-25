@@ -109,6 +109,16 @@ Verificación en dos pasos y correo (todas opcionales; el backend arranca sin el
 | `SMTP_FROM` | obligatoria si hay `SMTP_HOST` | Remitente, p. ej. `Facturador <no-reply@example.com>`. |
 | `SMTP_TLS` | `starttls` | `starttls`, `tls` (TLS implícito) o `none`. |
 
+Tasas de cambio sugeridas (todas opcionales). `GET /api/v1/exchange-rates/suggestion?from=USD&to=VES` devuelve una tasa **sugerida y referencial** (unidades de `to` por 1 `from`): el BCV (https://www.bcv.org.ve/) para pares con VES y Frankfurter (datos del BCE) para el resto. Cada tasa se guarda 5 minutos en memoria; si la fuente falla, no hay sugerencia y la tasa se ingresa a mano.
+
+| Variable | Defecto | Descripción |
+| --- | --- | --- |
+| `BCV_RATES_URL` | `https://www.bcv.org.ve/` | Página del BCV de la que se leen las tasas (USD, EUR, CNY, RUB, TRY). |
+| `FRANKFURTER_URL` | `https://api.frankfurter.dev/v1` | URL base de la API Frankfurter. |
+| `EXCHANGE_RATE_TIMEOUT_SECONDS` | `8` | Tiempo máximo de cada consulta a una fuente. Debe ser un entero positivo. |
+
+La verificación TLS siempre está activa. El BCV sirve una cadena de certificados incompleta, así que el backend confía además en el intermedio de Sectigo que firma su certificado (`backend/certs/`, válido hasta 2036-03-21); si el BCV cambia de emisor y las consultas fallan, hay que reemplazar ese archivo.
+
 Los correos (código de verificación, código de recuperación y avisos de 2FA activada/desactivada/inicio de sesión con recuperación) se envían en texto plano en el idioma de la cuenta (`es`/`en`).
 
 Con `docker compose`, el tráfico llega al backend a través de nginx, por eso el ejemplo de `.env` activa `TRUST_PROXY_HEADERS`. Sin él, todos los clientes compartirían la IP del proxy en el límite de intentos de login (5 fallos por IP y usuario cada 15 min).

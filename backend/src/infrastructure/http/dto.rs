@@ -10,6 +10,7 @@ use crate::domain::backup::{
     Backup, BackupScheduleInput, BackupSettings, format_time, weekday_name,
 };
 use crate::domain::client::{Client, ClientInput};
+use crate::domain::exchange_rate::{CurrencyPair, RateError, RateQuote};
 use crate::domain::export::Export;
 use crate::domain::invoice::{
     DATE_FORMAT, InvoiceDirection, InvoiceFilterInput, InvoiceInput, InvoiceItemInput,
@@ -953,6 +954,68 @@ impl From<Backup> for BackupDto {
             created_at: timestamp(backup.created_at),
             started_at: backup.started_at.map(timestamp),
             finished_at: backup.finished_at.map(timestamp),
+        }
+    }
+}
+
+/// Shown with every automatic suggestion (the clients display it verbatim).
+pub const RATE_DISCLAIMER: &str = "Suggested, reference-only rate. It may differ from or lag behind the market or the official publication. Verify or adjust it before applying it.";
+
+#[derive(Deserialize)]
+pub struct RateSuggestionQuery {
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub to: String,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum RateSuggestionDto {
+    Available {
+        available: bool,
+        from: String,
+        to: String,
+        rate: f64,
+        source: String,
+        source_url: String,
+        fetched_at: String,
+        is_suggested: bool,
+        disclaimer: &'static str,
+    },
+    Unavailable {
+        available: bool,
+        from: String,
+        to: String,
+        reason: &'static str,
+        disclaimer: &'static str,
+    },
+}
+
+impl RateSuggestionDto {
+    pub fn available(quote: RateQuote) -> Self {
+        Self::Available {
+            available: true,
+            from: quote.from,
+            to: quote.to,
+            rate: quote.rate,
+            source: quote.source,
+            source_url: quote.source_url,
+            fetched_at: quote
+                .fetched_at
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            is_suggested: true,
+            disclaimer: RATE_DISCLAIMER,
+        }
+    }
+
+    pub fn unavailable(pair: &CurrencyPair, error: RateError) -> Self {
+        Self::Unavailable {
+            available: false,
+            from: pair.from().to_string(),
+            to: pair.to().to_string(),
+            reason: error.as_str(),
+            disclaimer: RATE_DISCLAIMER,
         }
     }
 }

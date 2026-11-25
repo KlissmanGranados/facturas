@@ -96,5 +96,7 @@
   "backup.day_of_month_invalid": "El día del mes debe estar entre 1 y 28",
   "backup.time_invalid": "La hora no es válida (use HH:MM)",
   "backup.timezone_invalid": "La zona horaria no es un nombre IANA válido (por ejemplo America/Caracas)",
-  "backup.retention_invalid": "La cantidad de respaldos a conservar debe estar entre 1 y 365"
+  "backup.retention_invalid": "La cantidad de respaldos a conservar debe estar entre 1 y 365",
+  "exchange_rate.currency_invalid": "Los códigos de moneda deben tener exactamente 3 letras (por ejemplo USD)",
+  "exchange_rate.same_currency": "Las monedas de origen y destino deben ser distintas"
 }

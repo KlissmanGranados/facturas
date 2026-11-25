@@ -3,6 +3,7 @@ pub mod attachments;
 pub mod auth;
 pub mod backups;
 pub mod clients;
+pub mod exchange_rates;
 pub mod exports;
 pub mod grants;
 pub mod invoices;
@@ -21,16 +22,17 @@ use attachments::AttachmentService;
 use auth::AuthService;
 use backups::{BackupService, BackupWorker};
 use clients::ClientService;
+use exchange_rates::ExchangeRateService;
 use exports::{ExportService, ExportWorker};
 use grants::GrantService;
 use invoices::InvoiceService;
 use mfa::MfaService;
 use ports::{
     AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue, BackupRepository,
-    ClientRepository, EmailCodeRepository, ExportArchiver, ExportQueue, ExportRepository,
+    ClientRepository, Clock, EmailCodeRepository, ExportArchiver, ExportQueue, ExportRepository,
     FileStorage, GrantRepository, InvoiceRepository, Mailer, PasswordHasher, RateLimiter,
-    SecurityRepository, SessionRepository, SettingsRepository, TaxRepository, TokenService,
-    TotpEngine, UserRepository, WithholdingRepository,
+    RateProvider, SecurityRepository, SessionRepository, SettingsRepository, TaxRepository,
+    TokenService, TotpEngine, UserRepository, WithholdingRepository,
 };
 use settings::SettingsService;
 use taxes::TaxService;
@@ -55,6 +57,9 @@ pub struct Ports {
     pub backup_files: Arc<dyn BackupFiles>,
     pub backup_archiver: Arc<dyn BackupArchiver>,
     pub backup_queue: Arc<dyn BackupQueue>,
+    pub bcv_rates: Arc<dyn RateProvider>,
+    pub frankfurter_rates: Arc<dyn RateProvider>,
+    pub clock: Arc<dyn Clock>,
     pub hasher: Arc<dyn PasswordHasher>,
     pub tokens: Arc<dyn TokenService>,
     pub sessions: Arc<dyn SessionRepository>,
@@ -82,6 +87,7 @@ pub struct Services {
     pub export_worker: Arc<ExportWorker>,
     pub backups: BackupService,
     pub backup_worker: Arc<BackupWorker>,
+    pub exchange_rates: ExchangeRateService,
 }
 
 impl Services {
@@ -157,6 +163,11 @@ impl Services {
                 ports.backup_archiver.clone(),
                 ports.backup_files.clone(),
             )),
+            exchange_rates: ExchangeRateService::new(
+                ports.bcv_rates.clone(),
+                ports.frankfurter_rates.clone(),
+                ports.clock.clone(),
+            ),
             access,
         }
     }

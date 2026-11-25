@@ -1,5 +1,6 @@
 pub mod backup;
 pub mod config;
+pub mod exchange_rates;
 pub mod export;
 pub mod http;
 pub mod i18n;

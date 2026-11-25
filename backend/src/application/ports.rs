@@ -8,6 +8,7 @@ use crate::domain::attachment::{Attachment, NewAttachment, StoredAttachment, Upl
 use crate::domain::backup::{Backup, BackupSchedule, BackupSettings};
 use crate::domain::client::{Client, ClientDraft};
 use crate::domain::error::{DomainResult, ErrorCode};
+use crate::domain::exchange_rate::{RateError, RateQuote};
 use crate::domain::export::{Export, NewExport};
 use crate::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceStatus,
@@ -604,4 +605,17 @@ pub trait BackupFiles: Send + Sync {
 /// Wakes the backup worker after a manual backup was queued.
 pub trait BackupQueue: Send + Sync {
     fn wake(&self);
+}
+
+/// The current time, injectable so caches can be tested without sleeping.
+pub trait Clock: Send + Sync {
+    fn now(&self) -> DateTime<Utc>;
+}
+
+/// One external source of exchange rates.
+#[async_trait]
+pub trait RateProvider: Send + Sync {
+    /// The rate as units of `to` per 1 `from`. `from` and `to` are validated,
+    /// uppercase and different.
+    async fn fetch(&self, from: &str, to: &str) -> Result<RateQuote, RateError>;
 }

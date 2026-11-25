@@ -1,4 +1,5 @@
 mod backups;
+mod exchange_rates;
 mod mfa;
 mod support;
 

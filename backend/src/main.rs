@@ -9,6 +9,7 @@ use facturas_backend::infrastructure::backup::queue::{
     BackupNotifyQueue, POLL_INTERVAL as BACKUP_POLL_INTERVAL, spawn_backup_worker,
 };
 use facturas_backend::infrastructure::config::Config;
+use facturas_backend::infrastructure::exchange_rates::{BcvRateProvider, FrankfurterRateProvider};
 use facturas_backend::infrastructure::export::files::LocalExportArchiver;
 use facturas_backend::infrastructure::export::queue::{
     DEFAULT_POLL_INTERVAL, NotifyQueue, spawn_worker,
@@ -20,7 +21,7 @@ use facturas_backend::infrastructure::mail::{SmtpMailer, UnavailableMailer};
 use facturas_backend::infrastructure::postgres::{self, DEFAULT_MAX_CONNECTIONS};
 use facturas_backend::infrastructure::storage::local::LocalFileStorage;
 use facturas_backend::infrastructure::wiring::{
-    BackupAdapters, SecurityOptions, postgres_services,
+    BackupAdapters, RateAdapters, SecurityOptions, postgres_services,
 };
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -60,6 +61,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         config.attachments_dir.clone(),
     )?);
     let backup_queue = Arc::new(BackupNotifyQueue::default());
+    let rate_timeout = std::time::Duration::from_secs(config.exchange_rate_timeout_seconds);
+    let bcv_rates = Arc::new(BcvRateProvider::new(&config.bcv_rates_url, rate_timeout)?);
+    let frankfurter_rates = Arc::new(FrankfurterRateProvider::new(
+        &config.frankfurter_url,
+        rate_timeout,
+    )?);
     let mailer: Arc<dyn Mailer> = match &config.smtp {
         Some(smtp) => Arc::new(SmtpMailer::new(smtp)?),
         None => {
@@ -82,6 +89,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
             archiver: backup_archiver,
             queue: backup_queue.clone(),
             timeout: std::time::Duration::from_secs(config.backup_timeout_minutes * 60),
+        },
+        RateAdapters {
+            bcv: bcv_rates,
+            frankfurter: frankfurter_rates,
         },
         &config.jwt_secret,
         config.jwt_ttl_minutes,
