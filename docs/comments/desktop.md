@@ -84,6 +84,12 @@ Opening an attachment downloads its bytes and hands them to `DocumentPort::open_
 - The download is buffered in memory (the HTTP adapter reads the body, then the file is written). Streaming the body straight to disk would need a writer-based port and cleanup of partial files; the server side is already streamed.
 - Row selection lives in `ui/selection.rs` (`Selection`): ids kept in result order, master state `None`/`Partial`/`All`. A new search (filters changed) resets it; a reload of the same search keeps the ids still present.
 
+### Cobrar / Pagar (invoice direction)
+
+`InvoiceDirection` (`issued` = Cobrar, `received` = Pagar) lives in `domain/invoice.rs`; `Invoice.direction` and `Export.direction` read it from the wire (missing means issued) and `InvoiceFilter.direction` picks the list. Requests of the issued flow are unchanged: `direction` is only sent when it is `received` (query of the list and last-rate, create body, export body). `next-number` is never requested for received invoices (`InvoiceService::next_invoice_number` answers an empty string) and saving a received invoice without a number fails locally with `AppError::NumberRequired`. The dashboard balances are pure functions in `domain/invoice.rs` (`DirectionSummary`, `net_balance` = total receivable minus total payable, `monthly_totals`). In the UI the top bar has two groups (Cobrar, Pagar) with the list and the create action of each direction; the list, filters, editor, detail sheet, exports table and CSV header (`csv.supplier`) follow the direction, and a pending received invoice reads "Por pagar" (`status.to_pay`).
+
+The invoice sheet (`ui/document.rs`, `sheet_parties`) inverts the parties for received invoices like the server PDF: the supplier heads the sheet (`sheet.supplier`), the account is billed (`sheet.billed_to`) and the title is `sheet.title_received`. The dashboard's recent list mixes both directions with a type column. The desktop and web catalogs are byte-identical (`cmp` them after any change); `keys.rs` defines every catalog key, even ones only the web uses.
+
 ### Errors (`error.rs`)
 
 `AppError::Server` and `AppError::Unauthorized` carry `error.message` from the contract envelope; the UI shows it as-is. Client-side errors (`Transport`, `ReadOnly`, `NoSession`, `NothingSelected`, `UnexpectedResponse`, `LocalFile`) map to i18n keys through `message_key`.

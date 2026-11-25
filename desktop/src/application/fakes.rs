@@ -8,7 +8,8 @@ use super::ports::{
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, ExportStatus, Grant, Invoice,
-    InvoiceFilter, InvoiceStatus, Locale, NewUser, Permission, Role, Tax, User, UserSummary,
+    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, Permission, Role, Tax, User,
+    UserSummary,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -34,13 +35,13 @@ pub enum Call {
     SearchInvoices(i64, InvoiceFilter),
     GetInvoice(i64, i64),
     NextNumber(i64),
-    LastRate(i64),
+    LastRate(i64, InvoiceDirection),
     CreateInvoice(i64, Invoice),
     UpdateInvoice(i64, Invoice),
     DeleteInvoice(i64, i64),
     InvoicePdf(i64, i64),
     SetStatus(i64, i64, InvoiceStatus),
-    RequestExport(i64, Vec<i64>, String),
+    RequestExport(i64, InvoiceDirection, Vec<i64>, String),
     ListExports(i64),
     GetExport(i64, i64),
     DownloadExport(i64, i64),
@@ -51,7 +52,7 @@ pub enum Call {
     DeleteAttachment(i64, i64, i64),
     GetSettings(i64),
     PutSettings(i64),
-    ExportCsv,
+    ExportCsv(InvoiceDirection),
     SaveFile(PathBuf, Vec<u8>),
     OpenPath,
     OpenBytes(String, Vec<u8>),
@@ -279,8 +280,14 @@ impl InvoicePort for FakeApi {
         Ok(String::new())
     }
 
-    fn last_exchange_rate(&self, account_id: i64, _: &str, _: &str) -> AppResult<Option<f64>> {
-        self.record(Call::LastRate(account_id))?;
+    fn last_exchange_rate(
+        &self,
+        account_id: i64,
+        direction: InvoiceDirection,
+        _: &str,
+        _: &str,
+    ) -> AppResult<Option<f64>> {
+        self.record(Call::LastRate(account_id, direction))?;
         Ok(None)
     }
 
@@ -325,15 +332,18 @@ impl ExportPort for FakeApi {
     fn request_export(
         &self,
         account_id: i64,
+        direction: InvoiceDirection,
         invoice_ids: &[i64],
         local_timestamp: &str,
     ) -> AppResult<Export> {
         self.record(Call::RequestExport(
             account_id,
+            direction,
             invoice_ids.to_vec(),
             local_timestamp.into(),
         ))?;
         Ok(Export {
+            direction,
             invoice_count: invoice_ids.len() as i64,
             ..export(Self::CREATED_ID, ExportStatus::Processing)
         })
@@ -421,11 +431,12 @@ impl DocumentPort for FakeApi {
     fn export_csv(
         &self,
         _: &Path,
+        direction: InvoiceDirection,
         invoices: &[Invoice],
         _: &[Client],
         _: &str,
     ) -> AppResult<usize> {
-        self.record(Call::ExportCsv)?;
+        self.record(Call::ExportCsv(direction))?;
         Ok(invoices.len())
     }
 

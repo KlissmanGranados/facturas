@@ -1,7 +1,7 @@
 use crate::domain::client::{
     DOCUMENT_TYPE_ID_CARD, DOCUMENT_TYPE_NIT, DOCUMENT_TYPE_PASSPORT, DOCUMENT_TYPE_RIF,
 };
-use crate::domain::{ExportStatus, InvoiceStatus, Locale, Role};
+use crate::domain::{ExportStatus, InvoiceDirection, InvoiceStatus, Locale, Role};
 use crate::i18n::{keys, t};
 
 const CURRENCY_NAMES: [(&str, &str); 6] = [
@@ -51,6 +51,31 @@ pub fn invoice_status(status: InvoiceStatus) -> String {
     })
 }
 
+/// Status label inside a direction: a pending received invoice is "Por pagar"
+/// (to pay); every other label is shared.
+pub fn invoice_status_in(direction: InvoiceDirection, status: InvoiceStatus) -> String {
+    match (direction, status) {
+        (InvoiceDirection::Received, InvoiceStatus::Pending) => t(keys::STATUS_TO_PAY),
+        _ => invoice_status(status),
+    }
+}
+
+pub fn direction(direction: InvoiceDirection) -> String {
+    t(match direction {
+        InvoiceDirection::Issued => keys::DIRECTION_ISSUED,
+        InvoiceDirection::Received => keys::DIRECTION_RECEIVED,
+    })
+}
+
+/// Name of the invoice counterparty: client when issuing, supplier when
+/// receiving.
+pub fn counterparty(direction: InvoiceDirection) -> String {
+    t(match direction {
+        InvoiceDirection::Issued => keys::COL_CLIENT,
+        InvoiceDirection::Received => keys::COUNTERPARTY_SUPPLIER,
+    })
+}
+
 pub fn export_status(status: ExportStatus) -> String {
     t(match status {
         ExportStatus::Processing => keys::EXPORT_STATUS_PROCESSING,
@@ -95,6 +120,33 @@ mod tests {
         crate::i18n::set_locale(Locale::En);
         let english: Vec<String> = InvoiceStatus::ALL.into_iter().map(invoice_status).collect();
         assert_eq!(english, ["Pending", "Paid", "Void"]);
+        crate::i18n::set_locale(Locale::Es);
+    }
+
+    #[test]
+    fn pending_is_to_pay_only_for_received_invoices() {
+        crate::i18n::set_locale(Locale::Es);
+        let issued = InvoiceDirection::Issued;
+        let received = InvoiceDirection::Received;
+        assert_eq!(
+            invoice_status_in(issued, InvoiceStatus::Pending),
+            "Pendiente"
+        );
+        assert_eq!(
+            invoice_status_in(received, InvoiceStatus::Pending),
+            "Por pagar"
+        );
+        assert_eq!(invoice_status_in(received, InvoiceStatus::Paid), "Pagada");
+        assert_eq!(counterparty(issued), "Cliente");
+        assert_eq!(counterparty(received), "Proveedor");
+        crate::i18n::set_locale(Locale::En);
+        assert_eq!(
+            invoice_status_in(received, InvoiceStatus::Pending),
+            "To pay"
+        );
+        assert_eq!(invoice_status_in(issued, InvoiceStatus::Pending), "Pending");
+        assert_eq!(direction(received), "Payable");
+        assert_eq!(direction(issued), "Receivable");
         crate::i18n::set_locale(Locale::Es);
     }
 

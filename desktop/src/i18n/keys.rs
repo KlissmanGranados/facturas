@@ -1,6 +1,11 @@
 macro_rules! define_keys {
     ($($name:ident = $value:literal;)*) => {
-        $(pub const $name: &str = $value;)*
+        $(
+            // The catalogs are shared with the web client, so some texts are
+            // only used there.
+            #[allow(dead_code)]
+            pub const $name: &str = $value;
+        )*
         #[cfg(test)]
         pub const ALL: &[&str] = &[$($name),*];
     };
@@ -99,7 +104,6 @@ define_keys! {
     CURRENCY_VES = "currency.ves";
     DASHBOARD_AMOUNTS_IN = "dashboard.amounts_in";
     DASHBOARD_AMOUNTS_PARTIAL = "dashboard.amounts_partial";
-    DASHBOARD_CHART_TITLE = "dashboard.chart_title";
     DASHBOARD_EXPORT_ALL = "dashboard.export_all";
     DASHBOARD_EXPORT_HINT = "dashboard.export_hint";
     DASHBOARD_EXPORT_TITLE = "dashboard.export_title";
@@ -387,6 +391,50 @@ define_keys! {
     WEEKDAY_TUE = "weekday.tue";
     WEEKDAY_WED = "weekday.wed";
     YES = "yes.";
+    NAV_RECEIVABLES = "nav.receivables";
+    NAV_PAYABLES = "nav.payables";
+    NAV_RECEIVED_INVOICES = "nav.received_invoices";
+    NAV_RECORD_INVOICE = "nav.record_invoice";
+    DIRECTION_ISSUED = "direction.issued";
+    DIRECTION_RECEIVED = "direction.received";
+    COUNTERPARTY_SUPPLIER = "counterparty.supplier";
+    STATUS_TO_PAY = "status.to_pay";
+    CSV_SUPPLIER = "csv.supplier";
+    DASHBOARD_RECEIVABLE_TITLE = "dashboard.receivable_title";
+    DASHBOARD_PAYABLE_TITLE = "dashboard.payable_title";
+    DASHBOARD_NET_BALANCE = "dashboard.net_balance";
+    DASHBOARD_PENDING_RECEIVABLE = "dashboard.pending_receivable";
+    DASHBOARD_PENDING_PAYABLE = "dashboard.pending_payable";
+    DASHBOARD_MONTH_PAID_OUT = "dashboard.month_paid_out";
+    DASHBOARD_TOTAL_RECEIVED = "dashboard.total_received";
+    DASHBOARD_CHART_TITLE_BOTH = "dashboard.chart_title_both";
+    DASHBOARD_NET_HINT = "dashboard.net_hint";
+    DASHBOARD_EXPORT_ALL_PAYABLES = "dashboard.export_all_payables";
+    EDITOR_NUMBER_REQUIRED = "editor.number_required";
+    EDITOR_TITLE_NEW_RECEIVED = "editor.title_new_received";
+    EDITOR_SUBTITLE_NEW_RECEIVED = "editor.subtitle_new_received";
+    EDITOR_SELECT_SUPPLIER = "editor.select_supplier";
+    EDITOR_NO_SUPPLIERS = "editor.no_suppliers";
+    EDITOR_NEW_SUPPLIER_TIP = "editor.new_supplier_tip";
+    EDITOR_NEW_SUPPLIER = "editor.new_supplier";
+    RECEIVED_SUBTITLE = "received.subtitle";
+    INVOICES_RECEIVED_ALL = "invoices.received_all";
+    RECEIVED_EMPTY_TITLE = "received.empty_title";
+    RECEIVED_EMPTY_MESSAGE = "received.empty_message";
+    RECEIVED_FILTER_DOCUMENT = "received.filter_document";
+    FILE_EXPORT_RECEIVED = "file.export_received";
+    FILE_PDF_PREFIX_RECEIVED = "file.pdf_prefix_received";
+    EXPORTS_COL_DIRECTION = "exports.col_direction";
+    DASHBOARD_RECENT_BOTH = "dashboard.recent_both";
+    DASHBOARD_SEE_ALL_PAYABLES = "dashboard.see_all_payables";
+    COL_DIRECTION = "col.direction";
+    SUPPLIER_FALLBACK = "supplier.fallback";
+    EDITOR_NUMBER_SUPPLIER_HINT = "editor.number_supplier_hint";
+    SHEET_TITLE_RECEIVED = "sheet.title_received";
+    SHEET_SELECT_SUPPLIER = "sheet.select_supplier";
+    STATUS_RECORDED = "status.recorded";
+    SHEET_SUPPLIER = "sheet.supplier";
+    SHEET_BILLED_TO = "sheet.billed_to";
 }
 
 pub const P_CATALOG: &str = "catalog";

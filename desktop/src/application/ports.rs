@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use super::AppError;
 use crate::domain::{
-    AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceFilter,
-    InvoiceStatus, Locale, NewUser, Tax, User,
+    AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceDirection,
+    InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User,
 };
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -54,10 +54,13 @@ pub trait TaxPort {
 pub trait InvoicePort {
     fn search_invoices(&self, account_id: i64, filter: &InvoiceFilter) -> AppResult<Vec<Invoice>>;
     fn get_invoice(&self, account_id: i64, invoice_id: i64) -> AppResult<Invoice>;
+    /// Next number of the account sequence. Issued invoices only.
     fn next_invoice_number(&self, account_id: i64) -> AppResult<String>;
+    /// Last rate used between the two currencies by invoices of `direction`.
     fn last_exchange_rate(
         &self,
         account_id: i64,
+        direction: InvoiceDirection,
         currency_code: &str,
         rate_currency_code: &str,
     ) -> AppResult<Option<f64>>;
@@ -84,6 +87,7 @@ pub trait ExportPort {
     fn request_export(
         &self,
         account_id: i64,
+        direction: InvoiceDirection,
         invoice_ids: &[i64],
         local_timestamp: &str,
     ) -> AppResult<Export>;
@@ -127,6 +131,7 @@ pub trait DocumentPort {
     fn export_csv(
         &self,
         path: &Path,
+        direction: InvoiceDirection,
         invoices: &[Invoice],
         clients: &[Client],
         display_code: &str,

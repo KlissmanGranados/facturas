@@ -17,6 +17,9 @@ pub enum AppError {
     NoSession,
     /// An export was requested with no invoice selected; nothing is sent.
     NothingSelected,
+    /// A received invoice was saved without the supplier's number; nothing
+    /// is sent.
+    NumberRequired,
     UnexpectedResponse {
         status: u16,
     },
@@ -54,6 +57,7 @@ impl AppError {
             AppError::ReadOnly => (keys::ERR_READ_ONLY, None),
             AppError::NoSession => (keys::ERR_NO_SESSION, None),
             AppError::NothingSelected => (keys::INVOICES_EXPORT_NONE_SELECTED, None),
+            AppError::NumberRequired => (keys::EDITOR_NUMBER_REQUIRED, None),
             AppError::UnexpectedResponse { status } => (
                 keys::ERR_UNEXPECTED_RESPONSE,
                 Some((keys::P_STATUS, status.to_string())),

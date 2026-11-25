@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, Export, ExportStatus, Grant, Invoice,
-    InvoiceItem, InvoiceStatus, InvoiceTax, Locale, NewUser, Permission, Role, Tax, ThemeMode,
-    User, UserSummary,
+    InvoiceDirection, InvoiceItem, InvoiceStatus, InvoiceTax, Locale, NewUser, Permission, Role,
+    Tax, ThemeMode, User, UserSummary,
 };
 
 #[derive(Debug, Deserialize)]
@@ -302,6 +302,9 @@ pub struct InvoiceTaxDto {
 #[derive(Debug, Deserialize)]
 pub struct InvoiceDto {
     pub id: i64,
+    /// Missing (an older server) reads as issued.
+    #[serde(default)]
+    pub direction: String,
     pub invoice_number: String,
     pub date: String,
     pub client_id: i64,
@@ -327,6 +330,7 @@ impl From<InvoiceDto> for Invoice {
         let invoice_id = Some(dto.id);
         Invoice {
             id: invoice_id,
+            direction: InvoiceDirection::parse(&dto.direction),
             invoice_number: dto.invoice_number,
             date: dto.date,
             client_id: dto.client_id,
@@ -370,6 +374,9 @@ pub struct InvoiceStatusRequest {
 #[derive(Debug, Serialize)]
 pub struct ExportRequest<'a> {
     pub invoice_ids: &'a [i64],
+    /// Omitted for issued invoices (the server default).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<&'static str>,
     pub local_timestamp: &'a str,
 }
 
@@ -378,6 +385,8 @@ pub struct ExportRequest<'a> {
 #[derive(Debug, Deserialize)]
 pub struct ExportDto {
     pub id: i64,
+    #[serde(default)]
+    pub direction: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
     #[serde(default)]
@@ -400,6 +409,7 @@ impl From<ExportDto> for Export {
     fn from(dto: ExportDto) -> Self {
         Export {
             id: dto.id,
+            direction: InvoiceDirection::parse(dto.direction.as_deref().unwrap_or_default()),
             status: ExportStatus::parse(dto.status.as_deref().unwrap_or_default()),
             file_name: dto.file_name.unwrap_or_default(),
             invoice_count: dto.invoice_count.unwrap_or_default(),
@@ -428,6 +438,9 @@ pub struct InvoiceTaxInput<'a> {
 
 #[derive(Debug, Serialize)]
 pub struct InvoiceInput<'a> {
+    /// Omitted for issued invoices (the server default); immutable on update.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<&'static str>,
     pub invoice_number: &'a str,
     pub date: &'a str,
     pub client_id: i64,
@@ -444,6 +457,7 @@ pub struct InvoiceInput<'a> {
 impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
     fn from(invoice: &'a Invoice) -> Self {
         InvoiceInput {
+            direction: invoice.direction.wire_unless_default(),
             invoice_number: &invoice.invoice_number,
             date: &invoice.date,
             client_id: invoice.client_id,
@@ -529,6 +543,7 @@ mod tests {
             finished,
             Export {
                 id: 7,
+                direction: InvoiceDirection::Issued,
                 status: ExportStatus::Finished,
                 file_name: "facturador-20261121T153000.zip".into(),
                 invoice_count: 2,
@@ -587,6 +602,7 @@ mod tests {
     fn export_request_sends_the_ids_and_the_local_timestamp() {
         let body = serde_json::to_value(ExportRequest {
             invoice_ids: &[3, 1],
+            direction: None,
             local_timestamp: "2026-11-21T15:30:00",
         })
         .unwrap();
@@ -594,5 +610,59 @@ mod tests {
             body,
             serde_json::json!({"invoice_ids": [3, 1], "local_timestamp": "2026-11-21T15:30:00"})
         );
+    }
+
+    #[test]
+    fn received_export_request_carries_its_direction() {
+        let body = serde_json::to_value(ExportRequest {
+            invoice_ids: &[3],
+            direction: InvoiceDirection::Received.wire_unless_default(),
+            local_timestamp: "2026-11-21T15:30:00",
+        })
+        .unwrap();
+        assert_eq!(body["direction"], "received");
+    }
+
+    #[test]
+    fn export_direction_is_read_and_defaults_to_issued() {
+        assert_eq!(
+            parse(r#"{"id":1,"direction":"received"}"#).direction,
+            InvoiceDirection::Received
+        );
+        assert_eq!(parse(r#"{"id":1}"#).direction, InvoiceDirection::Issued);
+        assert_eq!(
+            parse(r#"{"id":1,"direction":null}"#).direction,
+            InvoiceDirection::Issued
+        );
+    }
+
+    fn invoice_json(direction: &str) -> String {
+        format!(
+            r#"{{"id":1,"invoice_number":"A-1","date":"2026-11-20","client_id":4,{direction}"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD"}}"#
+        )
+    }
+
+    #[test]
+    fn invoice_direction_is_read_and_missing_means_issued() {
+        let received: InvoiceDto =
+            serde_json::from_str(&invoice_json(r#""direction":"received","#)).unwrap();
+        assert_eq!(
+            Invoice::from(received).direction,
+            InvoiceDirection::Received
+        );
+        let old: InvoiceDto = serde_json::from_str(&invoice_json("")).unwrap();
+        assert_eq!(Invoice::from(old).direction, InvoiceDirection::Issued);
+    }
+
+    #[test]
+    fn invoice_input_sends_direction_only_for_received() {
+        let received = Invoice {
+            direction: InvoiceDirection::Received,
+            ..Invoice::new()
+        };
+        let body = serde_json::to_value(InvoiceInput::from(&received)).unwrap();
+        assert_eq!(body["direction"], "received");
+        let issued = serde_json::to_value(InvoiceInput::from(&Invoice::new())).unwrap();
+        assert!(issued.get("direction").is_none());
     }
 }

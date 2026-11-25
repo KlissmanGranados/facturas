@@ -8,8 +8,8 @@ use super::ports::{
 };
 use crate::domain::invoice::billable_items;
 use crate::domain::{
-    AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceFilter,
-    InvoiceItem, InvoiceStatus, NewUser, Tax, User,
+    AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceDirection,
+    InvoiceFilter, InvoiceItem, InvoiceStatus, NewUser, Tax, User,
 };
 
 /// Wall clock format sent as `local_timestamp` when requesting an export.
@@ -169,8 +169,19 @@ impl InvoiceService {
         }
     }
 
-    pub fn all(&self, account: &AccountAccess) -> AppResult<Vec<Invoice>> {
-        self.search(account, &InvoiceFilter::default())
+    /// Every invoice of one direction (Cobrar or Pagar), newest first.
+    pub fn all(
+        &self,
+        account: &AccountAccess,
+        direction: InvoiceDirection,
+    ) -> AppResult<Vec<Invoice>> {
+        self.search(
+            account,
+            &InvoiceFilter {
+                direction,
+                ..InvoiceFilter::default()
+            },
+        )
     }
 
     pub fn search(
@@ -185,18 +196,30 @@ impl InvoiceService {
         self.invoices.get_invoice(account.id(), invoice_id)
     }
 
-    pub fn next_invoice_number(&self, account: &AccountAccess) -> AppResult<String> {
-        self.invoices.next_invoice_number(account.id())
+    /// The number to pre-fill a new invoice with. Received invoices carry
+    /// the supplier's number, typed by the user: nothing is suggested and the
+    /// server is not asked.
+    pub fn next_invoice_number(
+        &self,
+        account: &AccountAccess,
+        direction: InvoiceDirection,
+    ) -> AppResult<String> {
+        if direction.suggests_number() {
+            self.invoices.next_invoice_number(account.id())
+        } else {
+            Ok(String::new())
+        }
     }
 
     pub fn last_exchange_rate(
         &self,
         account: &AccountAccess,
+        direction: InvoiceDirection,
         currency_code: &str,
         rate_currency_code: &str,
     ) -> AppResult<Option<f64>> {
         self.invoices
-            .last_exchange_rate(account.id(), currency_code, rate_currency_code)
+            .last_exchange_rate(account.id(), direction, currency_code, rate_currency_code)
     }
 
     pub fn delete(&self, account: &AccountAccess, invoice_id: i64) -> AppResult<()> {
@@ -221,6 +244,9 @@ impl InvoiceService {
         removed: &[Attachment],
     ) -> AppResult<SaveOutcome> {
         ensure_writable(account)?;
+        if invoice.direction.is_received() && invoice.invoice_number.trim().is_empty() {
+            return Err(AppError::NumberRequired);
+        }
         let mut document = Invoice {
             items: billable_items(items),
             ..invoice.clone()
@@ -309,6 +335,7 @@ impl ExportService {
     pub fn request(
         &self,
         account: &AccountAccess,
+        direction: InvoiceDirection,
         invoice_ids: &[i64],
         at: chrono::NaiveDateTime,
     ) -> AppResult<Export> {
@@ -317,7 +344,7 @@ impl ExportService {
         }
         let local_timestamp = at.format(LOCAL_TIMESTAMP_FORMAT).to_string();
         self.exports
-            .request_export(account.id(), invoice_ids, &local_timestamp)
+            .request_export(account.id(), direction, invoice_ids, &local_timestamp)
     }
 
     pub fn all(&self, account: &AccountAccess) -> AppResult<Vec<Export>> {
@@ -344,7 +371,7 @@ impl ExportService {
 mod tests {
     use super::*;
     use crate::application::fakes::{Call, FakeApi, account, attachment};
-    use crate::domain::{ExportStatus, InvoiceStatus, Permission};
+    use crate::domain::{ExportStatus, InvoiceDirection, InvoiceStatus, Permission};
 
     fn owner() -> AccountAccess {
         account(1, "ana", Permission::Owner)
@@ -400,7 +427,7 @@ mod tests {
         );
         assert!(api.calls().is_empty(), "{:?}", api.calls());
         clients.all(&shared).unwrap();
-        invoices.all(&shared).unwrap();
+        invoices.all(&shared, InvoiceDirection::Issued).unwrap();
         assert_eq!(
             api.calls(),
             vec![
@@ -574,11 +601,11 @@ mod tests {
     fn export_without_selection_never_reaches_the_server() {
         let api = Rc::new(FakeApi::default());
         assert_eq!(
-            export_service(&api).request(&owner(), &[], local_time()),
+            export_service(&api).request(&owner(), InvoiceDirection::Issued, &[], local_time()),
             Err(AppError::NothingSelected)
         );
         assert_eq!(
-            export_service(&api).request(&reader(), &[], local_time()),
+            export_service(&api).request(&reader(), InvoiceDirection::Issued, &[], local_time()),
             Err(AppError::NothingSelected)
         );
         assert!(api.calls().is_empty(), "{:?}", api.calls());
@@ -588,7 +615,7 @@ mod tests {
     fn export_request_sends_the_ids_and_local_time_even_for_readers() {
         let api = Rc::new(FakeApi::default());
         let queued = export_service(&api)
-            .request(&reader(), &[4, 9], local_time())
+            .request(&reader(), InvoiceDirection::Issued, &[4, 9], local_time())
             .unwrap();
         assert_eq!(queued.id, FakeApi::CREATED_ID);
         assert_eq!(queued.status, ExportStatus::Processing);
@@ -597,6 +624,7 @@ mod tests {
             api.calls(),
             vec![Call::RequestExport(
                 2,
+                InvoiceDirection::Issued,
                 vec![4, 9],
                 "2026-11-21T15:30:05".into()
             )]
@@ -652,17 +680,104 @@ mod tests {
         };
         api.fail_next(too_many.clone());
         assert_eq!(
-            export_service(&api).request(&owner(), &[1], local_time()),
+            export_service(&api).request(&owner(), InvoiceDirection::Issued, &[1], local_time()),
             Err(too_many)
         );
         assert_eq!(
             api.calls(),
             vec![Call::RequestExport(
                 1,
+                InvoiceDirection::Issued,
                 vec![1],
                 "2026-11-21T15:30:05".into()
             )]
         );
+    }
+
+    fn received() -> Invoice {
+        Invoice {
+            direction: InvoiceDirection::Received,
+            ..Invoice::new()
+        }
+    }
+
+    #[test]
+    fn received_invoices_need_the_suppliers_number_before_reaching_the_server() {
+        let api = Rc::new(FakeApi::default());
+        let service = invoice_service(&api);
+        let blank = Invoice {
+            invoice_number: "   ".into(),
+            ..received()
+        };
+        assert_eq!(
+            service.save(&owner(), &blank, &[item("x")], &[], &[]),
+            Err(AppError::NumberRequired)
+        );
+        assert!(api.calls().is_empty(), "{:?}", api.calls());
+        let typed = Invoice {
+            invoice_number: "A-77".into(),
+            ..received()
+        };
+        let outcome = service
+            .save(&owner(), &typed, &[item("x")], &[], &[])
+            .unwrap();
+        assert_eq!(outcome.invoice.direction, InvoiceDirection::Received);
+        assert!(matches!(api.calls()[0], Call::CreateInvoice(1, _)));
+    }
+
+    #[test]
+    fn issued_invoices_keep_leaving_the_number_check_to_the_server() {
+        let api = Rc::new(FakeApi::default());
+        invoice_service(&api)
+            .save(&owner(), &Invoice::new(), &[item("x")], &[], &[])
+            .unwrap();
+        assert!(matches!(api.calls()[0], Call::CreateInvoice(1, _)));
+    }
+
+    #[test]
+    fn next_number_is_asked_for_issued_only() {
+        let api = Rc::new(FakeApi::default());
+        let service = invoice_service(&api);
+        assert_eq!(
+            service
+                .next_invoice_number(&owner(), InvoiceDirection::Received)
+                .unwrap(),
+            ""
+        );
+        assert!(api.calls().is_empty(), "{:?}", api.calls());
+        service
+            .next_invoice_number(&owner(), InvoiceDirection::Issued)
+            .unwrap();
+        assert_eq!(api.calls(), vec![Call::NextNumber(1)]);
+    }
+
+    #[test]
+    fn lists_rates_and_exports_are_scoped_by_direction() {
+        let api = Rc::new(FakeApi::default());
+        let service = invoice_service(&api);
+        service.all(&owner(), InvoiceDirection::Received).unwrap();
+        service
+            .last_exchange_rate(&owner(), InvoiceDirection::Received, "VES", "USD")
+            .unwrap();
+        export_service(&api)
+            .request(&owner(), InvoiceDirection::Received, &[3], local_time())
+            .unwrap();
+        let calls = api.calls();
+        assert_eq!(
+            calls[0],
+            Call::SearchInvoices(
+                1,
+                InvoiceFilter {
+                    direction: InvoiceDirection::Received,
+                    ..InvoiceFilter::default()
+                }
+            )
+        );
+        assert_eq!(calls[1], Call::LastRate(1, InvoiceDirection::Received));
+        assert!(matches!(
+            &calls[2],
+            Call::RequestExport(1, InvoiceDirection::Received, ids, _) if ids == &[3]
+        ));
     }
 
     #[test]

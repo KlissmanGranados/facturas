@@ -5,7 +5,7 @@ use egui::{
 
 use super::theme::{NAV_HEIGHT, Palette, RADIUS_LG, RADIUS_MD, RADIUS_SM, SPACE_SM, SPACE_XS};
 use super::{icons, labels};
-use crate::domain::InvoiceStatus;
+use crate::domain::{InvoiceDirection, InvoiceStatus};
 use crate::i18n::{keys, t, t_with};
 
 const PILL: CornerRadius = CornerRadius::same(255);
@@ -350,14 +350,25 @@ pub enum Status {
     Draft,
     Unsaved,
     Issued,
+    /// A saved received invoice (the supplier issued it, the account records it).
+    Recorded,
 }
 
 impl Status {
+    /// Status of a saved, unchanged invoice.
+    pub fn saved(direction: InvoiceDirection) -> Self {
+        match direction {
+            InvoiceDirection::Issued => Status::Issued,
+            InvoiceDirection::Received => Status::Recorded,
+        }
+    }
+
     pub fn label(self) -> String {
         t(match self {
             Status::Draft => keys::STATUS_DRAFT,
             Status::Unsaved => keys::STATUS_UNSAVED,
             Status::Issued => keys::STATUS_ISSUED,
+            Status::Recorded => keys::STATUS_RECORDED,
         })
     }
 
@@ -365,7 +376,7 @@ impl Status {
         match self {
             Status::Draft => (p.text_muted, p.border),
             Status::Unsaved => (p.warning, p.warning_soft),
-            Status::Issued => (p.success, p.success_soft),
+            Status::Issued | Status::Recorded => (p.success, p.success_soft),
         }
     }
 }
@@ -375,22 +386,34 @@ pub fn status_badge(ui: &mut Ui, p: &Palette, status: Status) {
     badge(ui, &status.label(), fg, bg);
 }
 
-pub fn invoice_status_badge(ui: &mut Ui, p: &Palette, status: InvoiceStatus) {
+pub fn invoice_status_badge(
+    ui: &mut Ui,
+    p: &Palette,
+    direction: InvoiceDirection,
+    status: InvoiceStatus,
+) {
     let (fg, bg) = match status {
         InvoiceStatus::Pending => (p.warning, p.warning_soft),
         InvoiceStatus::Paid => (p.success, p.success_soft),
         InvoiceStatus::Void => (p.danger, p.danger_soft),
     };
-    badge(ui, &labels::invoice_status(status), fg, bg);
+    badge(ui, &labels::invoice_status_in(direction, status), fg, bg);
 }
 
 /// Radio options for every payment status inside a menu; returns the one
 /// picked when it differs from `current`.
-pub fn invoice_status_choices(ui: &mut Ui, current: InvoiceStatus) -> Option<InvoiceStatus> {
+pub fn invoice_status_choices(
+    ui: &mut Ui,
+    direction: InvoiceDirection,
+    current: InvoiceStatus,
+) -> Option<InvoiceStatus> {
     let mut picked = None;
     for status in InvoiceStatus::ALL {
         if ui
-            .radio(status == current, labels::invoice_status(status))
+            .radio(
+                status == current,
+                labels::invoice_status_in(direction, status),
+            )
             .clicked()
         {
             if status != current {

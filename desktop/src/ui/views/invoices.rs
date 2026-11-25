@@ -1,7 +1,7 @@
 use egui::{Margin, RichText, Ui};
 
 use crate::domain::format;
-use crate::domain::{Attachment, Invoice, InvoiceFilter, InvoiceStatus};
+use crate::domain::{Attachment, Invoice, InvoiceDirection, InvoiceFilter, InvoiceStatus};
 use crate::i18n::{keys, t, t_with};
 use crate::ui::app::{FacturadorApp, INLINE_SEPARATOR};
 use crate::ui::date_field::date_field;
@@ -9,7 +9,7 @@ use crate::ui::document::invoice_sheet;
 use crate::ui::selection::MasterState;
 use crate::ui::theme::{RADIUS_LG, SPACE_LG, SPACE_MD, SPACE_SM};
 use crate::ui::widgets::{self, Status};
-use crate::ui::{icons, ids};
+use crate::ui::{icons, ids, labels};
 
 const NUMBER_EXAMPLE: &str = "000123";
 const DOCUMENT_EXAMPLE: &str = "J-12345678-9";
@@ -35,41 +35,48 @@ impl FacturadorApp {
         let mut view_exports = false;
         let selected = self.invoice_selection.count();
         let writable = self.can_write();
-        widgets::page_header(
-            ui,
-            &p,
-            &t(keys::NAV_INVOICES),
-            &t(keys::INVOICES_SUBTITLE),
-            |ui| {
-                if writable {
-                    new_invoice = ui
-                        .add(widgets::primary_button(&p, &t(keys::ACTION_CREATE_INVOICE)))
-                        .clicked();
-                }
-                export = ui
-                    .add(widgets::secondary_button(
-                        &p,
-                        &icons::with_icon(icons::DOWNLOAD, &t(keys::INVOICES_EXPORT)),
-                    ))
-                    .on_hover_text(t(keys::INVOICES_EXPORT_TIP))
+        let direction = self.list_direction();
+        let (title, subtitle, create_label) = match direction {
+            InvoiceDirection::Issued => (
+                keys::NAV_INVOICES,
+                keys::INVOICES_SUBTITLE,
+                keys::ACTION_CREATE_INVOICE,
+            ),
+            InvoiceDirection::Received => (
+                keys::NAV_RECEIVED_INVOICES,
+                keys::RECEIVED_SUBTITLE,
+                keys::NAV_RECORD_INVOICE,
+            ),
+        };
+        widgets::page_header(ui, &p, &t(title), &t(subtitle), |ui| {
+            if writable {
+                new_invoice = ui
+                    .add(widgets::primary_button(&p, &t(create_label)))
                     .clicked();
-                view_exports = ui
-                    .add(widgets::secondary_button(
-                        &p,
-                        &t(keys::INVOICES_VIEW_EXPORTS),
-                    ))
-                    .clicked();
-                ui.label(
-                    RichText::new(t_with(
-                        keys::INVOICES_SELECTED,
-                        &[(keys::P_COUNT, &selected.to_string())],
-                    ))
-                    .color(p.text_muted),
-                );
-            },
-        );
+            }
+            export = ui
+                .add(widgets::secondary_button(
+                    &p,
+                    &icons::with_icon(icons::DOWNLOAD, &t(keys::INVOICES_EXPORT)),
+                ))
+                .on_hover_text(t(keys::INVOICES_EXPORT_TIP))
+                .clicked();
+            view_exports = ui
+                .add(widgets::secondary_button(
+                    &p,
+                    &t(keys::INVOICES_VIEW_EXPORTS),
+                ))
+                .clicked();
+            ui.label(
+                RichText::new(t_with(
+                    keys::INVOICES_SELECTED,
+                    &[(keys::P_COUNT, &selected.to_string())],
+                ))
+                .color(p.text_muted),
+            );
+        });
         if new_invoice {
-            self.new_invoice();
+            self.new_invoice(direction);
         }
         if export {
             self.export_selected_invoices();
@@ -115,7 +122,11 @@ impl FacturadorApp {
                 let document = widgets::text_field(
                     ui,
                     &p,
-                    &t(keys::INVOICES_FILTER_DOCUMENT),
+                    &t(if self.invoice_filter.direction.is_received() {
+                        keys::RECEIVED_FILTER_DOCUMENT
+                    } else {
+                        keys::INVOICES_FILTER_DOCUMENT
+                    }),
                     &mut self.invoice_filter.client_document,
                     &t_with(keys::HINT_EXAMPLE, &[(keys::P_VALUE, DOCUMENT_EXAMPLE)]),
                     false,
@@ -168,7 +179,10 @@ impl FacturadorApp {
             }
         });
         if clear {
-            self.invoice_filter = InvoiceFilter::default();
+            self.invoice_filter = InvoiceFilter {
+                direction: self.invoice_filter.direction,
+                ..InvoiceFilter::default()
+            };
             search = true;
         }
         if search {
@@ -180,6 +194,7 @@ impl FacturadorApp {
         let p = self.palette;
         let mut action = None;
         let filtered = self.invoice_filter.is_active();
+        let direction = self.list_direction();
         let writable = self.can_write();
         let master = self.invoice_selection.state();
         widgets::card(&p).show(ui, |ui| {
@@ -195,10 +210,10 @@ impl FacturadorApp {
                     widgets::section_title(
                         ui,
                         &p,
-                        &t(if filtered {
-                            keys::INVOICES_RESULTS
-                        } else {
-                            keys::INVOICES_ALL
+                        &t(match (filtered, direction) {
+                            (true, _) => keys::INVOICES_RESULTS,
+                            (false, InvoiceDirection::Issued) => keys::INVOICES_ALL,
+                            (false, InvoiceDirection::Received) => keys::INVOICES_RECEIVED_ALL,
                         }),
                     );
                     widgets::badge(
@@ -225,13 +240,15 @@ impl FacturadorApp {
                         &t(keys::INVOICES_EMPTY_FILTERED),
                     );
                 } else {
-                    widgets::empty_state(
-                        ui,
-                        &p,
-                        icons::DOCUMENT,
-                        &t(keys::INVOICES_EMPTY_TITLE),
-                        &t(keys::INVOICES_EMPTY_MESSAGE),
-                    );
+                    let (title, message) = match direction {
+                        InvoiceDirection::Issued => {
+                            (keys::INVOICES_EMPTY_TITLE, keys::INVOICES_EMPTY_MESSAGE)
+                        }
+                        InvoiceDirection::Received => {
+                            (keys::RECEIVED_EMPTY_TITLE, keys::RECEIVED_EMPTY_MESSAGE)
+                        }
+                    };
+                    widgets::empty_state(ui, &p, icons::DOCUMENT, &t(title), &t(message));
                 }
                 return;
             }
@@ -262,7 +279,7 @@ impl FacturadorApp {
                             }
                             widgets::th(ui, &p, &t(keys::COL_DATE));
                             widgets::th(ui, &p, &t(keys::COL_NUMBER));
-                            widgets::th(ui, &p, &t(keys::COL_CLIENT));
+                            widgets::th(ui, &p, &labels::counterparty(direction));
                             widgets::th(ui, &p, &t(keys::COL_STATUS));
                             widgets::right_cell(
                                 ui,
@@ -326,7 +343,12 @@ impl FacturadorApp {
                                     }
                                 });
                                 ui.horizontal(|ui| {
-                                    widgets::invoice_status_badge(ui, &p, invoice.status);
+                                    widgets::invoice_status_badge(
+                                        ui,
+                                        &p,
+                                        invoice.direction,
+                                        invoice.status,
+                                    );
                                     if self.invoice_status(invoice) == Status::Unsaved {
                                         widgets::status_badge(ui, &p, Status::Unsaved);
                                     }
@@ -391,6 +413,7 @@ impl FacturadorApp {
                                                         if let Some(status) =
                                                             widgets::invoice_status_choices(
                                                                 ui,
+                                                                invoice.direction,
                                                                 invoice.status,
                                                             )
                                                         {
@@ -466,7 +489,7 @@ impl FacturadorApp {
         if invoice.id.is_some() && self.editor.invoice.id == invoice.id && self.editor.is_dirty() {
             Status::Unsaved
         } else {
-            Status::Issued
+            Status::saved(invoice.direction)
         }
     }
 
@@ -502,7 +525,7 @@ impl FacturadorApp {
                             .size(20.0)
                             .strong(),
                         );
-                        widgets::invoice_status_badge(ui, &p, invoice.status);
+                        widgets::invoice_status_badge(ui, &p, invoice.direction, invoice.status);
                         if status == Status::Unsaved {
                             widgets::status_badge(ui, &p, status);
                         }
@@ -535,9 +558,11 @@ impl FacturadorApp {
                             )
                             .clicked();
                             ui.menu_button(t(keys::INVOICE_STATUS_CHANGE), |ui| {
-                                if let Some(status) =
-                                    widgets::invoice_status_choices(ui, invoice.status)
-                                {
+                                if let Some(status) = widgets::invoice_status_choices(
+                                    ui,
+                                    invoice.direction,
+                                    invoice.status,
+                                ) {
                                     new_status = Some(status);
                                 }
                             });

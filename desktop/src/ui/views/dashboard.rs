@@ -1,15 +1,26 @@
 use chrono::{Datelike, Months, NaiveDate};
-use egui::{Align2, CornerRadius, FontId, Rect, RichText, Sense, Ui, Vec2};
+use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Ui, Vec2};
 
-use crate::domain::format;
+use crate::domain::{
+    DirectionSummary, DisplayTotals, InvoiceDirection, format, monthly_totals, net_balance, recent,
+};
 use crate::i18n::{keys, t, t_with};
-use crate::ui::app::{FacturadorApp, LINE_SEPARATOR, View};
+use crate::ui::app::{FacturadorApp, LINE_SEPARATOR};
 use crate::ui::date_field::month_name;
 use crate::ui::theme::{SPACE_LG, SPACE_MD};
-use crate::ui::{icons, ids, widgets};
+use crate::ui::{icons, ids, labels, widgets};
 
 const SHORT_MONTH_CHARS: usize = 3;
 const CSV_EXTENSION: &str = "csv";
+
+/// One summary card of the dashboard.
+struct StatCard {
+    icon: &'static str,
+    label: String,
+    value: String,
+    note: Option<String>,
+    color: Color32,
+}
 
 impl FacturadorApp {
     pub(crate) fn dashboard_view(&mut self, ui: &mut Ui) {
@@ -22,86 +33,152 @@ impl FacturadorApp {
                 &today.format(format::DISPLAY_DATE_FORMAT).to_string(),
             )],
         );
-        let mut new_invoice = false;
+        let mut new_invoice = None;
         let writable = self.can_write();
         widgets::page_header(ui, &p, &t(keys::NAV_HOME), &subtitle, |ui| {
             if writable {
-                new_invoice = ui
+                if ui
+                    .add(widgets::secondary_button(&p, &t(keys::NAV_RECORD_INVOICE)))
+                    .clicked()
+                {
+                    new_invoice = Some(InvoiceDirection::Received);
+                }
+                if ui
                     .add(widgets::primary_button(&p, &t(keys::ACTION_CREATE_INVOICE)))
-                    .clicked();
+                    .clicked()
+                {
+                    new_invoice = Some(InvoiceDirection::Issued);
+                }
             }
         });
-        if new_invoice {
-            self.new_invoice();
+        if let Some(direction) = new_invoice {
+            self.new_invoice(direction);
         }
 
         let month_prefix = today.format(format::MONTH_FORMAT).to_string();
-        let month_totals = self.display_totals(
-            self.invoices
-                .iter()
-                .filter(|i| i.date.starts_with(&month_prefix)),
-        );
-        let month_count = self
-            .invoices
-            .iter()
-            .filter(|i| i.date.starts_with(&month_prefix))
-            .count();
-        let grand_totals = self.display_totals(&self.invoices);
-        let month_others = Self::others_text(&month_totals, LINE_SEPARATOR);
-        let grand_others = Self::others_text(&grand_totals, LINE_SEPARATOR);
+        let code = self.settings.currency_code.clone();
+        let receivable = DirectionSummary::of(&self.invoices, &month_prefix, &code);
+        let payable = DirectionSummary::of(&self.received_invoices, &month_prefix, &code);
+        let net = net_balance(&receivable, &payable);
 
         let width = ui.available_width();
-        let stats = [
-            (
-                icons::MONEY,
-                t(keys::DASHBOARD_MONTH_BILLED),
-                self.money(month_totals.converted),
-                month_others.as_deref(),
-                p.accent,
-            ),
-            (
-                icons::DOCUMENT,
-                t(keys::DASHBOARD_MONTH_COUNT),
-                month_count.to_string(),
-                None,
-                p.success,
-            ),
-            (
-                icons::CHART,
-                t(keys::DASHBOARD_TOTAL_BILLED),
-                self.money(grand_totals.converted),
-                grand_others.as_deref(),
-                p.warning,
-            ),
-            (
-                icons::PEOPLE,
-                t(keys::NAV_CLIENTS),
-                self.clients.len().to_string(),
-                None,
-                p.accent_hover,
-            ),
-        ];
         let per_row = if width > 980.0 { 4 } else { 2 };
-        for (i, row) in stats.chunks(per_row).enumerate() {
-            if i > 0 {
-                ui.add_space(SPACE_MD);
+        let amount_card = |app: &Self,
+                           icon: &'static str,
+                           label: String,
+                           totals: &DisplayTotals,
+                           color: Color32|
+         -> StatCard {
+            StatCard {
+                icon,
+                label,
+                value: app.money(totals.converted),
+                note: Self::others_text(totals, LINE_SEPARATOR),
+                color,
             }
-            ui.columns(per_row, |columns| {
-                for (column, (icon, label, value, note, color)) in columns.iter_mut().zip(row) {
-                    let card_width = column.available_width();
-                    widgets::stat_card(column, &p, icon, label, value, *note, *color, card_width);
-                }
-            });
-        }
+        };
+
+        widgets::section_title(ui, &p, &t(keys::DASHBOARD_RECEIVABLE_TITLE));
+        self.stat_cards(
+            ui,
+            per_row,
+            &[
+                amount_card(
+                    self,
+                    icons::MONEY,
+                    t(keys::DASHBOARD_MONTH_BILLED),
+                    &receivable.month,
+                    p.accent,
+                ),
+                StatCard {
+                    icon: icons::DOCUMENT,
+                    label: t(keys::DASHBOARD_MONTH_COUNT),
+                    value: receivable.month_count.to_string(),
+                    note: None,
+                    color: p.success,
+                },
+                amount_card(
+                    self,
+                    icons::CHART,
+                    t(keys::DASHBOARD_TOTAL_BILLED),
+                    &receivable.total,
+                    p.warning,
+                ),
+                amount_card(
+                    self,
+                    icons::MONEY,
+                    t(keys::DASHBOARD_PENDING_RECEIVABLE),
+                    &receivable.pending,
+                    p.accent_hover,
+                ),
+            ],
+        );
+        ui.add_space(SPACE_MD);
+
+        widgets::section_title(ui, &p, &t(keys::DASHBOARD_PAYABLE_TITLE));
+        self.stat_cards(
+            ui,
+            per_row,
+            &[
+                amount_card(
+                    self,
+                    icons::MONEY,
+                    t(keys::DASHBOARD_MONTH_PAID_OUT),
+                    &payable.month,
+                    p.accent,
+                ),
+                amount_card(
+                    self,
+                    icons::CHART,
+                    t(keys::DASHBOARD_TOTAL_RECEIVED),
+                    &payable.total,
+                    p.warning,
+                ),
+                amount_card(
+                    self,
+                    icons::MONEY,
+                    t(keys::DASHBOARD_PENDING_PAYABLE),
+                    &payable.pending,
+                    p.accent_hover,
+                ),
+            ],
+        );
+        ui.add_space(SPACE_MD);
+
+        self.stat_cards(
+            ui,
+            per_row,
+            &[
+                StatCard {
+                    icon: icons::CHART,
+                    label: t(keys::DASHBOARD_NET_BALANCE),
+                    value: self.money(net),
+                    note: Some(t(keys::DASHBOARD_NET_HINT)),
+                    color: if net < 0.0 { p.danger } else { p.success },
+                },
+                StatCard {
+                    icon: icons::PEOPLE,
+                    label: t(keys::NAV_CLIENTS),
+                    value: self.clients.len().to_string(),
+                    note: None,
+                    color: p.accent_hover,
+                },
+            ],
+        );
         ui.add_space(SPACE_LG);
 
         let chart_card = |app: &Self, ui: &mut Ui| {
             let card_width = ui.available_width();
             widgets::card_column(ui, &p, card_width, |ui| {
-                widgets::section_title(ui, &p, &t(keys::DASHBOARD_CHART_TITLE));
+                widgets::section_title(ui, &p, &t(keys::DASHBOARD_CHART_TITLE_BOTH));
                 let code = &app.settings.currency_code;
                 let caption = t_with(
-                    if app.invoices.iter().all(|i| i.total_in(code).is_some()) {
+                    if app
+                        .invoices
+                        .iter()
+                        .chain(&app.received_invoices)
+                        .all(|i| i.total_in(code).is_some())
+                    {
                         keys::DASHBOARD_AMOUNTS_IN
                     } else {
                         keys::DASHBOARD_AMOUNTS_PARTIAL
@@ -138,18 +215,34 @@ impl FacturadorApp {
                     });
                 },
                 |ui| {
-                    if ui
-                        .add_enabled(
-                            !self.invoices.is_empty(),
-                            widgets::secondary_button(
-                                &p,
-                                &icons::with_icon(icons::DOWNLOAD, &t(keys::DASHBOARD_EXPORT_ALL)),
-                            ),
-                        )
-                        .clicked()
-                    {
-                        let invoices = self.invoices.clone();
-                        self.export_csv(&invoices, &t(keys::FILE_EXPORT_ALL));
+                    let mut export = None;
+                    for (direction, key) in [
+                        (
+                            InvoiceDirection::Received,
+                            keys::DASHBOARD_EXPORT_ALL_PAYABLES,
+                        ),
+                        (InvoiceDirection::Issued, keys::DASHBOARD_EXPORT_ALL),
+                    ] {
+                        if ui
+                            .add_enabled(
+                                !self.invoices_of(direction).is_empty(),
+                                widgets::secondary_button(
+                                    &p,
+                                    &icons::with_icon(icons::DOWNLOAD, &t(key)),
+                                ),
+                            )
+                            .clicked()
+                        {
+                            export = Some(direction);
+                        }
+                    }
+                    if let Some(direction) = export {
+                        let invoices = self.invoices_of(direction).to_vec();
+                        let base_name = t(match direction {
+                            InvoiceDirection::Issued => keys::FILE_EXPORT_ALL,
+                            InvoiceDirection::Received => keys::FILE_EXPORT_RECEIVED,
+                        });
+                        self.export_csv(direction, &invoices, &base_name);
                     }
                 },
             );
@@ -163,18 +256,35 @@ impl FacturadorApp {
             .rev()
             .filter_map(|back| first_of_month.checked_sub_months(Months::new(back)))
             .collect();
-        let totals: Vec<f64> = months
+        let prefixes: Vec<String> = months
             .iter()
-            .map(|m| {
-                let prefix = m.format(format::MONTH_FORMAT).to_string();
-                self.invoices
-                    .iter()
-                    .filter(|i| i.date.starts_with(&prefix))
-                    .filter_map(|i| i.total_in(&self.settings.currency_code))
-                    .fold(0.0, |acc, total| crate::domain::round_money(acc + total))
-            })
+            .map(|m| m.format(format::MONTH_FORMAT).to_string())
             .collect();
-        let max = totals.iter().cloned().fold(0.0_f64, f64::max);
+        let code = &self.settings.currency_code;
+        let series = [
+            (
+                t(keys::DASHBOARD_RECEIVABLE_TITLE),
+                p.accent,
+                monthly_totals(&self.invoices, &prefixes, code),
+            ),
+            (
+                t(keys::DASHBOARD_PAYABLE_TITLE),
+                p.warning,
+                monthly_totals(&self.received_invoices, &prefixes, code),
+            ),
+        ];
+        let max = series
+            .iter()
+            .flat_map(|(_, _, totals)| totals.iter().copied())
+            .fold(0.0_f64, f64::max);
+
+        ui.horizontal(|ui| {
+            for (name, color, _) in &series {
+                ui.label(RichText::new("●").color(*color));
+                ui.label(RichText::new(name).size(12.5).color(p.text_muted));
+                ui.add_space(SPACE_MD);
+            }
+        });
 
         let height = 190.0;
         let (rect, response) =
@@ -186,39 +296,53 @@ impl FacturadorApp {
             rect.max - Vec2::new(0.0, label_h),
         );
         let slot = chart.width() / months.len() as f32;
-        let bar_w = (slot * 0.5).min(46.0);
+        let bar_w = (slot * 0.3).min(30.0);
 
         painter.line_segment(
             [chart.left_bottom(), chart.right_bottom()],
             egui::Stroke::new(1.0_f32, p.border),
         );
-        for (i, (month, total)) in months.iter().zip(&totals).enumerate() {
+        for (i, month) in months.iter().enumerate() {
             let cx = chart.left() + slot * (i as f32 + 0.5);
-            let ratio = if max > 0.0 { (total / max) as f32 } else { 0.0 };
-            let bar_h = (chart.height() * ratio).max(if *total > 0.0 { 4.0 } else { 2.0 });
-            let bar = Rect::from_min_max(
-                egui::pos2(cx - bar_w / 2.0, chart.bottom() - bar_h),
-                egui::pos2(cx + bar_w / 2.0, chart.bottom()),
-            );
             let is_current = i == months.len() - 1;
             let hovered = response
                 .hover_pos()
                 .is_some_and(|pos| (pos.x - cx).abs() < slot / 2.0);
-            let color = if is_current || hovered {
-                p.accent
-            } else {
-                p.accent.gamma_multiply(0.45)
-            };
-            painter.rect_filled(
-                bar,
-                CornerRadius {
-                    nw: 6,
-                    ne: 6,
-                    sw: 0,
-                    se: 0,
-                },
-                color,
-            );
+            for (n, (_, base, totals)) in series.iter().enumerate() {
+                let total = totals[i];
+                let ratio = if max > 0.0 { (total / max) as f32 } else { 0.0 };
+                let bar_h = (chart.height() * ratio).max(if total > 0.0 { 4.0 } else { 2.0 });
+                let offset = if n == 0 { -bar_w } else { 0.0 };
+                let bar = Rect::from_min_max(
+                    egui::pos2(cx + offset, chart.bottom() - bar_h),
+                    egui::pos2(cx + offset + bar_w, chart.bottom()),
+                );
+                let color = if is_current || hovered {
+                    *base
+                } else {
+                    base.gamma_multiply(0.45)
+                };
+                painter.rect_filled(
+                    bar,
+                    CornerRadius {
+                        nw: 6,
+                        ne: 6,
+                        sw: 0,
+                        se: 0,
+                    },
+                    color,
+                );
+                if hovered || (is_current && response.hover_pos().is_none()) {
+                    let label_x = (bar.center().x).clamp(rect.left() + 40.0, rect.right() - 40.0);
+                    painter.text(
+                        egui::pos2(label_x, bar.top() - 10.0),
+                        Align2::CENTER_CENTER,
+                        self.money(total),
+                        FontId::proportional(11.0),
+                        p.text,
+                    );
+                }
+            }
             painter.text(
                 egui::pos2(cx, rect.bottom() - label_h / 2.0),
                 Align2::CENTER_CENTER,
@@ -229,29 +353,51 @@ impl FacturadorApp {
                 FontId::proportional(12.0),
                 p.text_muted,
             );
-            if hovered || (is_current && response.hover_pos().is_none()) {
-                let label_x = cx.clamp(rect.left() + 60.0, rect.right() - 60.0);
-                painter.text(
-                    egui::pos2(label_x, bar.top() - 10.0),
-                    Align2::CENTER_CENTER,
-                    self.money(*total),
-                    FontId::proportional(12.0),
-                    p.text,
-                );
+        }
+    }
+
+    fn stat_cards(&self, ui: &mut Ui, per_row: usize, cards: &[StatCard]) {
+        let p = self.palette;
+        for (i, row) in cards.chunks(per_row).enumerate() {
+            if i > 0 {
+                ui.add_space(SPACE_MD);
             }
+            ui.columns(per_row, |columns| {
+                for (column, card) in columns.iter_mut().zip(row) {
+                    let card_width = column.available_width();
+                    widgets::stat_card(
+                        column,
+                        &p,
+                        card.icon,
+                        &card.label,
+                        &card.value,
+                        card.note.as_deref(),
+                        card.color,
+                        card_width,
+                    );
+                }
+            });
         }
     }
 
     fn recent_invoices(&mut self, ui: &mut Ui) {
         let p = self.palette;
         let mut open = None;
-        let mut see_all = false;
+        let mut see = None;
         egui::Sides::new().show(
             ui,
-            |ui| widgets::section_title(ui, &p, &t(keys::DASHBOARD_RECENT)),
-            |ui| see_all = ui.link(t(keys::DASHBOARD_SEE_ALL)).clicked(),
+            |ui| widgets::section_title(ui, &p, &t(keys::DASHBOARD_RECENT_BOTH)),
+            |ui| {
+                if ui.link(t(keys::DASHBOARD_SEE_ALL_PAYABLES)).clicked() {
+                    see = Some(InvoiceDirection::Received);
+                }
+                if ui.link(t(keys::DASHBOARD_SEE_ALL)).clicked() {
+                    see = Some(InvoiceDirection::Issued);
+                }
+            },
         );
-        if self.invoices.is_empty() {
+        let latest = recent(&self.invoices, &self.received_invoices, 6);
+        if latest.is_empty() {
             widgets::empty_state(
                 ui,
                 &p,
@@ -260,14 +406,15 @@ impl FacturadorApp {
                 &t(keys::INVOICES_EMPTY_MESSAGE),
             );
         } else {
-            let client_width = (ui.available_width() - 340.0).clamp(120.0, 320.0);
+            let client_width = (ui.available_width() - 440.0).clamp(120.0, 320.0);
             egui::Grid::new(ids::RECENT_INVOICES)
-                .num_columns(4)
+                .num_columns(5)
                 .striped(true)
                 .spacing([18.0, 10.0])
                 .min_col_width(60.0)
                 .show(ui, |ui| {
                     widgets::th(ui, &p, &t(keys::COL_DATE));
+                    widgets::th(ui, &p, &t(keys::COL_DIRECTION));
                     widgets::th(ui, &p, &t(keys::COL_NUMBER));
                     widgets::th(ui, &p, &t(keys::COL_CLIENT));
                     widgets::right_cell(
@@ -280,9 +427,12 @@ impl FacturadorApp {
                             .color(p.text_faint),
                     );
                     ui.end_row();
-                    for invoice in self.invoices.iter().take(6) {
+                    for invoice in latest {
                         ui.label(
                             RichText::new(format::display_date(&invoice.date)).color(p.text_muted),
+                        );
+                        ui.label(
+                            RichText::new(labels::direction(invoice.direction)).color(p.text_muted),
                         );
                         if ui
                             .link(RichText::new(&invoice.invoice_number).strong())
@@ -291,13 +441,9 @@ impl FacturadorApp {
                         {
                             open = invoice.id;
                         }
-                        widgets::left_cell(
-                            ui,
-                            client_width,
-                            18.0,
-                            RichText::new(self.client_label(invoice.client_id)),
-                        )
-                        .on_hover_text(self.client_label(invoice.client_id));
+                        let name = self.counterparty_label(invoice.direction, invoice.client_id);
+                        widgets::left_cell(ui, client_width, 18.0, RichText::new(&name))
+                            .on_hover_text(name);
                         widgets::right_cell(
                             ui,
                             120.0,
@@ -311,12 +457,17 @@ impl FacturadorApp {
         if let Some(id) = open {
             self.open_detail(id);
         }
-        if see_all {
-            self.navigate(View::Invoices);
+        if let Some(direction) = see {
+            self.open_invoices(direction);
         }
     }
 
-    pub(crate) fn export_csv(&mut self, invoices: &[crate::domain::Invoice], base_name: &str) {
+    pub(crate) fn export_csv(
+        &mut self,
+        direction: InvoiceDirection,
+        invoices: &[crate::domain::Invoice],
+        base_name: &str,
+    ) {
         let default_name = format!(
             "{base_name}_{}.{CSV_EXTENSION}",
             chrono::Local::now().format(format::ISO_DATE_FORMAT)
@@ -329,9 +480,13 @@ impl FacturadorApp {
         else {
             return;
         };
-        let result =
-            self.documents
-                .export_csv(&path, invoices, &self.clients, &self.settings.currency_code);
+        let result = self.documents.export_csv(
+            &path,
+            direction,
+            invoices,
+            &self.clients,
+            &self.settings.currency_code,
+        );
         if let Some(count) = self.take(result) {
             self.toast_ok(t_with(
                 keys::TOAST_EXPORTED,

@@ -419,7 +419,7 @@ const EXPORT_JSON: &str = r#"{"id":7,"status":"processing","file_name":"facturad
 fn export_request_posts_ids_and_local_time_and_parses_the_accepted_export() {
     let (address, requests) = serve(vec![json(202, EXPORT_JSON)]);
     let export = api(&address, Some("t"), Locale::En)
-        .request_export(2, &[3, 1], "2026-11-21T15:30:00")
+        .request_export(2, InvoiceDirection::Issued, &[3, 1], "2026-11-21T15:30:00")
         .unwrap();
     assert_eq!(export.id, 7);
     assert_eq!(export.status, crate::domain::ExportStatus::Processing);
@@ -451,7 +451,7 @@ fn export_errors_keep_the_server_message() {
         r#"{"error":{"code":"invoice.export_too_many","message":"Puedes exportar hasta 500 facturas a la vez."}}"#,
     )]);
     let error = api(&address, Some("t"), Locale::Es)
-        .request_export(2, &[1], "2026-11-21T15:30:00")
+        .request_export(2, InvoiceDirection::Issued, &[1], "2026-11-21T15:30:00")
         .unwrap_err();
     assert_eq!(
         error,
@@ -555,4 +555,89 @@ fn export_delete_accepts_no_content() {
     let request = requests.recv().unwrap();
     assert_eq!(request.method, "DELETE");
     assert_eq!(request.target, "/api/v1/accounts/2/exports/7");
+}
+
+#[test]
+fn received_invoice_search_sends_the_direction_and_reads_it_back() {
+    let (address, requests) = serve(vec![json(
+        200,
+        r#"[{"id":3,"direction":"received","invoice_number":"S-9","date":"2026-11-20","client_id":4,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD"}]"#,
+    )]);
+    let filter = InvoiceFilter {
+        direction: InvoiceDirection::Received,
+        invoice_number: "S-".into(),
+        ..InvoiceFilter::default()
+    };
+    let invoices = api(&address, Some("t"), Locale::Es)
+        .search_invoices(9, &filter)
+        .unwrap();
+    assert_eq!(invoices[0].direction, InvoiceDirection::Received);
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        request.target,
+        "/api/v1/accounts/9/invoices?direction=received&number=S-"
+    );
+}
+
+#[test]
+fn received_invoice_is_created_with_its_direction() {
+    let (address, requests) = serve(vec![json(
+        201,
+        r#"{"id":5,"direction":"received","invoice_number":"S-1","date":"2026-11-20","client_id":2,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD"}"#,
+    )]);
+    let invoice = Invoice {
+        direction: InvoiceDirection::Received,
+        invoice_number: "S-1".into(),
+        client_id: 2,
+        ..Invoice::new()
+    };
+    let saved = api(&address, Some("t"), Locale::Es)
+        .create_invoice(9, &invoice)
+        .unwrap();
+    assert_eq!(saved.direction, InvoiceDirection::Received);
+    let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert_eq!(body["direction"], "received");
+}
+
+#[test]
+fn last_rate_is_scoped_by_direction_only_for_received() {
+    let (address, requests) = serve(vec![
+        json(200, r#"{"exchange_rate":40.0}"#),
+        json(200, r#"{"exchange_rate":null}"#),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    assert_eq!(
+        client
+            .last_exchange_rate(9, InvoiceDirection::Issued, "VES", "USD")
+            .unwrap(),
+        Some(40.0)
+    );
+    assert_eq!(
+        client
+            .last_exchange_rate(9, InvoiceDirection::Received, "VES", "USD")
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/accounts/9/invoices/last-rate?currency_code=VES&rate_currency_code=USD"
+    );
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/accounts/9/invoices/last-rate?currency_code=VES&rate_currency_code=USD&direction=received"
+    );
+}
+
+#[test]
+fn received_export_request_posts_the_direction() {
+    let (address, requests) = serve(vec![json(
+        202,
+        r#"{"id":7,"direction":"received","status":"processing"}"#,
+    )]);
+    let export = api(&address, Some("t"), Locale::Es)
+        .request_export(2, InvoiceDirection::Received, &[3], "2026-11-21T15:30:00")
+        .unwrap();
+    assert_eq!(export.direction, InvoiceDirection::Received);
+    let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert_eq!(body["direction"], "received");
 }

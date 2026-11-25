@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use super::InvoiceDirection;
+
 pub const STATUS_PROCESSING: &str = "processing";
 pub const STATUS_FINISHED: &str = "finished";
 pub const STATUS_FAILED: &str = "failed";
@@ -55,6 +57,8 @@ impl ExportStatus {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Export {
     pub id: i64,
+    /// Which invoices the export holds (Cobrar or Pagar).
+    pub direction: InvoiceDirection,
     pub status: ExportStatus,
     pub file_name: String,
     pub invoice_count: i64,

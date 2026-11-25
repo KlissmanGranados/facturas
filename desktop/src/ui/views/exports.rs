@@ -99,13 +99,14 @@ impl FacturadorApp {
                 return;
             }
             egui::Grid::new(ids::EXPORTS_TABLE)
-                .num_columns(7)
+                .num_columns(8)
                 .striped(true)
                 .spacing([18.0, 10.0])
                 .min_col_width(60.0)
                 .show(ui, |ui| {
                     for key in [
                         keys::EXPORTS_COL_FILE,
+                        keys::EXPORTS_COL_DIRECTION,
                         keys::EXPORTS_COL_REQUESTED,
                         keys::EXPORTS_COL_INVOICES,
                         keys::EXPORTS_COL_SIZE,
@@ -118,6 +119,9 @@ impl FacturadorApp {
                     ui.end_row();
                     for export in &self.exports.list {
                         ui.label(RichText::new(&export.file_name).strong());
+                        ui.label(
+                            RichText::new(labels::direction(export.direction)).color(p.text_muted),
+                        );
                         ui.label(
                             RichText::new(format::display_local_timestamp(&export.created_at))
                                 .color(p.text_muted),

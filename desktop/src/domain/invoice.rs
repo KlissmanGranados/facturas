@@ -43,9 +43,55 @@ impl InvoiceStatus {
     }
 }
 
+/// Which way the money flows: invoices the account issues (Cobrar,
+/// receivable) or invoices a supplier sent to it (Pagar, payable). The wire
+/// values are the backend contract; a missing or unknown one reads as issued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum InvoiceDirection {
+    #[default]
+    Issued,
+    Received,
+}
+
+impl InvoiceDirection {
+    pub const ALL: [InvoiceDirection; 2] = [Self::Issued, Self::Received];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Issued => "issued",
+            Self::Received => "received",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        let value = value.trim();
+        Self::ALL
+            .into_iter()
+            .find(|direction| direction.as_str().eq_ignore_ascii_case(value))
+            .unwrap_or_default()
+    }
+
+    pub fn is_received(self) -> bool {
+        self == Self::Received
+    }
+
+    /// Wire value to send, `None` for the default (issued) so the requests of
+    /// the issued flow stay exactly what they always were.
+    pub fn wire_unless_default(self) -> Option<&'static str> {
+        self.is_received().then(|| self.as_str())
+    }
+
+    /// Only issued invoices follow the account sequence: received numbers are
+    /// the supplier's and are typed by the user.
+    pub fn suggests_number(self) -> bool {
+        !self.is_received()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Invoice {
     pub id: Option<i64>,
+    pub direction: InvoiceDirection,
     pub invoice_number: String,
     pub date: String,
     pub client_id: i64,
@@ -64,6 +110,7 @@ impl Invoice {
     pub fn new() -> Self {
         Self {
             id: None,
+            direction: InvoiceDirection::default(),
             invoice_number: String::new(),
             date: chrono::Local::now().format(ISO_DATE_FORMAT).to_string(),
             client_id: 0,
@@ -162,9 +209,239 @@ impl DisplayTotals {
     }
 }
 
+/// Balances of one direction, in the display currency.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DirectionSummary {
+    pub month: DisplayTotals,
+    pub month_count: usize,
+    pub total: DisplayTotals,
+    /// Invoices still `PENDIENTE`: to collect (issued) or to pay (received).
+    pub pending: DisplayTotals,
+}
+
+impl DirectionSummary {
+    /// `month_prefix` is `YYYY-MM`; every invoice counts for the month and
+    /// the total (as the dashboard always did), only pending ones for
+    /// `pending`.
+    pub fn of(invoices: &[Invoice], month_prefix: &str, code: &str) -> Self {
+        let in_month = || invoices.iter().filter(|i| i.date.starts_with(month_prefix));
+        Self {
+            month: DisplayTotals::of(in_month(), code),
+            month_count: in_month().count(),
+            total: DisplayTotals::of(invoices, code),
+            pending: DisplayTotals::of(
+                invoices
+                    .iter()
+                    .filter(|i| i.status == InvoiceStatus::Pending),
+                code,
+            ),
+        }
+    }
+}
+
+/// Consolidated balance: total receivable minus total payable (every status,
+/// like "total billed"), in the display currency.
+pub fn net_balance(receivable: &DirectionSummary, payable: &DirectionSummary) -> f64 {
+    super::round_money(receivable.total.converted - payable.total.converted)
+}
+
+/// The latest `limit` invoices of both directions, newest first (date, then
+/// id, descending).
+pub fn recent<'a>(
+    issued: &'a [Invoice],
+    received: &'a [Invoice],
+    limit: usize,
+) -> Vec<&'a Invoice> {
+    let mut all: Vec<&Invoice> = issued.iter().chain(received).collect();
+    all.sort_by(|a, b| (&b.date, b.id).cmp(&(&a.date, a.id)));
+    all.truncate(limit);
+    all
+}
+
+/// Total per month (`YYYY-MM` prefixes) of the invoices expressible in `code`.
+pub fn monthly_totals(invoices: &[Invoice], prefixes: &[String], code: &str) -> Vec<f64> {
+    prefixes
+        .iter()
+        .map(|prefix| {
+            invoices
+                .iter()
+                .filter(|i| i.date.starts_with(prefix.as_str()))
+                .filter_map(|i| i.total_in(code))
+                .fold(0.0, |acc, total| super::round_money(acc + total))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn flow(direction: InvoiceDirection, date: &str, status: InvoiceStatus, price: f64) -> Invoice {
+        Invoice {
+            id: Some(1),
+            direction,
+            date: date.into(),
+            status,
+            items: vec![InvoiceItem {
+                description: "x".into(),
+                quantity: 1.0,
+                unit_price: price,
+                ..InvoiceItem::new()
+            }],
+            ..Invoice::new()
+        }
+    }
+
+    #[test]
+    fn direction_wire_values_round_trip_and_unknown_is_issued() {
+        for direction in InvoiceDirection::ALL {
+            assert_eq!(InvoiceDirection::parse(direction.as_str()), direction);
+        }
+        assert_eq!(InvoiceDirection::Issued.as_str(), "issued");
+        assert_eq!(InvoiceDirection::Received.as_str(), "received");
+        assert_eq!(
+            InvoiceDirection::parse(" Received "),
+            InvoiceDirection::Received
+        );
+        assert_eq!(InvoiceDirection::parse(""), InvoiceDirection::Issued);
+        assert_eq!(InvoiceDirection::parse("other"), InvoiceDirection::Issued);
+        assert_eq!(Invoice::new().direction, InvoiceDirection::Issued);
+        assert_eq!(InvoiceDirection::Issued.wire_unless_default(), None);
+        assert_eq!(
+            InvoiceDirection::Received.wire_unless_default(),
+            Some("received")
+        );
+        assert!(InvoiceDirection::Issued.suggests_number());
+        assert!(!InvoiceDirection::Received.suggests_number());
+    }
+
+    #[test]
+    fn summary_counts_everything_but_pending_only_counts_pending() {
+        let issued = [
+            flow(
+                InvoiceDirection::Issued,
+                "2026-11-05",
+                InvoiceStatus::Pending,
+                100.0,
+            ),
+            flow(
+                InvoiceDirection::Issued,
+                "2026-11-06",
+                InvoiceStatus::Paid,
+                50.0,
+            ),
+            flow(
+                InvoiceDirection::Issued,
+                "2026-10-06",
+                InvoiceStatus::Pending,
+                10.0,
+            ),
+        ];
+        let summary = DirectionSummary::of(&issued, "2026-11", "USD");
+        assert_eq!(summary.month.converted, 150.0);
+        assert_eq!(summary.month_count, 2);
+        assert_eq!(summary.total.converted, 160.0);
+        assert_eq!(summary.pending.converted, 110.0);
+    }
+
+    #[test]
+    fn net_balance_is_total_receivable_minus_total_payable() {
+        let receivable = DirectionSummary::of(
+            &[flow(
+                InvoiceDirection::Issued,
+                "2026-11-05",
+                InvoiceStatus::Pending,
+                100.0,
+            )],
+            "2026-11",
+            "USD",
+        );
+        let payable = DirectionSummary::of(
+            &[
+                flow(
+                    InvoiceDirection::Received,
+                    "2026-11-05",
+                    InvoiceStatus::Pending,
+                    30.0,
+                ),
+                flow(
+                    InvoiceDirection::Received,
+                    "2026-11-05",
+                    InvoiceStatus::Paid,
+                    900.0,
+                ),
+            ],
+            "2026-11",
+            "USD",
+        );
+        assert_eq!(payable.total.converted, 930.0);
+        assert_eq!(payable.pending.converted, 30.0);
+        assert_eq!(net_balance(&receivable, &payable), -830.0);
+        assert_eq!(net_balance(&payable, &receivable), 830.0);
+    }
+
+    #[test]
+    fn recent_mixes_both_directions_newest_first() {
+        let with = |direction, date: &str, id| Invoice {
+            id: Some(id),
+            direction,
+            date: date.into(),
+            ..Invoice::new()
+        };
+        let issued = [
+            with(InvoiceDirection::Issued, "2026-11-10", 1),
+            with(InvoiceDirection::Issued, "2026-11-01", 2),
+        ];
+        let received = [
+            with(InvoiceDirection::Received, "2026-11-20", 3),
+            with(InvoiceDirection::Received, "2026-11-10", 4),
+        ];
+        let ids: Vec<_> = recent(&issued, &received, 3)
+            .iter()
+            .map(|i| (i.id.unwrap(), i.direction))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                (3, InvoiceDirection::Received),
+                (4, InvoiceDirection::Received),
+                (1, InvoiceDirection::Issued)
+            ]
+        );
+    }
+
+    #[test]
+    fn monthly_totals_follow_the_given_months() {
+        let invoices = [
+            flow(
+                InvoiceDirection::Received,
+                "2026-11-05",
+                InvoiceStatus::Pending,
+                30.0,
+            ),
+            flow(
+                InvoiceDirection::Received,
+                "2026-10-05",
+                InvoiceStatus::Paid,
+                20.0,
+            ),
+            flow(
+                InvoiceDirection::Received,
+                "2026-11-20",
+                InvoiceStatus::Paid,
+                5.0,
+            ),
+        ];
+        let months = [
+            "2026-10".to_string(),
+            "2026-11".to_string(),
+            "2026-12".to_string(),
+        ];
+        assert_eq!(
+            monthly_totals(&invoices, &months, "USD"),
+            vec![20.0, 35.0, 0.0]
+        );
+    }
 
     #[test]
     fn status_wire_values_round_trip_and_unknown_is_pending() {

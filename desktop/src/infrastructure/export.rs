@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 
-use crate::domain::{Client, Invoice};
+use crate::domain::{Client, Invoice, InvoiceDirection};
 use crate::i18n::{keys, t, t_with};
 
 const UTF8_BOM: &str = "\u{feff}";
@@ -10,6 +10,7 @@ const TAX_SEPARATOR: &str = " | ";
 
 pub fn export_csv(
     path: &Path,
+    direction: InvoiceDirection,
     invoices: &[Invoice],
     clients: &[Client],
     display_code: &str,
@@ -19,15 +20,19 @@ pub fn export_csv(
     }
     let mut file = std::fs::File::create(path)?;
     file.write_all(UTF8_BOM.as_bytes())?;
-    write_csv(file, invoices, clients, display_code).map_err(std::io::Error::other)?;
+    write_csv(file, direction, invoices, clients, display_code).map_err(std::io::Error::other)?;
     Ok(invoices.len())
 }
 
-fn csv_header(display_code: &str) -> Vec<String> {
+fn csv_header(direction: InvoiceDirection, display_code: &str) -> Vec<String> {
+    let counterparty = match direction {
+        InvoiceDirection::Issued => keys::CSV_CLIENT,
+        InvoiceDirection::Received => keys::CSV_SUPPLIER,
+    };
     let mut header: Vec<String> = [
         keys::CSV_NUMBER,
         keys::CSV_DATE,
-        keys::CSV_CLIENT,
+        counterparty,
         keys::CSV_DOCUMENT,
         keys::CSV_DESCRIPTION,
         keys::CSV_QUANTITY,
@@ -51,6 +56,7 @@ fn csv_header(display_code: &str) -> Vec<String> {
 
 fn write_csv<W: Write>(
     out: W,
+    direction: InvoiceDirection,
     invoices: &[Invoice],
     clients: &[Client],
     display_code: &str,
@@ -60,7 +66,7 @@ fn write_csv<W: Write>(
         .filter_map(|c| c.id.map(|id| (id, c)))
         .collect();
     let mut writer = csv::Writer::from_writer(out);
-    writer.write_record(csv_header(display_code))?;
+    writer.write_record(csv_header(direction, display_code))?;
     for invoice in invoices {
         let client = by_id.get(&invoice.client_id);
         let name = client.map(|c| c.name.as_str()).unwrap_or_default();
@@ -160,7 +166,14 @@ mod tests {
             ..invoice.clone()
         };
         let mut buffer = Vec::new();
-        write_csv(&mut buffer, &[invoice, empty], &[client], "USD").unwrap();
+        write_csv(
+            &mut buffer,
+            InvoiceDirection::Issued,
+            &[invoice, empty],
+            &[client],
+            "USD",
+        )
+        .unwrap();
         let text = String::from_utf8(buffer).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 3);
@@ -194,6 +207,7 @@ mod tests {
         let mut buffer = Vec::new();
         write_csv(
             &mut buffer,
+            InvoiceDirection::Issued,
             std::slice::from_ref(&invoice),
             std::slice::from_ref(&client),
             "VES",
@@ -205,7 +219,14 @@ mod tests {
             "{text}"
         );
         let mut buffer = Vec::new();
-        write_csv(&mut buffer, &[invoice], &[client], "USD").unwrap();
+        write_csv(
+            &mut buffer,
+            InvoiceDirection::Issued,
+            &[invoice],
+            &[client],
+            "USD",
+        )
+        .unwrap();
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains(",Total en USD,"), "{text}");
         assert!(text.contains("3480.00,EUR,0.025,VES,,"), "{text}");
@@ -216,10 +237,60 @@ mod tests {
         crate::i18n::set_locale(Locale::En);
         let (invoice, client) = sample();
         let mut buffer = Vec::new();
-        write_csv(&mut buffer, &[invoice], &[client], "USD").unwrap();
+        write_csv(
+            &mut buffer,
+            InvoiceDirection::Issued,
+            &[invoice],
+            &[client],
+            "USD",
+        )
+        .unwrap();
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.starts_with("Number,Date,Client,Document"), "{text}");
         assert!(text.contains("Total in USD,Notes"), "{text}");
+        crate::i18n::set_locale(Locale::Es);
+    }
+
+    #[test]
+    fn received_csv_only_renames_the_counterparty_header() {
+        let (invoice, client) = sample();
+        let header_of = |direction: InvoiceDirection, locale: Locale| {
+            crate::i18n::set_locale(locale);
+            let mut buffer = Vec::new();
+            write_csv(
+                &mut buffer,
+                direction,
+                std::slice::from_ref(&invoice),
+                std::slice::from_ref(&client),
+                "USD",
+            )
+            .unwrap();
+            let text = String::from_utf8(buffer).unwrap();
+            let mut lines = text.lines();
+            (
+                lines.next().unwrap().to_string(),
+                lines.next().unwrap().to_string(),
+            )
+        };
+        let (issued_header, issued_row) = header_of(InvoiceDirection::Issued, Locale::Es);
+        let (received_header, received_row) = header_of(InvoiceDirection::Received, Locale::Es);
+        assert!(issued_header.starts_with("Número,Fecha,Cliente,Documento"));
+        assert!(received_header.starts_with("Número,Fecha,Proveedor,Documento"));
+        assert_eq!(
+            issued_header.replacen("Cliente", "Proveedor", 1),
+            received_header
+        );
+        assert_eq!(issued_row, received_row);
+        let (english, _) = header_of(InvoiceDirection::Received, Locale::En);
+        assert!(
+            english.starts_with("Number,Date,Supplier,Document"),
+            "{english}"
+        );
+        let (english, _) = header_of(InvoiceDirection::Issued, Locale::En);
+        assert!(
+            english.starts_with("Number,Date,Client,Document"),
+            "{english}"
+        );
         crate::i18n::set_locale(Locale::Es);
     }
 }

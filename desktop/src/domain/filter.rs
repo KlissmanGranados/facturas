@@ -1,5 +1,10 @@
+use super::InvoiceDirection;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InvoiceFilter {
+    /// Which list is searched. Not a text filter: it never makes the filter
+    /// "active".
+    pub direction: InvoiceDirection,
     pub invoice_number: String,
     pub client_document: String,
     pub date_from: String,
@@ -32,5 +37,10 @@ mod tests {
             ..InvoiceFilter::default()
         };
         assert!(number.is_active());
+        let received = InvoiceFilter {
+            direction: InvoiceDirection::Received,
+            ..InvoiceFilter::default()
+        };
+        assert!(!received.is_active());
     }
 }

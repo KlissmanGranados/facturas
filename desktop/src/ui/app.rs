@@ -19,7 +19,8 @@ use crate::application::{
 use crate::domain::export::ReloadOutage;
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, DisplayTotals, Export, Grant, Invoice,
-    InvoiceFilter, InvoiceItem, InvoiceStatus, Locale, NewUser, Tax, ThemeMode, User,
+    InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, Locale, NewUser, Tax, ThemeMode,
+    User,
 };
 use crate::i18n::{self, keys, t, t_with};
 
@@ -43,10 +44,18 @@ pub(crate) enum View {
     Settings,
 }
 
+/// One entry of the top navigation: a plain view or a Cobrar / Pagar group
+/// whose menu holds the invoice list and the create action of a direction.
+enum NavEntry {
+    Tab(View),
+    Group(InvoiceDirection),
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum AfterDiscard {
     Go(View),
-    NewInvoice,
+    NewInvoice(InvoiceDirection),
+    OpenInvoices(InvoiceDirection),
     EditInvoice(i64),
     SwitchAccount(i64),
     Logout,
@@ -233,7 +242,10 @@ pub struct FacturadorApp {
     pub(crate) clients: Vec<Client>,
     client_index: HashMap<i64, usize>,
     pub(crate) invoice_counts: HashMap<i64, usize>,
+    /// Every issued invoice (Cobrar).
     pub(crate) invoices: Vec<Invoice>,
+    /// Every received invoice (Pagar).
+    pub(crate) received_invoices: Vec<Invoice>,
     pub(crate) taxes: Vec<Tax>,
     pub(crate) tax_usage: HashMap<i64, i64>,
     next_number: String,
@@ -318,6 +330,7 @@ impl FacturadorApp {
             client_index: HashMap::new(),
             invoice_counts: HashMap::new(),
             invoices: Vec::new(),
+            received_invoices: Vec::new(),
             taxes: Vec::new(),
             tax_usage: HashMap::new(),
             next_number: String::new(),
@@ -444,6 +457,7 @@ impl FacturadorApp {
         self.client_index.clear();
         self.invoice_counts.clear();
         self.invoices.clear();
+        self.received_invoices.clear();
         self.taxes.clear();
         self.tax_usage.clear();
         self.next_number.clear();
@@ -514,14 +528,21 @@ impl FacturadorApp {
             .enumerate()
             .filter_map(|(i, c)| c.id.map(|id| (id, i)))
             .collect();
-        let invoices = self.invoice_service.all(&account);
+        let invoices = self.invoice_service.all(&account, InvoiceDirection::Issued);
         let Some(invoices) = self.take(invoices) else {
             return;
         };
         self.invoices = invoices;
+        let received = self
+            .invoice_service
+            .all(&account, InvoiceDirection::Received);
+        let Some(received) = self.take(received) else {
+            return;
+        };
+        self.received_invoices = received;
         self.invoice_counts.clear();
         self.tax_usage.clear();
-        for invoice in &self.invoices {
+        for invoice in self.invoices.iter().chain(&self.received_invoices) {
             *self.invoice_counts.entry(invoice.client_id).or_default() += 1;
             for tax in invoice.taxes.iter().filter_map(|t| t.tax_id) {
                 *self.tax_usage.entry(tax).or_default() += 1;
@@ -533,7 +554,9 @@ impl FacturadorApp {
         };
         self.taxes = taxes;
         if account.is_writable() {
-            let next = self.invoice_service.next_invoice_number(&account);
+            let next = self
+                .invoice_service
+                .next_invoice_number(&account, InvoiceDirection::Issued);
             let Some(next) = self.take(next) else {
                 return;
             };
@@ -541,13 +564,65 @@ impl FacturadorApp {
         }
         self.run_invoice_search();
         if self.session.is_some() && !self.editor.is_editing() && !self.editor.is_dirty() {
-            self.editor = EditorState::new(self.blank_invoice());
+            self.editor = EditorState::new(self.blank_invoice(self.editor.invoice.direction));
         }
     }
 
-    pub(crate) fn blank_invoice(&self) -> Invoice {
+    /// The loaded invoices of one direction.
+    pub(crate) fn invoices_of(&self, direction: InvoiceDirection) -> &[Invoice] {
+        match direction {
+            InvoiceDirection::Issued => &self.invoices,
+            InvoiceDirection::Received => &self.received_invoices,
+        }
+    }
+
+    /// The direction (Cobrar or Pagar) the list and export views work on.
+    pub(crate) fn list_direction(&self) -> InvoiceDirection {
+        self.invoice_filter.direction
+    }
+
+    /// Points the invoice list at another direction, with fresh filters and
+    /// selection (their fields mean different things per direction).
+    pub(crate) fn set_list_direction(&mut self, direction: InvoiceDirection) {
+        if self.invoice_filter.direction == direction {
+            return;
+        }
+        self.invoice_filter = InvoiceFilter {
+            direction,
+            ..InvoiceFilter::default()
+        };
+        self.invoice_filter_error = None;
+        self.search_invoices_anew();
+    }
+
+    /// Opens the invoice list of a direction, asking before dropping a draft.
+    pub(crate) fn open_invoices(&mut self, direction: InvoiceDirection) {
+        if self.view == View::Invoices && self.list_direction() == direction {
+            return;
+        }
+        if self.session.is_none() {
+            return;
+        }
+        if self.view == View::Editor && self.editor.is_dirty() {
+            self.ask_discard(AfterDiscard::OpenInvoices(direction));
+            return;
+        }
+        self.show_invoices(direction);
+    }
+
+    fn show_invoices(&mut self, direction: InvoiceDirection) {
+        self.set_list_direction(direction);
+        self.enter_view(View::Invoices);
+    }
+
+    pub(crate) fn blank_invoice(&self, direction: InvoiceDirection) -> Invoice {
         Invoice {
-            invoice_number: self.next_number.clone(),
+            direction,
+            invoice_number: if direction.suggests_number() {
+                self.next_number.clone()
+            } else {
+                String::new()
+            },
             currency_code: self.settings.currency_code.clone(),
             currency_symbol: self.settings.currency_symbol.clone(),
             exchange_rate: 1.0,
@@ -601,6 +676,18 @@ impl FacturadorApp {
         self.client(id)
             .map(|c| c.name.clone())
             .unwrap_or_else(|| t_with(keys::CLIENT_FALLBACK, &[(keys::P_ID, &id.to_string())]))
+    }
+
+    /// Name of an invoice counterparty, with the right fallback when the
+    /// client row is gone (client for issued, supplier for received).
+    pub(crate) fn counterparty_label(&self, direction: InvoiceDirection, id: i64) -> String {
+        match (self.client(id), direction) {
+            (Some(c), _) => c.name.clone(),
+            (None, InvoiceDirection::Issued) => self.client_label(id),
+            (None, InvoiceDirection::Received) => {
+                t_with(keys::SUPPLIER_FALLBACK, &[(keys::P_ID, &id.to_string())])
+            }
+        }
     }
 
     pub(crate) fn money(&self, value: f64) -> String {
@@ -676,15 +763,15 @@ impl FacturadorApp {
         self.enter_view(view);
     }
 
-    pub(crate) fn new_invoice(&mut self) {
+    pub(crate) fn new_invoice(&mut self, direction: InvoiceDirection) {
         if !self.can_write() {
             return;
         }
         if self.editor.is_dirty() {
-            self.ask_discard(AfterDiscard::NewInvoice);
+            self.ask_discard(AfterDiscard::NewInvoice(direction));
             return;
         }
-        self.reset_editor();
+        self.reset_editor_for(direction);
         self.view = View::Editor;
     }
 
@@ -724,7 +811,11 @@ impl FacturadorApp {
     }
 
     pub(crate) fn reset_editor(&mut self) {
-        self.editor = EditorState::new(self.blank_invoice());
+        self.reset_editor_for(InvoiceDirection::Issued);
+    }
+
+    pub(crate) fn reset_editor_for(&mut self, direction: InvoiceDirection) {
+        self.editor = EditorState::new(self.blank_invoice(direction));
         self.editor_pane = EditorPane::Edit;
         self.focus_item = None;
     }
@@ -788,10 +879,12 @@ impl FacturadorApp {
                         self.detail = None;
                     }
                     let was_editing_it = self.editor.invoice.id == Some(id);
+                    let direction = self.editor.invoice.direction;
                     self.reload();
                     if was_editing_it {
                         self.reset_editor();
                         if self.view == View::Editor {
+                            self.set_list_direction(direction);
                             self.view = View::Invoices;
                         }
                     }
@@ -821,10 +914,15 @@ impl FacturadorApp {
                 }
             }
             ConfirmAction::DiscardDraft(after) => {
-                self.reset_editor();
+                let direction = match after {
+                    AfterDiscard::NewInvoice(direction) => direction,
+                    _ => InvoiceDirection::Issued,
+                };
+                self.reset_editor_for(direction);
                 match after {
                     AfterDiscard::Go(view) => self.enter_view(view),
-                    AfterDiscard::NewInvoice => self.view = View::Editor,
+                    AfterDiscard::OpenInvoices(direction) => self.show_invoices(direction),
+                    AfterDiscard::NewInvoice(_) => self.view = View::Editor,
                     AfterDiscard::EditInvoice(id) => self.open_editor_for(id),
                     AfterDiscard::SwitchAccount(id) => self.activate_account(id),
                     AfterDiscard::Logout => {
@@ -879,6 +977,7 @@ impl FacturadorApp {
         let Some(path) = rfd::FileDialog::new()
             .set_title(t(keys::EXPORT_PDF_DIALOG_TITLE))
             .set_file_name(crate::infrastructure::files::pdf_file_name(
+                invoice.direction,
                 &invoice.invoice_number,
             ))
             .add_filter(
@@ -926,7 +1025,10 @@ impl FacturadorApp {
             keys::TOAST_STATUS_UPDATED,
             &[
                 (keys::P_NUMBER, &updated.invoice_number),
-                (keys::P_STATUS, &labels::invoice_status(updated.status)),
+                (
+                    keys::P_STATUS,
+                    &labels::invoice_status_in(updated.direction, updated.status),
+                ),
             ],
         ));
     }
@@ -939,9 +1041,12 @@ impl FacturadorApp {
             return;
         };
         let ids = self.invoice_selection.ids();
-        let result =
-            self.export_service
-                .request(&account, &ids, chrono::Local::now().naive_local());
+        let result = self.export_service.request(
+            &account,
+            self.list_direction(),
+            &ids,
+            chrono::Local::now().naive_local(),
+        );
         if self.take(result).is_some() {
             self.toast_ok(t(keys::TOAST_EXPORT_REQUESTED));
             self.exports.loaded_at = None;
@@ -1018,18 +1123,30 @@ impl FacturadorApp {
                     Stroke::new(1.0_f32, p.border),
                 );
                 let writable = self.can_write();
-                let mut entries: Vec<(View, String)> = vec![
-                    (View::Dashboard, t(keys::NAV_HOME)),
-                    (View::Invoices, t(keys::NAV_INVOICES)),
-                    (View::Exports, t(keys::NAV_EXPORTS)),
-                    (View::Clients, t(keys::NAV_CLIENTS)),
-                    (View::Taxes, t(keys::NAV_TAXES)),
-                    (View::Sharing, t(keys::NAV_SHARING)),
+                let mut entries: Vec<(NavEntry, String)> = vec![
+                    (NavEntry::Tab(View::Dashboard), t(keys::NAV_HOME)),
+                    (
+                        NavEntry::Group(InvoiceDirection::Issued),
+                        t(keys::NAV_RECEIVABLES),
+                    ),
+                    (
+                        NavEntry::Group(InvoiceDirection::Received),
+                        t(keys::NAV_PAYABLES),
+                    ),
+                    (NavEntry::Tab(View::Exports), t(keys::NAV_EXPORTS)),
+                    (NavEntry::Tab(View::Clients), t(keys::NAV_CLIENTS)),
+                    (NavEntry::Tab(View::Taxes), t(keys::NAV_TAXES)),
+                    (NavEntry::Tab(View::Sharing), t(keys::NAV_SHARING)),
                 ];
                 if self.is_admin() {
-                    entries.push((View::Users, t(keys::NAV_USERS)));
+                    entries.push((NavEntry::Tab(View::Users), t(keys::NAV_USERS)));
                 }
-                entries.push((View::Settings, t(keys::NAV_SETTINGS)));
+                entries.push((NavEntry::Tab(View::Settings), t(keys::NAV_SETTINGS)));
+                let create_direction = match self.view {
+                    View::Editor => self.editor.invoice.direction,
+                    View::Invoices => self.list_direction(),
+                    _ => InvoiceDirection::Issued,
+                };
                 if writable
                     && (self.view == View::Editor
                         || self.editor.is_dirty()
@@ -1048,11 +1165,13 @@ impl FacturadorApp {
                     } else {
                         label
                     };
-                    entries.insert(2, (View::Editor, label));
+                    entries.insert(3, (NavEntry::Tab(View::Editor), label));
                 }
 
                 let mut go_to = None;
-                let mut create = false;
+                let mut open_list = None;
+                let mut create = None;
+                let mut create_from_menu = None;
                 let mut toggle_theme = None;
                 let theme = self.own_settings.theme;
                 let app_name = t(keys::APP_NAME);
@@ -1062,6 +1181,7 @@ impl FacturadorApp {
                     format!("{app_name} · {}", self.settings.issuer_name)
                 };
                 let current = self.view;
+                let list_direction = self.list_direction();
                 egui::Sides::new().height(NAV_HEIGHT).show(
                     ui,
                     |ui| {
@@ -1070,20 +1190,57 @@ impl FacturadorApp {
                         ui.add_space(6.0);
                         ui.label(RichText::new(&app_name).size(16.0).strong().color(p.text));
                         ui.add_space(18.0);
-                        for (view, label) in entries {
-                            if widgets::nav_tab(ui, &p, &label, current == view).clicked() {
-                                go_to = Some(view);
+                        for (entry, label) in entries {
+                            match entry {
+                                NavEntry::Tab(view) => {
+                                    if widgets::nav_tab(ui, &p, &label, current == view).clicked() {
+                                        go_to = Some(view);
+                                    }
+                                }
+                                NavEntry::Group(direction) => {
+                                    let active =
+                                        current == View::Invoices && list_direction == direction;
+                                    let tab = widgets::nav_tab(ui, &p, &label, active);
+                                    egui::Popup::menu(&tab).show(|ui| {
+                                        ui.set_min_width(180.0);
+                                        let (list_key, create_key) = match direction {
+                                            InvoiceDirection::Issued => {
+                                                (keys::NAV_INVOICES, keys::ACTION_CREATE_INVOICE)
+                                            }
+                                            InvoiceDirection::Received => (
+                                                keys::NAV_RECEIVED_INVOICES,
+                                                keys::NAV_RECORD_INVOICE,
+                                            ),
+                                        };
+                                        if ui.button(t(list_key)).clicked() {
+                                            open_list = Some(direction);
+                                            ui.close();
+                                        }
+                                        if writable && ui.button(t(create_key)).clicked() {
+                                            create_from_menu = Some(direction);
+                                            ui.close();
+                                        }
+                                    });
+                                }
                             }
                         }
                     },
                     |ui| {
+                        let (create_key, create_tip) = match create_direction {
+                            InvoiceDirection::Issued => {
+                                (keys::ACTION_CREATE_INVOICE, keys::ACTION_CREATE_INVOICE_TIP)
+                            }
+                            InvoiceDirection::Received => {
+                                (keys::NAV_RECORD_INVOICE, keys::EDITOR_NEW_SUPPLIER_TIP)
+                            }
+                        };
                         if writable
                             && ui
-                                .add(widgets::primary_button(&p, &t(keys::ACTION_CREATE_INVOICE)))
-                                .on_hover_text(t(keys::ACTION_CREATE_INVOICE_TIP))
+                                .add(widgets::primary_button(&p, &t(create_key)))
+                                .on_hover_text(t(create_tip))
                                 .clicked()
                         {
-                            create = true;
+                            create = Some(create_direction);
                         }
                         let (next, icon, tip) = match theme {
                             ThemeMode::Dark => {
@@ -1101,8 +1258,11 @@ impl FacturadorApp {
                 if let Some(view) = go_to {
                     self.navigate(view);
                 }
-                if create {
-                    self.new_invoice();
+                if let Some(direction) = open_list {
+                    self.open_invoices(direction);
+                }
+                if let Some(direction) = create.or(create_from_menu) {
+                    self.new_invoice(direction);
                 }
                 if let Some(mode) = toggle_theme {
                     self.set_theme(ctx, mode);

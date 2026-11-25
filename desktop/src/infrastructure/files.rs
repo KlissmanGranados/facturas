@@ -4,7 +4,7 @@ use std::process::Command;
 use super::export;
 use crate::application::AppError;
 use crate::application::ports::{AppResult, DocumentPort};
-use crate::domain::{Attachment, Client, Invoice};
+use crate::domain::{Attachment, Client, Invoice, InvoiceDirection};
 use crate::i18n::{keys, t};
 
 pub const APP_DIR: &str = "facturador";
@@ -46,11 +46,16 @@ pub fn safe_name(text: &str) -> String {
     cleaned.trim_start_matches('.').to_string()
 }
 
-/// Suggested file name for an invoice PDF, e.g. `factura-000001.pdf`.
-pub fn pdf_file_name(invoice_number: &str) -> String {
+/// Suggested file name for an invoice PDF, e.g. `factura-000001.pdf`
+/// (`factura-recibida-S-9.pdf` for a received one).
+pub fn pdf_file_name(direction: InvoiceDirection, invoice_number: &str) -> String {
+    let prefix = match direction {
+        InvoiceDirection::Issued => keys::FILE_PDF_PREFIX,
+        InvoiceDirection::Received => keys::FILE_PDF_PREFIX_RECEIVED,
+    };
     format!(
         "{}{PDF_NAME_SEPARATOR}{}.{PDF_EXTENSION}",
-        safe_name(&t(keys::FILE_PDF_PREFIX)),
+        safe_name(&t(prefix)),
         safe_name(invoice_number)
     )
 }
@@ -90,11 +95,12 @@ impl DocumentPort for LocalFiles {
     fn export_csv(
         &self,
         path: &Path,
+        direction: InvoiceDirection,
         invoices: &[Invoice],
         clients: &[Client],
         display_code: &str,
     ) -> AppResult<usize> {
-        export::export_csv(path, invoices, clients, display_code).map_err(local_error)
+        export::export_csv(path, direction, invoices, clients, display_code).map_err(local_error)
     }
 
     fn save_file(&self, path: &Path, bytes: &[u8]) -> AppResult<()> {
@@ -140,9 +146,23 @@ mod tests {
         let path = files.attachment_path(&attachment);
         assert!(path.starts_with("/cache/attachments"));
         assert_eq!(path.file_name().unwrap(), "4__.._etc_pass_wd.pdf");
-        assert_eq!(pdf_file_name("F/0001"), "invoice-F_0001.pdf");
+        assert_eq!(
+            pdf_file_name(InvoiceDirection::Issued, "F/0001"),
+            "invoice-F_0001.pdf"
+        );
+        assert_eq!(
+            pdf_file_name(InvoiceDirection::Received, "S-9"),
+            "received-invoice-S-9.pdf"
+        );
         crate::i18n::set_locale(Locale::Es);
-        assert_eq!(pdf_file_name("000001"), "factura-000001.pdf");
+        assert_eq!(
+            pdf_file_name(InvoiceDirection::Issued, "000001"),
+            "factura-000001.pdf"
+        );
+        assert_eq!(
+            pdf_file_name(InvoiceDirection::Received, "000001"),
+            "factura-recibida-000001.pdf"
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
 
 use crate::domain::format;
-use crate::domain::{AppSettings, Client, Invoice};
+use crate::domain::{AppSettings, Client, Invoice, InvoiceDirection};
 use crate::i18n::{keys, t, t_with};
 use crate::ui::theme::{Palette, SPACE_LG, SPACE_MD, SPACE_SM};
 use crate::ui::widgets;
@@ -58,13 +58,17 @@ fn sheet_contents(
     settings: &AppSettings,
     width: f32,
 ) {
+    let parties = sheet_parties(invoice.direction, client, settings);
     ui.columns(2, |columns| {
         columns[0].with_layout(Layout::top_down(Align::Min), |ui| {
-            issuer_block(ui, p, settings)
+            if let Some(caption_key) = parties.header_caption {
+                caption(ui, p, &t(caption_key).to_uppercase());
+            }
+            party_block(ui, p, &parties.header);
         });
         columns[1].with_layout(Layout::top_down(Align::Max), |ui| {
             ui.label(
-                RichText::new(t(keys::SHEET_TITLE))
+                RichText::new(t(parties.title))
                     .size(24.0)
                     .strong()
                     .color(p.paper_accent),
@@ -87,7 +91,10 @@ fn sheet_contents(
 
     ui.columns(2, |columns| {
         let (left, right) = columns.split_at_mut(1);
-        left[0].with_layout(Layout::top_down(Align::Min), |ui| bill_to(ui, p, client));
+        left[0].with_layout(Layout::top_down(Align::Min), |ui| {
+            caption(ui, p, &t(parties.bill_to_caption).to_uppercase());
+            party_block(ui, p, &parties.bill_to);
+        });
         right[0].with_layout(Layout::top_down(Align::Min), |ui| details(ui, p, invoice));
     });
     ui.add_space(SPACE_LG);
@@ -103,10 +110,64 @@ fn sheet_contents(
     }
 }
 
-fn bill_to(ui: &mut Ui, p: &Palette, client: Option<&Client>) {
-    caption(ui, p, &t(keys::SHEET_BILL_TO).to_uppercase());
-    match client {
-        Some(c) => {
+/// Who a block of the sheet shows: the account (from its settings) or the
+/// invoice counterparty (a client row; `missing` is the placeholder text key
+/// while none is picked).
+#[derive(Debug, PartialEq)]
+enum Party<'a> {
+    Account(&'a AppSettings),
+    Counterparty {
+        client: Option<&'a Client>,
+        missing: &'static str,
+    },
+}
+
+/// What goes where on the sheet. Received invoices invert the parties, as
+/// the server PDF does: the supplier heads the sheet and the account is billed.
+#[derive(Debug, PartialEq)]
+struct SheetParties<'a> {
+    title: &'static str,
+    header: Party<'a>,
+    header_caption: Option<&'static str>,
+    bill_to: Party<'a>,
+    bill_to_caption: &'static str,
+}
+
+fn sheet_parties<'a>(
+    direction: InvoiceDirection,
+    client: Option<&'a Client>,
+    settings: &'a AppSettings,
+) -> SheetParties<'a> {
+    match direction {
+        InvoiceDirection::Issued => SheetParties {
+            title: keys::SHEET_TITLE,
+            header: Party::Account(settings),
+            header_caption: None,
+            bill_to: Party::Counterparty {
+                client,
+                missing: keys::SHEET_SELECT_CLIENT,
+            },
+            bill_to_caption: keys::SHEET_BILL_TO,
+        },
+        InvoiceDirection::Received => SheetParties {
+            title: keys::SHEET_TITLE_RECEIVED,
+            header: Party::Counterparty {
+                client,
+                missing: keys::SHEET_SELECT_SUPPLIER,
+            },
+            header_caption: Some(keys::SHEET_SUPPLIER),
+            bill_to: Party::Account(settings),
+            bill_to_caption: keys::SHEET_BILLED_TO,
+        },
+    }
+}
+
+fn party_block(ui: &mut Ui, p: &Palette, party: &Party) {
+    match party {
+        Party::Account(settings) => issuer_block(ui, p, settings),
+        Party::Counterparty {
+            client: Some(c), ..
+        } => {
             ui.label(RichText::new(&c.name).strong());
             muted_line(ui, p, &format!("{} {}", c.document_type, c.document_number));
             let location = [c.address.trim(), c.city.trim()]
@@ -118,12 +179,11 @@ fn bill_to(ui: &mut Ui, p: &Palette, client: Option<&Client>) {
             muted_line(ui, p, &c.phone);
             muted_line(ui, p, &c.email);
         }
-        None => {
-            ui.label(
-                RichText::new(t(keys::SHEET_SELECT_CLIENT))
-                    .italics()
-                    .color(p.paper_muted),
-            );
+        Party::Counterparty {
+            client: None,
+            missing,
+        } => {
+            ui.label(RichText::new(t(missing)).italics().color(p.paper_muted));
         }
     }
 }
@@ -373,4 +433,50 @@ fn rule(ui: &mut Ui, p: &Palette, width: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), egui::Sense::hover());
     ui.painter()
         .rect_filled(rect, CornerRadius::ZERO, p.paper_border);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> AppSettings {
+        AppSettings {
+            issuer_name: "Mi Empresa".into(),
+            ..AppSettings::default()
+        }
+    }
+
+    #[test]
+    fn issued_sheet_keeps_the_account_as_header_and_the_client_as_bill_to() {
+        let (account, client) = (settings(), Client::new());
+        let parties = sheet_parties(InvoiceDirection::Issued, Some(&client), &account);
+        assert_eq!(parties.title, keys::SHEET_TITLE);
+        assert_eq!(parties.header, Party::Account(&account));
+        assert_eq!(parties.header_caption, None);
+        assert_eq!(
+            parties.bill_to,
+            Party::Counterparty {
+                client: Some(&client),
+                missing: keys::SHEET_SELECT_CLIENT
+            }
+        );
+        assert_eq!(parties.bill_to_caption, keys::SHEET_BILL_TO);
+    }
+
+    #[test]
+    fn received_sheet_inverts_the_parties() {
+        let (account, supplier) = (settings(), Client::new());
+        let parties = sheet_parties(InvoiceDirection::Received, Some(&supplier), &account);
+        assert_eq!(parties.title, keys::SHEET_TITLE_RECEIVED);
+        assert_eq!(
+            parties.header,
+            Party::Counterparty {
+                client: Some(&supplier),
+                missing: keys::SHEET_SELECT_SUPPLIER
+            }
+        );
+        assert_eq!(parties.header_caption, Some(keys::SHEET_SUPPLIER));
+        assert_eq!(parties.bill_to, Party::Account(&account));
+        assert_eq!(parties.bill_to_caption, keys::SHEET_BILLED_TO);
+    }
 }

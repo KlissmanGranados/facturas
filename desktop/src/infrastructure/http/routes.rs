@@ -15,6 +15,7 @@ pub const STATUS: &str = "/status";
 pub const EXPORTS: &str = "/exports";
 pub const DOWNLOAD: &str = "/download";
 
+pub const QUERY_DIRECTION: &str = "direction";
 pub const QUERY_NUMBER: &str = "number";
 pub const QUERY_CLIENT_DOCUMENT: &str = "client_document";
 pub const QUERY_DATE_FROM: &str = "date_from";

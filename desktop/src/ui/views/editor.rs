@@ -31,7 +31,7 @@ impl FacturadorApp {
         } else if self.editor.is_dirty() {
             Status::Unsaved
         } else {
-            Status::Issued
+            Status::saved(self.editor.invoice.direction)
         }
     }
 
@@ -45,11 +45,14 @@ impl FacturadorApp {
     pub(crate) fn editor_view(&mut self, ui: &mut Ui) {
         let p = self.palette;
         let editing = self.editor.is_editing();
+        let received = self.editor.invoice.direction.is_received();
         let title = if editing {
             t_with(
                 keys::EDITOR_TITLE_EDIT,
                 &[(keys::P_NUMBER, &self.editor.invoice.invoice_number)],
             )
+        } else if received {
+            t(keys::EDITOR_TITLE_NEW_RECEIVED)
         } else {
             t(keys::EDITOR_TITLE_NEW)
         };
@@ -57,6 +60,8 @@ impl FacturadorApp {
             keys::EDITOR_SUBTITLE_DIRTY
         } else if editing {
             keys::EDITOR_SUBTITLE_CLEAN
+        } else if received {
+            keys::EDITOR_SUBTITLE_NEW_RECEIVED
         } else {
             keys::EDITOR_SUBTITLE_NEW
         });
@@ -178,15 +183,29 @@ impl FacturadorApp {
     fn editor_client_card(&mut self, ui: &mut Ui) {
         let p = self.palette;
         let mut new_client = false;
+        let received = self.editor.invoice.direction.is_received();
         widgets::card(&p).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let (title, new_label, new_tip) = if received {
+                (
+                    keys::COUNTERPARTY_SUPPLIER,
+                    keys::EDITOR_NEW_SUPPLIER,
+                    keys::EDITOR_NEW_SUPPLIER_TIP,
+                )
+            } else {
+                (
+                    keys::SHEET_BILL_TO,
+                    keys::CLIENTS_NEW,
+                    keys::EDITOR_NEW_CLIENT_TIP,
+                )
+            };
             egui::Sides::new().show(
                 ui,
-                |ui| widgets::section_title(ui, &p, &t(keys::SHEET_BILL_TO)),
+                |ui| widgets::section_title(ui, &p, &t(title)),
                 |ui| {
                     new_client = ui
-                        .link(format!("{} {}", icons::ADD, t(keys::CLIENTS_NEW)))
-                        .on_hover_text(t(keys::EDITOR_NEW_CLIENT_TIP))
+                        .link(format!("{} {}", icons::ADD, t(new_label)))
+                        .on_hover_text(t(new_tip))
                         .clicked();
                 },
             );
@@ -228,25 +247,35 @@ impl FacturadorApp {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         ui.add(
                             egui::TextEdit::singleline(&mut self.editor.invoice.invoice_number)
-                                .hint_text(NUMBER_HINT)
-                                .desired_width(field - 36.0 - 20.0)
+                                .hint_text(if self.editor.invoice.direction.suggests_number() {
+                                    NUMBER_HINT.to_string()
+                                } else {
+                                    t(keys::EDITOR_NUMBER_SUPPLIER_HINT)
+                                })
+                                .desired_width(if self.editor.invoice.direction.suggests_number() {
+                                    field - 36.0 - 20.0
+                                } else {
+                                    field - 20.0
+                                })
                                 .margin(Margin::symmetric(10, 7)),
                         );
-                        let suggested = self.editor.suggested_number.clone();
-                        let can_reset = !self.editor.is_editing()
-                            && self.editor.invoice.invoice_number != suggested;
-                        if ui
-                            .add_enabled(
-                                can_reset,
-                                Button::new(icons::RESET).min_size(Vec2::new(32.0, 32.0)),
-                            )
-                            .on_hover_text(t_with(
-                                keys::EDITOR_USE_SUGGESTED,
-                                &[(keys::P_NUMBER, &suggested)],
-                            ))
-                            .clicked()
-                        {
-                            self.editor.invoice.invoice_number = suggested;
+                        if self.editor.invoice.direction.suggests_number() {
+                            let suggested = self.editor.suggested_number.clone();
+                            let can_reset = !self.editor.is_editing()
+                                && self.editor.invoice.invoice_number != suggested;
+                            if ui
+                                .add_enabled(
+                                    can_reset,
+                                    Button::new(icons::RESET).min_size(Vec2::new(32.0, 32.0)),
+                                )
+                                .on_hover_text(t_with(
+                                    keys::EDITOR_USE_SUGGESTED,
+                                    &[(keys::P_NUMBER, &suggested)],
+                                ))
+                                .clicked()
+                            {
+                                self.editor.invoice.invoice_number = suggested;
+                            }
                         }
                     });
                 });
@@ -306,6 +335,7 @@ impl FacturadorApp {
         }
 
         let current = self.editor.invoice.currency_code.clone();
+        let direction = self.editor.invoice.direction;
         let mut picked = None;
         egui::ComboBox::from_id_salt(ids::EDITOR_CURRENCY)
             .width(width)
@@ -338,7 +368,7 @@ impl FacturadorApp {
             } else {
                 let rate = self.account().map(|account| {
                     self.invoice_service
-                        .last_exchange_rate(&account, &code, &base_code)
+                        .last_exchange_rate(&account, direction, &code, &base_code)
                 });
                 match rate {
                     Some(result) => self.take(result).flatten().unwrap_or(0.0),
@@ -477,10 +507,17 @@ impl FacturadorApp {
 
     fn client_picker(&mut self, ui: &mut Ui, width: f32) {
         let p = self.palette;
+        let received = self.editor.invoice.direction.is_received();
         let selected = self
             .client(self.editor.invoice.client_id)
             .map(|c| format!("{} · {} {}", c.name, c.document_type, c.document_number))
-            .unwrap_or_else(|| t(keys::EDITOR_SELECT_CLIENT));
+            .unwrap_or_else(|| {
+                t(if received {
+                    keys::EDITOR_SELECT_SUPPLIER
+                } else {
+                    keys::EDITOR_SELECT_CLIENT
+                })
+            });
         let clients = &self.clients;
         let query = &mut self.editor.client_query;
         let client_id = &mut self.editor.invoice.client_id;
@@ -505,7 +542,14 @@ impl FacturadorApp {
                 }
                 ui.separator();
                 if clients.is_empty() {
-                    ui.label(RichText::new(t(keys::EDITOR_NO_CLIENTS)).color(p.warning));
+                    ui.label(
+                        RichText::new(t(if received {
+                            keys::EDITOR_NO_SUPPLIERS
+                        } else {
+                            keys::EDITOR_NO_CLIENTS
+                        }))
+                        .color(p.warning),
+                    );
                     return;
                 }
                 let needle = query.trim().to_lowercase();
@@ -821,6 +865,7 @@ impl FacturadorApp {
             return;
         };
         let editing = self.editor.is_editing();
+        let direction = self.editor.invoice.direction;
         let result = self.invoice_service.save(
             &account,
             &self.editor.invoice,
@@ -864,6 +909,7 @@ impl FacturadorApp {
         }
         self.editor.pending_files.clear();
         self.editor.removed_attachments.clear();
+        self.set_list_direction(direction);
         self.reload();
         self.reset_editor();
         self.view = View::Invoices;
@@ -871,7 +917,13 @@ impl FacturadorApp {
     }
 
     fn cancel_editor(&mut self) {
-        self.navigate(View::Invoices);
+        let direction = self.editor.invoice.direction;
+        if self.editor.is_dirty() {
+            self.open_invoices(direction);
+        } else {
+            self.set_list_direction(direction);
+            self.view = View::Invoices;
+        }
         if self.view == View::Invoices {
             self.reset_editor();
         }

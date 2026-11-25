@@ -17,7 +17,10 @@ pub use client::Client;
 pub use currency::PRESET_CURRENCIES;
 pub use export::{Export, ExportStatus};
 pub use filter::InvoiceFilter;
-pub use invoice::{DisplayTotals, Invoice, InvoiceStatus};
+pub use invoice::{
+    DirectionSummary, DisplayTotals, Invoice, InvoiceDirection, InvoiceStatus, monthly_totals,
+    net_balance, recent,
+};
 pub use invoice_item::InvoiceItem;
 pub use locale::Locale;
 pub use settings::{AppSettings, ThemeMode};

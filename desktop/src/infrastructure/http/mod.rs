@@ -26,8 +26,8 @@ use crate::application::ports::{
     InvoicePort, LoginResult, SettingsPort, TaxPort, UserPort,
 };
 use crate::domain::{
-    AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceFilter,
-    InvoiceStatus, Locale, NewUser, Tax, User,
+    AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceDirection,
+    InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -275,6 +275,10 @@ impl TaxPort for HttpApi {
 impl InvoicePort for HttpApi {
     fn search_invoices(&self, account_id: i64, filter: &InvoiceFilter) -> AppResult<Vec<Invoice>> {
         let query: Vec<(&str, &str)> = [
+            (
+                routes::QUERY_DIRECTION,
+                filter.direction.wire_unless_default().unwrap_or_default(),
+            ),
             (routes::QUERY_NUMBER, filter.invoice_number.trim()),
             (routes::QUERY_CLIENT_DOCUMENT, filter.client_document.trim()),
             (routes::QUERY_DATE_FROM, filter.date_from.trim()),
@@ -305,15 +309,24 @@ impl InvoicePort for HttpApi {
     fn last_exchange_rate(
         &self,
         account_id: i64,
+        direction: InvoiceDirection,
         currency_code: &str,
         rate_currency_code: &str,
     ) -> AppResult<Option<f64>> {
+        let query: Vec<(&str, &str)> = [
+            (routes::QUERY_CURRENCY_CODE, currency_code),
+            (routes::QUERY_RATE_CURRENCY_CODE, rate_currency_code),
+            (
+                routes::QUERY_DIRECTION,
+                direction.wire_unless_default().unwrap_or_default(),
+            ),
+        ]
+        .into_iter()
+        .filter(|(name, value)| *name != routes::QUERY_DIRECTION || !value.is_empty())
+        .collect();
         self.get_with::<LastRateDto>(
             &routes::invoice_action(account_id, routes::LAST_RATE),
-            &[
-                (routes::QUERY_CURRENCY_CODE, currency_code),
-                (routes::QUERY_RATE_CURRENCY_CODE, rate_currency_code),
-            ],
+            &query,
         )
         .map(|dto| dto.exchange_rate)
     }
@@ -374,6 +387,7 @@ impl ExportPort for HttpApi {
     fn request_export(
         &self,
         account_id: i64,
+        direction: InvoiceDirection,
         invoice_ids: &[i64],
         local_timestamp: &str,
     ) -> AppResult<Export> {
@@ -382,6 +396,7 @@ impl ExportPort for HttpApi {
             &routes::invoice_action(account_id, routes::EXPORT),
             &ExportRequest {
                 invoice_ids,
+                direction: direction.wire_unless_default(),
                 local_timestamp,
             },
         )
