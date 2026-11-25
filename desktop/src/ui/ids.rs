@@ -40,3 +40,6 @@ pub const USERS_TABLE: &str = "users_table";
 pub const EXPORTS_TABLE: &str = "exports_table";
 pub const DATE_FIELD: &str = "date_field";
 pub const CALENDAR_GRID: &str = "grid";
+pub const BACKUPS_TABLE: &str = "backups_table";
+pub const BACKUP_FREQUENCY: &str = "backup_frequency";
+pub const BACKUP_WEEKDAY: &str = "backup_weekday";

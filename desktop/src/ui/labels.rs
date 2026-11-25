@@ -1,3 +1,4 @@
+use crate::domain::backup::{BackupKind, BackupStatus, Frequency, SettingsIssue, Weekday};
 use crate::domain::client::{
     DOCUMENT_TYPE_ID_CARD, DOCUMENT_TYPE_NIT, DOCUMENT_TYPE_PASSPORT, DOCUMENT_TYPE_RIF,
 };
@@ -148,6 +149,52 @@ pub fn export_status(status: ExportStatus) -> String {
         ExportStatus::Finished => keys::EXPORT_STATUS_FINISHED,
         ExportStatus::Failed => keys::EXPORT_STATUS_FAILED,
         ExportStatus::Expired => keys::EXPORT_STATUS_EXPIRED,
+    })
+}
+
+pub fn backup_status(status: BackupStatus) -> String {
+    t(match status {
+        BackupStatus::Pending => keys::BACKUPS_STATUS_PENDING,
+        BackupStatus::Running => keys::BACKUPS_STATUS_RUNNING,
+        BackupStatus::Succeeded => keys::BACKUPS_STATUS_SUCCEEDED,
+        BackupStatus::Failed => keys::BACKUPS_STATUS_FAILED,
+    })
+}
+
+pub fn backup_kind(kind: BackupKind) -> String {
+    t(match kind {
+        BackupKind::Manual => keys::BACKUPS_KIND_MANUAL,
+        BackupKind::Scheduled => keys::BACKUPS_KIND_SCHEDULED,
+    })
+}
+
+pub fn backup_frequency(frequency: Frequency) -> String {
+    t(match frequency {
+        Frequency::Daily => keys::BACKUPS_FREQUENCY_DAILY,
+        Frequency::Weekly => keys::BACKUPS_FREQUENCY_WEEKLY,
+        Frequency::Monthly => keys::BACKUPS_FREQUENCY_MONTHLY,
+    })
+}
+
+pub fn backup_weekday(day: Weekday) -> String {
+    t(match day {
+        Weekday::Monday => keys::BACKUPS_WEEKDAY_MONDAY,
+        Weekday::Tuesday => keys::BACKUPS_WEEKDAY_TUESDAY,
+        Weekday::Wednesday => keys::BACKUPS_WEEKDAY_WEDNESDAY,
+        Weekday::Thursday => keys::BACKUPS_WEEKDAY_THURSDAY,
+        Weekday::Friday => keys::BACKUPS_WEEKDAY_FRIDAY,
+        Weekday::Saturday => keys::BACKUPS_WEEKDAY_SATURDAY,
+        Weekday::Sunday => keys::BACKUPS_WEEKDAY_SUNDAY,
+    })
+}
+
+pub fn backup_settings_issue(issue: SettingsIssue) -> String {
+    t(match issue {
+        SettingsIssue::Weekday => keys::BACKUPS_ISSUE_WEEKDAY,
+        SettingsIssue::DayOfMonth => keys::BACKUPS_ISSUE_DAY_OF_MONTH,
+        SettingsIssue::Time => keys::BACKUPS_ISSUE_TIME,
+        SettingsIssue::Timezone => keys::BACKUPS_ISSUE_TIMEZONE,
+        SettingsIssue::Retention => keys::BACKUPS_ISSUE_RETENTION,
     })
 }
 
@@ -334,6 +381,30 @@ mod tests {
         assert_eq!(invoice_status_in(issued, InvoiceStatus::Pending), "Pending");
         assert_eq!(direction(received), "Payable");
         assert_eq!(direction(issued), "Receivable");
+        crate::i18n::set_locale(Locale::Es);
+    }
+
+    #[test]
+    fn backup_labels_exist_in_both_languages() {
+        crate::i18n::set_locale(Locale::Es);
+        let status: Vec<String> = [
+            BackupStatus::Pending,
+            BackupStatus::Running,
+            BackupStatus::Succeeded,
+            BackupStatus::Failed,
+        ]
+        .into_iter()
+        .map(backup_status)
+        .collect();
+        assert_eq!(status, ["Pendiente", "En curso", "Exitoso", "Fallido"]);
+        assert_eq!(backup_weekday(Weekday::Wednesday), "Miércoles");
+        assert_eq!(backup_frequency(Frequency::Monthly), "Mensual");
+        assert_eq!(backup_kind(BackupKind::Scheduled), "Programado");
+        crate::i18n::set_locale(Locale::En);
+        assert_eq!(backup_weekday(Weekday::Wednesday), "Wednesday");
+        assert_eq!(backup_frequency(Frequency::Weekly), "Weekly");
+        assert_eq!(backup_kind(BackupKind::Manual), "Manual");
+        assert!(backup_settings_issue(SettingsIssue::Time).contains("HH:MM"));
         crate::i18n::set_locale(Locale::Es);
     }
 

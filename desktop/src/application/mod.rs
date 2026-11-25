@@ -12,7 +12,7 @@ pub mod fakes;
 pub use error::AppError;
 pub use security::SecurityService;
 pub use services::{
-    AccountService, ClientService, ExportService, InvoiceService, SettingsService, TaxService,
-    UserService, WithholdingService,
+    AccountService, BackupService, ClientService, ExportService, InvoiceService, SettingsService,
+    TaxService, UserService, WithholdingService,
 };
 pub use session::{AuthService, Session, SignIn};

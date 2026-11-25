@@ -1,3 +1,4 @@
+mod backups;
 mod clients;
 mod dashboard;
 pub(crate) mod editor;

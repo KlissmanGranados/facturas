@@ -1,5 +1,6 @@
 pub mod account;
 pub mod attachment;
+pub mod backup;
 pub mod client;
 pub mod currency;
 pub mod export;
@@ -14,6 +15,7 @@ pub mod withholding;
 
 pub use account::{AccountAccess, Grant, NewUser, Permission, Role, User, UserSummary};
 pub use attachment::Attachment;
+pub use backup::{Backup, BackupSettings};
 pub use client::Client;
 pub use currency::PRESET_CURRENCIES;
 pub use export::{Export, ExportStatus};

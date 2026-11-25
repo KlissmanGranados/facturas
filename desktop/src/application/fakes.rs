@@ -3,15 +3,15 @@ use std::path::{Path, PathBuf};
 
 use super::AppError;
 use super::ports::{
-    AccountPort, AppResult, AttachmentPort, AuthPort, ClientPort, ConnectionPort, DocumentPort,
-    EmailCodeSent, ExportPort, InvoicePort, LoginOutcome, LoginResult, MfaChallenge, MfaSetup,
-    RecoveredLogin, SecurityPort, SessionStore, SettingsPort, StoreError, StoredSession, TaxPort,
-    UserPort, WithholdingPort,
+    AccountPort, AppResult, AttachmentPort, AuthPort, BackupPort, ClientPort, ConnectionPort,
+    DocumentPort, EmailCodeSent, ExportPort, InvoicePort, LoginOutcome, LoginResult, MfaChallenge,
+    MfaSetup, RecoveredLogin, SecurityPort, SessionStore, SettingsPort, StoreError, StoredSession,
+    TaxPort, UserPort, WithholdingPort,
 };
 use crate::domain::{
-    AccountAccess, AppSettings, Attachment, Client, Export, ExportStatus, Grant, Invoice,
-    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, Permission, Role, Tax, User,
-    UserSummary, Withholding,
+    AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, ExportStatus,
+    Grant, Invoice, InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, Permission,
+    Role, Tax, User, UserSummary, Withholding,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +64,12 @@ pub enum Call {
     GetExport(i64, i64),
     DownloadExport(i64, i64),
     DeleteExport(i64, i64),
+    GetBackupSettings,
+    PutBackupSettings(BackupSettings),
+    ListBackups,
+    CreateBackup,
+    DownloadBackup(i64),
+    DeleteBackup(i64),
     ListAttachments(i64, i64),
     Upload(i64, i64, Vec<PathBuf>),
     Download(i64, i64, i64),
@@ -143,6 +149,7 @@ impl FakeApi {
     pub const SECRET: &'static str = "JBSWY3DPEHPK3PXP";
     pub const BYTES: &'static [u8] = b"%PDF";
     pub const ZIP: &'static [u8] = b"PK\x03\x04";
+    pub const GZIP: &'static [u8] = b"\x1f\x8b";
 
     pub fn calls(&self) -> Vec<Call> {
         self.calls
@@ -523,6 +530,43 @@ impl InvoicePort for FakeApi {
             status,
             ..Invoice::new()
         })
+    }
+}
+
+impl BackupPort for FakeApi {
+    fn get_backup_settings(&self) -> AppResult<BackupSettings> {
+        self.record(Call::GetBackupSettings)?;
+        Ok(BackupSettings::default())
+    }
+
+    fn put_backup_settings(&self, settings: &BackupSettings) -> AppResult<BackupSettings> {
+        self.record(Call::PutBackupSettings(settings.clone()))?;
+        Ok(settings.clone())
+    }
+
+    fn list_backups(&self) -> AppResult<Vec<Backup>> {
+        self.record(Call::ListBackups)?;
+        Ok(vec![Backup {
+            id: 3,
+            ..Backup::default()
+        }])
+    }
+
+    fn create_backup(&self) -> AppResult<Backup> {
+        self.record(Call::CreateBackup)?;
+        Ok(Backup {
+            id: Self::CREATED_ID,
+            ..Backup::default()
+        })
+    }
+
+    fn download_backup(&self, backup_id: i64) -> AppResult<Vec<u8>> {
+        self.record(Call::DownloadBackup(backup_id))?;
+        Ok(Self::GZIP.to_vec())
+    }
+
+    fn delete_backup(&self, backup_id: i64) -> AppResult<()> {
+        self.record(Call::DeleteBackup(backup_id))
     }
 }
 

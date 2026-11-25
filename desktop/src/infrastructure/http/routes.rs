@@ -27,6 +27,8 @@ pub const EXPORT: &str = "/export";
 pub const STATUS: &str = "/status";
 pub const EXPORTS: &str = "/exports";
 pub const DOWNLOAD: &str = "/download";
+pub const ADMIN_BACKUPS: &str = "/admin/backups";
+pub const ADMIN_BACKUPS_SETTINGS: &str = "/admin/backups/settings";
 
 pub const QUERY_DIRECTION: &str = "direction";
 pub const QUERY_NUMBER: &str = "number";
@@ -41,6 +43,14 @@ pub const BEARER_PREFIX: &str = "Bearer ";
 
 pub fn grant(reader_id: i64) -> String {
     format!("{ME_GRANTS}/{reader_id}")
+}
+
+pub fn backup(backup_id: i64) -> String {
+    format!("{ADMIN_BACKUPS}/{backup_id}")
+}
+
+pub fn backup_download(backup_id: i64) -> String {
+    format!("{}{DOWNLOAD}", backup(backup_id))
 }
 
 pub fn account(account_id: i64, resource: &str) -> String {
@@ -115,6 +125,8 @@ mod tests {
         assert_eq!(account(2, EXPORTS), "/accounts/2/exports");
         assert_eq!(account_item(2, EXPORTS, 7), "/accounts/2/exports/7");
         assert_eq!(export_download(2, 7), "/accounts/2/exports/7/download");
+        assert_eq!(backup(3), "/admin/backups/3");
+        assert_eq!(backup_download(3), "/admin/backups/3/download");
         assert_eq!(base_url(" http://h:8080/ "), "http://h:8080/api/v1");
         assert_eq!(base_url("http://h:8080/api/v1"), "http://h:8080/api/v1");
     }

@@ -17,8 +17,9 @@ use crate::application::login_flow::LoginFlow;
 use crate::application::ports::{AppResult, DocumentPort};
 use crate::application::security::SecurityState;
 use crate::application::{
-    AccountService, AppError, AuthService, ClientService, ExportService, InvoiceService,
-    SecurityService, Session, SettingsService, SignIn, TaxService, UserService, WithholdingService,
+    AccountService, AppError, AuthService, BackupService, ClientService, ExportService,
+    InvoiceService, SecurityService, Session, SettingsService, SignIn, TaxService, UserService,
+    WithholdingService,
 };
 use crate::domain::export::ReloadOutage;
 use crate::domain::{
@@ -26,6 +27,7 @@ use crate::domain::{
     InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, Locale, NewUser, Tax, ThemeMode,
     User, Withholding,
 };
+use crate::domain::{Backup, BackupSettings};
 use crate::i18n::{self, keys, t, t_with};
 
 const MAX_TOASTS: usize = 4;
@@ -46,6 +48,7 @@ pub(crate) enum View {
     Withholdings,
     Sharing,
     Users,
+    Backups,
     Settings,
 }
 
@@ -74,6 +77,7 @@ pub(crate) enum ConfirmAction {
     DeleteTax(i64),
     DeleteWithholding(i64),
     DeleteExport(i64),
+    DeleteBackup(i64),
     RevokeReader(i64),
     DiscardDraft(AfterDiscard),
 }
@@ -222,11 +226,25 @@ pub(crate) struct ExportsState {
     pub outage: ReloadOutage,
 }
 
+/// The Backups view (admin only): the schedule form, the history list and
+/// when it was last loaded (`None` forces a load the next time the view is
+/// drawn), plus the 422 / validation error shown next to the form.
+#[derive(Default)]
+pub(crate) struct BackupsState {
+    pub settings: BackupSettings,
+    pub settings_loaded: bool,
+    pub settings_error: Option<String>,
+    pub list: Vec<Backup>,
+    pub loaded_at: Option<Instant>,
+    pub outage: ReloadOutage,
+}
+
 pub struct Services {
     pub auth: AuthService,
     pub clients: ClientService,
     pub invoices: InvoiceService,
     pub exports: ExportService,
+    pub backups: BackupService,
     pub settings: SettingsService,
     pub taxes: TaxService,
     pub withholdings: WithholdingService,
@@ -241,6 +259,7 @@ pub struct FacturadorApp {
     pub(crate) client_service: ClientService,
     pub(crate) invoice_service: InvoiceService,
     pub(crate) export_service: ExportService,
+    pub(crate) backup_service: BackupService,
     pub(crate) settings_service: SettingsService,
     pub(crate) tax_service: TaxService,
     pub(crate) withholding_service: WithholdingService,
@@ -292,6 +311,7 @@ pub struct FacturadorApp {
     pub(crate) sharing: SharingState,
     pub(crate) users: UsersState,
     pub(crate) exports: ExportsState,
+    pub(crate) backups: BackupsState,
     pub(crate) security: SecurityState,
     pub(crate) security_qr: Option<egui::TextureHandle>,
     toasts: Vec<Toast>,
@@ -332,6 +352,7 @@ impl FacturadorApp {
             client_service: services.clients,
             invoice_service: services.invoices,
             export_service: services.exports,
+            backup_service: services.backups,
             settings_service: services.settings,
             tax_service: services.taxes,
             withholding_service: services.withholdings,
@@ -383,6 +404,7 @@ impl FacturadorApp {
             sharing: SharingState::default(),
             users: UsersState::default(),
             exports: ExportsState::default(),
+            backups: BackupsState::default(),
             security: SecurityState::default(),
             security_qr: None,
             toasts: Vec::new(),
@@ -669,6 +691,7 @@ impl FacturadorApp {
         self.clear_account_state();
         self.sharing = SharingState::default();
         self.users = UsersState::default();
+        self.backups = BackupsState::default();
         self.confirm = None;
         self.editor = EditorState::new(Invoice::new());
         self.view = View::Dashboard;
@@ -986,6 +1009,7 @@ impl FacturadorApp {
             View::Sharing => self.load_sharing(),
             View::Users => self.load_users(),
             View::Exports => self.load_exports(),
+            View::Backups => self.backups = BackupsState::default(),
             _ => {}
         }
     }
@@ -997,7 +1021,7 @@ impl FacturadorApp {
         if view == View::Editor && !self.can_write() {
             return;
         }
-        if view == View::Users && !self.is_admin() {
+        if matches!(view, View::Users | View::Backups) && !self.is_admin() {
             return;
         }
         if self.view == View::Editor && self.editor.is_dirty() {
@@ -1157,6 +1181,13 @@ impl FacturadorApp {
                     self.toast_ok(t(keys::TOAST_EXPORT_DELETED));
                 }
                 self.load_exports();
+            }
+            ConfirmAction::DeleteBackup(id) => {
+                let result = self.backup_service.delete(id);
+                if self.take(result).is_some() {
+                    self.toast_ok(t(keys::TOAST_BACKUP_DELETED));
+                }
+                self.load_backups();
             }
             ConfirmAction::RevokeReader(reader_id) => {
                 let result = self.account_service.revoke(reader_id);
@@ -1393,6 +1424,7 @@ impl FacturadorApp {
                 ];
                 if self.is_admin() {
                     entries.push((NavEntry::Tab(View::Users), t(keys::NAV_USERS)));
+                    entries.push((NavEntry::Tab(View::Backups), t(keys::NAV_BACKUPS)));
                 }
                 entries.push((NavEntry::Tab(View::Settings), t(keys::NAV_SETTINGS)));
                 let create_direction = match self.view {
@@ -1791,6 +1823,7 @@ impl FacturadorApp {
                                     View::Withholdings => self.withholdings_view(ui),
                                     View::Sharing => self.sharing_view(ui),
                                     View::Users => self.users_view(ui),
+                                    View::Backups => self.backups_view(ui),
                                     View::Settings => self.settings_view(ui),
                                 }
                                 ui.add_space(SPACE_MD);

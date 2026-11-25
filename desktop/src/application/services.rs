@@ -3,13 +3,13 @@ use std::rc::Rc;
 
 use super::AppError;
 use super::ports::{
-    AccountPort, AppResult, AttachmentPort, ClientPort, DocumentPort, ExportPort, InvoicePort,
-    SettingsPort, TaxPort, UserPort, WithholdingPort,
+    AccountPort, AppResult, AttachmentPort, BackupPort, ClientPort, DocumentPort, ExportPort,
+    InvoicePort, SettingsPort, TaxPort, UserPort, WithholdingPort,
 };
 use crate::domain::invoice::billable_items;
 use crate::domain::{
-    AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceDirection,
-    InvoiceFilter, InvoiceItem, InvoiceStatus, NewUser, Tax, User, Withholding,
+    AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
+    InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, NewUser, Tax, User, Withholding,
 };
 
 /// Wall clock format sent as `local_timestamp` when requesting an export.
@@ -348,6 +348,47 @@ impl InvoiceService {
     }
 }
 
+/// Server backups; only admins can use them (the server answers 403 to
+/// anybody else and the view is not offered to them).
+pub struct BackupService {
+    backups: Rc<dyn BackupPort>,
+    documents: Rc<dyn DocumentPort>,
+}
+
+impl BackupService {
+    pub fn new(backups: Rc<dyn BackupPort>, documents: Rc<dyn DocumentPort>) -> Self {
+        Self { backups, documents }
+    }
+
+    pub fn settings(&self) -> AppResult<BackupSettings> {
+        self.backups.get_backup_settings()
+    }
+
+    /// Saves the schedule (only the fields its frequency uses are sent).
+    pub fn save_settings(&self, settings: &BackupSettings) -> AppResult<BackupSettings> {
+        self.backups.put_backup_settings(&settings.normalized())
+    }
+
+    pub fn all(&self) -> AppResult<Vec<Backup>> {
+        self.backups.list_backups()
+    }
+
+    pub fn back_up_now(&self) -> AppResult<Backup> {
+        self.backups.create_backup()
+    }
+
+    /// Downloads the archive of a succeeded backup and saves it at `path`;
+    /// nothing is written when the download fails.
+    pub fn save(&self, backup_id: i64, path: &Path) -> AppResult<()> {
+        let bytes = self.backups.download_backup(backup_id)?;
+        self.documents.save_file(path, &bytes)
+    }
+
+    pub fn delete(&self, backup_id: i64) -> AppResult<()> {
+        self.backups.delete_backup(backup_id)
+    }
+}
+
 /// Queued invoice ZIP exports. Every user with access to the account can
 /// request, list, download and delete their own exports, readers included:
 /// exports belong to the user who requested them, not to the account.
@@ -621,6 +662,60 @@ mod tests {
             api.calls(),
             vec![Call::SetStatus(1, 12, InvoiceStatus::Void)]
         );
+    }
+
+    fn backup_service(api: &Rc<FakeApi>) -> BackupService {
+        BackupService::new(api.clone(), api.clone())
+    }
+
+    #[test]
+    fn backup_settings_are_saved_with_only_the_fields_of_the_frequency() {
+        use crate::domain::backup::{Frequency, Weekday};
+        let api = Rc::new(FakeApi::default());
+        let form = BackupSettings {
+            enabled: true,
+            frequency: Frequency::Weekly,
+            weekday: Some(Weekday::Friday),
+            day_of_month: Some(9),
+            time: " 03:30 ".into(),
+            ..BackupSettings::default()
+        };
+        let saved = backup_service(&api).save_settings(&form).unwrap();
+        assert_eq!(saved.day_of_month, None);
+        assert_eq!(saved.time, "03:30");
+        assert_eq!(api.calls(), vec![Call::PutBackupSettings(saved)]);
+    }
+
+    #[test]
+    fn backups_are_listed_queued_saved_and_deleted() {
+        let api = Rc::new(FakeApi::default());
+        let service = backup_service(&api);
+        service.settings().unwrap();
+        assert_eq!(service.all().unwrap().len(), 1);
+        assert_eq!(service.back_up_now().unwrap().id, FakeApi::CREATED_ID);
+        let path = PathBuf::from("/tmp/backup.tar.gz");
+        service.save(3, &path).unwrap();
+        service.delete(3).unwrap();
+        assert_eq!(
+            api.calls(),
+            vec![
+                Call::GetBackupSettings,
+                Call::ListBackups,
+                Call::CreateBackup,
+                Call::DownloadBackup(3),
+                Call::SaveFile(path, FakeApi::GZIP.to_vec()),
+                Call::DeleteBackup(3),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_backup_download_writes_nothing() {
+        let api = Rc::new(FakeApi::default());
+        api.fail_next(AppError::NoSession);
+        let result = backup_service(&api).save(3, &PathBuf::from("/tmp/x"));
+        assert_eq!(result, Err(AppError::NoSession));
+        assert_eq!(api.calls(), vec![Call::DownloadBackup(3)]);
     }
 
     fn export_service(api: &Rc<FakeApi>) -> ExportService {

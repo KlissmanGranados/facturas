@@ -1122,3 +1122,123 @@ fn invoice_withholding_subtrahend_is_read_and_sent() {
     assert_eq!(body["withholdings"][0]["subtrahend_currency_code"], "USD");
     assert_eq!(body["withholdings"][0]["subtrahend_currency_symbol"], "$");
 }
+
+const BACKUP_JSON: &str = r#"{"id":4,"kind":"scheduled","status":"succeeded","file_name":"backup-20261125T020000Z.tar.gz","size_bytes":2048,"sha256":"abc","error":null,"created_by":null,"created_at":"2026-11-25T02:00:00Z","started_at":"2026-11-25T02:00:01Z","finished_at":"2026-11-25T02:00:09Z"}"#;
+
+const BACKUP_SETTINGS_JSON: &str = r#"{"enabled":true,"frequency":"weekly","weekday":"friday","day_of_month":null,"time":"03:30","timezone":"America/Caracas","retention":14,"next_run_at":"2026-11-27T07:30:00Z"}"#;
+
+#[test]
+fn backup_settings_are_read_and_saved_on_the_admin_route() {
+    use crate::application::ports::BackupPort;
+    use crate::domain::backup::{Frequency, Weekday};
+    let (address, requests) = serve(vec![
+        json(200, BACKUP_SETTINGS_JSON),
+        json(200, BACKUP_SETTINGS_JSON),
+    ]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let settings = api.get_backup_settings().unwrap();
+    assert!(settings.enabled);
+    assert_eq!(settings.frequency, Frequency::Weekly);
+    assert_eq!(settings.weekday, Some(Weekday::Friday));
+    assert_eq!(settings.day_of_month, None);
+    assert_eq!(settings.retention, 14);
+    assert_eq!(
+        settings.next_run_at.as_deref(),
+        Some("2026-11-27T07:30:00Z")
+    );
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.target, "/api/v1/admin/backups/settings");
+
+    api.put_backup_settings(&settings.normalized()).unwrap();
+    let request = requests.recv().unwrap();
+    assert_eq!(request.method, "PUT");
+    assert_eq!(request.target, "/api/v1/admin/backups/settings");
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({"enabled":true,"frequency":"weekly","weekday":"friday","day_of_month":null,"time":"03:30","timezone":"America/Caracas","retention":14})
+    );
+}
+
+#[test]
+fn backups_are_listed_queued_and_deleted() {
+    use crate::application::ports::BackupPort;
+    use crate::domain::backup::{BackupKind, BackupStatus};
+    let (address, requests) = serve(vec![
+        json(200, &format!("[{BACKUP_JSON}]")),
+        json(
+            202,
+            r#"{"id":5,"kind":"manual","status":"pending","created_at":"2026-11-25T10:00:00Z"}"#,
+        ),
+        Canned {
+            status: 204,
+            content_type: "text/plain",
+            body: Vec::new(),
+        },
+    ]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let list = api.list_backups().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].kind, BackupKind::Scheduled);
+    assert_eq!(list[0].status, BackupStatus::Succeeded);
+    assert_eq!(list[0].size_bytes, Some(2048));
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("GET", "/api/v1/admin/backups")
+    );
+
+    let queued = api.create_backup().unwrap();
+    assert_eq!(queued.status, BackupStatus::Pending);
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("POST", "/api/v1/admin/backups")
+    );
+
+    api.delete_backup(5).unwrap();
+    let request = requests.recv().unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("DELETE", "/api/v1/admin/backups/5")
+    );
+}
+
+#[test]
+fn backup_download_returns_the_archive_bytes() {
+    use crate::application::ports::BackupPort;
+    let (address, requests) = serve(vec![Canned {
+        status: 200,
+        content_type: "application/gzip",
+        body: b"\x1f\x8bdata".to_vec(),
+    }]);
+    let bytes = api(&address, Some("t"), Locale::Es)
+        .download_backup(4)
+        .unwrap();
+    assert_eq!(bytes, b"\x1f\x8bdata");
+    let request = requests.recv().unwrap();
+    assert_eq!(request.target, "/api/v1/admin/backups/4/download");
+}
+
+#[test]
+fn backup_errors_keep_the_code_and_message() {
+    use crate::application::ports::BackupPort;
+    let (address, _requests) = serve(vec![
+        json(
+            409,
+            r#"{"error":{"code":"backup.already_running","message":"Ya hay un respaldo en curso."}}"#,
+        ),
+        json(
+            422,
+            r#"{"error":{"code":"backup.time_invalid","message":"Hora inválida."}}"#,
+        ),
+    ]);
+    let api = api(&address, Some("t"), Locale::Es);
+    let error = api.create_backup().unwrap_err();
+    assert!(error.has_code(crate::domain::backup::ERROR_ALREADY_RUNNING));
+    let error = api
+        .put_backup_settings(&crate::domain::BackupSettings::default())
+        .unwrap_err();
+    assert_eq!(error.server_message(), Some("Hora inválida."));
+}

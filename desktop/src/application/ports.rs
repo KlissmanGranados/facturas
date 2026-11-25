@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use super::AppError;
 use crate::domain::{
-    AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceDirection,
-    InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User, Withholding,
+    AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
+    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User, Withholding,
 };
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -194,6 +194,19 @@ pub trait ExportPort {
     fn download_export(&self, account_id: i64, export_id: i64) -> AppResult<Vec<u8>>;
     /// Removes the export and its file; a processing export is cancelled.
     fn delete_export(&self, account_id: i64, export_id: i64) -> AppResult<()>;
+}
+
+/// Server backups; every call needs an admin and answers 403 otherwise.
+pub trait BackupPort {
+    fn get_backup_settings(&self) -> AppResult<BackupSettings>;
+    fn put_backup_settings(&self, settings: &BackupSettings) -> AppResult<BackupSettings>;
+    /// The backup history, newest first.
+    fn list_backups(&self) -> AppResult<Vec<Backup>>;
+    /// Queues a manual backup; 409 while another one is pending or running.
+    fn create_backup(&self) -> AppResult<Backup>;
+    /// The `.tar.gz` of a succeeded backup.
+    fn download_backup(&self, backup_id: i64) -> AppResult<Vec<u8>>;
+    fn delete_backup(&self, backup_id: i64) -> AppResult<()>;
 }
 
 pub trait AttachmentPort {

@@ -15,22 +15,22 @@ use reqwest::header::{ACCEPT_LANGUAGE, AUTHORIZATION};
 use serde::de::DeserializeOwned;
 
 use self::dto::{
-    AccountDto, AttachmentDto, ClientDto, ClientInput, CodeRequest, EmailCodeSentDto, EmailRequest,
-    ErrorEnvelope, ExportDto, ExportRequest, GrantDto, GrantRequest, InvoiceDto, InvoiceInput,
-    InvoiceStatusRequest, LastRateDto, LoginRequest, LoginResponse, MfaCodeRequest,
-    MfaDisableRequest, MfaEnableRequest, MfaSetupDto, MfaTokenRequest, NewUserRequest,
-    NextNumberDto, RefreshRequest, SettingsDto, TaxDto, TaxInput, UserDto, WithholdingDto,
-    WithholdingInput,
+    AccountDto, AttachmentDto, BackupDto, BackupSettingsDto, BackupSettingsRequest, ClientDto,
+    ClientInput, CodeRequest, EmailCodeSentDto, EmailRequest, ErrorEnvelope, ExportDto,
+    ExportRequest, GrantDto, GrantRequest, InvoiceDto, InvoiceInput, InvoiceStatusRequest,
+    LastRateDto, LoginRequest, LoginResponse, MfaCodeRequest, MfaDisableRequest, MfaEnableRequest,
+    MfaSetupDto, MfaTokenRequest, NewUserRequest, NextNumberDto, RefreshRequest, SettingsDto,
+    TaxDto, TaxInput, UserDto, WithholdingDto, WithholdingInput,
 };
 use crate::application::AppError;
 use crate::application::ports::{
-    AccountPort, AppResult, AttachmentPort, AuthPort, ClientPort, ConnectionPort, EmailCodeSent,
-    ExportPort, InvoicePort, LoginOutcome, LoginResult, MfaSetup, RecoveredLogin, SecurityPort,
-    SettingsPort, TaxPort, UserPort, WithholdingPort,
+    AccountPort, AppResult, AttachmentPort, AuthPort, BackupPort, ClientPort, ConnectionPort,
+    EmailCodeSent, ExportPort, InvoicePort, LoginOutcome, LoginResult, MfaSetup, RecoveredLogin,
+    SecurityPort, SettingsPort, TaxPort, UserPort, WithholdingPort,
 };
 use crate::domain::{
-    AccountAccess, AppSettings, Attachment, Client, Export, Grant, Invoice, InvoiceDirection,
-    InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User, Withholding,
+    AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
+    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, Tax, User, Withholding,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -584,6 +584,42 @@ impl ExportPort for HttpApi {
             routes::EXPORTS,
             export_id,
         ))
+    }
+}
+
+impl BackupPort for HttpApi {
+    fn get_backup_settings(&self) -> AppResult<BackupSettings> {
+        self.get::<BackupSettingsDto>(routes::ADMIN_BACKUPS_SETTINGS)
+            .map(BackupSettings::from)
+    }
+
+    fn put_backup_settings(&self, settings: &BackupSettings) -> AppResult<BackupSettings> {
+        self.write::<_, BackupSettingsDto>(
+            Method::PUT,
+            routes::ADMIN_BACKUPS_SETTINGS,
+            &BackupSettingsRequest::from(settings),
+        )
+        .map(BackupSettings::from)
+    }
+
+    fn list_backups(&self) -> AppResult<Vec<Backup>> {
+        let backups: Vec<BackupDto> = self.get(routes::ADMIN_BACKUPS)?;
+        Ok(backups.into_iter().map(Backup::from).collect())
+    }
+
+    fn create_backup(&self) -> AppResult<Backup> {
+        Self::read::<BackupDto>(self.send(self.request(Method::POST, routes::ADMIN_BACKUPS)?)?)
+            .map(Backup::from)
+    }
+
+    fn download_backup(&self, backup_id: i64) -> AppResult<Vec<u8>> {
+        Self::read_bytes(
+            self.send(self.request(Method::GET, &routes::backup_download(backup_id))?)?,
+        )
+    }
+
+    fn delete_backup(&self, backup_id: i64) -> AppResult<()> {
+        self.delete(&routes::backup(backup_id))
     }
 }
 

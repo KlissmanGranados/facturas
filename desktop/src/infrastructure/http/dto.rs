@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::application::ports::{LoginOutcome, LoginResult, MfaChallenge};
+use crate::domain::backup::{BackupKind, BackupStatus, Frequency, Weekday};
 
 use crate::domain::{
-    AccountAccess, AppSettings, Attachment, Client, Export, ExportStatus, Grant, Invoice,
-    InvoiceDirection, InvoiceItem, InvoiceStatus, InvoiceTax, InvoiceWithholding, Locale, NewUser,
-    Permission, Role, Tax, ThemeMode, User, UserSummary, Withholding, WithholdingBase,
+    AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, ExportStatus,
+    Grant, Invoice, InvoiceDirection, InvoiceItem, InvoiceStatus, InvoiceTax, InvoiceWithholding,
+    Locale, NewUser, Permission, Role, Tax, ThemeMode, User, UserSummary, Withholding,
+    WithholdingBase,
 };
 
 #[derive(Debug, Deserialize)]
@@ -618,6 +620,102 @@ impl From<ExportDto> for Export {
             finished_at: dto.finished_at,
             expires_at: dto.expires_at,
             error_code: dto.error_code,
+        }
+    }
+}
+
+/// Wire shape of a backup; every field but `id` tolerates being missing or
+/// null, and an unknown status reads as failed.
+#[derive(Debug, Deserialize)]
+pub struct BackupDto {
+    pub id: i64,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub file_name: Option<String>,
+    #[serde(default)]
+    pub size_bytes: Option<i64>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub finished_at: Option<String>,
+}
+
+impl From<BackupDto> for Backup {
+    fn from(dto: BackupDto) -> Self {
+        Backup {
+            id: dto.id,
+            kind: BackupKind::parse(dto.kind.as_deref().unwrap_or_default()),
+            status: BackupStatus::parse(dto.status.as_deref().unwrap_or_default()),
+            file_name: dto.file_name,
+            size_bytes: dto.size_bytes,
+            error: dto.error,
+            created_at: dto.created_at.unwrap_or_default(),
+            finished_at: dto.finished_at,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BackupSettingsDto {
+    pub enabled: bool,
+    #[serde(default)]
+    pub frequency: Option<String>,
+    #[serde(default)]
+    pub weekday: Option<String>,
+    #[serde(default)]
+    pub day_of_month: Option<u32>,
+    #[serde(default)]
+    pub time: Option<String>,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub retention: Option<u32>,
+    #[serde(default)]
+    pub next_run_at: Option<String>,
+}
+
+impl From<BackupSettingsDto> for BackupSettings {
+    fn from(dto: BackupSettingsDto) -> Self {
+        let defaults = BackupSettings::default();
+        BackupSettings {
+            enabled: dto.enabled,
+            frequency: Frequency::parse(dto.frequency.as_deref().unwrap_or_default()),
+            weekday: dto.weekday.as_deref().and_then(Weekday::parse),
+            day_of_month: dto.day_of_month,
+            time: dto.time.unwrap_or(defaults.time),
+            timezone: dto.timezone.unwrap_or(defaults.timezone),
+            retention: dto.retention.unwrap_or(defaults.retention),
+            next_run_at: dto.next_run_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct BackupSettingsRequest<'a> {
+    pub enabled: bool,
+    pub frequency: &'static str,
+    pub weekday: Option<&'static str>,
+    pub day_of_month: Option<u32>,
+    pub time: &'a str,
+    pub timezone: &'a str,
+    pub retention: u32,
+}
+
+impl<'a> From<&'a BackupSettings> for BackupSettingsRequest<'a> {
+    fn from(settings: &'a BackupSettings) -> Self {
+        Self {
+            enabled: settings.enabled,
+            frequency: settings.frequency.as_str(),
+            weekday: settings.weekday.map(Weekday::as_str),
+            day_of_month: settings.day_of_month,
+            time: &settings.time,
+            timezone: &settings.timezone,
+            retention: settings.retention,
         }
     }
 }
