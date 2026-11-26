@@ -3,6 +3,7 @@ import {
 	parseWeekday,
 	parseFrequency,
 	parseRunStatus,
+	parseAmountsIn,
 	type GenerateResult,
 	type RecurringInvoice,
 	type RecurringRun
@@ -35,6 +36,7 @@ export interface RecurringDto {
 	cc?: string[];
 	bcc?: string[];
 	sender_id?: number | null;
+	amounts_in?: string;
 	next_run_at?: string | null;
 	last_run_at?: string | null;
 }
@@ -47,6 +49,7 @@ export interface RecurringRunDto {
 	invoice_id?: number | null;
 	error?: string | null;
 	email_status?: string | null;
+	rate?: number | null;
 	created_at: string;
 }
 
@@ -85,6 +88,7 @@ export const toRecurring = (d: RecurringDto): RecurringInvoice => ({
 	cc: d.cc ?? [],
 	bcc: d.bcc ?? [],
 	senderId: d.sender_id ?? null,
+	amountsIn: parseAmountsIn(d.amounts_in),
 	nextRunAt: d.next_run_at ?? null,
 	lastRunAt: d.last_run_at ?? null
 });
@@ -112,7 +116,8 @@ export const fromRecurring = (r: RecurringInvoice) => ({
 	auto_send: r.autoSend,
 	cc: r.cc,
 	bcc: r.bcc,
-	sender_id: r.senderId
+	sender_id: r.senderId,
+	amounts_in: r.amountsIn
 });
 
 export const toRun = (d: RecurringRunDto): RecurringRun => ({
@@ -123,6 +128,7 @@ export const toRun = (d: RecurringRunDto): RecurringRun => ({
 	invoiceId: d.invoice_id ?? null,
 	error: d.error ?? null,
 	emailStatus: d.email_status ?? null,
+	rate: d.rate ?? null,
 	createdAt: d.created_at
 });
 

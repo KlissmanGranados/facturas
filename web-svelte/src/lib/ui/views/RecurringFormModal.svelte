@@ -3,7 +3,12 @@
 		COMMON_TIMEZONES,
 		MAX_RECURRING_DAY,
 		MIN_RECURRING_DAY,
+		AMOUNTS_IN,
 		RECURRING_FREQUENCIES,
+		baseCurrencySame,
+		money,
+		previewConvertedTotal,
+		rate as formatRate,
 		WEEKDAYS,
 		clampsToMonthEnd,
 		templateSenderChoice,
@@ -20,7 +25,7 @@
 	import EditorItemsCard from './invoice/EditorItemsCard.svelte';
 	import EditorTaxesCard from './invoice/EditorTaxesCard.svelte';
 	import EditorWithholdingsCard from './invoice/EditorWithholdingsCard.svelte';
-	import { currencyOptions, sameCurrency } from './invoice/rules';
+	import { currencyOptions, editorDocument, sameCurrency } from './invoice/rules';
 	import { applyTemplateEditor, weekdayLabel } from './parts/recurring';
 
 	const FORM_ID = 'recurring-form';
@@ -40,6 +45,37 @@
 		let current = true;
 		void store.loadMailSenders().then((list) => {
 			if (current && list) senders = list.senders;
+		});
+		return () => {
+			current = false;
+		};
+	});
+
+	const isBase = $derived(form.recurring.amountsIn === 'base');
+	const sameBase = $derived(baseCurrencySame({ ...form.recurring, template: invoice }));
+	const amountsKeys = { invoice: 'recurring.amounts_invoice', base: 'recurring.amounts_base' } as const;
+
+	/** Today's rate (units of the final currency per base unit) for the preview; null when unavailable. */
+	let todayRate = $state<{ pair: string; value: number | null } | null>(null);
+	const pair = $derived(`${invoice.rateCurrencyCode.trim().toUpperCase()}>${invoice.currencyCode.trim().toUpperCase()}`);
+	const rateLoaded = $derived(todayRate !== null && todayRate.pair === pair);
+	const preview = $derived(
+		isBase && !sameBase && rateLoaded && todayRate?.value
+			? {
+					rate: todayRate.value,
+					total: previewConvertedTotal(editorDocument(invoice, form.editor.items), todayRate.value)
+				}
+			: null
+	);
+
+	$effect(() => {
+		if (!isBase || sameBase) return;
+		const wanted = pair;
+		const base = invoice.rateCurrencyCode;
+		const final = invoice.currencyCode;
+		let current = true;
+		void store.exchangeRateService.suggest(base, final).then((result) => {
+			if (current) todayRate = { pair: wanted, value: result.available ? result.rate : null };
 		});
 		return () => {
 			current = false;
@@ -181,9 +217,18 @@
 		</section>
 
 		<section class="card stack">
+			<fieldset class="amounts" data-testid="recurring-amounts-in">
+				<legend class="field-label">{t('recurring.amounts_in')}</legend>
+				{#each AMOUNTS_IN as choice (choice)}
+					<label class="checkbox">
+						<input type="radio" name="recurring-amounts-in" value={choice} bind:group={form.recurring.amountsIn} />
+						{t(amountsKeys[choice])}
+					</label>
+				{/each}
+			</fieldset>
 			<div class="fields">
 				<div class="field">
-					<label class="field-label" for="recurring-currency">{t('recurring.currency')}</label>
+					<label class="field-label" for="recurring-currency">{t(isBase ? 'recurring.currency_final' : 'recurring.currency')}</label>
 					<select
 						id="recurring-currency"
 						class="select"
@@ -196,7 +241,7 @@
 					</select>
 				</div>
 				<div class="field">
-					<label class="field-label" for="recurring-rate-currency">{t('recurring.rate_currency')}</label>
+					<label class="field-label" for="recurring-rate-currency">{t(isBase ? 'recurring.rate_currency_base' : 'recurring.rate_currency')}</label>
 					<select
 						id="recurring-rate-currency"
 						class="select"
@@ -209,10 +254,26 @@
 					</select>
 				</div>
 			</div>
-			<p class="muted hint">{t('recurring.rate_note')}</p>
+			<p class="muted hint">{t(isBase ? 'recurring.base_note' : 'recurring.rate_note')}</p>
+			{#if isBase}
+				{#if sameBase}
+					<div class="alert" role="alert" data-testid="recurring-base-same">{t('recurring.err_base_same')}</div>
+				{:else if preview}
+					<p class="notice" data-testid="recurring-preview">
+						{t('recurring.preview', {
+							total: money(preview.total, invoice.currencySymbol),
+							base: invoice.rateCurrencyCode,
+							rate: formatRate(preview.rate),
+							final: invoice.currencySymbol.trim() || invoice.currencyCode
+						})}
+					</p>
+				{:else}
+					<p class="muted hint" data-testid="recurring-preview">{t(rateLoaded ? 'recurring.preview_none' : 'recurring.preview_loading')}</p>
+				{/if}
+			{/if}
 		</section>
 
-		<EditorItemsCard editor={form.editor} />
+		<EditorItemsCard editor={form.editor} pricesInBase={isBase} />
 		<EditorTaxesCard editor={form.editor} />
 		<EditorWithholdingsCard editor={form.editor} />
 
@@ -227,7 +288,7 @@
 	</form>
 
 	{#snippet footer()}
-		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy}>{icons.save} {t('recurring.save')}</button>
+		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy || sameBase}>{icons.save} {t('recurring.save')}</button>
 		<button type="button" class="btn" onclick={close}>{t('action.cancel')}</button>
 	{/snippet}
 </Modal>
@@ -237,6 +298,25 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 		gap: var(--space-md);
+	}
+
+	.amounts {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-xs, 6px);
+		margin: 0;
+		padding: 0;
+		border: 0;
+		min-width: 0;
+	}
+
+	.notice {
+		margin: 0;
+		padding: var(--space-sm) var(--space-md);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md, 8px);
+		background: var(--surface-2, var(--canvas));
+		overflow-wrap: anywhere;
 	}
 
 	.hint {

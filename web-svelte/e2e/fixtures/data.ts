@@ -155,8 +155,8 @@ export const RECURRING = [
 		client_id: 1,
 		name: 'Mensualidad de soporte con un nombre bastante largo para probar el ajuste',
 		notes: '',
-		currency_code: 'USD',
-		currency_symbol: '$',
+		currency_code: 'VES',
+		currency_symbol: 'Bs',
 		rate_currency_code: 'USD',
 		rate_currency_symbol: '$',
 		items: [{ description: 'Soporte', quantity: 1, unit_price: 100 }],
@@ -173,6 +173,7 @@ export const RECURRING = [
 		auto_send: false,
 		cc: ['contabilidad@cliente.example.com'],
 		bcc: [],
+		amounts_in: 'base',
 		next_run_at: '2026-12-31T13:00:00Z',
 		last_run_at: null,
 		created_at: '2026-11-01T00:00:00Z',
@@ -181,7 +182,8 @@ export const RECURRING = [
 ];
 
 export const RECURRING_RUNS = [
-	{ id: 1, period_key: '2026-11', scheduled_for: '2026-11-30T13:00:00Z', status: 'failed', invoice_id: null, error: 'recurring.rate_unavailable', email_status: null, created_at: '2026-11-30T13:00:01Z' }
+	{ id: 1, period_key: '2026-11', scheduled_for: '2026-11-30T13:00:00Z', status: 'failed', invoice_id: null, error: 'recurring.rate_unavailable', email_status: null, rate: null, created_at: '2026-11-30T13:00:01Z' },
+	{ id: 2, period_key: '2026-10', scheduled_for: '2026-10-31T13:00:00Z', status: 'created', invoice_id: 1, error: null, email_status: null, rate: 40, created_at: '2026-10-31T13:00:01Z' }
 ];
 
 const SENDER_BASE = { port: 587, tls: 'starttls', password_set: true, auth_method: 'password', oauth_email: null, oauth_status: null };

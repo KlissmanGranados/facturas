@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { text, type Params } from '#lib/i18n/catalog';
 import { newRecurring, type RecurringSchedule } from '#lib/domain';
-import { applyTemplateEditor, autoSendToggle, scheduleSummary, templateEditor } from './recurring';
+import { amountsSummary, applyTemplateEditor, autoSendToggle, runRateLabel, scheduleSummary, templateEditor } from './recurring';
 import { EditorState } from '../../editor.svelte';
 import { newInvoice } from '#lib/domain';
 
@@ -67,5 +67,30 @@ describe('template editor (shared invoice editor state)', () => {
 		const applied = applyTemplateEditor(recurring, editor.invoice, editor.items);
 		expect(applied.template.items.map((item) => item.description)).toEqual(['Service']);
 		expect(applied.template.notes).toBe('n');
+	});
+});
+
+describe('base currency summaries', () => {
+	const base = () => {
+		const r = newRecurring(1);
+		r.amountsIn = 'base';
+		r.template.currencyCode = 'VES';
+		r.template.currencySymbol = 'Bs';
+		r.template.rateCurrencyCode = 'USD';
+		r.template.rateCurrencySymbol = '$';
+		r.template.items = [{ id: null, invoiceId: null, description: 'Servicio mensual', quantity: 1, unitPrice: 1200 }];
+		return r;
+	};
+
+	it('shows "{total} {base} → {final}" only for base templates', () => {
+		expect(amountsSummary(base(), es)).toBe('1.200,00 USD → VES');
+		expect(amountsSummary({ ...base(), amountsIn: 'invoice' }, es)).toBeNull();
+	});
+
+	it('labels the rate a run used, nothing when it has none', () => {
+		const r = base();
+		expect(runRateLabel(40, r.template, es)).toBe('Tasa: 1 USD = 40,00 Bs');
+		expect(runRateLabel(40, r.template, en)).toBe('Rate: 1 USD = 40,00 Bs');
+		expect(runRateLabel(null, r.template, es)).toBeNull();
 	});
 });

@@ -6,7 +6,7 @@
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import Modal from '../components/Modal.svelte';
-	import { autoSendToggle, runEmailLabel, scheduleSummary } from './parts/recurring';
+	import { amountsSummary, autoSendToggle, runEmailLabel, runRateLabel, scheduleSummary } from './parts/recurring';
 
 	const store = app();
 	// Mounted by the root layout only while `store.recurringPanel` is set.
@@ -38,6 +38,7 @@
 		{ id: 'date', label: t('recurring.col_date'), cell: runDate, primary: true },
 		{ id: 'status', label: t('recurring.col_status'), cell: runStatus },
 		{ id: 'invoice', label: t('recurring.col_invoice'), cell: runInvoice },
+		...(panel.runs.some((run) => run.rate !== null) ? [{ id: 'rate', label: t('recurring.col_rate'), cell: runRate }] : []),
 		{ id: 'email', label: t('recurring.col_email'), cell: runEmail },
 		{ id: 'error', label: t('recurring.col_error'), cell: runError }
 	]);
@@ -62,6 +63,8 @@
 {#snippet nameCell(template: RecurringInvoice)}
 	<div class="strong">{template.name}</div>
 	<div class="muted small">{scheduleSummary(template.schedule, t)}</div>
+	{@const converted = amountsSummary(template, t)}
+	{#if converted}<div class="muted small" data-testid="recurring-amounts-summary">{converted}</div>{/if}
 	{@const via = senderName(senders, template.senderId)}
 	{#if via}
 		<div class="muted small" data-testid="recurring-sender-name">{t('recurring.summary_sender', { name: via })}</div>
@@ -117,6 +120,10 @@
 {/snippet}
 
 {#snippet runDate(run: RecurringRun)}<span class="nowrap">{displayLocalTimestamp(run.scheduledFor)}</span>{/snippet}
+{#snippet runRate(run: RecurringRun)}
+	{@const label = historyOf ? runRateLabel(run.rate, historyOf.template, t) : null}
+	{#if label}<span class="small nowrap" data-testid="recurring-run-rate">{label}</span>{:else}<span class="muted">{icons.emptyCell}</span>{/if}
+{/snippet}
 {#snippet runStatus(run: RecurringRun)}<span class="badge" class:accent={run.status === 'created'}>{t(runStatusKeys[run.status])}</span>{/snippet}
 {#snippet runInvoice(run: RecurringRun)}
 	{#if run.invoiceId !== null}

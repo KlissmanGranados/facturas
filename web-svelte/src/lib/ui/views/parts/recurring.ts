@@ -1,4 +1,4 @@
-import { autoSendBlocked, billableItems, clampsToMonthEnd, type Invoice, type InvoiceItem, type RecurringInvoice, type RecurringSchedule, type Weekday } from '#lib/domain';
+import { amount, autoSendBlocked, billableItems, clampsToMonthEnd, rate as formatRate, total, type Invoice, type InvoiceItem, type RecurringInvoice, type RecurringSchedule, type Weekday } from '#lib/domain';
 import type { Params } from '#lib/i18n/catalog';
 import { EditorState } from '../../editor.svelte';
 
@@ -62,4 +62,26 @@ export function templateEditor(template: Invoice): EditorState {
 /** The template with the content edited in the invoice editor (blank lines dropped). */
 export function applyTemplateEditor(recurring: RecurringInvoice, invoice: Invoice, items: InvoiceItem[]): RecurringInvoice {
 	return { ...recurring, template: { ...invoice, items: billableItems(items) } };
+}
+
+/** "1.200,00 USD → VES" for a template with base-currency amounts; null otherwise. */
+export function amountsSummary(recurring: RecurringInvoice, translate: Translate): string | null {
+	if (recurring.amountsIn !== 'base') return null;
+	const { template } = recurring;
+	return translate('recurring.summary_base', {
+		total: amount(total({ ...template, items: billableItems(template.items) })),
+		base: template.rateCurrencyCode,
+		final: template.currencyCode
+	});
+}
+
+/** "Tasa: 1 USD = 40,00 Bs" for a run that converted at a rate; null when it used none. */
+export function runRateLabel(rate: number | null, template: Invoice, translate: Translate): string | null {
+	if (rate === null) return null;
+	const symbol = template.currencySymbol.trim();
+	return translate('recurring.run_rate', {
+		base: template.rateCurrencyCode,
+		rate: formatRate(rate),
+		final: symbol === '' ? template.currencyCode : symbol
+	});
 }

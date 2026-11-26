@@ -1,5 +1,6 @@
 import { DEFAULT_BACKUP_TIMEZONE, type Weekday } from './backup';
-import { billableItems, newInvoice, type Invoice } from './invoice';
+import { billableItems, newInvoice, total, type Invoice } from './invoice';
+import { roundMoney } from './money';
 import { parseDate } from './format';
 import { recipientsValid } from './recipients';
 
@@ -9,6 +10,10 @@ export type RecurringFrequency = (typeof RECURRING_FREQUENCIES)[number];
 export const RECURRING_RUN_STATUSES = ['created', 'failed', 'skipped'] as const;
 /** `failed` also stands for any status this client does not know. */
 export type RecurringRunStatus = (typeof RECURRING_RUN_STATUSES)[number];
+
+/** Whether item prices are in the invoice currency or in a base currency converted at generation. */
+export const AMOUNTS_IN = ['invoice', 'base'] as const;
+export type AmountsIn = (typeof AMOUNTS_IN)[number];
 
 export const MIN_RECURRING_DAY = 1;
 export const MAX_RECURRING_DAY = 31;
@@ -50,6 +55,11 @@ export interface RecurringInvoice {
 	bcc: string[];
 	/** Mail sender of the generated emails; null uses the account default. */
 	senderId: number | null;
+	/**
+	 * `invoice`: item prices are in the template's invoice currency. `base`: they are
+	 * in the rate (base) currency and the invoice (final) currency is converted at generation.
+	 */
+	amountsIn: AmountsIn;
 	/** Empty while paused or past the end date. */
 	nextRunAt: string | null;
 	lastRunAt: string | null;
@@ -63,6 +73,8 @@ export interface RecurringRun {
 	invoiceId: number | null;
 	error: string | null;
 	emailStatus: string | null;
+	/** Units of the final currency per base unit used by a base-currency run. */
+	rate: number | null;
 	createdAt: string;
 }
 
@@ -80,6 +92,10 @@ export function parseFrequency(value: string | null | undefined): RecurringFrequ
 export function parseRunStatus(value: string | null | undefined): RecurringRunStatus {
 	const lower = (value ?? '').trim().toLowerCase();
 	return RECURRING_RUN_STATUSES.find((status) => status === lower) ?? 'failed';
+}
+
+export function parseAmountsIn(value: string | null | undefined): AmountsIn {
+	return (value ?? '').trim().toLowerCase() === 'base' ? 'base' : 'invoice';
 }
 
 export function newRecurring(clientId: number): RecurringInvoice {
@@ -103,6 +119,7 @@ export function newRecurring(clientId: number): RecurringInvoice {
 		cc: [],
 		bcc: [],
 		senderId: null,
+		amountsIn: 'invoice',
 		nextRunAt: null,
 		lastRunAt: null
 	};
@@ -114,11 +131,27 @@ export const clampsToMonthEnd = (day: number | null): boolean => day !== null &&
 /** Automatic emailing needs the client's billing address. */
 export const autoSendBlocked = (billingEmail: string): boolean => billingEmail.trim() === '';
 
+const sameCode = (a: string, b: string): boolean => a.trim().toUpperCase() === b.trim().toUpperCase();
+
+/** A base-currency template needs a final currency different from its base. */
+export const baseCurrencySame = (recurring: RecurringInvoice): boolean =>
+	recurring.amountsIn === 'base' && sameCode(recurring.template.currencyCode, recurring.template.rateCurrencyCode);
+
+/**
+ * Total in the final currency of a base-currency template at `rate`, converting
+ * each unit price (rounded to cents) before the line totals, like the server.
+ */
+export function previewConvertedTotal(template: Invoice, rate: number): number {
+	const items = template.items.map((item) => ({ ...item, unitPrice: roundMoney(item.unitPrice * rate) }));
+	return total({ ...template, items });
+}
+
 /** i18n key of the first problem the server would reject, or null. */
 export function validateRecurring(recurring: RecurringInvoice): string | null {
 	const { schedule } = recurring;
 	if (recurring.name.trim() === '') return 'recurring.err_name';
 	if (billableItems(recurring.template.items).length === 0) return 'recurring.err_items';
+	if (baseCurrencySame(recurring)) return 'recurring.err_base_same';
 	if (schedule.frequency === 'weekly' && schedule.weekday === null) return 'recurring.err_weekday';
 	if (schedule.frequency === 'monthly') {
 		const day = schedule.dayOfMonth;

@@ -90,7 +90,8 @@ describe('recurring dto mapping', () => {
 			auto_send: false,
 			cc: [],
 			bcc: [],
-			sender_id: null
+			sender_id: null,
+			amounts_in: 'invoice'
 		});
 	});
 
@@ -126,8 +127,19 @@ describe('recurring dto mapping', () => {
 			invoiceId: 44,
 			error: null,
 			emailStatus: 'sent',
+			rate: null,
 			createdAt: '2026-12-31T12:00:01Z'
 		});
+		expect(toRun({ ...runDto, rate: 40 }).rate).toBe(40);
+	});
+
+	it('round-trips amounts_in, defaulting to invoice', () => {
+		expect(toRecurring(dto).amountsIn).toBe('invoice');
+		expect(newRecurring(1).amountsIn).toBe('invoice');
+		const base = toRecurring({ ...dto, amounts_in: 'base' });
+		expect(base.amountsIn).toBe('base');
+		expect(fromRecurring(base)).toMatchObject({ amounts_in: 'base' });
+		expect(toRecurring({ ...dto, amounts_in: 'weird' }).amountsIn).toBe('invoice');
 	});
 });
 

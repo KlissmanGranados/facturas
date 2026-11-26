@@ -10,6 +10,7 @@ test('automatic invoicing dialog fits every viewport and explains the disabled a
 	await expect(dialog).toBeVisible();
 	await expect(dialog.getByText('Mensual, día 31 a las 09:00')).toBeVisible();
 	await expect(dialog.getByText('CC: 1 · CCO: 0')).toBeVisible();
+	await expect(dialog.getByTestId('recurring-amounts-summary')).toHaveText('100,00 USD → VES');
 	// The client has no billing email: the switch is off and says why.
 	await expect(dialog.getByTestId('recurring-auto-send')).toBeDisabled();
 	await expect(dialog.getByText(/no tiene correo de facturación/)).toBeVisible();
@@ -37,4 +38,46 @@ test('template form opens with the shared invoice editor cards and no horizontal
 	await expect(dialog.getByRole('button', { name: /Agregar renglón|Agregar línea/ }).first()).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 	expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
+
+test('base-currency form relabels the currencies, previews the conversion and blocks equal currencies', async ({ page }) => {
+	await mockApi(page);
+	await page.route('**/exchange-rates/suggestion*', (route) =>
+		route.fulfill({
+			json: { available: true, rate: 40, source: 'BCV', source_url: 'https://example.com', fetched_at: '2026-11-26T12:00:00Z', age_seconds: 60, stale: false }
+		})
+	);
+	await page.goto('/clients');
+	await page.getByTestId('client-recurring').first().click();
+	await page.getByTestId('recurring-new').click();
+
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('En una moneda base y convertir al generar').check();
+	await expect(dialog.getByText('Moneda base (en la que fijas los montos)')).toBeVisible();
+	await expect(dialog.getByText('Moneda de la factura (definitiva)')).toBeVisible();
+
+	await dialog.locator('#recurring-rate-currency').selectOption('USD');
+	await dialog.locator('#recurring-currency').selectOption('VES');
+	await dialog.getByLabel('Descripción').first().fill('Servicio mensual');
+	await dialog.getByLabel('Precio unit.').first().fill('1200');
+	// 1200 USD x 40 = 48.000,00 plus the default 16 % tax.
+	await expect(dialog.getByTestId('recurring-preview')).toContainText('55.680,00');
+	await expect(dialog.getByTestId('recurring-preview')).toContainText('1 USD = 40,00');
+	await expect(dialog.getByTestId('recurring-base-same')).toHaveCount(0);
+
+	await dialog.locator('#recurring-currency').selectOption('USD');
+	await expect(dialog.getByTestId('recurring-base-same')).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Guardar plantilla' })).toBeDisabled();
+
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+	expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
+
+test('run history shows the rate a run used', async ({ page }) => {
+	await mockApi(page);
+	await page.goto('/clients');
+	await page.getByTestId('client-recurring').first().click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByRole('button', { name: 'Historial' }).click();
+	await expect(dialog.getByTestId('recurring-run-rate')).toHaveText('Tasa: 1 USD = 40,00 Bs');
 });

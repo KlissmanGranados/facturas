@@ -13,12 +13,18 @@
 	const MAX_PRICE = 1_000_000_000_000;
 
 	/** The editor to bind to; the invoice editor when omitted (the recurring template form passes its own). */
-	let { editor: given }: { editor?: EditorState } = $props();
+	let { editor: given, pricesInBase = false }: { editor?: EditorState; pricesInBase?: boolean } = $props();
 
 	const store = app();
 	const editor = $derived(given ?? store.editor);
-	const symbol = $derived(editor.invoice.currencySymbol);
-	const draft = $derived(editorDocument(editor.invoice, editor.items));
+	/** Base-currency templates price the lines in the rate currency; totals then stay in it, unconverted. */
+	const symbol = $derived(pricesInBase ? editor.invoice.rateCurrencySymbol : editor.invoice.currencySymbol);
+	const draft = $derived.by(() => {
+		const document = editorDocument(editor.invoice, editor.items);
+		return pricesInBase
+			? { ...document, currencyCode: document.rateCurrencyCode, currencySymbol: document.rateCurrencySymbol, exchangeRate: 1 }
+			: document;
+	});
 	let lines: HTMLDivElement | undefined = $state();
 
 	async function focusLine(index: number) {
