@@ -34,6 +34,7 @@ docs {
   - Each file at most `MAX_UPLOAD_BYTES` (`413 attachment.too_large`).
   - No `file` part: `400 attachment.file_missing`; not a multipart body: `400 request.invalid_multipart`.
   - The original file name is kept for display and download only; stored files use generated names.
+  - New files always start with `send_by_email: false`; use "Set attachment send by email" to include them in the invoice email.
   - `201 [Attachment]`. Pick a real file for the `file` field before sending.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).

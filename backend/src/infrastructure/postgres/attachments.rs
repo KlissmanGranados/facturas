@@ -25,6 +25,7 @@ fn map_attachment(row: &PgRow) -> DomainResult<Attachment> {
         file_name: row.try_get("file_name").map_err(failure)?,
         content_type: row.try_get("content_type").map_err(failure)?,
         size_bytes: row.try_get("size_bytes").map_err(failure)?,
+        send_by_email: row.try_get("send_by_email").map_err(failure)?,
         created_at: row.try_get("created_at").map_err(failure)?,
     })
 }
@@ -33,7 +34,7 @@ fn map_attachment(row: &PgRow) -> DomainResult<Attachment> {
 impl AttachmentRepository for PgAttachmentRepository {
     async fn list(&self, owner_id: i64, invoice_id: i64) -> DomainResult<Vec<Attachment>> {
         let rows = sqlx::query(
-            "SELECT id, invoice_id, file_name, content_type, size_bytes, created_at FROM invoice_attachments \
+            "SELECT id, invoice_id, file_name, content_type, size_bytes, send_by_email, created_at FROM invoice_attachments \
              WHERE owner_id = $1 AND invoice_id = $2 ORDER BY id",
         )
         .bind(owner_id)
@@ -50,7 +51,7 @@ impl AttachmentRepository for PgAttachmentRepository {
         invoice_id: i64,
     ) -> DomainResult<Vec<StoredAttachment>> {
         let rows = sqlx::query(
-            "SELECT id, invoice_id, file_name, content_type, size_bytes, created_at, stored_name \
+            "SELECT id, invoice_id, file_name, content_type, size_bytes, send_by_email, created_at, stored_name \
              FROM invoice_attachments WHERE owner_id = $1 AND invoice_id = $2 ORDER BY id",
         )
         .bind(owner_id)
@@ -75,7 +76,7 @@ impl AttachmentRepository for PgAttachmentRepository {
         id: i64,
     ) -> DomainResult<Option<StoredAttachment>> {
         let row = sqlx::query(
-            "SELECT id, invoice_id, file_name, content_type, size_bytes, created_at, stored_name \
+            "SELECT id, invoice_id, file_name, content_type, size_bytes, send_by_email, created_at, stored_name \
              FROM invoice_attachments WHERE owner_id = $1 AND invoice_id = $2 AND id = $3",
         )
         .bind(owner_id)
@@ -103,7 +104,7 @@ impl AttachmentRepository for PgAttachmentRepository {
         let row = sqlx::query(
             "INSERT INTO invoice_attachments (owner_id, invoice_id, file_name, content_type, size_bytes, stored_name) \
              VALUES ($1, $2, $3, $4, $5, $6) \
-             RETURNING id, invoice_id, file_name, content_type, size_bytes, created_at",
+             RETURNING id, invoice_id, file_name, content_type, size_bytes, send_by_email, created_at",
         )
         .bind(owner_id)
         .bind(invoice_id)
@@ -115,6 +116,28 @@ impl AttachmentRepository for PgAttachmentRepository {
         .await
         .map_err(failure)?;
         map_attachment(&row)
+    }
+
+    async fn set_send_by_email(
+        &self,
+        owner_id: i64,
+        invoice_id: i64,
+        id: i64,
+        send_by_email: bool,
+    ) -> DomainResult<Option<Attachment>> {
+        let row = sqlx::query(
+            "UPDATE invoice_attachments SET send_by_email = $4 \
+             WHERE owner_id = $1 AND invoice_id = $2 AND id = $3 \
+             RETURNING id, invoice_id, file_name, content_type, size_bytes, send_by_email, created_at",
+        )
+        .bind(owner_id)
+        .bind(invoice_id)
+        .bind(id)
+        .bind(send_by_email)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failure)?;
+        row.as_ref().map(map_attachment).transpose()
     }
 
     async fn delete(

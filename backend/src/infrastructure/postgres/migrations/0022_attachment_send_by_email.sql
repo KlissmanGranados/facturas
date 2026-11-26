@@ -1,0 +1,1 @@
+ALTER TABLE invoice_attachments ADD COLUMN send_by_email BOOLEAN NOT NULL DEFAULT FALSE;

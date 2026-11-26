@@ -829,7 +829,13 @@ pub struct AttachmentDto {
     pub file_name: String,
     pub content_type: String,
     pub size_bytes: i64,
+    pub send_by_email: bool,
     pub created_at: String,
+}
+
+#[derive(Deserialize)]
+pub struct SendByEmailRequest {
+    pub send_by_email: bool,
 }
 
 impl From<Attachment> for AttachmentDto {
@@ -840,6 +846,7 @@ impl From<Attachment> for AttachmentDto {
             file_name: attachment.file_name,
             content_type: attachment.content_type,
             size_bytes: attachment.size_bytes,
+            send_by_email: attachment.send_by_email,
             created_at: timestamp(attachment.created_at),
         }
     }
@@ -942,6 +949,10 @@ impl From<SmtpDto> for AccountSmtpInput {
 pub struct SmtpTestDto {
     /// Defaults to the actor's own email.
     pub to: Option<String>,
+    /// Blank or omitted: the default test subject.
+    pub subject: Option<String>,
+    /// Blank or omitted: the default test body.
+    pub body: Option<String>,
 }
 
 /// Body of `PUT /admin/backups/settings`.

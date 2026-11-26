@@ -25,6 +25,7 @@ import type {
 	User,
 	RateSuggestion,
 	SmtpSettings,
+	SmtpTestRequest,
 	RecurringInvoice,
 	RecurringRun,
 	GenerateResult
@@ -206,6 +207,7 @@ export interface AttachmentPort {
 	uploadAttachments(accountId: number, invoiceId: number, files: File[]): Promise<Attachment[]>;
 	downloadAttachment(accountId: number, invoiceId: number, attachmentId: number): Promise<Blob>;
 	deleteAttachment(accountId: number, invoiceId: number, attachmentId: number): Promise<void>;
+	setAttachmentSendByEmail(accountId: number, invoiceId: number, attachmentId: number, value: boolean): Promise<Attachment>;
 }
 
 export interface SettingsPort {
@@ -220,7 +222,7 @@ export interface SmtpPort {
 	putSmtp(accountId: number, smtp: SmtpSettings, password: string): Promise<SmtpSettings>;
 	deleteSmtp(accountId: number): Promise<void>;
 	/** Sends a test email; without `to` the server uses the actor's own address. */
-	sendSmtpTest(accountId: number, to?: string): Promise<void>;
+	sendSmtpTest(accountId: number, request?: SmtpTestRequest): Promise<void>;
 }
 
 /** Per-client recurring invoice templates, their run history and the manual "generate now". */

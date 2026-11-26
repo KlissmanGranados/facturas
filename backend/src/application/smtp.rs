@@ -4,6 +4,7 @@ use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::mfa::normalize_email;
 use crate::domain::smtp::{
     AccountSmtp, AccountSmtpInput, StoredAccountSmtp, ip_literal, is_restricted_ip,
+    test_email_content,
 };
 use crate::domain::user::User;
 
@@ -14,9 +15,14 @@ use super::ports::{
     RateScope, SecretSealer,
 };
 
-const TEST_SUBJECT: &str = "Facturador: SMTP test / prueba de correo";
-const TEST_BODY: &str = "This account can send email through this SMTP server.\n\
-Esta cuenta puede enviar correo a través de este servidor SMTP.";
+/// What the owner chose for a test email; `None` or blank means the default.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TestEmailRequest<'a> {
+    /// Defaults to the actor's own email.
+    pub to: Option<&'a str>,
+    pub subject: Option<&'a str>,
+    pub body: Option<&'a str>,
+}
 
 /// Per-account outgoing mail. Only the account owner manages it.
 pub struct SmtpService {
@@ -109,14 +115,16 @@ impl SmtpService {
     }
 
     /// Sends a test email through the stored settings (enabled or not), to
-    /// `to` or, when omitted, to the actor's own email.
+    /// `request.to` or, when omitted, to the actor's own email, with the
+    /// chosen subject and body or the defaults.
     pub async fn send_test(
         &self,
         actor: &User,
         account_id: i64,
-        to: Option<&str>,
+        request: &TestEmailRequest<'_>,
     ) -> DomainResult<()> {
         self.access.require_owner(actor, account_id).await?;
+        let (subject, body) = test_email_content(request.subject, request.body)?;
         let key = account_id.to_string();
         self.limiter
             .check(RateScope::SmtpTest, &key)
@@ -130,7 +138,7 @@ impl SmtpService {
             .await?
             .ok_or_else(|| Failure::new(ErrorCode::SmtpNotConfigured))?;
         self.ensure_host_allowed(&stored.smtp.host).await?;
-        let target = match to.map(str::trim).filter(|value| !value.is_empty()) {
+        let target = match request.to.map(str::trim).filter(|value| !value.is_empty()) {
             Some(value) => value.to_string(),
             None => actor
                 .email
@@ -143,9 +151,9 @@ impl SmtpService {
         mailer
             .send(EmailMessage {
                 to: target,
-                subject: TEST_SUBJECT.to_string(),
-                body: TEST_BODY.to_string(),
-                attachment: None,
+                subject,
+                body,
+                attachments: Vec::new(),
             })
             .await
             .map_err(|failure| match failure.code {

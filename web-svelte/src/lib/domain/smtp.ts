@@ -91,3 +91,32 @@ export function sameSmtp(a: SmtpSettings, b: SmtpSettings): boolean {
 		a.enabled === b.enabled
 	);
 }
+
+/**
+ * The sender after the username changed from `previous` to `next`: an email
+ * username fills a sender that is empty or still equal to the old username;
+ * a sender typed by hand is kept.
+ */
+export function followUsername(fromEmail: string, previous: string, next: string): string {
+	const untouched = fromEmail.trim() === '' || fromEmail.trim() === previous.trim();
+	const candidate = next.trim();
+	return untouched && isPlausibleEmail(candidate) ? candidate : fromEmail;
+}
+
+/** What the owner chose for a test email; blank fields use the server defaults. */
+export interface SmtpTestRequest {
+	to?: string;
+	subject?: string;
+	body?: string;
+}
+
+/** The request body: only the filled-in fields, trimmed (the body keeps its lines). */
+export function smtpTestBody(request: SmtpTestRequest): SmtpTestRequest {
+	const body: SmtpTestRequest = {};
+	const to = request.to?.trim() ?? '';
+	const subject = request.subject?.trim() ?? '';
+	if (to !== '') body.to = to;
+	if (subject !== '') body.subject = subject;
+	if ((request.body ?? '').trim() !== '') body.body = request.body;
+	return body;
+}

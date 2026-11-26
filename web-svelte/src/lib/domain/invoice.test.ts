@@ -3,6 +3,7 @@ import {
 	INVOICE_STATUSES,
 	billableItems,
 	emailAction,
+	isUnsent,
 	displayTotals,
 	needsExchangeRate,
 	newInvoice,
@@ -268,5 +269,21 @@ describe('withholding subtrahend in its own currency, converted with the invoice
 		const inv = { ...priced(['VES', 'Bs'], 1, 'VES', 1000), withholdings: [sub(null, null, null), sub(0), { ...sub(null), subtrahend: undefined }] };
 		expect(withholdingsTotal(inv)).toBe(90);
 		expect(withholdingsWithUnavailableCurrency(inv)).toEqual([]);
+	});
+});
+
+describe('isUnsent', () => {
+	const base = { ...newInvoice('issued'), id: 1, status: 'PENDIENTE' as const };
+	it('is true for an issued, pending invoice that was never emailed', () => {
+		expect(isUnsent(base)).toBe(true);
+	});
+	it('is false for received, paid, voided or emailed invoices', () => {
+		expect(isUnsent({ ...base, direction: 'received' })).toBe(false);
+		expect(isUnsent({ ...base, status: 'PAGADA' })).toBe(false);
+		expect(isUnsent({ ...base, status: 'ANULADA' })).toBe(false);
+		expect(isUnsent({ ...base, email: { ...base.email, sentAt: '2026-01-01T00:00:00Z' } })).toBe(false);
+	});
+	it('is false for an unsaved invoice', () => {
+		expect(isUnsent({ ...base, id: null })).toBe(false);
 	});
 });

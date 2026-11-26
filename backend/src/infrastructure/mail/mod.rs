@@ -89,24 +89,20 @@ impl Mailer for SmtpMailer {
             .from(self.from.clone())
             .to(to)
             .subject(message.subject);
-        let email = match message.attachment {
-            None => builder
+        let email = if message.attachments.is_empty() {
+            builder
                 .header(ContentType::TEXT_PLAIN)
                 .body(message.body)
-                .map_err(Failure::internal)?,
-            Some(file) => {
+                .map_err(Failure::internal)?
+        } else {
+            let mut parts = MultiPart::mixed().singlepart(SinglePart::plain(message.body));
+            for file in message.attachments {
                 let content_type =
                     ContentType::parse(&file.content_type).map_err(Failure::internal)?;
-                builder
-                    .multipart(
-                        MultiPart::mixed()
-                            .singlepart(SinglePart::plain(message.body))
-                            .singlepart(
-                                Attachment::new(file.file_name).body(file.bytes, content_type),
-                            ),
-                    )
-                    .map_err(Failure::internal)?
+                parts = parts
+                    .singlepart(Attachment::new(file.file_name).body(file.bytes, content_type));
             }
+            builder.multipart(parts).map_err(Failure::internal)?
         };
         self.transport.send(email).await.map_err(|error| {
             tracing::warn!(%error, "email delivery failed");

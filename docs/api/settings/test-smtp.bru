@@ -20,7 +20,9 @@ auth:bearer {
 
 body:json {
   {
-    "to": "me@example.com"
+    "to": "me@example.com",
+    "subject": "Prueba de correo",
+    "body": "Hola, esto es una prueba."
   }
 }
 
@@ -28,6 +30,7 @@ docs {
   Sends a test email through the stored account SMTP (enabled or not). Owner only.
 
   - `to` is optional and defaults to the actor's own email.
+  - `subject` (up to 200 characters, one line) and `body` (up to 10000 characters) are optional; blank uses the default text. Longer => 422 `smtp.test_content_too_long`.
   - `204` when sent. `422 smtp.not_configured` when the account has no settings, `422 email.invalid`.
   - `503 smtp.test_failed` with the SMTP failure in the message; the password is never echoed.
   Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).

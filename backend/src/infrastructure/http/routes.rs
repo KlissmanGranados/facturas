@@ -48,6 +48,8 @@ pub const EXPORT: &str = "/accounts/{account_id}/exports/{id}";
 pub const EXPORT_DOWNLOAD: &str = "/accounts/{account_id}/exports/{id}/download";
 pub const ATTACHMENTS: &str = "/accounts/{account_id}/invoices/{id}/attachments";
 pub const ATTACHMENT: &str = "/accounts/{account_id}/invoices/{id}/attachments/{attachment_id}";
+pub const ATTACHMENT_SEND_BY_EMAIL: &str =
+    "/accounts/{account_id}/invoices/{id}/attachments/{attachment_id}/send-by-email";
 pub const EXCHANGE_RATE_SUGGESTION: &str = "/exchange-rates/suggestion";
 pub const BACKUPS: &str = "/admin/backups";
 pub const BACKUPS_SETTINGS: &str = "/admin/backups/settings";

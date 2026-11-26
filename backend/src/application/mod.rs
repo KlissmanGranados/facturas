@@ -172,6 +172,8 @@ impl Services {
             ports.invoices.clone(),
             smtp.clone(),
             ports.invoice_renderer.clone(),
+            ports.attachments.clone(),
+            ports.storage.clone(),
             ports.clock.clone(),
         ));
         let exchange_rates = Arc::new(ExchangeRateService::new(

@@ -553,6 +553,7 @@ mod tests {
                         file_name: (*name).into(),
                         content_type: "application/octet-stream".into(),
                         size_bytes: 1,
+                        send_by_email: false,
                         created_at: Utc::now(),
                     },
                     stored_name: format!("{id}-{name}"),

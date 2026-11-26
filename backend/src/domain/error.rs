@@ -153,11 +153,13 @@ pub enum ErrorCode {
     SmtpTestFailed,
     SmtpHostNotAllowed,
     SmtpPasswordRequired,
+    SmtpTestContentTooLong,
     InvoiceBillingEmailMissing,
     InvoiceEmailNotIssued,
     InvoiceEmailVoided,
     InvoiceAlreadyEmailed,
     InvoiceEmailInProgress,
+    InvoiceEmailAttachmentsTooLarge,
     RecurringNotFound,
     RecurringNameRequired,
     RecurringFrequencyInvalid,
@@ -314,11 +316,13 @@ impl ErrorCode {
             Self::SmtpTestFailed => "smtp.test_failed",
             Self::SmtpHostNotAllowed => "smtp.host_not_allowed",
             Self::SmtpPasswordRequired => "smtp.password_required",
+            Self::SmtpTestContentTooLong => "smtp.test_content_too_long",
             Self::InvoiceBillingEmailMissing => "invoice.billing_email_missing",
             Self::InvoiceEmailNotIssued => "invoice.email_not_issued",
             Self::InvoiceEmailVoided => "invoice.email_voided",
             Self::InvoiceAlreadyEmailed => "invoice.already_emailed",
             Self::InvoiceEmailInProgress => "invoice.email_in_progress",
+            Self::InvoiceEmailAttachmentsTooLarge => "invoice.email_attachments_too_large",
             Self::RecurringNotFound => "recurring.not_found",
             Self::RecurringNameRequired => "recurring.name_required",
             Self::RecurringFrequencyInvalid => "recurring.frequency_invalid",
@@ -464,7 +468,9 @@ impl ErrorCode {
             | Self::SmtpFromInvalid
             | Self::SmtpHostNotAllowed
             | Self::SmtpPasswordRequired
+            | Self::SmtpTestContentTooLong
             | Self::InvoiceBillingEmailMissing
+            | Self::InvoiceEmailAttachmentsTooLarge
             | Self::RecurringNameRequired
             | Self::RecurringFrequencyInvalid
             | Self::RecurringWeekdayInvalid

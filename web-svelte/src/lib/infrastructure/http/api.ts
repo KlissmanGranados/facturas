@@ -5,6 +5,7 @@ import type {
 	Backup,
 	BackupSettings,
 	SmtpSettings,
+	SmtpTestRequest,
 	RecurringInvoice,
 	RecurringRun,
 	GenerateResult,
@@ -28,7 +29,7 @@ import type {
 	Withholding,
 	User
 } from '#lib/domain';
-import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE, RATE_UNAVAILABLE, type RateSuggestion } from '#lib/domain';
+import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE, RATE_UNAVAILABLE, smtpTestBody, type RateSuggestion } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
 import type { Api, LoginResult, MfaChallenge, MfaEmailSent, MfaLoginResult, MfaSetup, SessionGrant } from '#lib/application/ports';
 import * as bank from './bank-dto';
@@ -400,6 +401,11 @@ export class HttpApi implements Api {
 		return this.remove(routes.attachment(accountId, invoiceId, attachmentId));
 	}
 
+	async setAttachmentSendByEmail(accountId: number, invoiceId: number, attachmentId: number, value: boolean): Promise<Attachment> {
+		const body = { send_by_email: value };
+		return dto.toAttachment(await this.write<dto.AttachmentDto>('PUT', routes.attachmentSendByEmail(accountId, invoiceId, attachmentId), body));
+	}
+
 	async listBankAccounts(accountId: number): Promise<BankAccount[]> {
 		return (await this.get<bank.BankAccountDto[]>(routes.account(accountId, routes.BANK_ACCOUNTS))).map(bank.toBankAccount);
 	}
@@ -494,9 +500,8 @@ export class HttpApi implements Api {
 		return this.remove(routes.account(accountId, routes.SMTP));
 	}
 
-	async sendSmtpTest(accountId: number, to?: string): Promise<void> {
-		const body = to && to.trim() !== '' ? { to: to.trim() } : {};
-		await this.send('POST', routes.account(accountId, routes.SMTP_TEST), { body });
+	async sendSmtpTest(accountId: number, request: SmtpTestRequest = {}): Promise<void> {
+		await this.send('POST', routes.account(accountId, routes.SMTP_TEST), { body: smtpTestBody(request) });
 	}
 
 	async listRecurring(accountId: number, clientId?: number): Promise<RecurringInvoice[]> {

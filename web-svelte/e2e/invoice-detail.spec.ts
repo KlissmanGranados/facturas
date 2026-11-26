@@ -18,3 +18,16 @@ test('invoice detail modal is full-screen on phones with its actions in view', a
 	expect(await dialog.evaluate((node) => node.scrollTop)).toBe(0);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+test('detail shows the unsent badge and lets the owner flag an attachment for the email', async ({ page }) => {
+	await mockApi(page);
+	await page.goto('/invoices');
+	await expect(page.getByTestId('invoice-unsent-badge').first()).toBeVisible();
+	await page.getByText('F-000001').first().click();
+
+	const dialog = page.getByRole('dialog');
+	const flag = dialog.getByTestId('attachment-send-by-email');
+	await expect(flag).not.toBeChecked();
+	await flag.check();
+	await expect(flag).toBeChecked();
+});

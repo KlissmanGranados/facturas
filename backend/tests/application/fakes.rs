@@ -1561,6 +1561,7 @@ impl AttachmentRepository for Memory {
             file_name: attachment.file_name.clone(),
             content_type: attachment.content_type.clone(),
             size_bytes: attachment.size_bytes,
+            send_by_email: false,
             created_at: Utc::now(),
         };
         state.attachments.push((
@@ -1571,6 +1572,26 @@ impl AttachmentRepository for Memory {
             },
         ));
         Ok(created)
+    }
+
+    async fn set_send_by_email(
+        &self,
+        owner_id: i64,
+        invoice_id: i64,
+        id: i64,
+        send_by_email: bool,
+    ) -> DomainResult<Option<Attachment>> {
+        let mut state = self.state.lock().unwrap();
+        Ok(state
+            .attachments
+            .iter_mut()
+            .find(|(o, a)| {
+                *o == owner_id && a.attachment.invoice_id == invoice_id && a.attachment.id == id
+            })
+            .map(|(_, a)| {
+                a.attachment.send_by_email = send_by_email;
+                a.attachment.clone()
+            }))
     }
 
     async fn delete(

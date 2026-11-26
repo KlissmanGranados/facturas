@@ -452,11 +452,13 @@ describe('HttpApi smtp', () => {
 		const { calls, api } = fakeServer(204, '');
 		await api.deleteSmtp(7);
 		await api.sendSmtpTest(7);
-		await api.sendSmtpTest(7, ' x@example.com ');
+		await api.sendSmtpTest(7, { to: ' x@example.com ' });
+		await api.sendSmtpTest(7, { to: 'x@example.com', subject: 'Asunto', body: 'Cuerpo' });
 		expect(calls[0].method).toBe('DELETE');
 		expect(calls[1].url).toBe('http://h:8080/api/v1/accounts/7/smtp/test');
 		expect(calls[1].body).toEqual({});
 		expect(calls[2].body).toEqual({ to: 'x@example.com' });
+		expect(calls[3].body).toEqual({ to: 'x@example.com', subject: 'Asunto', body: 'Cuerpo' });
 	});
 });
 
@@ -543,5 +545,16 @@ describe('HttpApi backups', () => {
 	it('maps backend error codes', async () => {
 		const { api } = fakeServer(409, { error: { code: 'backup.in_progress', message: 'busy' } });
 		await expect(api.deleteBackup(3)).rejects.toSatisfy((e: AppError) => e.hasCode('backup.in_progress'));
+	});
+});
+
+describe('HttpApi attachments', () => {
+	it('toggles send_by_email with a PUT on the attachment', async () => {
+		const { calls, api } = fakeServer(200, { id: 7, invoice_id: 3, file_name: 'a.pdf', send_by_email: true });
+		const updated = await api.setAttachmentSendByEmail(2, 3, 7, true);
+		expect(calls[0].method).toBe('PUT');
+		expect(calls[0].url).toContain('/accounts/2/invoices/3/attachments/7/send-by-email');
+		expect(calls[0].body).toEqual({ send_by_email: true });
+		expect(updated.sendByEmail).toBe(true);
 	});
 });

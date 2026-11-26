@@ -1,0 +1,36 @@
+meta {
+  name: Set attachment send by email
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}/attachments/{{attachmentId}}/send-by-email
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "send_by_email": true
+  }
+}
+
+docs {
+  Marks whether an attachment is sent along with the invoice PDF when the invoice is emailed (manual or automatic). Off by default. Owner only.
+
+  - `200 Attachment` with the updated `send_by_email`.
+  - `403 access.read_only` for readers.
+  - `404 attachment.not_found` when it does not belong to that invoice and account; `404 invoice.not_found`.
+  - The email is limited to 20 MiB in total (PDF plus flagged files), see `422 invoice.email_attachments_too_large` in "Send invoice by email".
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

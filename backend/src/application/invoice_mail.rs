@@ -8,13 +8,17 @@ use crate::domain::user::User;
 use super::access::AccessService;
 use super::invoices::{InvoiceDocument, InvoiceService};
 use super::ports::{
-    Clock, EmailAttachment, EmailMessage, InvoiceRenderer, InvoiceRepository, InvoiceView,
+    AttachmentRepository, Clock, EmailAttachment, EmailMessage, FileStorage, InvoiceRenderer,
+    InvoiceRepository, InvoiceView,
 };
 use super::smtp::SmtpService;
 
 const MAX_ERROR_LEN: usize = 500;
 /// How long a send holds its claim on the invoice before another may take it.
 const CLAIM_LEASE: chrono::Duration = chrono::Duration::minutes(2);
+/// Largest total (invoice PDF plus flagged files) one email may carry.
+pub const MAX_EMAIL_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
+const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
 const DATE_FORMAT: &str = "%Y-%m-%d";
 
 /// Emails an issued invoice, as a PDF, to the client's billing address
@@ -25,16 +29,21 @@ pub struct InvoiceMailService {
     repository: Arc<dyn InvoiceRepository>,
     smtp: Arc<SmtpService>,
     renderer: Arc<dyn InvoiceRenderer>,
+    attachments: Arc<dyn AttachmentRepository>,
+    storage: Arc<dyn FileStorage>,
     clock: Arc<dyn Clock>,
 }
 
 impl InvoiceMailService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         access: Arc<AccessService>,
         invoices: Arc<InvoiceService>,
         repository: Arc<dyn InvoiceRepository>,
         smtp: Arc<SmtpService>,
         renderer: Arc<dyn InvoiceRenderer>,
+        attachments: Arc<dyn AttachmentRepository>,
+        storage: Arc<dyn FileStorage>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
@@ -43,6 +52,8 @@ impl InvoiceMailService {
             repository,
             smtp,
             renderer,
+            attachments,
+            storage,
             clock,
         }
     }
@@ -100,6 +111,11 @@ impl InvoiceMailService {
                 Failure::new(ErrorCode::InvoiceBillingEmailMissing)
                     .with(ErrorParam::Name, &document.view.client_name)
             })?;
+        // Built before claiming: an oversized or unreadable set fails fast
+        // and leaves the invoice untouched.
+        let message = self
+            .compose(account_id, invoice_id, &document, &recipient)
+            .await?;
         let now = self.clock.now();
         let claimed = self
             .repository
@@ -126,7 +142,7 @@ impl InvoiceMailService {
             };
         }
         let outcome = self
-            .send_claimed(account_id, invoice_id, mode, &document, recipient)
+            .send_claimed(account_id, invoice_id, mode, message)
             .await;
         if outcome.is_err() {
             // `record_email` frees the claim when it stores an outcome; this
@@ -144,10 +160,9 @@ impl InvoiceMailService {
         account_id: i64,
         invoice_id: i64,
         mode: EmailMode,
-        document: &InvoiceDocument,
-        recipient: String,
+        message: EmailMessage,
     ) -> DomainResult<InvoiceView> {
-        let message = self.compose(document, &recipient);
+        let recipient = message.to.clone();
         match self.smtp.deliver(account_id, message).await {
             Ok(()) => {
                 self.record(
@@ -187,8 +202,42 @@ impl InvoiceMailService {
         Ok(())
     }
 
-    fn compose(&self, document: &InvoiceDocument, to: &str) -> EmailMessage {
+    async fn compose(
+        &self,
+        account_id: i64,
+        invoice_id: i64,
+        document: &InvoiceDocument,
+        to: &str,
+    ) -> DomainResult<EmailMessage> {
         let rendered = self.renderer.render(document);
+        let flagged: Vec<_> = self
+            .attachments
+            .list_stored(account_id, invoice_id)
+            .await?
+            .into_iter()
+            .filter(|stored| stored.attachment.send_by_email)
+            .collect();
+        let pdf_bytes = u64::try_from(rendered.bytes.len()).map_err(Failure::internal)?;
+        let total = flagged.iter().fold(pdf_bytes, |sum, stored| {
+            sum.saturating_add(u64::try_from(stored.attachment.size_bytes).unwrap_or_default())
+        });
+        if total > MAX_EMAIL_ATTACHMENT_BYTES {
+            return Err(Failure::new(ErrorCode::InvoiceEmailAttachmentsTooLarge)
+                .with(ErrorParam::Actual, megabytes(total))
+                .with(ErrorParam::Max, megabytes(MAX_EMAIL_ATTACHMENT_BYTES)));
+        }
+        let mut attachments = vec![EmailAttachment {
+            file_name: rendered.file_name,
+            content_type: rendered.content_type,
+            bytes: rendered.bytes,
+        }];
+        for stored in flagged {
+            attachments.push(EmailAttachment {
+                file_name: stored.attachment.file_name,
+                content_type: stored.attachment.content_type,
+                bytes: self.storage.read(&stored.stored_name).await?,
+            });
+        }
         let number = document.view.invoice.invoice_number.trim();
         let issuer = document.settings.issuer_name.trim();
         let (word, greeting, closing) = match document.settings.locale {
@@ -201,17 +250,19 @@ impl InvoiceMailService {
             format!("{word} {number} — {issuer}")
         };
         let body = format!("{greeting} {number}.\n\n{closing}\n");
-        EmailMessage {
+        Ok(EmailMessage {
             to: to.to_string(),
             subject,
             body,
-            attachment: Some(EmailAttachment {
-                file_name: rendered.file_name,
-                content_type: rendered.content_type,
-                bytes: rendered.bytes,
-            }),
-        }
+            attachments,
+        })
     }
+}
+
+/// Human-readable size, e.g. `20.0 MB`.
+#[allow(clippy::cast_precision_loss)]
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / BYTES_PER_MB)
 }
 
 /// What is stored (and shown) about a failed attempt: the already redacted

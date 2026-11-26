@@ -58,7 +58,7 @@ describe('application services', () => {
 			{ ...newInvoiceItem(), description: ' x ' },
 			{ ...newInvoiceItem(), description: '' }
 		];
-		const removed = [{ id: 5, invoiceId: 10, fileName: 'a', contentType: '', sizeBytes: 0, createdAt: '' }];
+		const removed = [{ id: 5, invoiceId: 10, fileName: 'a', contentType: '', sizeBytes: 0, createdAt: '', sendByEmail: false }];
 		const file = new File(['1'], 'a.txt');
 		const outcome = await service.save(owner, { ...newInvoice(), exchangeRate: 7 }, items, [file], removed);
 		const sent = createInvoice.mock.calls[0][1];

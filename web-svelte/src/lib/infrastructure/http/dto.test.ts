@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toRateSuggestion } from './dto';
+import { toAttachment, toRateSuggestion } from './dto';
 
 const base = { available: true, rate: 36.5, source: 'BCV', source_url: 'https://bcv.org.ve', fetched_at: '2026-01-01T00:00:00Z' };
 
@@ -29,5 +29,13 @@ describe('toRateSuggestion', () => {
 
 	it('ignores invalid ages', () => {
 		expect(toRateSuggestion({ ...base, age_seconds: -1 })).not.toHaveProperty('ageSeconds');
+	});
+});
+
+describe('toAttachment', () => {
+	it('maps send_by_email and defaults to false when missing', () => {
+		const dto = { id: 1, invoice_id: 2, file_name: 'a.pdf' };
+		expect(toAttachment(dto).sendByEmail).toBe(false);
+		expect(toAttachment({ ...dto, send_by_email: true }).sendByEmail).toBe(true);
 	});
 });

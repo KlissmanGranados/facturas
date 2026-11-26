@@ -102,6 +102,11 @@ export function emailAction(invoice: Invoice, billingEmail: string, canWrite: bo
 	return billingEmail.trim() === '' ? 'no_billing_email' : 'ready';
 }
 
+/** Issued, still pending and never emailed: shown with a "not sent" badge. */
+export function isUnsent(invoice: Invoice): boolean {
+	return invoice.direction === 'issued' && invoice.id !== null && invoice.status === 'PENDIENTE' && !invoice.email.sentAt;
+}
+
 export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): Invoice {
 	return {
 		id: null,

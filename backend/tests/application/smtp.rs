@@ -7,8 +7,11 @@ use facturas_backend::application::Services;
 use facturas_backend::application::ports::{
     AccountSmtpRepository, EmailMessage, Mailer, MailerFactory,
 };
+use facturas_backend::application::smtp::TestEmailRequest;
 use facturas_backend::domain::error::{DomainResult, ErrorCode};
-use facturas_backend::domain::smtp::{AccountSmtp, AccountSmtpInput, StoredAccountSmtp};
+use facturas_backend::domain::smtp::{
+    AccountSmtp, AccountSmtpInput, StoredAccountSmtp, TEST_EMAIL_BODY, TEST_EMAIL_SUBJECT,
+};
 use facturas_backend::domain::user::{Role, User};
 use facturas_backend::infrastructure::security::cipher::SecretCipher;
 
@@ -46,9 +49,10 @@ impl AccountSmtpRepository for MemSmtp {
 struct CountingFactory {
     built: AtomicUsize,
     sent: Arc<AtomicUsize>,
+    last: Arc<Mutex<Option<EmailMessage>>>,
 }
 
-struct CountingMailer(Arc<AtomicUsize>);
+struct CountingMailer(Arc<AtomicUsize>, Arc<Mutex<Option<EmailMessage>>>);
 
 #[async_trait]
 impl Mailer for CountingMailer {
@@ -56,8 +60,9 @@ impl Mailer for CountingMailer {
         true
     }
 
-    async fn send(&self, _message: EmailMessage) -> DomainResult<()> {
+    async fn send(&self, message: EmailMessage) -> DomainResult<()> {
         self.0.fetch_add(1, Ordering::SeqCst);
+        *self.1.lock().unwrap() = Some(message);
         Ok(())
     }
 }
@@ -65,7 +70,10 @@ impl Mailer for CountingMailer {
 impl MailerFactory for CountingFactory {
     fn build(&self, _smtp: &AccountSmtp, _password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
         self.built.fetch_add(1, Ordering::SeqCst);
-        Ok(Arc::new(CountingMailer(self.sent.clone())))
+        Ok(Arc::new(CountingMailer(
+            self.sent.clone(),
+            self.last.clone(),
+        )))
     }
 }
 
@@ -111,6 +119,13 @@ fn input(host: &str, password: Option<&str>) -> AccountSmtpInput {
     }
 }
 
+fn to(address: &str) -> TestEmailRequest<'_> {
+    TestEmailRequest {
+        to: Some(address),
+        ..TestEmailRequest::default()
+    }
+}
+
 impl Setup {
     async fn save(&self, input: &AccountSmtpInput) -> Result<AccountSmtp, ErrorCode> {
         self.services
@@ -123,7 +138,7 @@ impl Setup {
     async fn test(&self) -> Result<(), ErrorCode> {
         self.services
             .smtp
-            .send_test(&self.owner, self.owner.id, Some("dest@example.com"))
+            .send_test(&self.owner, self.owner.id, &to("dest@example.com"))
             .await
             .map_err(|failure| failure.code)
     }
@@ -217,7 +232,7 @@ async fn a_host_that_turns_internal_is_refused_when_connecting() {
         to: "x@example.com".into(),
         subject: "s".into(),
         body: "b".into(),
-        attachment: None,
+        attachments: Vec::new(),
     };
     assert_eq!(
         code(s.services.smtp.deliver(s.owner.id, message).await),
@@ -238,7 +253,7 @@ async fn the_server_smtp_is_not_subject_to_the_host_check() {
         to: "x@example.com".into(),
         subject: "s".into(),
         body: "b".into(),
-        attachment: None,
+        attachments: Vec::new(),
     };
     s.services.smtp.deliver(s.owner.id, message).await.unwrap();
     assert_eq!(s.memory.mails().len(), 1);
@@ -308,8 +323,40 @@ async fn the_test_email_is_rate_limited_per_account() {
     let result = s
         .services
         .smtp
-        .send_test(&other, other.id, Some("dest@example.com"))
+        .send_test(&other, other.id, &to("dest@example.com"))
         .await;
     // (The fake repository is shared, so the other account is configured too.)
     assert!(result.is_ok(), "{result:?}");
+}
+
+#[tokio::test]
+async fn the_test_email_carries_the_chosen_recipient_subject_and_body() {
+    let s = setup(false);
+    s.resolver.set("smtp.example.test", &["93.184.216.34"]);
+    s.save(&input("smtp.example.test", Some("pw")))
+        .await
+        .unwrap();
+    let request = TestEmailRequest {
+        to: Some("dest@example.com"),
+        subject: Some("Asunto de prueba"),
+        body: Some("Hola,\nesto es una prueba."),
+    };
+    s.services
+        .smtp
+        .send_test(&s.owner, s.owner.id, &request)
+        .await
+        .unwrap();
+    let sent = s.factory.last.lock().unwrap().clone().unwrap();
+    assert_eq!(sent.to, "dest@example.com");
+    assert_eq!(sent.subject, "Asunto de prueba");
+    assert_eq!(sent.body, "Hola,\nesto es una prueba.");
+
+    s.services
+        .smtp
+        .send_test(&s.owner, s.owner.id, &to("dest@example.com"))
+        .await
+        .unwrap();
+    let sent = s.factory.last.lock().unwrap().clone().unwrap();
+    assert_eq!(sent.subject, TEST_EMAIL_SUBJECT, "blank keeps the default");
+    assert_eq!(sent.body, TEST_EMAIL_BODY);
 }

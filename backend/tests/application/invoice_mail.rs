@@ -144,7 +144,12 @@ async fn the_manual_send_attaches_the_pdf_records_it_and_only_works_once() {
     assert_eq!(mails.len(), 1);
     assert_eq!(mails[0].to, "billing@acme.test");
     assert_eq!(mails[0].subject, "Factura 000001 — Mi Empresa");
-    let file = mails[0].attachment.as_ref().expect("attachment");
+    assert_eq!(
+        mails[0].attachments.len(),
+        1,
+        "unflagged files are not sent"
+    );
+    let file = &mails[0].attachments[0];
     assert_eq!(file.content_type, "application/pdf");
     assert!(file.file_name.ends_with(".pdf"));
     assert!(file.bytes.starts_with(b"%PDF"));
@@ -468,4 +473,166 @@ async fn a_send_that_fails_before_recording_releases_its_claim() {
             ErrorCode::SmtpNotConfigured
         );
     }
+}
+
+async fn with_files(w: &World, id: i64) -> Vec<facturas_backend::domain::attachment::Attachment> {
+    w.services
+        .attachments
+        .upload(
+            &w.owner,
+            w.owner.id,
+            id,
+            &mut crate::FakeUpload::new(vec![
+                Ok(crate::upload("a.txt", b"hello")),
+                Ok(crate::upload("b.txt", b"bye")),
+            ]),
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn flagged_attachments_travel_after_the_pdf_in_manual_and_automatic_sends() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    let files = with_files(&w, id).await;
+    assert!(files.iter().all(|f| !f.send_by_email));
+    let flagged = w
+        .services
+        .attachments
+        .set_send_by_email(&w.owner, w.owner.id, id, files[1].id, true)
+        .await
+        .unwrap();
+    assert!(flagged.send_by_email);
+    w.services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id)
+        .await
+        .unwrap();
+    let mails = w.memory.mails();
+    assert_eq!(mails[0].attachments.len(), 2);
+    assert_eq!(mails[0].attachments[0].content_type, "application/pdf");
+    assert_eq!(mails[0].attachments[1].file_name, "b.txt");
+    assert_eq!(mails[0].attachments[1].content_type, "text/plain");
+    assert_eq!(mails[0].attachments[1].bytes, b"bye");
+
+    let second = issued_invoice_numbered(&w, "000002").await;
+    let files = with_files(&w, second).await;
+    for file in &files {
+        w.services
+            .attachments
+            .set_send_by_email(&w.owner, w.owner.id, second, file.id, true)
+            .await
+            .unwrap();
+    }
+    w.services
+        .invoice_mail
+        .send_automatic(w.owner.id, second)
+        .await
+        .unwrap();
+    let mails = w.memory.mails();
+    assert_eq!(mails[1].attachments.len(), 3);
+    assert_eq!(mails[1].attachments[1].file_name, "a.txt");
+    assert_eq!(mails[1].attachments[2].file_name, "b.txt");
+}
+
+async fn issued_invoice_numbered(w: &World, number: &str) -> i64 {
+    let client = w.services.clients.list(&w.owner, w.owner.id).await.unwrap()[0].id;
+    w.services
+        .invoices
+        .create(&w.owner, w.owner.id, invoice_input(number, client))
+        .await
+        .unwrap()
+        .invoice
+        .id
+}
+
+#[tokio::test]
+async fn toggling_is_owner_only_and_scoped_to_the_invoice() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    let other = issued_invoice_numbered(&w, "000002").await;
+    let files = with_files(&w, id).await;
+    let toggle =
+        async |actor: &facturas_backend::domain::user::User, inv: i64, att: i64, on: bool| {
+            w.services
+                .attachments
+                .set_send_by_email(actor, w.owner.id, inv, att, on)
+                .await
+        };
+    assert_eq!(
+        code(toggle(&w.reader, id, files[0].id, true).await),
+        ErrorCode::AccessReadOnly
+    );
+    assert_eq!(
+        code(toggle(&w.owner, other, files[0].id, true).await),
+        ErrorCode::AttachmentNotFound
+    );
+    assert_eq!(
+        code(toggle(&w.owner, id, 9999, true).await),
+        ErrorCode::AttachmentNotFound
+    );
+    toggle(&w.owner, id, files[0].id, true).await.unwrap();
+    let listed = w
+        .services
+        .attachments
+        .list(&w.reader, w.owner.id, id)
+        .await
+        .unwrap();
+    assert!(listed[0].send_by_email);
+    assert!(!listed[1].send_by_email);
+    toggle(&w.owner, id, files[0].id, false).await.unwrap();
+    let listed = w
+        .services
+        .attachments
+        .list(&w.reader, w.owner.id, id)
+        .await
+        .unwrap();
+    assert!(!listed[0].send_by_email);
+}
+
+#[tokio::test]
+async fn oversized_email_attachments_fail_fast_and_nothing_is_marked_or_sent() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    let big = vec![0u8; 21 * 1024 * 1024];
+    let files = w
+        .services
+        .attachments
+        .upload(
+            &w.owner,
+            w.owner.id,
+            id,
+            &mut crate::FakeUpload::new(vec![Ok(crate::upload("big.bin", &big))]),
+        )
+        .await
+        .unwrap();
+    w.services
+        .attachments
+        .set_send_by_email(&w.owner, w.owner.id, id, files[0].id, true)
+        .await
+        .unwrap();
+    let failure = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::InvoiceEmailAttachmentsTooLarge);
+    assert_eq!(failure.param(ErrorParam::Max), Some("20.0 MB"));
+    assert!(failure.param(ErrorParam::Actual).is_some());
+    assert!(w.memory.mails().is_empty());
+    assert_eq!(w.memory.invoice_email(w.owner.id, id).emailed_at, None);
+    // Unflagging it makes the send go through again.
+    w.services
+        .attachments
+        .set_send_by_email(&w.owner, w.owner.id, id, files[0].id, false)
+        .await
+        .unwrap();
+    w.services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id)
+        .await
+        .unwrap();
+    assert_eq!(w.memory.mails()[0].attachments.len(), 1);
 }

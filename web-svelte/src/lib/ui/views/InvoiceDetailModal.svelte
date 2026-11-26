@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { displayLocalTimestamp, emailAction } from '#lib/domain';
+	import { displayLocalTimestamp, emailAction, fileSize, isUnsent } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import { icons } from '#lib/ui/icons';
@@ -31,6 +31,9 @@
 			<InvoiceStatusBadge status={invoice.status} direction={invoice.direction} />
 			{#if invoice.recurringInvoiceId !== null}
 				<span class="badge" title={t('recurring.badge_title')} data-testid="invoice-recurring-badge">{t('recurring.badge')}</span>
+			{/if}
+			{#if isUnsent(invoice)}
+				<span class="badge" data-testid="invoice-unsent-badge">{t('invoice_email.unsent')}</span>
 			{/if}
 			{#if rowStatus(invoice, store.editor) === 'unsaved'}
 				<EditorStatusBadge status="unsaved" />
@@ -73,7 +76,7 @@
 					data-testid="invoice-send-email"
 					disabled={emailing === 'no_billing_email'}
 					title={emailing === 'no_billing_email' ? t('invoice_email.no_billing_email') : undefined}
-					onclick={() => store.askSendInvoiceEmail(invoice, billingEmail)}
+					onclick={() => store.askSendInvoiceEmail(invoice, billingEmail, attachments)}
 				>
 					{invoice.email.error ? t('invoice_email.retry') : t('invoice_email.send')}
 				</button>
@@ -92,13 +95,30 @@
 		{/if}
 
 		{#if attachments.length > 0}
-			<div class="row attachments">
+			<div class="attachments">
 				<span class="caption">{t('attachments.title').toUpperCase()}</span>
-				{#each attachments as attachment (attachment.id)}
-					<button type="button" class="btn-link is-underlined" title={t('attachments.open')} onclick={() => store.openAttachment(attachment)}>
-						{icons.attach} {attachment.fileName}
-					</button>
-				{/each}
+				<ul>
+					{#each attachments as attachment (attachment.id)}
+						<li>
+							<button type="button" class="btn-link is-underlined file-link" title={t('attachments.open')} onclick={() => store.openAttachment(attachment)}>
+								{icons.attach} {attachment.fileName}
+							</button>
+							<span class="muted small nowrap">{fileSize(attachment.sizeBytes, store.locale)}</span>
+							{#if invoice.direction === 'issued'}
+								<label class="send-flag">
+									<input
+										type="checkbox"
+										data-testid="attachment-send-by-email"
+										checked={attachment.sendByEmail}
+										disabled={!store.canWrite}
+										onchange={(event) => store.setAttachmentSendByEmail(attachment, event.currentTarget.checked)}
+									/>
+									{t('attachments.send_by_email')}
+								</label>
+							{/if}
+						</li>
+					{/each}
+				</ul>
 			</div>
 		{/if}
 	</Modal>
@@ -148,6 +168,37 @@
 
 	.attachments {
 		margin-top: var(--space-md);
+	}
+
+	.attachments ul {
+		list-style: none;
+		margin: 4px 0 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.attachments li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-sm);
+		min-width: 0;
+	}
+
+	.file-link {
+		text-align: left;
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
+
+	.send-flag {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13px;
+		margin-left: auto;
 	}
 
 	.caption {

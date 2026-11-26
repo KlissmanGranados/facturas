@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { displayDate, isFilterActive, total, totalIn, type Invoice, type InvoiceDirection } from '#lib/domain';
+	import { displayDate, isFilterActive, isUnsent, total, totalIn, type Invoice, type InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, PAGE_SIZE } from '#lib/ui/app.svelte';
 	import { icons } from '#lib/ui/icons';
@@ -72,6 +72,9 @@
 {#snippet statusCell(invoice: Invoice)}
 	<div class="row status">
 		<InvoiceStatusBadge status={invoice.status} {direction} />
+		{#if isUnsent(invoice)}
+			<span class="badge" data-testid="invoice-unsent-badge">{t('invoice_email.unsent')}</span>
+		{/if}
 		{#if rowStatus(invoice, store.editor) === 'unsaved'}
 			<EditorStatusBadge status="unsaved" {direction} />
 		{/if}

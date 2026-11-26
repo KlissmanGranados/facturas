@@ -232,6 +232,15 @@ pub trait AttachmentRepository: Send + Sync {
         invoice_id: i64,
         attachment: &NewAttachment,
     ) -> DomainResult<Attachment>;
+    /// Turns the email flag of one attachment on or off; `None` when it is
+    /// not an attachment of that invoice.
+    async fn set_send_by_email(
+        &self,
+        owner_id: i64,
+        invoice_id: i64,
+        id: i64,
+        send_by_email: bool,
+    ) -> DomainResult<Option<Attachment>>;
     async fn delete(&self, owner_id: i64, invoice_id: i64, id: i64)
     -> DomainResult<Option<String>>;
 }
@@ -516,7 +525,8 @@ pub struct EmailMessage {
     pub to: String,
     pub subject: String,
     pub body: String,
-    pub attachment: Option<EmailAttachment>,
+    /// Files sent along with the message, in order.
+    pub attachments: Vec<EmailAttachment>,
 }
 
 /// One file sent along with an email.

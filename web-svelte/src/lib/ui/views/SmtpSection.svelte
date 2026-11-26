@@ -4,6 +4,7 @@
 		applySmtpPreset,
 		detectSmtpProvider,
 		emptySmtp,
+		followUsername,
 		isSmtpValid,
 		parseSmtpTls,
 		sameSmtp,
@@ -28,6 +29,10 @@
 	let provider = $state<SmtpProvider>('custom');
 	let password = $state('');
 	let testTo = $state('');
+	let testSubject = $state('');
+	let testBody = $state('');
+	/** The username the sender last followed (see followUsername). */
+	let usernameBefore = '';
 	let busy = $state(false);
 
 	const dirty = $derived(!sameSmtp(draft, saved) || password !== '');
@@ -39,6 +44,7 @@
 		draft = structuredClone($state.snapshot(smtp));
 		provider = detectSmtpProvider(smtp);
 		password = '';
+		usernameBefore = smtp.username;
 	}
 
 	$effect(() => {
@@ -52,6 +58,12 @@
 			current = false;
 		};
 	});
+
+	function usernameChanged(event: Event) {
+		const next = (event.currentTarget as HTMLInputElement).value;
+		draft.fromEmail = followUsername(draft.fromEmail, usernameBefore, next);
+		usernameBefore = next;
+	}
 
 	function pick(next: SmtpProvider) {
 		provider = next;
@@ -81,7 +93,7 @@
 	async function sendTest() {
 		if (ownerId === null || busy || dirty || !configured) return;
 		busy = true;
-		const result = await store.attempt(store.api.sendSmtpTest(ownerId, testTo));
+		const result = await store.attempt(store.api.sendSmtpTest(ownerId, { to: testTo, subject: testSubject, body: testBody }));
 		busy = false;
 		if ('error' in result) return;
 		store.toastOk(t('toast.smtp_test_sent'));
@@ -125,7 +137,7 @@
 				<p class="alert warning" role="alert">{icons.error} {t('smtp.tls_none_warning')}</p>
 			{/if}
 			<div class="grid-2">
-				<TextField label={t('smtp.username')} bind:value={draft.username} autocomplete="off" />
+				<TextField label={t('smtp.username')} bind:value={draft.username} oninput={usernameChanged} autocomplete="off" />
 				<div class="field">
 					<label class="field-label" for="smtp-password">{t('smtp.password')}</label>
 					<input
@@ -140,7 +152,10 @@
 				</div>
 			</div>
 			<div class="grid-2">
-				<TextField label={t('smtp.from_email')} type="email" bind:value={draft.fromEmail} required autocomplete="off" />
+				<div class="field">
+					<TextField label={t('smtp.from_email')} type="email" bind:value={draft.fromEmail} required autocomplete="off" />
+					<span class="muted note">{t('smtp.from_email_hint')}</span>
+				</div>
 				<TextField label={t('smtp.from_name')} bind:value={draft.fromName} autocomplete="off" />
 			</div>
 			<label class="checkbox"><input type="checkbox" bind:checked={draft.enabled} /> {t('smtp.enabled')}</label>
@@ -151,12 +166,22 @@
 				{/if}
 			</div>
 			{#if configured}
-				<div class="row test">
-					<TextField label={t('smtp.test_to')} type="email" bind:value={testTo} placeholder={t('smtp.test_to_hint')} autocomplete="off" />
-					<button type="button" class="btn" disabled={busy || dirty} title={dirty ? t('smtp.save_first') : undefined} onclick={sendTest}>
-						{t('smtp.test')}
-					</button>
-				</div>
+				<fieldset class="test stack">
+					<legend class="field-label">{t('smtp.test_title')}</legend>
+					<div class="grid-2">
+						<TextField label={t('smtp.test_to')} type="email" bind:value={testTo} placeholder={t('smtp.test_to_hint')} autocomplete="off" />
+						<TextField label={t('smtp.test_subject')} bind:value={testSubject} placeholder={t('smtp.test_subject_hint')} maxlength={200} autocomplete="off" />
+					</div>
+					<div class="field">
+						<label class="field-label" for="smtp-test-body">{t('smtp.test_body')}</label>
+						<textarea id="smtp-test-body" class="textarea" rows="4" maxlength="10000" bind:value={testBody} placeholder={t('smtp.test_body_hint')}></textarea>
+					</div>
+					<div class="row">
+						<button type="button" class="btn" disabled={busy || dirty} title={dirty ? t('smtp.save_first') : undefined} onclick={sendTest}>
+							{t('smtp.test')}
+						</button>
+					</div>
+				</fieldset>
 			{/if}
 		</div>
 	</section>
@@ -174,7 +199,11 @@
 		gap: var(--space-sm);
 	}
 
-	.test :global(.field) {
-		flex: 1 1 220px;
+	.test {
+		margin: 0;
+		padding: var(--space-sm) 0 0;
+		border: 0;
+		border-top: 1px solid var(--border);
+		min-width: 0;
 	}
 </style>

@@ -6,9 +6,11 @@ use axum::response::{IntoResponse, Response};
 
 use crate::domain::attachment::DEFAULT_CONTENT_TYPE;
 use crate::domain::error::Failure;
-use crate::infrastructure::http::dto::{AttachmentDto, AttachmentPath, ResourcePath};
+use crate::infrastructure::http::dto::{
+    AttachmentDto, AttachmentPath, ResourcePath, SendByEmailRequest,
+};
 use crate::infrastructure::http::error::ApiError;
-use crate::infrastructure::http::extractors::{ApiMultipart, ApiPath, CurrentUser};
+use crate::infrastructure::http::extractors::{ApiJson, ApiMultipart, ApiPath, CurrentUser};
 use crate::infrastructure::http::headers::content_disposition;
 use crate::infrastructure::http::state::AppState;
 use crate::infrastructure::http::upload::MultipartUpload;
@@ -71,6 +73,26 @@ pub async fn download(
         download.bytes,
     )
         .into_response())
+}
+
+pub async fn set_send_by_email(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<AttachmentPath>,
+    ApiJson(body): ApiJson<SendByEmailRequest>,
+) -> Result<Json<AttachmentDto>, ApiError> {
+    let attachment = state
+        .services
+        .attachments
+        .set_send_by_email(
+            &actor,
+            path.account_id,
+            path.id,
+            path.attachment_id,
+            body.send_by_email,
+        )
+        .await?;
+    Ok(Json(attachment.into()))
 }
 
 pub async fn delete(

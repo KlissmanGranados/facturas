@@ -11,6 +11,8 @@ pub struct Attachment {
     pub file_name: String,
     pub content_type: String,
     pub size_bytes: i64,
+    /// Whether the invoice email carries this file. Off until the owner opts in.
+    pub send_by_email: bool,
     pub created_at: DateTime<Utc>,
 }
 

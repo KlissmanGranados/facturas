@@ -82,6 +82,8 @@ export const INVOICES = Array.from({ length: 8 }, (_, index) => {
 	};
 });
 
+export const ATTACHMENT = { id: 1, invoice_id: 1, file_name: 'comprobante.pdf', content_type: 'application/pdf', size_bytes: 2048, created_at: '2026-01-01T00:00:00Z', send_by_email: false };
+
 export const BANK_ACCOUNTS = [
 	{ id: 1, bank_code: '0134', bank_name: 'Banesco', alias: 'Banesco operaciones principales', account_mask: '****1234', currency_code: 'VES' },
 	{ id: 2, bank_code: '0105', bank_name: 'Mercantil', alias: 'Mercantil USD', account_mask: '****5678', currency_code: 'USD' }

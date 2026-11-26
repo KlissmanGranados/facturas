@@ -11,6 +11,33 @@ const PORT_IMPLICIT: u16 = 465;
 const PORT_PLAIN: u16 = 25;
 const REDACTED: &str = "<redacted>";
 
+pub const TEST_EMAIL_SUBJECT: &str = "Facturador: SMTP test / prueba de correo";
+pub const TEST_EMAIL_BODY: &str = "This account can send email through this SMTP server.\n\
+Esta cuenta puede enviar correo a través de este servidor SMTP.";
+/// Characters, not bytes.
+pub const TEST_SUBJECT_MAX: usize = 200;
+pub const TEST_BODY_MAX: usize = 10_000;
+
+/// Subject and body of a test email. Blank means the default; the subject is
+/// trimmed and kept on one line.
+pub fn test_email_content(
+    subject: Option<&str>,
+    body: Option<&str>,
+) -> DomainResult<(String, String)> {
+    let subject = subject
+        .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| TEST_EMAIL_SUBJECT.to_string());
+    let body = body
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| TEST_EMAIL_BODY.to_string());
+    if subject.chars().count() > TEST_SUBJECT_MAX || body.chars().count() > TEST_BODY_MAX {
+        return Err(ErrorCode::SmtpTestContentTooLong.into());
+    }
+    Ok((subject, body))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SmtpTls {
     #[default]
@@ -213,6 +240,38 @@ impl AccountSmtpInput {
 mod tests {
     use super::*;
     use crate::domain::error::ErrorCode;
+
+    #[test]
+    fn a_test_email_uses_the_given_subject_and_body() {
+        let (subject, body) =
+            test_email_content(Some("  Hola\r\nmundo "), Some("Primera línea\nSegunda")).unwrap();
+        assert_eq!(subject, "Hola mundo");
+        assert_eq!(body, "Primera línea\nSegunda");
+    }
+
+    #[test]
+    fn a_blank_test_subject_or_body_falls_back_to_the_defaults() {
+        let (subject, body) = test_email_content(Some("  "), None).unwrap();
+        assert_eq!(subject, TEST_EMAIL_SUBJECT);
+        assert_eq!(body, TEST_EMAIL_BODY);
+    }
+
+    #[test]
+    fn a_test_email_rejects_an_overlong_subject_or_body() {
+        let subject = "a".repeat(TEST_SUBJECT_MAX + 1);
+        let body = "b".repeat(TEST_BODY_MAX + 1);
+        let code = |s: Option<&str>, b: Option<&str>| test_email_content(s, b).unwrap_err().code;
+        assert_eq!(
+            code(Some(&subject), None),
+            ErrorCode::SmtpTestContentTooLong
+        );
+        assert_eq!(code(None, Some(&body)), ErrorCode::SmtpTestContentTooLong);
+        let ok = "ñ".repeat(TEST_SUBJECT_MAX);
+        assert!(
+            test_email_content(Some(&ok), None).is_ok(),
+            "limit counts characters"
+        );
+    }
 
     fn input() -> AccountSmtpInput {
         AccountSmtpInput {

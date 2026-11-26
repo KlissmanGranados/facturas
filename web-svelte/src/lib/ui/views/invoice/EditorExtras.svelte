@@ -43,12 +43,27 @@
 		{#if editor.attachments.length === 0 && editor.pendingFiles.length === 0}
 			<p class="muted">{t('attachments.empty')}</p>
 		{/if}
+		{#if editor.invoice.direction === 'issued' && editor.pendingFiles.length > 0}
+			<p class="muted small">{t('attachments.send_by_email_after_save')}</p>
+		{/if}
 		<ul>
 			{#each editor.attachments as attachment, i (attachment.id)}
 				<li>
 					<button type="button" class="btn-link file-link" title={t('attachments.open')} onclick={() => store.openAttachment(attachment)}>
 						{icons.document} {attachment.fileName}
 					</button>
+					{#if editor.invoice.direction === 'issued'}
+						<label class="send-flag">
+							<input
+								type="checkbox"
+								data-testid="attachment-send-by-email"
+								checked={attachment.sendByEmail}
+								disabled={!store.canWrite}
+								onchange={(event) => store.setAttachmentSendByEmail(attachment, event.currentTarget.checked)}
+							/>
+							{t('attachments.send_by_email')}
+						</label>
+					{/if}
 					<button type="button" class="btn btn-icon danger" title={t('attachments.remove')} aria-label={t('attachments.remove')} onclick={() => removeStored(i)}>
 						{icons.delete}
 					</button>
@@ -120,6 +135,15 @@
 		align-items: center;
 		gap: var(--space-sm);
 		min-width: 0;
+	}
+
+	.send-flag {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13px;
+		white-space: nowrap;
+		margin-left: auto;
 	}
 
 	.file-link {

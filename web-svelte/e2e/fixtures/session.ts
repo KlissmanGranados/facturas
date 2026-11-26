@@ -47,7 +47,7 @@ function resolve(path: string, params: URLSearchParams): unknown {
 		}
 		case 'invoices': {
 			if (id && sub === 'bank-links') return { currency_code: 'VES', links: [], applied: 0, applied_cents: 0 };
-			if (id && sub === 'attachments') return [];
+			if (id && sub === 'attachments') return Number(id) === 1 ? [data.ATTACHMENT] : [];
 			if (id) return data.INVOICES.find((invoice) => invoice.id === Number(id)) ?? null;
 			if (sub === 'next-number') return { invoice_number: 'F-000009' };
 			const direction = params.get('direction') ?? 'issued';
@@ -73,6 +73,9 @@ export async function mockApi(page: Page): Promise<void> {
 		if (request.method() === 'GET') {
 			const body = resolve(url.pathname, url.searchParams);
 			return body === null ? json(route, { error: { code: 'not_found', message: 'not found' } }, 404) : json(route, body);
+		}
+		if (request.method() === 'PUT' && url.pathname.endsWith('/send-by-email')) {
+			return json(route, { ...data.ATTACHMENT, send_by_email: request.postDataJSON().send_by_email });
 		}
 		if (url.pathname.endsWith('/auth/refresh')) return json(route, { token: 'e2e-token', expires_at: '2099-01-01T00:00:00Z', user: data.USER });
 		return json(route, {});

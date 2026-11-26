@@ -477,7 +477,7 @@ async fn auto_send_emails_the_invoice_once_and_records_it() {
             .filter(|m| m.to == "billing@acme.test")
             .collect();
     assert_eq!(mails.len(), 1);
-    assert!(mails[0].attachment.is_some());
+    assert!(mails[0].attachments.len() == 1);
     let run = &f.recurring.runs()[0];
     assert_eq!(run.email_status.as_deref(), Some("sent"));
     assert_eq!(run.error, None);

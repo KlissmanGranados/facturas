@@ -187,6 +187,7 @@ export interface AttachmentDto {
 	content_type?: string;
 	size_bytes?: number;
 	created_at?: string;
+	send_by_email?: boolean;
 }
 
 export const toUserSummary = (dto: UserSummaryDto): UserSummary => ({
@@ -439,7 +440,8 @@ export const toAttachment = (dto: AttachmentDto): Attachment => ({
 	fileName: dto.file_name,
 	contentType: dto.content_type ?? '',
 	sizeBytes: dto.size_bytes ?? 0,
-	createdAt: dto.created_at ?? ''
+	createdAt: dto.created_at ?? '',
+	sendByEmail: dto.send_by_email ?? false
 });
 
 export interface BackupSettingsDto {

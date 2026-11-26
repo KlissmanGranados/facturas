@@ -1627,6 +1627,43 @@ async fn attachments_are_stored_scoped_and_cleaned_up() {
     assert_eq!(attachments[0]["size_bytes"], 5);
     assert_eq!(attachments[0]["invoice_id"], invoice_id);
     assert_eq!(app.stored_files(), 2);
+    assert_eq!(attachments[0]["send_by_email"], false);
+    let flag_path = format!(
+        "{path}/{}/send-by-email",
+        attachments[0]["id"].as_i64().unwrap()
+    );
+    let denied = app
+        .send(
+            Method::PUT,
+            &flag_path,
+            Some(&reader_token),
+            None,
+            Some(json!({ "send_by_email": true })),
+        )
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let flagged = app
+        .send(
+            Method::PUT,
+            &flag_path,
+            Some(&owner_token),
+            None,
+            Some(json!({ "send_by_email": true })),
+        )
+        .await;
+    assert_eq!(flagged.status, StatusCode::OK, "{:?}", flagged.json());
+    assert_eq!(flagged.json()["send_by_email"], true);
+    assert_eq!(flagged.json()["file_name"], "receipt.txt");
+    let missing_flag = app
+        .send(
+            Method::PUT,
+            &format!("{path}/999999/send-by-email"),
+            Some(&owner_token),
+            None,
+            Some(json!({ "send_by_email": true })),
+        )
+        .await;
+    assert_eq!(missing_flag.status, StatusCode::NOT_FOUND);
     let stored_name: String =
         sqlx::query_scalar("SELECT stored_name FROM invoice_attachments WHERE id = $1")
             .bind(attachments[0]["id"].as_i64().unwrap())

@@ -19,6 +19,9 @@ import {
 	toInvoiceTax,
 	DEFAULT_INVOICE_DIRECTION,
 	DEFAULT_LOCALE,
+	EMAIL_ATTACHMENTS_LIMIT_BYTES,
+	emailSendSummary,
+	fileSize,
 	ReloadOutage,
 	type AccountAccess,
 	type AppSettings,
@@ -1087,13 +1090,31 @@ export class AppStore {
 		this.toastOk(t('toast.status_updated', { number: updated.invoiceNumber, status: invoiceStatusLabel(updated.status, updated.direction) }));
 	}
 
-	/** Asks for confirmation, showing the recipient, before emailing the invoice. */
-	askSendInvoiceEmail(invoice: Invoice, recipient: string): void {
+	/** Flips "attach to email" on a stored attachment and refreshes the loaded copies. */
+	async setAttachmentSendByEmail(attachment: Attachment, value: boolean): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		const updated = await this.take(this.invoiceService.setAttachmentSendByEmail(account, attachment, value));
+		if (!updated) return;
+		const lists = [this.detail?.attachments, this.editor?.attachments];
+		for (const list of lists) {
+			for (const item of list ?? []) if (item.id === updated.id) item.sendByEmail = updated.sendByEmail;
+		}
+	}
+
+	/** Asks for confirmation, listing the PDF and the flagged attachments, before emailing the invoice. */
+	askSendInvoiceEmail(invoice: Invoice, recipient: string, attachments: readonly Attachment[] = []): void {
 		const id = invoice.id;
 		if (id === null) return;
+		const summary = emailSendSummary(attachments);
+		const lines = [t('invoice_email.confirm_message', { number: invoice.invoiceNumber, email: recipient })];
+		lines.push(t('invoice_email.confirm_pdf'));
+		for (const file of summary.files) lines.push(`• ${file.fileName} (${fileSize(file.sizeBytes, this.locale)})`);
+		if (summary.files.length > 0) lines.push(t('invoice_email.confirm_total', { size: fileSize(summary.totalBytes, this.locale) }));
+		if (summary.overLimit) lines.push(t('invoice_email.confirm_too_large', { limit: fileSize(EMAIL_ATTACHMENTS_LIMIT_BYTES, this.locale) }));
 		this.confirm({
 			title: t('invoice_email.confirm_title'),
-			message: t('invoice_email.confirm_message', { number: invoice.invoiceNumber, email: recipient }),
+			message: lines.join('\n'),
 			confirmLabel: t('invoice_email.send'),
 			onConfirm: () => this.sendInvoiceEmail(id)
 		});

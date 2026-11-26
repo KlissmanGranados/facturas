@@ -38,6 +38,8 @@ export const accountItem = (accountId: number, resource: string, id: number) =>
 export const invoiceAction = (accountId: number, action: string) => account(accountId, `${INVOICES}${action}`);
 export const attachments = (accountId: number, invoiceId: number) =>
 	`${accountItem(accountId, INVOICES, invoiceId)}/attachments`;
+export const attachmentSendByEmail = (accountId: number, invoiceId: number, attachmentId: number) =>
+	`${attachments(accountId, invoiceId)}/${attachmentId}/send-by-email`;
 export const attachment = (accountId: number, invoiceId: number, attachmentId: number) =>
 	`${attachments(accountId, invoiceId)}/${attachmentId}`;
 export const invoicePdf = (accountId: number, invoiceId: number) =>

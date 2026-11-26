@@ -1214,6 +1214,7 @@ async fn attachments_upload_download_and_cleanup() {
         .unwrap();
     assert_eq!(stored.len(), 2);
     assert_eq!(stored[0].size_bytes, 5);
+    assert!(stored.iter().all(|a| !a.send_by_email), "off by default");
     let download = attachments
         .download(&w.reader, w.owner.id, id, stored[0].id)
         .await

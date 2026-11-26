@@ -189,6 +189,11 @@ export class InvoiceService {
 		return this.attachmentsPort.listAttachments(accountId(account), invoiceId);
 	}
 
+	async setAttachmentSendByEmail(account: AccountAccess, attachment: Attachment, value: boolean): Promise<Attachment> {
+		ensureWritable(account);
+		return this.attachmentsPort.setAttachmentSendByEmail(accountId(account), attachment.invoiceId, attachment.id, value);
+	}
+
 	/**
 	 * Saves the invoice (only lines with a description), then uploads the new
 	 * files and removes the dropped attachments; their failures are reported

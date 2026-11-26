@@ -120,6 +120,23 @@ impl AttachmentService {
         Ok(())
     }
 
+    /// Opts one attachment in or out of the invoice email. Owner only.
+    pub async fn set_send_by_email(
+        &self,
+        actor: &User,
+        account_id: i64,
+        invoice_id: i64,
+        id: i64,
+        send_by_email: bool,
+    ) -> DomainResult<Attachment> {
+        self.access.require_owner(actor, account_id).await?;
+        self.require_invoice(account_id, invoice_id).await?;
+        self.attachments
+            .set_send_by_email(account_id, invoice_id, id, send_by_email)
+            .await?
+            .ok_or(Failure::new(ErrorCode::AttachmentNotFound))
+    }
+
     async fn require_invoice(&self, account_id: i64, invoice_id: i64) -> DomainResult<()> {
         if self.invoices.exists(account_id, invoice_id).await? {
             Ok(())

@@ -2,6 +2,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 
+use crate::application::smtp::TestEmailRequest;
+
 use crate::infrastructure::http::dto::{AccountPath, SmtpDto, SmtpTestDto};
 use crate::infrastructure::http::error::ApiError;
 use crate::infrastructure::http::extractors::{ApiJson, ApiPath, CurrentUser};
@@ -48,7 +50,15 @@ pub async fn test(
     state
         .services
         .smtp
-        .send_test(&actor, path.account_id, request.to.as_deref())
+        .send_test(
+            &actor,
+            path.account_id,
+            &TestEmailRequest {
+                to: request.to.as_deref(),
+                subject: request.subject.as_deref(),
+                body: request.body.as_deref(),
+            },
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

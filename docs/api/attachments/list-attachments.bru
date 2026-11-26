@@ -22,6 +22,7 @@ docs {
   Attachments of an invoice ordered by id. Readers allowed.
 
   - `200 [Attachment]`; `404 invoice.not_found`.
+  - Each attachment carries `send_by_email` (boolean, `false` by default): whether the invoice email includes the file.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }
