@@ -13,9 +13,9 @@ import {
 	type InvoiceDirection
 } from '#lib/domain';
 
-const UTF8_BOM = '\u{feff}';
+export const UTF8_BOM = '\u{feff}';
 const TAX_SEPARATOR = ' | ';
-const LINE_BREAK = '\r\n';
+export const LINE_BREAK = '\r\n';
 
 /** Columns before and after the counterparty one, whose header depends on the direction. */
 const HEADER_KEYS_BEFORE = ['csv.number', 'csv.date'];
@@ -37,10 +37,10 @@ const HEADER_KEYS_AFTER = [
 	'csv.rate_currency'
 ];
 
-type Translate = (key: string, params?: Record<string, string>) => string;
+export type Translate = (key: string, params?: Record<string, string>) => string;
 
 /** Quotes a field only when it needs it (comma, quote or line break). */
-function field(value: string): string {
+export function field(value: string): string {
 	return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 }
 

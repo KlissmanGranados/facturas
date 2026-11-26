@@ -720,5 +720,17 @@
   "nav.current_draft": "Draft in progress",
   "list.select_all": "Select all / none",
   "list.select_row": "Select row",
-  "list.selected": "{count} selected"
+  "list.selected": "{count} selected",
+  "csv.account": "Account",
+  "csv.reference": "Reference",
+  "csv.amount": "Amount",
+  "csv.direction": "Direction",
+  "csv.reconciliation": "Reconciliation",
+  "csv.linked_invoice": "Linked invoice (ID)",
+  "banks.export_selected": "Export selected",
+  "banks.export_all": "Export all",
+  "banks.export_file": "movements",
+  "banks.export_none_selected": "You have not selected any movement.",
+  "toast.movements_exported": "{count} movement(s) exported to {path}",
+  "banks.exporting": "Exporting…"
 }

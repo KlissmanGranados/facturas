@@ -720,5 +720,17 @@
   "nav.current_draft": "Borrador en curso",
   "list.select_all": "Seleccionar todas / ninguna",
   "list.select_row": "Seleccionar fila",
-  "list.selected": "{count} seleccionada(s)"
+  "list.selected": "{count} seleccionada(s)",
+  "csv.account": "Cuenta",
+  "csv.reference": "Referencia",
+  "csv.amount": "Monto",
+  "csv.direction": "Dirección",
+  "csv.reconciliation": "Conciliación",
+  "csv.linked_invoice": "Factura vinculada (ID)",
+  "banks.export_selected": "Exportar seleccionados",
+  "banks.export_all": "Exportar todos",
+  "banks.export_file": "movimientos",
+  "banks.export_none_selected": "No has seleccionado ningún movimiento.",
+  "toast.movements_exported": "{count} movimiento(s) exportado(s) a {path}",
+  "banks.exporting": "Exportando…"
 }

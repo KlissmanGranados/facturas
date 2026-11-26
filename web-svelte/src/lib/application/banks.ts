@@ -11,6 +11,7 @@ import {
 	type BankMovement,
 	type InvoiceDirection,
 	type LinkRequest,
+	MOVEMENT_PAGE_SIZE,
 	type MovementFilter,
 	type StatementImport,
 	type StatementPreview
@@ -64,6 +65,20 @@ export class BankService {
 
 	movements(account: AccountAccess, filter: MovementFilter): Promise<BankMovement[]> {
 		return this.port.listBankMovements(accountId(account), filter);
+	}
+
+	/** Every movement matching the filter: pages are fetched one after another until a short page. */
+	async allMovements(account: AccountAccess, filter: MovementFilter): Promise<BankMovement[]> {
+		const all: BankMovement[] = [];
+		for (;;) {
+			const page = await this.port.listBankMovements(accountId(account), {
+				...filter,
+				limit: MOVEMENT_PAGE_SIZE,
+				offset: all.length
+			});
+			all.push(...page);
+			if (page.length < MOVEMENT_PAGE_SIZE) return all;
+		}
 	}
 
 	setIgnored(account: AccountAccess, movementId: number, ignored: boolean): Promise<BankMovement> {

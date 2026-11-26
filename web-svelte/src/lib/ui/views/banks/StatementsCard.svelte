@@ -4,6 +4,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
 	import { icons } from '../../icons';
+	import DataList, { type Column } from '../../components/DataList.svelte';
 	import EmptyState from '../../components/EmptyState.svelte';
 
 	interface Props {
@@ -27,6 +28,17 @@
 		return item.errorLine ? `${base} (${t('banks.col_line')} ${item.errorLine})` : base;
 	}
 
+	const columns: Column<StatementImport>[] = [
+		{ id: 'file', label: t('banks.col_file'), cell: fileCell, primary: true },
+		{ id: 'status', label: t('col.status'), cell: statusCell },
+		{ id: 'format', label: t('banks.col_format'), cell: formatCell, hideOnMobile: true },
+		{ id: 'period', label: t('banks.col_period'), cell: periodCell },
+		{ id: 'rows', label: t('banks.col_rows'), cell: rowsCell, align: 'end', hideOnMobile: true },
+		{ id: 'inserted', label: t('banks.col_inserted'), cell: insertedCell, align: 'end' },
+		{ id: 'duplicated', label: t('banks.col_duplicated'), cell: duplicatedCell, align: 'end', hideOnMobile: true },
+		{ id: 'uploaded', label: t('banks.col_uploaded'), cell: uploadedCell, hideOnMobile: true }
+	];
+
 	function askDelete(item: StatementImport) {
 		const account = store.account;
 		if (!account) return;
@@ -48,6 +60,18 @@
 	}
 </script>
 
+{#snippet fileCell(item: StatementImport)}{item.fileName}{/snippet}
+{#snippet statusCell(item: StatementImport)}
+	<span class="badge {item.status === 'COMPLETED' ? 'success' : 'danger'}">{t(item.status === 'COMPLETED' ? 'banks.status_completed' : 'banks.status_failed')}</span>
+	{#if item.status === 'FAILED'}<div class="muted error-text">{failure(item)}</div>{/if}
+{/snippet}
+{#snippet formatCell(item: StatementImport)}{item.format ?? icons.emptyCell}{/snippet}
+{#snippet periodCell(item: StatementImport)}<span class="nowrap">{period(item)}</span>{/snippet}
+{#snippet rowsCell(item: StatementImport)}{item.rowsTotal}{/snippet}
+{#snippet insertedCell(item: StatementImport)}{item.rowsInserted}{/snippet}
+{#snippet duplicatedCell(item: StatementImport)}{item.rowsDuplicated}{/snippet}
+{#snippet uploadedCell(item: StatementImport)}<span class="muted nowrap">{displayLocalTimestamp(item.uploadedAt)}</span>{/snippet}
+
 <section class="card">
 	<div class="row">
 		<h2 class="section-title">{t('banks.imports')}{bankAccount ? `: ${bankAccount.alias}` : ''}</h2>
@@ -60,43 +84,13 @@
 	{:else if statements.length === 0}
 		<EmptyState icon={icons.document} title={t('banks.imports_empty')} />
 	{:else}
-		<div class="table-wrap">
-			<table class="table">
-				<thead>
-					<tr>
-						<th>{t('col.status')}</th>
-						<th>{t('banks.col_format')}</th>
-						<th>{t('banks.col_file')}</th>
-						<th>{t('banks.col_period')}</th>
-						<th>{t('banks.col_rows')}</th>
-						<th>{t('banks.col_inserted')}</th>
-						<th>{t('banks.col_duplicated')}</th>
-						<th>{t('banks.col_uploaded')}</th>
-						{#if store.canWrite}<th>{t('col.actions')}</th>{/if}
-					</tr>
-				</thead>
-				<tbody>
-					{#each statements as item (item.id)}
-						<tr>
-							<td>
-								<span class="badge {item.status === 'COMPLETED' ? 'success' : 'danger'}">{t(item.status === 'COMPLETED' ? 'banks.status_completed' : 'banks.status_failed')}</span>
-								{#if item.status === 'FAILED'}<div class="muted error-text">{failure(item)}</div>{/if}
-							</td>
-							<td>{item.format ?? icons.emptyCell}</td>
-							<td>{item.fileName}</td>
-							<td class="nowrap">{period(item)}</td>
-							<td>{item.rowsTotal}</td>
-							<td>{item.rowsInserted}</td>
-							<td>{item.rowsDuplicated}</td>
-							<td class="muted nowrap">{displayLocalTimestamp(item.uploadedAt)}</td>
-							{#if store.canWrite}
-								<td><button type="button" class="btn btn-danger" onclick={() => askDelete(item)}>{icons.delete}</button></td>
-							{/if}
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
+		<DataList rows={statements} key={(item) => item.id} {columns}>
+			{#snippet actions(item)}
+				{#if store.canWrite}
+					<button type="button" class="btn btn-danger" aria-label={t('action.delete')} onclick={() => askDelete(item)}>{icons.delete}</button>
+				{/if}
+			{/snippet}
+		</DataList>
 	{/if}
 </section>
 
@@ -111,6 +105,6 @@
 
 	.error-text {
 		font-size: 12.5px;
-		max-width: 320px;
+		max-width: min(320px, 100%);
 	}
 </style>

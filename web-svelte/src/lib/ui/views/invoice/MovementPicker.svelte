@@ -4,6 +4,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
 	import { icons } from '../../icons';
+	import DataList, { type Column } from '../../components/DataList.svelte';
 	import Modal from '../../components/Modal.svelte';
 
 	interface Props {
@@ -30,6 +31,14 @@
 	let generation = 0;
 	let accounts = $state<BankAccount[]>([]);
 	const bankLabel = $derived(new Map(accounts.map((item) => [item.id, item.alias])));
+
+	const columns: Column<BankMovement>[] = $derived([
+		{ id: 'date', label: t('col.date'), cell: dateCell, primary: true },
+		{ id: 'reference', label: t('banks.col_reference'), cell: referenceCell, hideOnMobile: true },
+		{ id: 'bank', label: t('banks.col_bank'), cell: bankCell, hideOnMobile: true },
+		{ id: 'description', label: t('banks.col_description'), cell: descriptionCell },
+		{ id: 'amount', label: `${t('col.amount')} (${currencyCode})`, cell: amountCell, align: 'end' }
+	]);
 
 	$effect(() => {
 		void search();
@@ -105,6 +114,12 @@
 	}
 </script>
 
+{#snippet dateCell(movement: BankMovement)}<span class="nowrap">{displayDate(movement.bookedOn)}</span>{/snippet}
+{#snippet referenceCell(movement: BankMovement)}<span class="nowrap">{movement.reference}</span>{/snippet}
+{#snippet bankCell(movement: BankMovement)}<span class="nowrap">{bankLabel.get(movement.bankAccountId) ?? icons.emptyCell}</span>{/snippet}
+{#snippet descriptionCell(movement: BankMovement)}{movement.description}{/snippet}
+{#snippet amountCell(movement: BankMovement)}<span class="nowrap">{amount(Math.abs(movement.amount))}</span>{/snippet}
+
 <Modal title={t('picker.title')} width={880} {onclose}>
 	<div class="stack">
 		<p class="muted hint">{t('picker.subtitle', { direction: t(direction === 'debit' ? 'picker.direction_debit' : 'picker.direction_credit') })}</p>
@@ -151,32 +166,11 @@
 		{#if candidates.length === 0 && !loading}
 			<p class="muted">{t('picker.empty')}</p>
 		{:else}
-			<div class="table-wrap list">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>{t('col.date')}</th>
-							<th>{t('banks.col_reference')}</th>
-							<th>{t('banks.col_bank')}</th>
-							<th>{t('banks.col_description')}</th>
-							<th>{t('col.amount')} ({currencyCode})</th>
-							<th></th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each candidates as movement (movement.id)}
-							<tr>
-								<td class="nowrap">{displayDate(movement.bookedOn)}</td>
-								<td class="nowrap">{movement.reference}</td>
-								<td class="nowrap">{bankLabel.get(movement.bankAccountId) ?? icons.emptyCell}</td>
-								<td>{movement.description}</td>
-								<td class="nowrap num">{amount(Math.abs(movement.amount))}</td>
-								<td><button type="button" class="btn btn-primary" disabled={busy} onclick={() => link(movement, false)}>{t('picker.select')}</button></td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<DataList rows={candidates} key={(movement) => movement.id} {columns}>
+				{#snippet actions(movement)}
+					<button type="button" class="btn btn-primary" disabled={busy} onclick={() => link(movement, false)}>{t('picker.select')}</button>
+				{/snippet}
+			</DataList>
 		{/if}
 	</div>
 </Modal>
@@ -189,22 +183,13 @@
 
 	.filters {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
 		gap: var(--space-sm) var(--space-md);
 		align-items: end;
 	}
 
-	.list {
-		max-height: 340px;
-		overflow-y: auto;
-	}
-
 	.nowrap {
 		white-space: nowrap;
-	}
-
-	.num {
-		text-align: right;
 	}
 
 	p {

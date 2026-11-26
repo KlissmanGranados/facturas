@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { amount, displayDate, type BankAccount, type StatementPreview } from '#lib/domain';
+	import { amount, displayDate, type BankAccount, type PreviewRow, type StatementPreview } from '#lib/domain';
 	import { bankErrorMessage } from '#lib/application/banks';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
 	import { movementDirectionLabel } from '../../labels';
+	import DataList, { type Column } from '../../components/DataList.svelte';
 	import Modal from '../../components/Modal.svelte';
 
 	interface Props {
@@ -20,6 +21,15 @@
 	let error = $state<string | null>(null);
 	let busy = $state<'checking' | 'importing' | null>(null);
 	const accountId = $derived(bankAccount.id as number);
+
+	const columns: Column<PreviewRow>[] = [
+		{ id: 'date', label: t('col.date'), cell: dateCell, primary: true },
+		{ id: 'line', label: t('banks.col_line'), cell: lineCell, hideOnMobile: true },
+		{ id: 'reference', label: t('banks.col_reference'), cell: referenceCell },
+		{ id: 'description', label: t('banks.col_description'), cell: descriptionCell },
+		{ id: 'amount', label: t('col.amount'), cell: amountCell, align: 'end' },
+		{ id: 'duplicate', label: '', cell: duplicateCell }
+	];
 
 	function picked(event: Event) {
 		file = (event.currentTarget as HTMLInputElement).files?.[0] ?? null;
@@ -64,6 +74,13 @@
 	}
 </script>
 
+{#snippet dateCell(row: PreviewRow)}<span class="nowrap" class:duplicate={row.isDuplicate}>{displayDate(row.bookedOn)}</span>{/snippet}
+{#snippet lineCell(row: PreviewRow)}<span class="muted">{row.lineNo}</span>{/snippet}
+{#snippet referenceCell(row: PreviewRow)}<span class="nowrap" class:duplicate={row.isDuplicate}>{row.reference}</span>{/snippet}
+{#snippet descriptionCell(row: PreviewRow)}<span class:duplicate={row.isDuplicate}>{row.description}</span>{/snippet}
+{#snippet amountCell(row: PreviewRow)}<span class="nowrap" class:duplicate={row.isDuplicate} title={movementDirectionLabel(row.direction)}>{amount(row.amount)}</span>{/snippet}
+{#snippet duplicateCell(row: PreviewRow)}{#if row.isDuplicate}<span class="badge">{t('banks.dialog_duplicate')}</span>{/if}{/snippet}
+
 <Modal title={`${t('banks.dialog_title')}: ${bankAccount.alias}`} width={900} {onclose}>
 	<div class="stack">
 		<div class="field">
@@ -89,32 +106,7 @@
 			{#if summary.rowsNew === 0}
 				<div class="alert warning" role="status">{t('banks.dialog_nothing_new')}</div>
 			{/if}
-			<div class="table-wrap rows">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>{t('banks.col_line')}</th>
-							<th>{t('col.date')}</th>
-							<th>{t('banks.col_reference')}</th>
-							<th>{t('banks.col_description')}</th>
-							<th>{t('col.amount')}</th>
-							<th></th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each summary.rows as row (row.lineNo)}
-							<tr class:duplicate={row.isDuplicate}>
-								<td class="muted">{row.lineNo}</td>
-								<td class="nowrap">{displayDate(row.bookedOn)}</td>
-								<td class="nowrap">{row.reference}</td>
-								<td>{row.description}</td>
-								<td class="nowrap num" title={movementDirectionLabel(row.direction)}>{amount(row.amount)}</td>
-								<td>{#if row.isDuplicate}<span class="badge">{t('banks.dialog_duplicate')}</span>{/if}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<DataList rows={summary.rows} key={(row) => row.lineNo} {columns} />
 		{/if}
 	</div>
 
@@ -140,20 +132,11 @@
 		gap: var(--space-xs) var(--space-lg);
 	}
 
-	.rows {
-		max-height: 340px;
-		overflow-y: auto;
-	}
-
 	.duplicate {
 		opacity: 0.55;
 	}
 
 	.nowrap {
 		white-space: nowrap;
-	}
-
-	.num {
-		text-align: right;
 	}
 </style>

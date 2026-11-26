@@ -6,6 +6,9 @@ import {
 	displayTotals,
 	emptyFilter,
 	isoDate,
+	type BankAccount,
+	type BankMovement,
+	type MovementFilter,
 	money,
 	newClient,
 	newTax,
@@ -52,6 +55,7 @@ import { LOGIN_START, afterError, backToCode, challenged, emailSent, lostFactor,
 import { ExpiryWatcher } from '#lib/application/expiry';
 import { SessionSync, TokenStore, type SessionMessage } from '#lib/application/session-sync';
 import type { DocumentPort } from '#lib/application/ports';
+import { movementsCsv } from '#lib/infrastructure/browser/bank-csv';
 import { invoicesCsv } from '#lib/infrastructure/browser/csv';
 import { BrowserFiles, pdfFileName } from '#lib/infrastructure/browser/files';
 import { HttpApi } from '#lib/infrastructure/http/api';
@@ -193,6 +197,8 @@ export class AppStore {
 	invoicePage = $state(0);
 	invoiceFilterError = $state<string | null>(null);
 	readonly invoiceSelection = new Selection();
+	/** Bank movements checked in the movements list on screen. */
+	readonly movementSelection = new Selection();
 
 	clientQuery = $state('');
 	clientDocFilter = $state('');
@@ -581,6 +587,7 @@ export class AppStore {
 		this.invoicePage = 0;
 		this.invoiceFilterError = null;
 		this.invoiceSelection.reset();
+		this.movementSelection.reset();
 		this.clientQuery = '';
 		this.clientDocFilter = '';
 		this.clientPage = 0;
@@ -925,6 +932,31 @@ export class AppStore {
 		const csv = invoicesCsv(invoices, this.clients, this.settings.currencyCode, (key, params) => t(key, params), direction);
 		this.documents.saveFile(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
 		this.toastOk(t('toast.exported', { count: invoices.length, path: fileName }));
+	}
+
+	/** Downloads the checked movements (of the `shown` list) as CSV; with nothing checked only warns. */
+	exportSelectedMovements(shown: BankMovement[], accounts: BankAccount[]): void {
+		const ids = new Set(this.movementSelection.ids());
+		if (ids.size === 0) {
+			this.toastError(t('banks.export_none_selected'));
+			return;
+		}
+		this.downloadMovements(shown.filter((movement) => ids.has(movement.id)), accounts);
+	}
+
+	/** Downloads every movement matching the filter, fetching all pages, as CSV. */
+	async exportAllMovements(filter: MovementFilter, accounts: BankAccount[]): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		const all = await this.take(this.bankService.allMovements(account, filter));
+		if (all) this.downloadMovements(all, accounts);
+	}
+
+	private downloadMovements(movements: BankMovement[], accounts: BankAccount[]): void {
+		const fileName = `${t('banks.export_file')}_${isoDate(new Date())}.csv`;
+		const csv = movementsCsv(movements, accounts, (key, params) => t(key, params));
+		this.documents.saveFile(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+		this.toastOk(t('toast.movements_exported', { count: movements.length, path: fileName }));
 	}
 
 	/* Settings, sharing, users */

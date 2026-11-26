@@ -4,6 +4,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
 	import { icons } from '../../icons';
+	import DataList, { type Column } from '../../components/DataList.svelte';
 	import EmptyState from '../../components/EmptyState.svelte';
 	import BankAccountFormModal from './BankAccountFormModal.svelte';
 
@@ -19,6 +20,13 @@
 
 	const store = app();
 	let editing = $state<BankAccount | null>(null);
+
+	const columns: Column<BankAccount>[] = [
+		{ id: 'alias', label: t('banks.field_alias'), cell: aliasCell, primary: true },
+		{ id: 'bank', label: t('banks.col_bank'), cell: bankCell },
+		{ id: 'mask', label: t('banks.field_mask'), cell: maskCell, hideOnMobile: true },
+		{ id: 'currency', label: t('banks.field_currency'), cell: currencyCell }
+	];
 
 	function saved(account: BankAccount) {
 		editing = null;
@@ -48,6 +56,11 @@
 	}
 </script>
 
+{#snippet aliasCell(item: BankAccount)}<strong class:selected-alias={item.id === selectedId}>{item.alias}</strong>{/snippet}
+{#snippet bankCell(item: BankAccount)}{item.bankName ?? item.bankCode} <span class="muted">({item.bankCode})</span>{/snippet}
+{#snippet maskCell(item: BankAccount)}<span class="muted">{item.accountMask || icons.emptyCell}</span>{/snippet}
+{#snippet currencyCell(item: BankAccount)}{item.currencyCode}{/snippet}
+
 <section class="card">
 	<div class="row">
 		<h2 class="section-title">{t('banks.accounts')}</h2>
@@ -59,37 +72,16 @@
 	{#if accounts.length === 0}
 		<EmptyState icon={icons.money} title={t('banks.accounts_empty_title')} message={store.canWrite ? t('banks.accounts_empty_message') : ''} />
 	{:else}
-		<div class="table-wrap">
-			<table class="table">
-				<thead>
-					<tr>
-						<th>{t('banks.field_alias')}</th>
-						<th>{t('banks.col_bank')}</th>
-						<th>{t('banks.field_mask')}</th>
-						<th>{t('banks.field_currency')}</th>
-						{#if store.canWrite}<th>{t('col.actions')}</th>{/if}
-					</tr>
-				</thead>
-				<tbody>
-					{#each accounts as item (item.id)}
-						<tr class="clickable" class:selected={item.id === selectedId} onclick={() => item.id !== null && onselect(item.id)}>
-							<td><strong>{item.alias}</strong></td>
-							<td>{item.bankName ?? item.bankCode} <span class="muted">({item.bankCode})</span></td>
-							<td class="muted">{item.accountMask || icons.emptyCell}</td>
-							<td>{item.currencyCode}</td>
-							{#if store.canWrite}
-								<td>
-									<div class="row actions">
-										<button type="button" class="btn" onclick={(event) => { event.stopPropagation(); editing = { ...item }; }}>{icons.edit} {t('action.edit')}</button>
-										<button type="button" class="btn btn-danger" onclick={(event) => { event.stopPropagation(); askDelete(item); }}>{icons.delete}</button>
-									</div>
-								</td>
-							{/if}
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
+		<DataList rows={accounts} key={(item) => item.id ?? 0} {columns} onRowClick={(item) => item.id !== null && onselect(item.id)}>
+			{#snippet actions(item)}
+				{#if store.canWrite}
+					<div class="row actions">
+						<button type="button" class="btn" onclick={() => (editing = { ...item })}>{icons.edit} {t('action.edit')}</button>
+						<button type="button" class="btn btn-danger" aria-label={t('action.delete')} onclick={() => askDelete(item)}>{icons.delete}</button>
+					</div>
+				{/if}
+			{/snippet}
+		</DataList>
 	{/if}
 </section>
 
@@ -102,8 +94,8 @@
 		margin-left: auto;
 	}
 
-	.selected {
-		background: var(--accent-soft);
+	.selected-alias {
+		color: var(--accent-hover);
 	}
 
 	.actions {
