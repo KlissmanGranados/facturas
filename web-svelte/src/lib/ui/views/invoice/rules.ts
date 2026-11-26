@@ -100,6 +100,26 @@ export function sheetParties(
 	return direction === 'received' ? { header: other, billTo: account } : { header: account, billTo: other };
 }
 
+/**
+ * Who withholds on the invoice: the payer. Issued, the client pays; received,
+ * the account issuer does. `null` when the name is unknown (no subtitle).
+ */
+export function withholdingAgent(
+	direction: InvoiceDirection,
+	settings: AppSettings,
+	client: Client | undefined
+): { name: string; document: string } | null {
+	const name = (direction === 'received' ? settings.issuerName : client?.name ?? '').trim();
+	if (!name) return null;
+	const document =
+		direction === 'received'
+			? settings.issuerDocument.trim()
+			: client && client.documentNumber.trim()
+				? `${client.documentType} ${client.documentNumber}`.trim()
+				: '';
+	return { name, document };
+}
+
 /** A received invoice needs the number its supplier gave it; issued ones keep the server's rule. */
 export function numberMissing(invoice: Invoice): boolean {
 	return invoice.direction === 'received' && invoice.invoiceNumber.trim() === '';

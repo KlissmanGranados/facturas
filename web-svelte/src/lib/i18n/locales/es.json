@@ -444,6 +444,8 @@
   "editor.withholding_inactive": "Esta retención ya no está activa en el catálogo. Desmárcala para quitarla.",
   "editor.withholding_rate_changed": "Esta factura usa {rate}; el catálogo ahora indica {catalog}. Desmarca y vuelve a marcar para actualizarla.",
   "nav.withholdings": "Retenciones",
+  "totals.withheld_by": "Retenido por: {name}",
+  "totals.withheld_by_doc": "Retenido por: {name} ({document})",
   "totals.net_due": "NETO A PAGAR {code}",
   "totals.withholding": "{name} ({percent})",
   "totals.withholding_taxes": "{name} ({percent} de impuestos)",

@@ -20,7 +20,7 @@
 		type Invoice
 	} from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { sheetParties, withholdingLabel } from './rules';
+	import { sheetParties, withholdingAgent, withholdingLabel } from './rules';
 
 	interface Props {
 		invoice: Invoice;
@@ -40,6 +40,7 @@
 	const notes = $derived(invoice.notes.trim());
 	const withRate = $derived(needsExchangeRate(invoice));
 	const parties = $derived(sheetParties(invoice.direction, settings, client));
+	const agent = $derived(withholdingAgent(invoice.direction, settings, client));
 </script>
 
 <article class="sheet">
@@ -136,6 +137,11 @@
 				<strong>{t('totals.total', { code: invoice.currencyCode })}</strong>
 				<strong class="num">{cash(total(invoice))}</strong>
 			</div>
+			{#if agent}
+				<div class="total-row paper-muted">
+					<span>{t(agent.document ? 'totals.withheld_by_doc' : 'totals.withheld_by', agent)}</span>
+				</div>
+			{/if}
 			{#each invoice.withholdings as item, i (i)}
 				<div class="total-row">
 					<span class="paper-muted">{withholdingLabel(item, t, invoice)}</span>

@@ -444,6 +444,8 @@
   "editor.withholding_inactive": "This withholding is no longer active in the catalog. Uncheck it to remove it.",
   "editor.withholding_rate_changed": "This invoice uses {rate}; the catalog now says {catalog}. Uncheck and check again to update it.",
   "nav.withholdings": "Withholdings",
+  "totals.withheld_by": "Withheld by: {name}",
+  "totals.withheld_by_doc": "Withheld by: {name} ({document})",
   "totals.net_due": "NET DUE {code}",
   "totals.withholding": "{name} ({percent})",
   "totals.withholding_taxes": "{name} ({percent} of taxes)",

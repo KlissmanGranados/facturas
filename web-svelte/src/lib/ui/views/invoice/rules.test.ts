@@ -14,6 +14,7 @@ import {
 	nextLine,
 	numberMissing,
 	sheetParties,
+	withholdingAgent,
 	rowStatus,
 	sameCurrency,
 	taxChoices,
@@ -269,5 +270,29 @@ describe('withholdings in the editor', () => {
 		expect(withholdingLabel(w, t, ves)).toBe('totals.withholding_subtrahend|Ret. ISLR|3 %|$10,00 ≈ Bs 400,00');
 		expect(withholdingLabel({ ...w, base: 'taxes' }, t, usd)).toBe('totals.withholding_subtrahend_taxes|Ret. ISLR|3 %|$10,00');
 		expect(withholdingLabel({ ...w, subtrahend: null }, t, usd)).toBe('totals.withholding|Ret. ISLR|3 %|undefined');
+	});
+});
+
+describe('withholdingAgent (who withholds: the payer)', () => {
+	const settings = { ...defaultSettings(), issuerName: ' Mi Empresa ', issuerDocument: ' J-1 ' };
+	const client = { ...newClient(), id: 4, name: 'Acme C.A.', documentType: 'RIF', documentNumber: 'J-12345678-9' };
+
+	it('issued: the client withholds, with its document type and number', () => {
+		expect(withholdingAgent('issued', settings, client)).toEqual({ name: 'Acme C.A.', document: 'RIF J-12345678-9' });
+	});
+
+	it('received: the account issuer withholds', () => {
+		expect(withholdingAgent('received', settings, client)).toEqual({ name: 'Mi Empresa', document: 'J-1' });
+	});
+
+	it('omits a blank document', () => {
+		expect(withholdingAgent('received', { ...settings, issuerDocument: ' ' }, client)).toEqual({ name: 'Mi Empresa', document: '' });
+		expect(withholdingAgent('issued', settings, { ...client, documentNumber: ' ' })).toEqual({ name: 'Acme C.A.', document: '' });
+	});
+
+	it('is null when the name is unavailable', () => {
+		expect(withholdingAgent('issued', settings, undefined)).toBeNull();
+		expect(withholdingAgent('issued', settings, { ...client, name: ' ' })).toBeNull();
+		expect(withholdingAgent('received', { ...settings, issuerName: '' }, client)).toBeNull();
 	});
 });

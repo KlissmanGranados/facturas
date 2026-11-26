@@ -111,6 +111,15 @@ fn fit(text: &str, font: Font, size: f32, max_width: f32) -> String {
     ELLIPSIS.into()
 }
 
+/// "TYPE NUMBER", or empty when the number is blank (a bare type is no document).
+fn document_label(document_type: &str, document_number: &str) -> String {
+    if document_number.trim().is_empty() {
+        String::new()
+    } else {
+        format!("{document_type} {document_number}")
+    }
+}
+
 fn non_blank(values: impl IntoIterator<Item = String>) -> Vec<String> {
     values
         .into_iter()
@@ -386,6 +395,51 @@ impl InvoiceLayout<'_> {
         }
     }
 
+    /// The withholding agent line: the payer withholds, so the client on
+    /// issued invoices and the account issuer on received ones.
+    fn withheld_by(&self) -> String {
+        let labels = self.labels;
+        let (name, document) = match self.invoice().direction {
+            InvoiceDirection::Issued => match &self.document.client {
+                Some(client) => (
+                    client.name.clone(),
+                    document_label(&client.document_type, &client.document_number),
+                ),
+                None => (
+                    self.document.view.client_name.clone(),
+                    document_label(
+                        &self.document.view.client_document_type,
+                        &self.document.view.client_document_number,
+                    ),
+                ),
+            },
+            InvoiceDirection::Received => {
+                let settings = &self.document.settings;
+                (
+                    settings.issuer_name.clone(),
+                    settings.issuer_document.clone(),
+                )
+            }
+        };
+        let name = match (name.trim(), self.invoice().direction) {
+            ("", InvoiceDirection::Issued) => fill(
+                self.texts().unknown_counterparty,
+                &[("id", &self.invoice().client_id.to_string())],
+            ),
+            ("", InvoiceDirection::Received) => labels.issuer_missing.to_string(),
+            (name, _) => name.to_string(),
+        };
+        let document = document.trim();
+        if document.is_empty() {
+            fill(labels.withheld_by, &[("name", &name)])
+        } else {
+            fill(
+                labels.withheld_by,
+                &[("name", &format!("{name} ({document})"))],
+            )
+        }
+    }
+
     fn parties(&mut self) {
         let labels = self.labels;
         let texts = self.texts();
@@ -625,8 +679,10 @@ impl InvoiceLayout<'_> {
                 bold_rows.push((label, format!("-{}", self.money(amount))));
             }
         }
+        let withheld_by = has_withholdings.then(|| self.withheld_by());
         let converts = invoice.needs_exchange_rate();
-        let height = (rows.len() + bold_rows.len()) as f32 * TOTALS_ROW
+        let height = (rows.len() + bold_rows.len() + usize::from(has_withholdings)) as f32
+            * TOTALS_ROW
             + TOTAL_BAND
             + if converts {
                 TOTALS_ROW + SMALL_LINE + 6.0
@@ -680,6 +736,13 @@ impl InvoiceLayout<'_> {
             self.writer
                 .text_right(AMOUNT_RIGHT, top, font, BODY_SIZE, value_color, &value);
             self.writer.top += TOTALS_ROW;
+            if let (0, Some(subtitle)) = (index, &withheld_by) {
+                let top = self.writer.top + 4.0;
+                let subtitle = fit(subtitle, Font::Regular, SMALL_SIZE, AMOUNT_RIGHT - label_x);
+                self.writer
+                    .text(label_x, top, Font::Regular, SMALL_SIZE, MUTED, &subtitle);
+                self.writer.top += TOTALS_ROW;
+            }
         }
 
         let top = self.writer.top + 2.0;
@@ -984,6 +1047,52 @@ mod tests {
         let english = text(&render(&withheld(Language::En)));
         for expected in ["(Ret. IVA \\(75% of taxes\\))", "(NET DUE VES)", "(Total)"] {
             assert!(english.contains(expected), "missing {expected}");
+        }
+    }
+
+    #[test]
+    fn issued_withholdings_name_the_client_as_the_withholding_agent() {
+        let es = text(&render(&withheld(Language::Es)));
+        let subtitle = es.find("(Retenido por: Acme, C.A. \\(RIF J-12345678-9\\))");
+        let first_row = es.find("(Ret. IVA");
+        assert!(subtitle.is_some(), "missing subtitle");
+        assert!(subtitle < first_row, "subtitle must precede the rows");
+        let en = text(&render(&withheld(Language::En)));
+        assert!(en.contains("(Withheld by: Acme, C.A. \\(RIF J-12345678-9\\))"));
+    }
+
+    #[test]
+    fn issued_withholdings_omit_the_document_when_its_number_is_blank() {
+        let mut document = withheld(Language::Es);
+        if let Some(client) = document.client.as_mut() {
+            client.document_type = "RIF".to_string();
+            client.document_number = "  ".to_string();
+        }
+        document.view.client_document_type = "RIF".to_string();
+        document.view.client_document_number = String::new();
+        let es = text(&render(&document));
+        assert!(es.contains("(Retenido por: Acme, C.A.)"), "{es}");
+        assert!(!es.contains("Retenido por: Acme, C.A. \\("));
+    }
+
+    #[test]
+    fn received_withholdings_name_the_account_issuer_as_the_withholding_agent() {
+        let mut document = withheld(Language::Es);
+        document.view.invoice.direction = InvoiceDirection::Received;
+        let es = text(&render(&document));
+        assert!(es.contains("(Retenido por: Mi Empresa, C.A. \\(J-98765432-1\\))"));
+        assert!(!es.contains("Retenido por: Acme"));
+        document.settings.issuer_document.clear();
+        let es = text(&render(&document));
+        assert!(es.contains("(Retenido por: Mi Empresa, C.A.)"));
+    }
+
+    #[test]
+    fn invoices_without_withholdings_have_no_withheld_by_subtitle() {
+        for locale in [Language::Es, Language::En] {
+            let content = text(&render(&sample(2, locale)));
+            assert!(!content.contains("Retenido por"));
+            assert!(!content.contains("Withheld by"));
         }
     }
 
