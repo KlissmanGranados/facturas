@@ -6,12 +6,14 @@ use sqlx::{PgPool, Row};
 use crate::application::ports::RecurringInvoiceRepository;
 use crate::domain::backup::format_time;
 use crate::domain::error::{DomainResult, Failure};
+use crate::domain::invoice::InvoiceDraft;
 use crate::domain::recurring::{
     InvoiceTemplate, NewRun, RecurrenceFrequency, RecurringDraft, RecurringInvoice, RecurringRun,
     RecurringSchedule, RunStatus,
 };
 
 use super::errors::failure;
+use super::invoices::insert_invoice;
 
 const TIME_FORMAT: &str = "%H:%M";
 
@@ -322,13 +324,63 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         row.as_ref().map(map_run).transpose()
     }
 
-    async fn set_run_email_status(&self, run_id: i64, email_status: &str) -> DomainResult<()> {
-        sqlx::query("UPDATE recurring_invoice_runs SET email_status = $2 WHERE id = $1")
-            .bind(run_id)
-            .bind(email_status)
-            .execute(&self.pool)
-            .await
-            .map_err(failure)?;
+    async fn record_run_with_invoice(
+        &self,
+        owner_id: i64,
+        draft: &InvoiceDraft,
+        run: &NewRun,
+    ) -> DomainResult<Option<RecurringRun>> {
+        let mut transaction = self.pool.begin().await.map_err(failure)?;
+        // The run goes first: a concurrent attempt for the same period waits
+        // on the unique key until this transaction ends, then inserts nothing.
+        let inserted = sqlx::query(concat!(
+            "INSERT INTO recurring_invoice_runs (recurring_id, period_key, scheduled_for, status, \
+             error, email_status) VALUES ($1, $2, $3, $4, $5, $6) \
+             ON CONFLICT (recurring_id, period_key) DO NOTHING RETURNING ",
+            run_columns!()
+        ))
+        .bind(run.recurring_id)
+        .bind(&run.period_key)
+        .bind(run.scheduled_for)
+        .bind(run.status.as_str())
+        .bind(run.error.as_deref())
+        .bind(run.email_status.as_deref())
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(failure)?;
+        let Some(inserted) = inserted else {
+            return Ok(None);
+        };
+        let run_id: i64 = inserted.try_get("id").map_err(failure)?;
+        let invoice_id = insert_invoice(&mut transaction, owner_id, draft).await?;
+        let linked = sqlx::query(concat!(
+            "UPDATE recurring_invoice_runs SET invoice_id = $2 WHERE id = $1 RETURNING ",
+            run_columns!()
+        ))
+        .bind(run_id)
+        .bind(invoice_id)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(failure)?;
+        transaction.commit().await.map_err(failure)?;
+        map_run(&linked).map(Some)
+    }
+
+    async fn set_run_email_status(
+        &self,
+        run_id: i64,
+        email_status: &str,
+        error: Option<&str>,
+    ) -> DomainResult<()> {
+        sqlx::query(
+            "UPDATE recurring_invoice_runs SET email_status = $2, error = $3 WHERE id = $1",
+        )
+        .bind(run_id)
+        .bind(email_status)
+        .bind(error)
+        .execute(&self.pool)
+        .await
+        .map_err(failure)?;
         Ok(())
     }
 

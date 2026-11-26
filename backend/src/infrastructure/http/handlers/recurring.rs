@@ -6,8 +6,8 @@ use crate::infrastructure::http::dto::{AccountPath, ResourcePath};
 use crate::infrastructure::http::error::ApiError;
 use crate::infrastructure::http::extractors::{ApiJson, ApiPath, ApiQuery, CurrentUser};
 use crate::infrastructure::http::recurring_dto::{
-    RecurringActiveRequest, RecurringAutoSendRequest, RecurringDto, RecurringQuery,
-    RecurringRequest, RecurringRunDto,
+    GeneratedRunDto, RecurringActiveRequest, RecurringAutoSendRequest, RecurringDto,
+    RecurringQuery, RecurringRequest, RecurringRunDto,
 };
 use crate::infrastructure::http::state::AppState;
 
@@ -120,4 +120,17 @@ pub async fn runs(
         .list_runs(&actor, path.account_id, path.id)
         .await?;
     Ok(Json(runs.into_iter().map(RecurringRunDto::from).collect()))
+}
+
+pub async fn generate(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<ResourcePath>,
+) -> Result<(StatusCode, Json<GeneratedRunDto>), ApiError> {
+    let generated = state
+        .services
+        .recurring_generator
+        .generate_now(&actor, path.account_id, path.id)
+        .await?;
+    Ok((StatusCode::CREATED, Json(generated.into())))
 }

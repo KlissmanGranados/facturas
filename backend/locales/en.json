@@ -151,5 +151,6 @@
   "recurring.timezone_invalid": "The timezone is not valid",
   "recurring.start_date_invalid": "The start date must use the YYYY-MM-DD format",
   "recurring.end_date_invalid": "The end date must use the YYYY-MM-DD format and not be before the start date",
-  "recurring.billing_email_missing": "Client \"{name}\" has no billing email, so invoices cannot be sent automatically"
+  "recurring.billing_email_missing": "Client \"{name}\" has no billing email, so invoices cannot be sent automatically",
+  "recurring.rate_unavailable": "No exchange rate is available for {from}/{to}, so the invoice was not generated"
 }

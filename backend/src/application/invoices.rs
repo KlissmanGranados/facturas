@@ -68,6 +68,12 @@ impl InvoiceService {
 
     pub async fn next_number(&self, actor: &User, account_id: i64) -> DomainResult<String> {
         self.access.require_read(actor, account_id).await?;
+        self.next_issued_number(account_id).await
+    }
+
+    /// The next issued number, for work done on the account's behalf (the
+    /// recurring generator); the same rule `next_number` answers with.
+    pub(crate) async fn next_issued_number(&self, account_id: i64) -> DomainResult<String> {
         let numbers = self
             .invoices
             .numbers(account_id, InvoiceDirection::Issued)
@@ -188,6 +194,20 @@ impl InvoiceService {
             }
         }
         Ok(())
+    }
+
+    /// Validates `input` with the rules of manual creation and links the
+    /// resulting draft to the recurring template that generates it. The
+    /// caller persists it; no actor is involved.
+    pub(crate) async fn generated_draft(
+        &self,
+        account_id: i64,
+        input: InvoiceInput,
+        recurring_invoice_id: i64,
+    ) -> DomainResult<InvoiceDraft> {
+        let mut draft = self.prepare(account_id, input, None).await?;
+        draft.recurring_invoice_id = Some(recurring_invoice_id);
+        Ok(draft)
     }
 
     /// Fresh view of an invoice for work done on the account's behalf.

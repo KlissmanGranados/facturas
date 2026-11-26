@@ -7,6 +7,7 @@ pub mod i18n;
 pub mod mail;
 pub mod pdf;
 pub mod postgres;
+pub mod recurring;
 pub mod security;
 pub mod statements;
 pub mod storage;

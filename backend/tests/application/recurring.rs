@@ -244,7 +244,9 @@ async fn a_period_runs_once_and_the_history_lists_newest_first() {
     let mut next = run(template.id, "2027-01-01");
     next.scheduled_for = Utc.with_ymd_and_hms(2027, 1, 1, 8, 0, 0).unwrap();
     let second = repo.record_run(&next).await.unwrap().expect("next period");
-    repo.set_run_email_status(second.id, "sent").await.unwrap();
+    repo.set_run_email_status(second.id, "sent", None)
+        .await
+        .unwrap();
 
     let runs = repo.list_runs(owner, template.id, 10).await.unwrap();
     assert_eq!(
@@ -322,5 +324,95 @@ async fn generated_invoices_point_at_their_template_until_it_is_deleted() {
         view(generated).await.unwrap().unwrap().recurring_invoice_id,
         None
     );
+    drop_database(admin, pool, &name).await;
+}
+
+fn generated_draft(
+    template: &RecurringInvoice,
+    number: &str,
+) -> facturas_backend::domain::invoice::InvoiceDraft {
+    let mut draft = template
+        .template
+        .to_input(
+            number.into(),
+            NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            template.client_id,
+            1.0,
+        )
+        .prepare(true)
+        .unwrap();
+    draft.recurring_invoice_id = Some(template.id);
+    draft
+}
+
+fn created_run(template: &RecurringInvoice, period: &str) -> NewRun {
+    NewRun {
+        status: RunStatus::Created,
+        error: None,
+        ..run(template.id, period)
+    }
+}
+
+#[tokio::test]
+async fn concurrent_attempts_at_a_period_produce_one_invoice() {
+    let Some((admin, pool, name)) = fresh_database().await else {
+        return;
+    };
+    let (owner, client) = user_with_client(&pool, "boss").await;
+    let repo = Arc::new(PgRecurringInvoiceRepository::new(pool.clone()));
+    let template = create(&repo, owner, client, true, Some(at(1, 8))).await;
+    let outcomes: Vec<_> = futures_util::future::join_all((0..4).map(|n| {
+        let repo = repo.clone();
+        let template = template.clone();
+        async move {
+            // Different numbers: only the period key can stop the duplicates.
+            let draft = generated_draft(&template, &format!("00000{n}"));
+            repo.record_run_with_invoice(owner, &draft, &created_run(&template, "2026-12-01"))
+                .await
+                .unwrap()
+        }
+    }))
+    .await;
+    let winners: Vec<_> = outcomes.iter().flatten().collect();
+    assert_eq!(winners.len(), 1);
+    assert_eq!(winners[0].status, RunStatus::Created);
+    let invoices: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM invoices WHERE recurring_invoice_id = $1")
+            .bind(template.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(invoices, 1);
+    let runs = repo.list_runs(owner, template.id, 10).await.unwrap();
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].invoice_id.is_some());
+    drop_database(admin, pool, &name).await;
+}
+
+#[tokio::test]
+async fn a_failed_invoice_leaves_no_run_behind() {
+    let Some((admin, pool, name)) = fresh_database().await else {
+        return;
+    };
+    let (owner, client) = user_with_client(&pool, "boss").await;
+    let repo = PgRecurringInvoiceRepository::new(pool.clone());
+    let template = create(&repo, owner, client, true, Some(at(1, 8))).await;
+    let draft = generated_draft(&template, "000001");
+    repo.record_run_with_invoice(owner, &draft, &created_run(&template, "2026-12-01"))
+        .await
+        .unwrap()
+        .expect("first period");
+    // The number is taken: the invoice cannot be created, so the run of the
+    // next period must not exist either (the period stays free to retry).
+    let failure = repo
+        .record_run_with_invoice(owner, &draft, &created_run(&template, "2027-01-01"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        failure.code,
+        facturas_backend::domain::error::ErrorCode::InvoiceNumberDuplicated
+    );
+    let runs = repo.list_runs(owner, template.id, 10).await.unwrap();
+    assert_eq!(runs.len(), 1);
     drop_database(admin, pool, &name).await;
 }

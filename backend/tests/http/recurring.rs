@@ -500,3 +500,275 @@ async fn existing_invoice_endpoints_behave_as_before_with_a_null_recurring_id() 
         .await;
     assert_eq!(list.json()[0], created);
 }
+
+// ---- generator and "generate now" -------------------------------------
+
+use facturas_backend::domain::exchange_rate::RateError;
+
+/// The worker claims templates of every account, so tests that make a
+/// template due run one at a time.
+static GENERATOR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A template whose rate pair is private to the test (`code` against VES), so
+/// the shared rate history of other tests cannot answer for it.
+fn generated_body(client_id: i64, code: &str) -> Value {
+    let mut payload = body(client_id);
+    payload["currency_code"] = json!(code);
+    payload["frequency"] = json!("weekly");
+    payload["weekday"] = json!("monday");
+    payload["day_of_month"] = Value::Null;
+    payload
+}
+
+async fn make_due(app: &TestApp, id: i64) {
+    sqlx::query(
+        "UPDATE recurring_invoices SET next_run_at = now() - interval '2 hours' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+}
+
+async fn drain(app: &TestApp) {
+    while app
+        .services
+        .recurring_generator
+        .run_once(chrono::Utc::now())
+        .await
+        .unwrap()
+    {}
+}
+
+async fn runs_of(app: &TestApp, s: &Setup, id: i64) -> Vec<Value> {
+    let reply = app
+        .send(
+            Method::GET,
+            &format!("{}/{id}/runs", base(s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    reply.json().as_array().unwrap().clone()
+}
+
+async fn invoices_of(app: &TestApp, s: &Setup) -> Vec<Value> {
+    let reply = app
+        .send(
+            Method::GET,
+            &format!("/accounts/{}/invoices", s.id),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    reply.json().as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn the_worker_generates_a_pending_invoice_with_the_rate_and_advances() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    app.bcv.answer(Ok(42.0));
+    let created = create(&app, &s, generated_body(s.client_id, "QQA")).await;
+    let id = created["id"].as_i64().unwrap();
+    make_due(&app, id).await;
+    drain(&app).await;
+
+    let runs = runs_of(&app, &s, id).await;
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0]["status"], "created");
+    assert_eq!(runs[0]["email_status"], Value::Null);
+    let invoices = invoices_of(&app, &s).await;
+    assert_eq!(invoices.len(), 1);
+    let invoice = &invoices[0];
+    assert_eq!(invoice["id"], runs[0]["invoice_id"]);
+    assert_eq!(invoice["status"], "PENDIENTE");
+    assert_eq!(invoice["recurring_invoice_id"], id);
+    assert_eq!(invoice["exchange_rate"], 42.0);
+    assert_eq!(invoice["direction"], "issued");
+    assert_eq!(invoice["invoice_number"], "000001");
+
+    let template = app
+        .send(
+            Method::GET,
+            &format!("{}/{id}", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await
+        .json();
+    assert!(template["last_run_at"].is_string());
+    let next: chrono::DateTime<chrono::Utc> =
+        template["next_run_at"].as_str().unwrap().parse().unwrap();
+    assert!(next > chrono::Utc::now());
+    // Nothing is due any more.
+    drain(&app).await;
+    assert_eq!(invoices_of(&app, &s).await.len(), 1);
+}
+
+#[tokio::test]
+async fn two_workers_on_the_same_due_template_produce_one_invoice() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    app.bcv.answer(Ok(43.0));
+    let created = create(&app, &s, generated_body(s.client_id, "QQB")).await;
+    let id = created["id"].as_i64().unwrap();
+    make_due(&app, id).await;
+    tokio::join!(drain(&app), drain(&app), drain(&app));
+    assert_eq!(invoices_of(&app, &s).await.len(), 1);
+    assert_eq!(runs_of(&app, &s, id).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_missing_rate_fails_the_run_without_an_invoice_and_advances() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    // QQX is answered by nobody: the BCV fake is unavailable by default.
+    let created = create(&app, &s, generated_body(s.client_id, "QQX")).await;
+    let id = created["id"].as_i64().unwrap();
+    make_due(&app, id).await;
+    drain(&app).await;
+    let runs = runs_of(&app, &s, id).await;
+    assert_eq!(runs[0]["status"], "failed");
+    assert_eq!(runs[0]["error"], "recurring.rate_unavailable");
+    assert_eq!(runs[0]["invoice_id"], Value::Null);
+    assert!(invoices_of(&app, &s).await.is_empty());
+    let template = app
+        .send(
+            Method::GET,
+            &format!("{}/{id}", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await
+        .json();
+    let next: chrono::DateTime<chrono::Utc> =
+        template["next_run_at"].as_str().unwrap().parse().unwrap();
+    assert!(next > chrono::Utc::now());
+}
+
+#[tokio::test]
+async fn auto_send_emails_the_generated_invoice() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    set_billing(&app, &s, "billing@acme.test").await;
+    app.bcv.answer(Ok(44.0));
+    let mut payload = generated_body(s.client_id, "QQC");
+    payload["auto_send"] = json!(true);
+    let created = create(&app, &s, payload).await;
+    let id = created["id"].as_i64().unwrap();
+    make_due(&app, id).await;
+    drain(&app).await;
+    let runs = runs_of(&app, &s, id).await;
+    assert_eq!(runs[0]["email_status"], "sent", "{runs:?}");
+    let sent: Vec<_> = app
+        .mailer
+        .messages()
+        .into_iter()
+        .filter(|m| m.to == "billing@acme.test")
+        .collect();
+    assert_eq!(sent.len(), 1);
+    let invoices = invoices_of(&app, &s).await;
+    assert_eq!(invoices[0]["email_mode"], "automatic");
+}
+
+#[tokio::test]
+async fn generate_now_returns_the_run_and_the_invoice_without_moving_the_schedule() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    app.bcv.answer(Ok(45.0));
+    let created = create(&app, &s, generated_body(s.client_id, "QQD")).await;
+    let id = created["id"].as_i64().unwrap();
+    // A paused template can still be generated by hand.
+    let paused = app
+        .send(
+            Method::PUT,
+            &format!("{}/{id}/active", base(&s)),
+            Some(&s.token),
+            None,
+            Some(json!({ "active": false })),
+        )
+        .await;
+    assert_eq!(paused.status, StatusCode::OK);
+    let path = format!("{}/{id}/generate", base(&s));
+    let reply = app
+        .send(Method::POST, &path, Some(&s.token), None, None)
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let json = reply.json();
+    assert_eq!(json["run"]["status"], "created");
+    assert!(
+        json["run"]["period_key"]
+            .as_str()
+            .unwrap()
+            .starts_with("manual-"),
+        "{json}"
+    );
+    assert_eq!(json["invoice"]["id"], json["run"]["invoice_id"]);
+    assert_eq!(json["invoice"]["status"], "PENDIENTE");
+    assert_eq!(json["invoice"]["recurring_invoice_id"], id);
+    assert_eq!(json["invoice"]["exchange_rate"], 45.0);
+    let after = app
+        .send(
+            Method::GET,
+            &format!("{}/{id}", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await
+        .json();
+    assert_eq!(after["next_run_at"], Value::Null);
+
+    // Readers cannot generate; a stranger's template does not exist.
+    let reader = reader(&app, &s).await;
+    let denied = app
+        .send(Method::POST, &path, Some(&reader), None, None)
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let missing = app
+        .send(
+            Method::POST,
+            &format!("{}/999999/generate", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn generate_now_without_a_rate_is_a_422_and_creates_nothing() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    app.bcv.answer(Err(RateError::SourceUnavailable));
+    let created = create(&app, &s, generated_body(s.client_id, "QQY")).await;
+    let id = created["id"].as_i64().unwrap();
+    let reply = app
+        .send(
+            Method::POST,
+            &format!("{}/{id}/generate", base(&s)),
+            Some(&s.token),
+            Some("es"),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reply.code(), "recurring.rate_unavailable");
+    assert!(reply.message().contains("QQY/VES"), "{}", reply.message());
+    assert!(invoices_of(&app, &s).await.is_empty());
+    assert!(runs_of(&app, &s, id).await.is_empty());
+}

@@ -1,0 +1,623 @@
+//! The recurring invoice generator against in-memory adapters and a fake clock.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use facturas_backend::application::exchange_rates::ExchangeRateService;
+use facturas_backend::application::ports::{
+    Clock, ExchangeRateRepository, InvoiceRepository, RecurringInvoiceRepository,
+};
+use facturas_backend::application::recurring_generator::RecurringGenerator;
+use facturas_backend::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
+use facturas_backend::domain::exchange_rate::{CurrencyPair, RateQuote, RateSource};
+use facturas_backend::domain::invoice::{EmailMode, InvoiceDirection, InvoiceDraft, InvoiceStatus};
+use facturas_backend::domain::recurring::{
+    NewRun, RecurringDraft, RecurringInput, RecurringInvoice, RecurringRun, RunStatus,
+};
+
+use crate::fakes::{Memory, NoRates};
+use crate::{World, client_input, shared_world};
+
+fn utc(y: i32, m: u32, d: u32, h: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap()
+}
+
+struct FakeClock(Mutex<DateTime<Utc>>);
+
+impl Clock for FakeClock {
+    fn now(&self) -> DateTime<Utc> {
+        *self.0.lock().unwrap()
+    }
+}
+
+/// The newest stored quote, or none.
+struct FixedRates(Mutex<Option<RateQuote>>);
+
+#[async_trait]
+impl ExchangeRateRepository for FixedRates {
+    async fn insert(&self, _: RateSource, _: &RateQuote) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn latest(&self, _: &CurrencyPair) -> DomainResult<Option<RateQuote>> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    async fn is_empty(&self) -> DomainResult<bool> {
+        Ok(self.0.lock().unwrap().is_none())
+    }
+    async fn history(
+        &self,
+        _: &CurrencyPair,
+        _: DateTime<Utc>,
+        _: DateTime<Utc>,
+    ) -> DomainResult<Vec<RateQuote>> {
+        Ok(Vec::new())
+    }
+}
+
+#[derive(Default)]
+struct Store {
+    templates: Vec<RecurringInvoice>,
+    runs: Vec<RecurringRun>,
+    drafts: Vec<InvoiceDraft>,
+    leases: HashMap<i64, DateTime<Utc>>,
+}
+
+/// Templates and runs in memory; invoices go to the shared `Memory`.
+struct FakeRecurring {
+    memory: Memory,
+    store: Mutex<Store>,
+}
+
+impl FakeRecurring {
+    fn template(&self, id: i64) -> RecurringInvoice {
+        let store = self.store.lock().unwrap();
+        store.templates.iter().find(|t| t.id == id).unwrap().clone()
+    }
+
+    fn runs(&self) -> Vec<RecurringRun> {
+        self.store.lock().unwrap().runs.clone()
+    }
+
+    fn drafts(&self) -> Vec<InvoiceDraft> {
+        self.store.lock().unwrap().drafts.clone()
+    }
+}
+
+#[async_trait]
+impl RecurringInvoiceRepository for FakeRecurring {
+    async fn list(&self, _: i64, _: Option<i64>) -> DomainResult<Vec<RecurringInvoice>> {
+        unimplemented!()
+    }
+    async fn find(&self, owner: i64, id: i64) -> DomainResult<Option<RecurringInvoice>> {
+        let store = self.store.lock().unwrap();
+        Ok(store
+            .templates
+            .iter()
+            .find(|t| t.account_id == owner && t.id == id)
+            .cloned())
+    }
+    async fn create(
+        &self,
+        _: i64,
+        _: &RecurringDraft,
+        _: Option<DateTime<Utc>>,
+    ) -> DomainResult<RecurringInvoice> {
+        unimplemented!()
+    }
+    async fn update(
+        &self,
+        _: i64,
+        _: i64,
+        _: &RecurringDraft,
+        _: Option<DateTime<Utc>>,
+    ) -> DomainResult<Option<RecurringInvoice>> {
+        unimplemented!()
+    }
+    async fn delete(&self, _: i64, _: i64) -> DomainResult<bool> {
+        unimplemented!()
+    }
+    async fn set_active(
+        &self,
+        _: i64,
+        _: i64,
+        _: bool,
+        _: Option<DateTime<Utc>>,
+    ) -> DomainResult<Option<RecurringInvoice>> {
+        unimplemented!()
+    }
+    async fn set_auto_send(
+        &self,
+        _: i64,
+        _: i64,
+        _: bool,
+    ) -> DomainResult<Option<RecurringInvoice>> {
+        unimplemented!()
+    }
+    async fn list_runs(&self, _: i64, _: i64, _: i64) -> DomainResult<Vec<RecurringRun>> {
+        unimplemented!()
+    }
+    async fn claim_due(
+        &self,
+        now: DateTime<Utc>,
+        lease_until: DateTime<Utc>,
+    ) -> DomainResult<Option<RecurringInvoice>> {
+        let mut store = self.store.lock().unwrap();
+        let found = store
+            .templates
+            .iter()
+            .find(|t| {
+                t.active
+                    && t.next_run_at.is_some_and(|next| next <= now)
+                    && store.leases.get(&t.id).is_none_or(|lease| *lease < now)
+            })
+            .cloned();
+        if let Some(template) = &found {
+            store.leases.insert(template.id, lease_until);
+        }
+        Ok(found)
+    }
+    async fn record_run(&self, run: &NewRun) -> DomainResult<Option<RecurringRun>> {
+        Ok(self.insert_run(run, None))
+    }
+    async fn record_run_with_invoice(
+        &self,
+        owner_id: i64,
+        draft: &InvoiceDraft,
+        run: &NewRun,
+    ) -> DomainResult<Option<RecurringRun>> {
+        if self.has_period(run) {
+            return Ok(None);
+        }
+        let invoice_id = self.memory.create(owner_id, draft).await?;
+        self.store.lock().unwrap().drafts.push(draft.clone());
+        Ok(self.insert_run(run, Some(invoice_id)))
+    }
+    async fn set_run_email_status(
+        &self,
+        run_id: i64,
+        email_status: &str,
+        error: Option<&str>,
+    ) -> DomainResult<()> {
+        let mut store = self.store.lock().unwrap();
+        let run = store.runs.iter_mut().find(|r| r.id == run_id).unwrap();
+        run.email_status = Some(email_status.to_string());
+        run.error = error.map(str::to_string);
+        Ok(())
+    }
+    async fn advance(
+        &self,
+        id: i64,
+        next_run_at: Option<DateTime<Utc>>,
+        last_run_at: Option<DateTime<Utc>>,
+    ) -> DomainResult<()> {
+        let mut store = self.store.lock().unwrap();
+        let template = store.templates.iter_mut().find(|t| t.id == id).unwrap();
+        template.next_run_at = next_run_at;
+        template.last_run_at = last_run_at.or(template.last_run_at);
+        store.leases.remove(&id);
+        Ok(())
+    }
+}
+
+impl FakeRecurring {
+    fn has_period(&self, run: &NewRun) -> bool {
+        let store = self.store.lock().unwrap();
+        store
+            .runs
+            .iter()
+            .any(|r| r.recurring_id == run.recurring_id && r.period_key == run.period_key)
+    }
+
+    fn insert_run(&self, run: &NewRun, invoice_id: Option<i64>) -> Option<RecurringRun> {
+        if self.has_period(run) {
+            return None;
+        }
+        let mut store = self.store.lock().unwrap();
+        let stored = RecurringRun {
+            id: i64::try_from(store.runs.len()).unwrap() + 1,
+            recurring_id: run.recurring_id,
+            period_key: run.period_key.clone(),
+            scheduled_for: run.scheduled_for,
+            status: run.status,
+            invoice_id: invoice_id.or(run.invoice_id),
+            error: run.error.clone(),
+            email_status: run.email_status.clone(),
+            created_at: run.scheduled_for,
+        };
+        store.runs.push(stored.clone());
+        Some(stored)
+    }
+}
+
+struct Fixture {
+    w: World,
+    recurring: Arc<FakeRecurring>,
+    generator: RecurringGenerator,
+    rates: Arc<FixedRates>,
+    client_id: i64,
+    template_id: i64,
+    now: DateTime<Utc>,
+}
+
+/// A client (with billing email), and a weekly Monday 08:00 UTC template
+/// whose next run is Monday 7 December 2026.
+async fn fixture(now: DateTime<Utc>) -> Fixture {
+    let w = shared_world().await;
+    let mut client = client_input("Acme", "J-1");
+    client.billing_email = "billing@acme.test".into();
+    let client = w
+        .services
+        .clients
+        .create(&w.owner, w.owner.id, &client)
+        .await
+        .unwrap();
+    let input = RecurringInput {
+        client_id: client.id,
+        name: "Retainer".into(),
+        currency_code: "USD".into(),
+        currency_symbol: "$".into(),
+        rate_currency_code: "VES".into(),
+        rate_currency_symbol: "Bs".into(),
+        items: vec![facturas_backend::domain::invoice::InvoiceItemInput {
+            description: "Service".into(),
+            quantity: 2.0,
+            unit_price: 50.0,
+        }],
+        frequency: "weekly".into(),
+        weekday: Some("monday".into()),
+        time: "08:00".into(),
+        timezone: "UTC".into(),
+        start_date: "2026-12-01".into(),
+        active: true,
+        ..RecurringInput::default()
+    };
+    let draft = input.prepare(true).unwrap();
+    let template = RecurringInvoice {
+        id: 1,
+        account_id: w.owner.id,
+        client_id: client.id,
+        name: draft.name,
+        template: draft.template,
+        schedule: draft.schedule,
+        active: true,
+        auto_send: false,
+        next_run_at: Some(utc(2026, 12, 7, 8)),
+        last_run_at: None,
+        created_at: utc(2026, 12, 1, 0),
+        updated_at: utc(2026, 12, 1, 0),
+    };
+    let recurring = Arc::new(FakeRecurring {
+        memory: w.memory.clone(),
+        store: Mutex::new(Store {
+            templates: vec![template],
+            ..Store::default()
+        }),
+    });
+    let clock = Arc::new(FakeClock(Mutex::new(now)));
+    let rates = Arc::new(FixedRates(Mutex::new(Some(RateQuote {
+        from: "USD".into(),
+        to: "VES".into(),
+        rate: 41.5,
+        source: "BCV".into(),
+        source_url: "https://bcv.test".into(),
+        fetched_at: now - Duration::hours(1),
+    }))));
+    let generator = RecurringGenerator::new(
+        w.services.access.clone(),
+        recurring.clone(),
+        w.services.invoices.clone(),
+        w.services.invoice_mail.clone(),
+        Arc::new(ExchangeRateService::new(
+            Arc::new(NoRates),
+            Arc::new(NoRates),
+            rates.clone(),
+            clock.clone(),
+        )),
+        clock,
+    );
+    Fixture {
+        client_id: client.id,
+        template_id: 1,
+        w,
+        recurring,
+        generator,
+        rates,
+        now,
+    }
+}
+
+impl Fixture {
+    async fn invoices(&self) -> Vec<facturas_backend::application::ports::InvoiceView> {
+        self.w
+            .memory
+            .list(
+                self.w.owner.id,
+                &facturas_backend::domain::invoice::InvoiceFilter::default(),
+            )
+            .await
+            .unwrap()
+    }
+
+    /// Makes the stored quote that old relative to `now`.
+    fn age_rate(&self, age: Duration) {
+        let mut rate = self.rates.0.lock().unwrap();
+        let quote = rate.as_mut().unwrap();
+        quote.fetched_at = self.now - age;
+    }
+
+    fn set_auto_send(&self, on: bool) {
+        let mut store = self.recurring.store.lock().unwrap();
+        store.templates[0].auto_send = on;
+    }
+}
+
+#[tokio::test]
+async fn a_due_template_generates_one_pending_numbered_invoice_with_the_rate() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    // A manual invoice already exists: the number continues from it.
+    f.w.services
+        .invoices
+        .create(
+            &f.w.owner,
+            f.w.owner.id,
+            crate::invoice_input("000007", f.client_id),
+        )
+        .await
+        .unwrap();
+
+    assert!(f.generator.run_once(f.now).await.unwrap());
+    let invoices = f.invoices().await;
+    let generated = invoices
+        .iter()
+        .find(|v| v.invoice.invoice_number == "000008")
+        .expect("the next number");
+    assert_eq!(invoices.len(), 2);
+    let invoice = &generated.invoice;
+    assert_eq!(invoice.status, InvoiceStatus::Pending);
+    assert_eq!(invoice.direction, InvoiceDirection::Issued);
+    assert_eq!(invoice.exchange_rate, 41.5);
+    assert_eq!(invoice.date, NaiveDate::from_ymd_opt(2026, 12, 7).unwrap());
+    assert_eq!(invoice.client_id, f.client_id);
+    assert_eq!(
+        f.recurring.drafts()[0].recurring_invoice_id,
+        Some(f.template_id)
+    );
+
+    let runs = f.recurring.runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, RunStatus::Created);
+    assert_eq!(runs[0].period_key, "2026-12-07");
+    assert_eq!(runs[0].invoice_id, Some(invoice.id));
+    let template = f.recurring.template(f.template_id);
+    assert_eq!(template.next_run_at, Some(utc(2026, 12, 14, 8)));
+    assert_eq!(template.last_run_at, Some(f.now));
+
+    // Nothing else is due: a second tick generates nothing.
+    assert!(!f.generator.run_once(f.now).await.unwrap());
+    assert_eq!(f.invoices().await.len(), 2);
+}
+
+#[tokio::test]
+async fn three_missed_periods_generate_one_invoice_and_the_next_run_is_in_the_future() {
+    let now = utc(2026, 12, 22, 9);
+    let f = fixture(now).await;
+    f.age_rate(Duration::hours(2));
+    assert!(f.generator.run_once(now).await.unwrap());
+    assert!(!f.generator.run_once(now).await.unwrap());
+    let invoices = f.invoices().await;
+    assert_eq!(invoices.len(), 1);
+    // The latest missed Monday (21st), not the first (7th).
+    assert_eq!(
+        invoices[0].invoice.date,
+        NaiveDate::from_ymd_opt(2026, 12, 21).unwrap()
+    );
+    assert_eq!(f.recurring.runs()[0].period_key, "2026-12-21");
+    let next = f.recurring.template(f.template_id).next_run_at.unwrap();
+    assert!(next > now);
+    assert_eq!(next, utc(2026, 12, 28, 8));
+}
+
+#[tokio::test]
+async fn a_missing_rate_records_a_failed_run_without_an_invoice_and_moves_on() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    *f.rates.0.lock().unwrap() = None;
+    assert!(f.generator.run_once(f.now).await.unwrap());
+    assert!(f.invoices().await.is_empty());
+    let runs = f.recurring.runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, RunStatus::Failed);
+    assert_eq!(runs[0].error.as_deref(), Some("recurring.rate_unavailable"));
+    assert_eq!(runs[0].invoice_id, None);
+    assert_eq!(
+        f.recurring.template(f.template_id).next_run_at,
+        Some(utc(2026, 12, 14, 8))
+    );
+}
+
+#[tokio::test]
+async fn a_stale_rate_is_not_used() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.age_rate(Duration::days(3));
+    f.generator.run_once(f.now).await.unwrap();
+    assert!(f.invoices().await.is_empty());
+    assert_eq!(f.recurring.runs()[0].status, RunStatus::Failed);
+}
+
+#[tokio::test]
+async fn auto_send_emails_the_invoice_once_and_records_it() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.set_auto_send(true);
+    f.generator.run_once(f.now).await.unwrap();
+    let mails: Vec<_> =
+        f.w.memory
+            .mails()
+            .into_iter()
+            .filter(|m| m.to == "billing@acme.test")
+            .collect();
+    assert_eq!(mails.len(), 1);
+    assert!(mails[0].attachment.is_some());
+    let run = &f.recurring.runs()[0];
+    assert_eq!(run.email_status.as_deref(), Some("sent"));
+    assert_eq!(run.error, None);
+    let id = run.invoice_id.unwrap();
+    let email = f.w.memory.invoice_email(f.w.owner.id, id);
+    assert!(email.emailed_at.is_some());
+    assert_eq!(email.mode, Some(EmailMode::Automatic));
+}
+
+#[tokio::test]
+async fn without_auto_send_no_email_is_sent() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.generator.run_once(f.now).await.unwrap();
+    assert!(f.w.memory.mails().is_empty());
+    assert_eq!(f.recurring.runs()[0].email_status, None);
+}
+
+#[tokio::test]
+async fn a_failed_email_keeps_the_invoice_and_is_recorded_on_the_run() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.set_auto_send(true);
+    f.w.memory.fail_next_mails(vec![
+        Failure::new(ErrorCode::EmailSendFailed).with(ErrorParam::Reason, "mailbox full"),
+    ]);
+    f.generator.run_once(f.now).await.unwrap();
+    assert_eq!(f.invoices().await.len(), 1);
+    let run = &f.recurring.runs()[0];
+    assert_eq!(run.status, RunStatus::Created);
+    assert_eq!(run.email_status.as_deref(), Some("failed"));
+    assert!(run.error.is_some());
+    assert!(run.invoice_id.is_some());
+}
+
+#[tokio::test]
+async fn a_billing_email_removed_since_saving_fails_the_email_not_the_invoice() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.set_auto_send(true);
+    let mut client = client_input("Acme", "J-1");
+    client.billing_email = String::new();
+    f.w.services
+        .clients
+        .update(&f.w.owner, f.w.owner.id, f.client_id, &client)
+        .await
+        .unwrap();
+    f.generator.run_once(f.now).await.unwrap();
+    assert_eq!(f.invoices().await.len(), 1);
+    let run = &f.recurring.runs()[0];
+    assert_eq!(run.email_status.as_deref(), Some("failed"));
+    assert_eq!(run.error.as_deref(), Some("invoice.billing_email_missing"));
+    assert!(f.w.memory.mails().is_empty());
+}
+
+#[tokio::test]
+async fn a_template_past_its_end_date_generates_nothing_and_stops() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        store.templates[0].schedule.end_date = NaiveDate::from_ymd_opt(2026, 12, 1);
+    }
+    assert!(f.generator.run_once(f.now).await.unwrap());
+    assert!(f.invoices().await.is_empty());
+    assert!(f.recurring.runs().is_empty());
+    assert_eq!(f.recurring.template(f.template_id).next_run_at, None);
+}
+
+#[tokio::test]
+async fn a_paused_template_is_not_claimed() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.recurring.store.lock().unwrap().templates[0].active = false;
+    assert!(!f.generator.run_once(f.now).await.unwrap());
+    assert!(f.invoices().await.is_empty());
+}
+
+#[tokio::test]
+async fn generating_now_adds_a_manual_run_without_moving_the_schedule() {
+    let f = fixture(utc(2026, 12, 3, 9)).await;
+    let before = f.recurring.template(f.template_id).next_run_at;
+    // Paused templates may still be generated by hand.
+    f.recurring.store.lock().unwrap().templates[0].active = false;
+    let generated = f
+        .generator
+        .generate_now(&f.w.owner, f.w.owner.id, f.template_id)
+        .await
+        .unwrap();
+    assert!(
+        generated
+            .run
+            .period_key
+            .starts_with("manual-20261203T090000")
+    );
+    assert_eq!(generated.run.status, RunStatus::Created);
+    let invoice = generated.invoice.expect("the invoice");
+    assert_eq!(invoice.invoice.status, InvoiceStatus::Pending);
+    assert_eq!(invoice.invoice.exchange_rate, 41.5);
+    assert_eq!(f.recurring.template(f.template_id).next_run_at, before);
+}
+
+#[tokio::test]
+async fn generating_now_needs_a_rate_and_an_owner() {
+    let f = fixture(utc(2026, 12, 3, 9)).await;
+    *f.rates.0.lock().unwrap() = None;
+    let failure = f
+        .generator
+        .generate_now(&f.w.owner, f.w.owner.id, f.template_id)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::RecurringRateUnavailable);
+    assert!(f.invoices().await.is_empty());
+    assert!(f.recurring.runs().is_empty());
+    let denied = f
+        .generator
+        .generate_now(&f.w.reader, f.w.owner.id, f.template_id)
+        .await
+        .unwrap_err();
+    assert_eq!(denied.code, ErrorCode::AccessReadOnly);
+    let missing = f
+        .generator
+        .generate_now(&f.w.owner, f.w.owner.id, 99)
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code, ErrorCode::RecurringNotFound);
+}
+
+#[tokio::test]
+async fn manual_numbering_is_unchanged() {
+    let w = shared_world().await;
+    let client = w
+        .services
+        .clients
+        .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    for number in ["000001", "000009"] {
+        w.services
+            .invoices
+            .create(
+                &w.owner,
+                w.owner.id,
+                crate::invoice_input(number, client.id),
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        w.services
+            .invoices
+            .next_number(&w.owner, w.owner.id)
+            .await
+            .unwrap(),
+        "000010"
+    );
+    let created = w
+        .services
+        .invoices
+        .create(
+            &w.owner,
+            w.owner.id,
+            crate::invoice_input("000010", client.id),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.recurring_invoice_id, None);
+}

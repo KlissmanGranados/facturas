@@ -15,6 +15,7 @@ pub mod notifications;
 pub mod ports;
 pub mod reconciliation;
 pub mod recurring;
+pub mod recurring_generator;
 pub mod settings;
 pub mod smtp;
 pub mod statement_imports;
@@ -50,6 +51,7 @@ use ports::{
 };
 use reconciliation::ReconciliationService;
 use recurring::RecurringInvoiceService;
+use recurring_generator::RecurringGenerator;
 use settings::SettingsService;
 use smtp::SmtpService;
 use statement_imports::StatementImportService;
@@ -113,7 +115,7 @@ pub struct Services {
     pub taxes: TaxService,
     pub withholdings: WithholdingService,
     pub invoices: Arc<InvoiceService>,
-    pub invoice_mail: InvoiceMailService,
+    pub invoice_mail: Arc<InvoiceMailService>,
     pub attachments: AttachmentService,
     pub settings: SettingsService,
     pub smtp: Arc<SmtpService>,
@@ -121,12 +123,13 @@ pub struct Services {
     pub export_worker: Arc<ExportWorker>,
     pub backups: BackupService,
     pub backup_worker: Arc<BackupWorker>,
-    pub exchange_rates: ExchangeRateService,
+    pub exchange_rates: Arc<ExchangeRateService>,
     pub bank_accounts: BankAccountService,
     pub statement_imports: StatementImportService,
     pub bank_movements: BankMovementService,
     pub reconciliation: ReconciliationService,
     pub recurring: RecurringInvoiceService,
+    pub recurring_generator: Arc<RecurringGenerator>,
 }
 
 impl Services {
@@ -163,15 +166,31 @@ impl Services {
             ports.allow_private_smtp_hosts,
             ports.rate_limiter.clone(),
         ));
+        let invoice_mail = Arc::new(InvoiceMailService::new(
+            access.clone(),
+            invoices.clone(),
+            ports.invoices.clone(),
+            smtp.clone(),
+            ports.invoice_renderer.clone(),
+            ports.clock.clone(),
+        ));
+        let exchange_rates = Arc::new(ExchangeRateService::new(
+            ports.bcv_rates.clone(),
+            ports.frankfurter_rates.clone(),
+            ports.exchange_rates.clone(),
+            ports.clock.clone(),
+        ));
+        let recurring_generator = Arc::new(RecurringGenerator::new(
+            access.clone(),
+            ports.recurring.clone(),
+            invoices.clone(),
+            invoice_mail.clone(),
+            exchange_rates.clone(),
+            ports.clock.clone(),
+        ));
         Self {
-            invoice_mail: InvoiceMailService::new(
-                access.clone(),
-                invoices.clone(),
-                ports.invoices.clone(),
-                smtp.clone(),
-                ports.invoice_renderer.clone(),
-                ports.clock.clone(),
-            ),
+            invoice_mail,
+            recurring_generator,
             invoices,
             smtp,
             auth: AuthService::new(
@@ -222,12 +241,7 @@ impl Services {
                 ports.backup_archiver.clone(),
                 ports.backup_files.clone(),
             )),
-            exchange_rates: ExchangeRateService::new(
-                ports.bcv_rates.clone(),
-                ports.frankfurter_rates.clone(),
-                ports.exchange_rates.clone(),
-                ports.clock.clone(),
-            ),
+            exchange_rates,
             bank_accounts: BankAccountService::new(access.clone(), ports.bank_accounts.clone()),
             statement_imports: StatementImportService::new(
                 access.clone(),

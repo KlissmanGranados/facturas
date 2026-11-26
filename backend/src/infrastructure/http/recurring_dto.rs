@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+use crate::application::recurring_generator::GeneratedRun;
 use crate::domain::backup::format_time;
 use crate::domain::invoice::{
     DATE_FORMAT, InvoiceItemInput, InvoiceTaxInput, InvoiceWithholdingInput,
 };
 use crate::domain::recurring::{RecurringInput, RecurringInvoice, RecurringRun};
 
-use super::dto::timestamp;
+use super::dto::{InvoiceDto, timestamp};
 
 /// The invoice content and schedule of a template. The exchange rate is not
 /// part of it: it is taken when the invoice is generated.
@@ -199,6 +200,22 @@ impl From<RecurringRun> for RecurringRunDto {
             error: run.error,
             email_status: run.email_status,
             created_at: timestamp(run.created_at),
+        }
+    }
+}
+
+/// The outcome of "generate now": the run recorded and its invoice.
+#[derive(Serialize)]
+pub struct GeneratedRunDto {
+    pub run: RecurringRunDto,
+    pub invoice: Option<InvoiceDto>,
+}
+
+impl From<GeneratedRun> for GeneratedRunDto {
+    fn from(generated: GeneratedRun) -> Self {
+        Self {
+            run: generated.run.into(),
+            invoice: generated.invoice.map(InvoiceDto::from),
         }
     }
 }

@@ -35,6 +35,14 @@ Las facturas tienen dos sentidos y cada uno tiene su propio menú, historial, ba
 
 El inicio muestra el resumen de cada sentido y el balance neto (Cobrar − Pagar).
 
+## Facturas recurrentes y envío automático
+
+- Cada cliente puede tener **plantillas recurrentes** (items, impuestos, retenciones, moneda y notas) con un calendario: semanal, quincenal o mensual (día del mes), hora, zona horaria, fecha de inicio y fecha de fin opcional. Se pueden pausar y reanudar.
+- Un proceso en segundo plano (revisa cada minuto) genera la factura cuando llega la hora: sale **Pendiente**, con el siguiente número emitido y la tasa BCV del momento. Si el servidor estuvo apagado, se genera **una** factura por el período más reciente, no una por cada período perdido. Si no hay una tasa reciente (menos de 24 h), no se crea la factura y el error queda en el historial de la plantilla.
+- Cada período se ejecuta una sola vez (clave única plantilla + período), aunque haya varios procesos o reinicios.
+- "Generar ahora" crea una factura extra a mano sin cambiar el calendario.
+- Con **envío automático** activado en la plantilla (desactivado por defecto), la factura generada se envía en PDF al correo de facturación del cliente usando el SMTP de la cuenta. Si el envío falla, la factura se conserva y el fallo queda en el historial. Sin envío automático, cada factura puede enviarse manualmente una sola vez.
+
 ## Usuarios y permisos
 
 - Un usuario **admin** crea los demás usuarios (rol `admin` o `user`).

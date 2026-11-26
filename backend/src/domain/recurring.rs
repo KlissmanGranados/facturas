@@ -17,6 +17,7 @@ use super::invoice::{
 use super::schedule::{Frequency, Schedule};
 
 pub const MAX_DAY_OF_MONTH: u32 = 31;
+const MAX_CATCH_UP_STEPS: usize = 5_000;
 /// Placeholders used to run a template through the invoice rules: the number
 /// and the exchange rate only exist once an invoice is generated.
 const TEMPLATE_NUMBER: &str = "TEMPLATE";
@@ -153,6 +154,30 @@ impl RecurringSchedule {
             Some(next) => self.within_end(next),
             None => self.next_run_after(now),
         }
+    }
+
+    /// Whether a run at `run` still falls on or before the end date.
+    pub fn allows(&self, run: DateTime<Utc>) -> bool {
+        self.within_end(run).is_some()
+    }
+
+    /// The most recent scheduled run at or before `now`, starting from the
+    /// pending run `due`: the periods missed while the server was down
+    /// collapse into the latest one. `None` when `due` is after `now` or
+    /// past the end date.
+    pub fn latest_due(&self, due: DateTime<Utc>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        if due > now || !self.allows(due) {
+            return None;
+        }
+        let mut latest = due;
+        // Bounded: a weekly template down for a decade is ~520 steps.
+        for _ in 0..MAX_CATCH_UP_STEPS {
+            match self.next_run_after(latest) {
+                Some(next) if next <= now => latest = next,
+                _ => break,
+            }
+        }
+        Some(latest)
     }
 
     /// Identifies the period a run belongs to: the scheduled local date.
@@ -640,6 +665,31 @@ mod tests {
             ended.next_run_when_saved(true, Some(&current), utc(2026, 11, 26, 0, 0)),
             None
         );
+    }
+
+    #[test]
+    fn missed_periods_collapse_into_the_latest_due_one() {
+        let weekly = schedule(RecurrenceFrequency::Weekly(Weekday::Mon), date(2026, 12, 1));
+        let due = utc(2026, 12, 7, 8, 0);
+        // Mondays 7, 14 and 21 are due at 22 Dec: the latest is the 21st.
+        assert_eq!(
+            weekly.latest_due(due, utc(2026, 12, 22, 0, 0)),
+            Some(utc(2026, 12, 21, 8, 0))
+        );
+        assert_eq!(weekly.latest_due(due, due), Some(due));
+        assert_eq!(weekly.latest_due(due, utc(2026, 12, 7, 7, 0)), None);
+    }
+
+    #[test]
+    fn nothing_is_due_past_the_end_date() {
+        let mut weekly = schedule(RecurrenceFrequency::Weekly(Weekday::Mon), date(2026, 12, 1));
+        weekly.end_date = Some(date(2026, 12, 14));
+        let now = utc(2026, 12, 30, 0, 0);
+        assert_eq!(
+            weekly.latest_due(utc(2026, 12, 7, 8, 0), now),
+            Some(utc(2026, 12, 14, 8, 0))
+        );
+        assert_eq!(weekly.latest_due(utc(2026, 12, 21, 8, 0), now), None);
     }
 
     #[test]

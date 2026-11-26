@@ -2,6 +2,7 @@ mod backups;
 mod fakes;
 mod invoice_mail;
 mod recurring;
+mod recurring_generator;
 mod smtp;
 
 use facturas_backend::application::Services;

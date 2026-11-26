@@ -22,6 +22,9 @@ use facturas_backend::infrastructure::http::state::AppState;
 use facturas_backend::infrastructure::i18n::Catalog;
 use facturas_backend::infrastructure::mail::{SmtpMailer, UnavailableMailer};
 use facturas_backend::infrastructure::postgres::{self, DEFAULT_MAX_CONNECTIONS};
+use facturas_backend::infrastructure::recurring::worker::{
+    POLL_INTERVAL as RECURRING_POLL_INTERVAL, spawn_recurring_worker,
+};
 use facturas_backend::infrastructure::statements::pdftotext::PdftotextExtractor;
 use facturas_backend::infrastructure::storage::local::LocalFileStorage;
 use facturas_backend::infrastructure::wiring::{
@@ -128,6 +131,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         services.backup_worker.clone(),
         backup_queue,
         BACKUP_POLL_INTERVAL,
+    );
+    spawn_recurring_worker(
+        services.recurring_generator.clone(),
+        RECURRING_POLL_INTERVAL,
     );
     let state = AppState {
         services,

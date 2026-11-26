@@ -611,8 +611,26 @@ pub trait RecurringInvoiceRepository: Send + Sync {
     /// Records the outcome of a period; `None` when that period of the
     /// template already has a run (nothing is written).
     async fn record_run(&self, run: &NewRun) -> DomainResult<Option<RecurringRun>>;
-    /// Stores how the automatic email of a run's invoice went.
-    async fn set_run_email_status(&self, run_id: i64, email_status: &str) -> DomainResult<()>;
+    /// Creates the invoice of a period and records its run (status
+    /// `created`, linked to the invoice) in ONE transaction: both exist or
+    /// neither. `None` when that period of the template already has a run;
+    /// nothing is written then. The run is inserted first, so a concurrent
+    /// attempt for the same period waits on the unique key and then yields
+    /// `None`.
+    async fn record_run_with_invoice(
+        &self,
+        owner_id: i64,
+        draft: &InvoiceDraft,
+        run: &NewRun,
+    ) -> DomainResult<Option<RecurringRun>>;
+    /// Stores how the automatic email of a run's invoice went (`sent` or
+    /// `failed`, with the reason of a failure).
+    async fn set_run_email_status(
+        &self,
+        run_id: i64,
+        email_status: &str,
+        error: Option<&str>,
+    ) -> DomainResult<()>;
     /// Sets the next run, stamps the last one and releases the lease.
     async fn advance(
         &self,

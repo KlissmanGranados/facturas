@@ -212,6 +212,36 @@ fn duplicated(draft: &InvoiceDraft) -> impl FnOnce(Failure) -> Failure + '_ {
     }
 }
 
+/// Inserts the invoice and its lines inside `transaction`; the caller commits.
+pub(super) async fn insert_invoice(
+    transaction: &mut Transaction<'_, Postgres>,
+    owner_id: i64,
+    draft: &InvoiceDraft,
+) -> DomainResult<i64> {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO invoices (owner_id, invoice_number, date, client_id, notes, currency_code, currency_symbol, \
+         exchange_rate, rate_currency_code, rate_currency_symbol, direction, recurring_invoice_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
+    )
+    .bind(owner_id)
+    .bind(&draft.invoice_number)
+    .bind(draft.date)
+    .bind(draft.client_id)
+    .bind(&draft.notes)
+    .bind(&draft.currency_code)
+    .bind(&draft.currency_symbol)
+    .bind(draft.exchange_rate)
+    .bind(&draft.rate_currency_code)
+    .bind(&draft.rate_currency_symbol)
+    .bind(draft.direction.as_str())
+    .bind(draft.recurring_invoice_id)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(|error| with_conflict_detail(error, duplicated(draft)))?;
+    insert_lines(transaction, owner_id, id, draft).await?;
+    Ok(id)
+}
+
 async fn insert_lines(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: i64,
@@ -456,27 +486,7 @@ impl InvoiceRepository for PgInvoiceRepository {
 
     async fn create(&self, owner_id: i64, draft: &InvoiceDraft) -> DomainResult<i64> {
         let mut transaction = self.pool.begin().await.map_err(failure)?;
-        let id: i64 = sqlx::query_scalar(
-            "INSERT INTO invoices (owner_id, invoice_number, date, client_id, notes, currency_code, currency_symbol, \
-             exchange_rate, rate_currency_code, rate_currency_symbol, direction, recurring_invoice_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
-        )
-        .bind(owner_id)
-        .bind(&draft.invoice_number)
-        .bind(draft.date)
-        .bind(draft.client_id)
-        .bind(&draft.notes)
-        .bind(&draft.currency_code)
-        .bind(&draft.currency_symbol)
-        .bind(draft.exchange_rate)
-        .bind(&draft.rate_currency_code)
-        .bind(&draft.rate_currency_symbol)
-        .bind(draft.direction.as_str())
-        .bind(draft.recurring_invoice_id)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(|error| with_conflict_detail(error, duplicated(draft)))?;
-        insert_lines(&mut transaction, owner_id, id, draft).await?;
+        let id = insert_invoice(&mut transaction, owner_id, draft).await?;
         transaction.commit().await.map_err(failure)?;
         Ok(id)
     }
