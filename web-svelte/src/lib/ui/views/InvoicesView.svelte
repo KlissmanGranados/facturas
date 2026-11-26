@@ -5,6 +5,7 @@
 	import { app } from '#lib/ui/app.svelte';
 	import { icons } from '#lib/ui/icons';
 	import { paths } from '#lib/ui/paths';
+	import InvoiceDirectionSwitch from '#lib/ui/components/InvoiceDirectionSwitch.svelte';
 	import PageHeader from '#lib/ui/components/PageHeader.svelte';
 	import InvoiceFilters from './invoice/InvoiceFilters.svelte';
 	import InvoiceTable from './invoice/InvoiceTable.svelte';
@@ -23,6 +24,7 @@
 </script>
 
 <div class="page">
+	<InvoiceDirectionSwitch {direction} />
 	<PageHeader
 		title={received ? t('nav.received_invoices') : t('nav.invoices')}
 		subtitle={received ? t('received.subtitle') : t('invoices.subtitle')}

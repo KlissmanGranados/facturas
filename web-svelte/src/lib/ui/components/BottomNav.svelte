@@ -1,0 +1,120 @@
+<script lang="ts">
+	import { t } from '#lib/i18n/index.svelte';
+	import { icons } from '../icons';
+	import { paths } from '../paths';
+	import type { Section } from '../nav';
+
+	interface Props {
+		section: Section;
+		invoicesHref: string;
+		canWrite: boolean;
+		moreOpen: boolean;
+		onnew: () => void;
+		onmore: () => void;
+	}
+
+	/** The mobile (<900px) bottom bar: Home, Invoices, + New, Banks, More. */
+	let { section, invoicesHref, canWrite, moreOpen, onnew, onmore }: Props = $props();
+</script>
+
+<nav class="bottom-nav" aria-label={t('nav.main_label')}>
+	<a href={paths.home} class:active={section === 'home' && !moreOpen} aria-current={section === 'home' ? 'page' : undefined}>
+		<span class="glyph" aria-hidden="true">{icons.home}</span>
+		<span class="label">{t('nav.home')}</span>
+	</a>
+	<a href={invoicesHref} class:active={section === 'invoices' && !moreOpen} aria-current={section === 'invoices' ? 'page' : undefined}>
+		<span class="glyph" aria-hidden="true">{icons.invoices}</span>
+		<span class="label">{t('nav.invoices')}</span>
+	</a>
+	{#if canWrite}
+		<button type="button" class="create" title={t('action.create_invoice_tip')} onclick={onnew}>
+			<span class="glyph" aria-hidden="true">{icons.add}</span>
+			<span class="label">{t('nav.new')}</span>
+		</button>
+	{/if}
+	<a href={paths.banks} class:active={section === 'banks' && !moreOpen} aria-current={section === 'banks' ? 'page' : undefined}>
+		<span class="glyph" aria-hidden="true">{icons.bank}</span>
+		<span class="label">{t('nav.banks')}</span>
+	</a>
+	<button type="button" class:active={section === 'more' || moreOpen} aria-haspopup="dialog" aria-expanded={moreOpen} onclick={onmore}>
+		<span class="glyph" aria-hidden="true">{icons.menu}</span>
+		<span class="label">{t('nav.more')}</span>
+	</button>
+</nav>
+
+<style>
+	.bottom-nav {
+		position: fixed;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 40;
+		display: flex;
+		background: var(--nav);
+		border-top: 1px solid var(--border);
+		padding-bottom: env(safe-area-inset-bottom);
+		padding-left: env(safe-area-inset-left);
+		padding-right: env(safe-area-inset-right);
+	}
+
+	a,
+	button {
+		flex: 1;
+		min-width: 0;
+		min-height: 56px;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 2px;
+		padding: 4px 2px;
+		border: 0;
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--font-xs);
+		font-weight: 600;
+		text-decoration: none;
+		cursor: pointer;
+	}
+
+	.glyph {
+		font-size: 20px;
+		line-height: 1;
+	}
+
+	.label {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.active {
+		color: var(--accent-hover);
+	}
+
+	.active .glyph {
+		background: var(--accent-soft);
+		border-radius: 999px;
+		padding: 2px 14px;
+	}
+
+	.create .glyph {
+		background: var(--accent);
+		color: var(--on-accent);
+		border-radius: 999px;
+		padding: 4px 14px;
+		font-size: 16px;
+	}
+
+	.create {
+		color: var(--text);
+	}
+
+	a:focus-visible,
+	button:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -3px;
+	}
+</style>

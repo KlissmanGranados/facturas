@@ -68,7 +68,24 @@
 	--radius-md: 8px;
 	--radius-lg: 10px;
 	--nav-height: 56px;
-	--account-bar-height: 40px;
+	--bottom-nav-height: 56px;
+	/* Type scale; --font-md is the 14px base. */
+	--font-xs: 11px;
+	--font-sm: 12px;
+	--font-md: 14px;
+	--font-lg: 16px;
+	--font-xl: 20px;
+	--font-2xl: 24px;
+	/*
+	 * Breakpoints (custom properties cannot be used inside @media, so these
+	 * literal values are repeated in the queries):
+	 *   --bp-sm: 640px  phones below 640 (max-width: 639px)
+	 *   --bp-md: 900px  bottom navigation below 900 (max-width: 899px)
+	 *   --bp-lg: 1210px compact desktop header below 1210
+	 */
+	--bp-sm: 640px;
+	--bp-md: 900px;
+	--bp-lg: 1210px;
 	--content-max-width: 1180px;
 	--font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
@@ -86,7 +103,7 @@ body {
 	background: var(--bg);
 	color: var(--text);
 	font-family: var(--font);
-	font-size: 14px;
+	font-size: var(--font-md);
 	line-height: 1.45;
 }
 
@@ -490,4 +507,32 @@ h3 {
 	text-transform: uppercase;
 	color: var(--text-faint);
 	padding: 6px 10px 2px;
+}
+
+/* Touch devices: comfortable hit targets. */
+@media (pointer: coarse) {
+	.btn,
+	.input,
+	.select,
+	.btn-icon,
+	.menu-list button {
+		min-height: 44px;
+	}
+
+	.btn-icon {
+		width: 44px;
+	}
+}
+
+/* Phones: 16px fields keep iOS from zooming on focus; tighter spacing. */
+@media (max-width: 639px) {
+	.input,
+	.select,
+	.textarea {
+		font-size: 16px;
+	}
+
+	.card {
+		padding: 14px;
+	}
 }

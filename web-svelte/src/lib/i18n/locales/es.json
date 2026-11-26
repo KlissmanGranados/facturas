@@ -708,5 +708,14 @@
   "toast.movement_ignored": "Movimiento ignorado.",
   "toast.movement_restored": "Movimiento restaurado.",
   "toast.movement_linked": "Movimiento vinculado.",
-  "toast.movement_unlinked": "Movimiento desvinculado."
+  "toast.movement_unlinked": "Movimiento desvinculado.",
+  "nav.new": "Nueva",
+  "nav.more": "Más",
+  "nav.catalogs": "Catálogos",
+  "nav.administration": "Administración",
+  "nav.main_label": "Navegación principal",
+  "nav.more_title": "Más opciones",
+  "nav.direction_label": "Tipo de factura",
+  "nav.account_menu": "Cuenta y sesión",
+  "nav.current_draft": "Borrador en curso"
 }

@@ -708,5 +708,14 @@
   "toast.movement_ignored": "Movement ignored.",
   "toast.movement_restored": "Movement restored.",
   "toast.movement_linked": "Movement linked.",
-  "toast.movement_unlinked": "Movement unlinked."
+  "toast.movement_unlinked": "Movement unlinked.",
+  "nav.new": "New",
+  "nav.more": "More",
+  "nav.catalogs": "Catalogs",
+  "nav.administration": "Administration",
+  "nav.main_label": "Main navigation",
+  "nav.more_title": "More options",
+  "nav.direction_label": "Invoice type",
+  "nav.account_menu": "Account and session",
+  "nav.current_draft": "Draft in progress"
 }
