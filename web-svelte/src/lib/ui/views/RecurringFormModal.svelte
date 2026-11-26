@@ -14,6 +14,7 @@
 	import { currencyName } from '../labels';
 	import Modal from '../components/Modal.svelte';
 	import TextField from '../components/TextField.svelte';
+	import RecipientsField from '../components/RecipientsField.svelte';
 	import EditorItemsCard from './invoice/EditorItemsCard.svelte';
 	import EditorTaxesCard from './invoice/EditorTaxesCard.svelte';
 	import EditorWithholdingsCard from './invoice/EditorWithholdingsCard.svelte';
@@ -79,6 +80,10 @@
 		<section class="card stack">
 			<!-- svelte-ignore a11y_autofocus -->
 			<TextField label={t('recurring.name')} bind:value={form.recurring.name} placeholder={t('recurring.name_hint')} required autofocus={!editing} />
+			<div class="fields">
+				<RecipientsField label={t('recipients.cc')} bind:value={form.recurring.cc} />
+				<RecipientsField label={t('recipients.bcc')} bind:value={form.recurring.bcc} />
+			</div>
 			<div class="fields">
 				<div class="field">
 					<label class="field-label" for="recurring-frequency">{t('recurring.frequency')}</label>

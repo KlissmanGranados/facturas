@@ -67,6 +67,9 @@ export interface Invoice {
 	recurringInvoiceId: number | null;
 	/** Outcome of emailing the invoice to the client's billing address (server-owned). */
 	email: InvoiceEmail;
+	/** Read-only: the CC / BCC its next email would use (from its recurring template). */
+	emailCc: string[];
+	emailBcc: string[];
 }
 
 /** Who triggered the email; wire values. */
@@ -125,7 +128,9 @@ export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTI
 		withholdings: [],
 		status: DEFAULT_INVOICE_STATUS,
 		recurringInvoiceId: null,
-		email: noEmail()
+		email: noEmail(),
+		emailCc: [],
+		emailBcc: []
 	};
 }
 

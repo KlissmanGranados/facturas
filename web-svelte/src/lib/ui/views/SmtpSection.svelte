@@ -10,6 +10,7 @@
 		isPollActive,
 		isSmtpValid,
 		microsoftPollDelayMs,
+		recipientsValid,
 		secondsLeft,
 		SMTP_PRESETS,
 		type MicrosoftConnectSession,
@@ -23,6 +24,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
+	import RecipientsField from '../components/RecipientsField.svelte';
 	import TextField from '../components/TextField.svelte';
 	import { copyToClipboard } from './parts/security';
 
@@ -39,6 +41,9 @@
 	let testTo = $state('');
 	let testSubject = $state('');
 	let testBody = $state('');
+	let testCc = $state<string[]>([]);
+	let testBcc = $state<string[]>([]);
+	const testRecipientsValid = $derived(recipientsValid(testCc.join(' ')) && recipientsValid(testBcc.join(' ')));
 	/** The username the sender last followed (see followUsername). */
 	let usernameBefore = '';
 	let busy = $state(false);
@@ -209,9 +214,9 @@
 	}
 
 	async function sendTest() {
-		if (ownerId === null || busy || dirty || !configured) return;
+		if (ownerId === null || busy || dirty || !configured || !testRecipientsValid) return;
 		busy = true;
-		const result = await store.attempt(store.api.sendSmtpTest(ownerId, { to: testTo, subject: testSubject, body: testBody }));
+		const result = await store.attempt(store.api.sendSmtpTest(ownerId, { to: testTo, subject: testSubject, body: testBody, cc: testCc, bcc: testBcc }));
 		busy = false;
 		if ('error' in result) return;
 		store.toastOk(t('toast.smtp_test_sent'));
@@ -353,12 +358,16 @@
 						<TextField label={t('smtp.test_to')} type="email" bind:value={testTo} placeholder={t('smtp.test_to_hint')} autocomplete="off" />
 						<TextField label={t('smtp.test_subject')} bind:value={testSubject} placeholder={t('smtp.test_subject_hint')} maxlength={200} autocomplete="off" />
 					</div>
+					<div class="grid-2">
+						<RecipientsField label={t('recipients.cc')} bind:value={testCc} />
+						<RecipientsField label={t('recipients.bcc')} bind:value={testBcc} />
+					</div>
 					<div class="field">
 						<label class="field-label" for="smtp-test-body">{t('smtp.test_body')}</label>
 						<textarea id="smtp-test-body" class="textarea" rows="4" maxlength="10000" bind:value={testBody} placeholder={t('smtp.test_body_hint')}></textarea>
 					</div>
 					<div class="row">
-						<button type="button" class="btn" disabled={busy || dirty} title={dirty ? t('smtp.save_first') : undefined} onclick={sendTest}>
+						<button type="button" class="btn" disabled={busy || dirty || !testRecipientsValid} title={dirty ? t('smtp.save_first') : undefined} onclick={sendTest}>
 							{t('smtp.test')}
 						</button>
 					</div>

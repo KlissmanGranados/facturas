@@ -1,6 +1,7 @@
 import { DEFAULT_BACKUP_TIMEZONE, type Weekday } from './backup';
 import { billableItems, newInvoice, type Invoice } from './invoice';
 import { parseDate } from './format';
+import { recipientsValid } from './recipients';
 
 export const RECURRING_FREQUENCIES = ['weekly', 'biweekly', 'monthly'] as const;
 export type RecurringFrequency = (typeof RECURRING_FREQUENCIES)[number];
@@ -44,6 +45,9 @@ export interface RecurringInvoice {
 	active: boolean;
 	/** Emails each generated invoice to the client's billing address. */
 	autoSend: boolean;
+	/** Extra recipients of every email of the generated invoices. */
+	cc: string[];
+	bcc: string[];
 	/** Empty while paused or past the end date. */
 	nextRunAt: string | null;
 	lastRunAt: string | null;
@@ -94,6 +98,8 @@ export function newRecurring(clientId: number): RecurringInvoice {
 		},
 		active: true,
 		autoSend: false,
+		cc: [],
+		bcc: [],
 		nextRunAt: null,
 		lastRunAt: null
 	};
@@ -115,6 +121,7 @@ export function validateRecurring(recurring: RecurringInvoice): string | null {
 		const day = schedule.dayOfMonth;
 		if (day === null || !Number.isInteger(day) || day < MIN_RECURRING_DAY || day > MAX_RECURRING_DAY) return 'recurring.err_day';
 	}
+	if (!recipientsValid(recurring.cc.join(' ')) || !recipientsValid(recurring.bcc.join(' '))) return 'recurring.err_recipients';
 	if (!TIME_PATTERN.test(schedule.time)) return 'recurring.err_time';
 	if (schedule.timezone.trim() === '') return 'recurring.err_timezone';
 	if (parseDate(schedule.startDate) === null) return 'recurring.err_start';

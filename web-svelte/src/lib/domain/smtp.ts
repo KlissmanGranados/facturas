@@ -125,6 +125,8 @@ export interface SmtpTestRequest {
 	to?: string;
 	subject?: string;
 	body?: string;
+	cc?: string[];
+	bcc?: string[];
 }
 
 /** The request body: only the filled-in fields, trimmed (the body keeps its lines). */
@@ -135,6 +137,8 @@ export function smtpTestBody(request: SmtpTestRequest): SmtpTestRequest {
 	if (to !== '') body.to = to;
 	if (subject !== '') body.subject = subject;
 	if ((request.body ?? '').trim() !== '') body.body = request.body;
+	if (request.cc && request.cc.length > 0) body.cc = request.cc;
+	if (request.bcc && request.bcc.length > 0) body.bcc = request.bcc;
 	return body;
 }
 

@@ -90,6 +90,14 @@ describe('smtpTestBody', () => {
 	});
 });
 
+describe('smtpTestBody cc/bcc', () => {
+	it('sends cc and bcc only when non-empty', () => {
+		expect(smtpTestBody({ cc: [], bcc: [] })).toEqual({});
+		expect(smtpTestBody({ cc: ['a@x.com'], bcc: [] })).toEqual({ cc: ['a@x.com'] });
+		expect(smtpTestBody({ to: 'x@x.com', cc: ['a@x.com'], bcc: ['b@x.com'] })).toEqual({ to: 'x@x.com', cc: ['a@x.com'], bcc: ['b@x.com'] });
+	});
+});
+
 describe('outlook personal (microsoft)', () => {
 	const connected = { ...valid, host: 'smtp-mail.outlook.com', authMethod: 'microsoft' as const, oauthEmail: 'me@outlook.com', oauthStatus: 'connected' as const };
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toAttachment, toRateSuggestion } from './dto';
+import { toAttachment, toInvoice, toRateSuggestion } from './dto';
 
 const base = { available: true, rate: 36.5, source: 'BCV', source_url: 'https://bcv.org.ve', fetched_at: '2026-01-01T00:00:00Z' };
 
@@ -37,5 +37,17 @@ describe('toAttachment', () => {
 		const dto = { id: 1, invoice_id: 2, file_name: 'a.pdf' };
 		expect(toAttachment(dto).sendByEmail).toBe(false);
 		expect(toAttachment({ ...dto, send_by_email: true }).sendByEmail).toBe(true);
+	});
+});
+
+describe('toInvoice email recipients', () => {
+	const invoice = { id: 1, invoice_number: '1', date: '2026-01-01', client_id: 1, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
+
+	it('maps email_cc and email_bcc', () => {
+		expect(toInvoice({ ...invoice, email_cc: ['a@x.com'], email_bcc: ['b@x.com'] })).toMatchObject({ emailCc: ['a@x.com'], emailBcc: ['b@x.com'] });
+	});
+
+	it('defaults both to empty lists', () => {
+		expect(toInvoice(invoice)).toMatchObject({ emailCc: [], emailBcc: [] });
 	});
 });

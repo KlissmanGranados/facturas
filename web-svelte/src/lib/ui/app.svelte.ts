@@ -75,6 +75,7 @@ import { editorPath, listPath, paths } from './paths';
 import { Selection } from './selection.svelte';
 import { draftInvoice } from './views/invoice/rules';
 import { applyTemplateEditor, templateEditor } from './views/parts/recurring';
+import { emailRecipientLines } from './views/parts/recipients';
 
 export const PAGE_SIZE = 25;
 const MAX_TOASTS = 4;
@@ -1108,6 +1109,7 @@ export class AppStore {
 		if (id === null) return;
 		const summary = emailSendSummary(attachments);
 		const lines = [t('invoice_email.confirm_message', { number: invoice.invoiceNumber, email: recipient })];
+		lines.push(...emailRecipientLines(invoice.emailCc, invoice.emailBcc, t));
 		lines.push(t('invoice_email.confirm_pdf'));
 		for (const file of summary.files) lines.push(`• ${file.fileName} (${fileSize(file.sizeBytes, this.locale)})`);
 		if (summary.files.length > 0) lines.push(t('invoice_email.confirm_total', { size: fileSize(summary.totalBytes, this.locale) }));

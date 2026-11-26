@@ -51,6 +51,9 @@
 {#snippet nameCell(template: RecurringInvoice)}
 	<div class="strong">{template.name}</div>
 	<div class="muted small">{scheduleSummary(template.schedule, t)}</div>
+	{#if template.cc.length > 0 || template.bcc.length > 0}
+		<div class="muted small recipients">{t('recurring.summary_recipients', { cc: template.cc.length, bcc: template.bcc.length })}</div>
+	{/if}
 {/snippet}
 
 {#snippet nextCell(template: RecurringInvoice)}

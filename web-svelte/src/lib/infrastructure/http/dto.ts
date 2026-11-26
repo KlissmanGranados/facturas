@@ -187,6 +187,8 @@ export interface InvoiceDto {
 	email_mode?: string | null;
 	email_error?: string | null;
 	recurring_invoice_id?: number | null;
+	email_cc?: string[];
+	email_bcc?: string[];
 }
 
 export interface ExportDto {
@@ -444,7 +446,9 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 		sentTo: dto.emailed_to ?? null,
 		mode: parseEmailMode(dto.email_mode),
 		error: dto.email_error ?? null
-	}
+	},
+	emailCc: dto.email_cc ?? [],
+	emailBcc: dto.email_bcc ?? []
 });
 
 export const fromInvoice = (invoice: Invoice) => ({

@@ -87,8 +87,18 @@ describe('recurring dto mapping', () => {
 			start_date: '2026-12-01',
 			end_date: null,
 			active: true,
-			auto_send: false
+			auto_send: false,
+			cc: [],
+			bcc: []
 		});
+	});
+
+	it('round-trips cc and bcc, defaulting to empty lists', () => {
+		const r = toRecurring({ ...dto, cc: ['a@x.com'], bcc: ['b@x.com', 'c@x.com'] });
+		expect(r).toMatchObject({ cc: ['a@x.com'], bcc: ['b@x.com', 'c@x.com'] });
+		expect(fromRecurring(r)).toMatchObject({ cc: ['a@x.com'], bcc: ['b@x.com', 'c@x.com'] });
+		expect(toRecurring(dto)).toMatchObject({ cc: [], bcc: [] });
+		expect(newRecurring(1)).toMatchObject({ cc: [], bcc: [] });
 	});
 
 	it('sends only the field that applies to the frequency', () => {

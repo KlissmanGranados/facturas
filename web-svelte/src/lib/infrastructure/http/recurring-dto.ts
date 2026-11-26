@@ -32,6 +32,8 @@ export interface RecurringDto {
 	end_date?: string | null;
 	active?: boolean;
 	auto_send?: boolean;
+	cc?: string[];
+	bcc?: string[];
 	next_run_at?: string | null;
 	last_run_at?: string | null;
 }
@@ -79,6 +81,8 @@ export const toRecurring = (d: RecurringDto): RecurringInvoice => ({
 	},
 	active: d.active ?? true,
 	autoSend: d.auto_send ?? false,
+	cc: d.cc ?? [],
+	bcc: d.bcc ?? [],
 	nextRunAt: d.next_run_at ?? null,
 	lastRunAt: d.last_run_at ?? null
 });
@@ -103,7 +107,9 @@ export const fromRecurring = (r: RecurringInvoice) => ({
 	start_date: r.schedule.startDate,
 	end_date: r.schedule.endDate && r.schedule.endDate.trim() !== '' ? r.schedule.endDate : null,
 	active: r.active,
-	auto_send: r.autoSend
+	auto_send: r.autoSend,
+	cc: r.cc,
+	bcc: r.bcc
 });
 
 export const toRun = (d: RecurringRunDto): RecurringRun => ({
