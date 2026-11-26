@@ -1,0 +1,353 @@
+use axum::http::{Method, StatusCode};
+use serde_json::{Value, json};
+use sqlx::Row;
+
+use super::support::{AppOptions, TestApp, app, app_with};
+
+const PASSWORD_PLAIN: &str = "app-password-1234";
+
+fn body(password: Option<&str>) -> Value {
+    let mut value = json!({
+        "host": "smtp.example.com", "port": 587, "tls": "starttls",
+        "username": "ana@example.com", "from_email": "ana@example.com",
+        "from_name": "Ana", "enabled": true
+    });
+    if let Some(password) = password {
+        value["password"] = json!(password);
+    }
+    value
+}
+
+async fn owner(app: &TestApp) -> (i64, String) {
+    let (_, admin_token) = app.admin().await;
+    app.user(&admin_token, "ana").await
+}
+
+fn path(id: i64) -> String {
+    format!("/accounts/{id}/smtp")
+}
+
+async fn stored_password(app: &TestApp, id: i64) -> Option<Vec<u8>> {
+    sqlx::query("SELECT password_sealed FROM account_smtp WHERE account_id = $1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+        .get("password_sealed")
+}
+
+#[tokio::test]
+async fn get_without_settings_is_an_empty_disabled_config() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    let reply = app
+        .send(Method::GET, &path(id), Some(&token), None, None)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let json = reply.json();
+    assert_eq!(json["enabled"], false);
+    assert_eq!(json["password_set"], false);
+    assert!(json.get("password").is_none());
+}
+
+#[tokio::test]
+async fn the_password_is_stored_sealed_and_never_returned() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    let put = app
+        .send(
+            Method::PUT,
+            &path(id),
+            Some(&token),
+            None,
+            Some(body(Some(PASSWORD_PLAIN))),
+        )
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{:?}", put.json());
+    assert_eq!(put.json()["password_set"], true);
+    assert!(put.json().get("password").is_none());
+    assert!(!String::from_utf8_lossy(&put.bytes).contains(PASSWORD_PLAIN));
+    let get = app
+        .send(Method::GET, &path(id), Some(&token), None, None)
+        .await;
+    assert!(get.json().get("password").is_none());
+    assert_eq!(get.json()["password_set"], true);
+    assert!(!String::from_utf8_lossy(&get.bytes).contains(PASSWORD_PLAIN));
+    let sealed = stored_password(&app, id).await.expect("a sealed password");
+    assert!(!String::from_utf8_lossy(&sealed).contains(PASSWORD_PLAIN));
+}
+
+#[tokio::test]
+async fn an_empty_or_omitted_password_keeps_the_stored_one() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    app.send(
+        Method::PUT,
+        &path(id),
+        Some(&token),
+        None,
+        Some(body(Some(PASSWORD_PLAIN))),
+    )
+    .await;
+    let before = stored_password(&app, id).await;
+    for password in [None, Some("")] {
+        let mut change = body(password);
+        change["host"] = json!("smtp.other.com");
+        let put = app
+            .send(Method::PUT, &path(id), Some(&token), None, Some(change))
+            .await;
+        assert_eq!(put.status, StatusCode::OK, "{:?}", put.json());
+        assert_eq!(put.json()["host"], "smtp.other.com");
+        assert_eq!(put.json()["password_set"], true);
+        assert_eq!(stored_password(&app, id).await, before);
+    }
+}
+
+#[tokio::test]
+async fn saving_a_password_without_an_encryption_key_fails_and_stores_nothing() {
+    let Some(app) = app_with(AppOptions {
+        mfa_key: false,
+        ..AppOptions::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let (id, token) = owner(&app).await;
+    let put = app
+        .send(
+            Method::PUT,
+            &path(id),
+            Some(&token),
+            None,
+            Some(body(Some(PASSWORD_PLAIN))),
+        )
+        .await;
+    assert_eq!(put.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(put.code(), "smtp.secret_key_missing");
+    let get = app
+        .send(Method::GET, &path(id), Some(&token), None, None)
+        .await;
+    assert_eq!(get.json()["password_set"], false);
+    // Without a password the settings still save.
+    let ok = app
+        .send(Method::PUT, &path(id), Some(&token), None, Some(body(None)))
+        .await;
+    assert_eq!(ok.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn invalid_settings_are_rejected_with_their_codes() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    for (field, value, code) in [
+        ("host", json!(" "), "smtp.host_required"),
+        ("port", json!(0), "smtp.port_invalid"),
+        ("port", json!(70000), "smtp.port_invalid"),
+        ("tls", json!("ssl"), "smtp.tls_invalid"),
+        ("from_email", json!("nope"), "smtp.from_invalid"),
+    ] {
+        let mut bad = body(None);
+        bad[field] = value;
+        let reply = app
+            .send(Method::PUT, &path(id), Some(&token), None, Some(bad))
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+        assert_eq!(reply.code(), code);
+    }
+}
+
+#[tokio::test]
+async fn only_the_owner_can_read_or_write() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (id, token) = app.user(&admin_token, "ana").await;
+    let (_, other_token) = app.user(&admin_token, "bob").await;
+    app.send(Method::PUT, &path(id), Some(&token), None, Some(body(None)))
+        .await;
+    // No grant at all.
+    let denied = app
+        .send(Method::GET, &path(id), Some(&other_token), None, None)
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    // A read-only grant still cannot see or change the settings.
+    let grant = app
+        .send(
+            Method::POST,
+            "/me/grants",
+            Some(&token),
+            None,
+            Some(json!({ "username": app.username("bob") })),
+        )
+        .await;
+    assert!(grant.status.is_success(), "{:?}", grant.json());
+    for method in [Method::GET, Method::PUT, Method::DELETE, Method::POST] {
+        let target = if method == Method::POST {
+            format!("{}/test", path(id))
+        } else {
+            path(id)
+        };
+        let payload = (method == Method::PUT).then(|| body(Some(PASSWORD_PLAIN)));
+        let reply = app
+            .send(
+                method.clone(),
+                &target,
+                Some(&other_token),
+                None,
+                payload.or(Some(json!({}))),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method}");
+    }
+    let unchanged = app
+        .send(Method::GET, &path(id), Some(&token), None, None)
+        .await;
+    assert_eq!(unchanged.json()["host"], "smtp.example.com");
+    assert_eq!(unchanged.json()["password_set"], false);
+}
+
+#[tokio::test]
+async fn delete_removes_the_settings_and_the_password() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    app.send(
+        Method::PUT,
+        &path(id),
+        Some(&token),
+        None,
+        Some(body(Some(PASSWORD_PLAIN))),
+    )
+    .await;
+    let deleted = app
+        .send(Method::DELETE, &path(id), Some(&token), None, None)
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let get = app
+        .send(Method::GET, &path(id), Some(&token), None, None)
+        .await;
+    assert_eq!(get.json()["enabled"], false);
+    assert_eq!(get.json()["password_set"], false);
+}
+
+#[tokio::test]
+async fn the_test_email_goes_through_the_account_smtp_not_the_server_one() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    let test_path = format!("{}/test", path(id));
+    let none = app
+        .send(
+            Method::POST,
+            &test_path,
+            Some(&token),
+            None,
+            Some(json!({ "to": "x@example.com" })),
+        )
+        .await;
+    assert_eq!(none.code(), "smtp.not_configured");
+    app.send(
+        Method::PUT,
+        &path(id),
+        Some(&token),
+        None,
+        Some(body(Some(PASSWORD_PLAIN))),
+    )
+    .await;
+    let sent = app
+        .send(
+            Method::POST,
+            &test_path,
+            Some(&token),
+            None,
+            Some(json!({ "to": "Dest@Example.com" })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::NO_CONTENT, "{:?}", sent.json());
+    assert_eq!(app.account_mailer.count(), 1);
+    assert_eq!(app.account_mailer.last().to, "dest@example.com");
+    assert_eq!(app.mailer.count(), 0, "the server mailer is not used");
+    let built = app.factory.built.lock().unwrap().clone();
+    assert_eq!(built.last().unwrap().1.as_deref(), Some(PASSWORD_PLAIN));
+}
+
+#[tokio::test]
+async fn a_failing_smtp_returns_a_typed_error_without_the_password() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    app.send(
+        Method::PUT,
+        &path(id),
+        Some(&token),
+        None,
+        Some(body(Some(PASSWORD_PLAIN))),
+    )
+    .await;
+    app.account_mailer
+        .fail_with(&format!("535 bad credentials for {PASSWORD_PLAIN}"));
+    let reply = app
+        .send(
+            Method::POST,
+            &format!("{}/test", path(id)),
+            Some(&token),
+            None,
+            Some(json!({ "to": "x@example.com" })),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(reply.code(), "smtp.test_failed");
+    assert!(reply.message().contains("535 bad credentials"));
+    assert!(!String::from_utf8_lossy(&reply.bytes).contains(PASSWORD_PLAIN));
+}
+
+#[tokio::test]
+async fn the_mailer_for_an_account_prefers_its_enabled_smtp_over_the_server_one() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    let smtp = &app.services.smtp;
+    // Nothing configured: the server mailer.
+    assert!(smtp.mailer_for(id).await.unwrap().available());
+    assert!(app.factory.built.lock().unwrap().is_empty());
+    // Saved but disabled: still the server mailer.
+    let mut disabled = body(Some(PASSWORD_PLAIN));
+    disabled["enabled"] = json!(false);
+    app.send(Method::PUT, &path(id), Some(&token), None, Some(disabled))
+        .await;
+    smtp.mailer_for(id).await.unwrap();
+    assert!(app.factory.built.lock().unwrap().is_empty());
+    // Enabled: the account one is built with its decrypted password.
+    app.send(Method::PUT, &path(id), Some(&token), None, Some(body(None)))
+        .await;
+    smtp.mailer_for(id).await.unwrap();
+    let built = app.factory.built.lock().unwrap().clone();
+    assert_eq!(built.len(), 1);
+    assert_eq!(built[0].1.as_deref(), Some(PASSWORD_PLAIN));
+}
+
+#[tokio::test]
+async fn system_mail_keeps_using_the_server_smtp() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    app.send(
+        Method::PUT,
+        &path(id),
+        Some(&token),
+        None,
+        Some(body(Some(PASSWORD_PLAIN))),
+    )
+    .await;
+    let reply = app
+        .send(
+            Method::PUT,
+            "/me/email",
+            Some(&token),
+            None,
+            Some(json!({ "email": format!("a{}@example.com", app.prefix) })),
+        )
+        .await;
+    assert!(reply.status.is_success(), "{:?}", reply.json());
+    assert_eq!(
+        app.mailer.count(),
+        1,
+        "the verification code uses the env SMTP"
+    );
+    assert_eq!(app.account_mailer.count(), 0);
+}

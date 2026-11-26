@@ -1,58 +1,42 @@
-use aes_gcm::Aes256Gcm;
-use aes_gcm::aead::{Aead, KeyInit};
 use chrono::{DateTime, Utc};
 use totp_rs::{Algorithm, Builder, Secret, Totp};
 
 use crate::application::ports::{TotpEngine, TotpEnrollment};
 use crate::domain::error::{DomainResult, Failure};
 
-pub const KEY_BYTES: usize = 32;
+use super::cipher::SecretCipher;
+
+pub use super::cipher::KEY_BYTES;
 pub const ISSUER: &str = "Facturador";
-const NONCE_BYTES: usize = 12;
 const DIGITS: u8 = 6;
 const SKEW_STEPS: u16 = 1;
 const STEP_SECONDS: u64 = 30;
 
 pub struct Aes256GcmTotp {
-    cipher: Option<Aes256Gcm>,
+    cipher: SecretCipher,
 }
 
 impl Aes256GcmTotp {
     pub fn new(key: Option<[u8; KEY_BYTES]>) -> Self {
         Self {
-            cipher: key.map(|key| Aes256Gcm::new((&key).into())),
+            cipher: SecretCipher::new(key),
         }
     }
 
-    fn cipher(&self) -> DomainResult<&Aes256Gcm> {
-        self.cipher
-            .as_ref()
-            .ok_or_else(|| crate::domain::error::ErrorCode::MfaUnavailable.into())
+    fn cipher(&self) -> DomainResult<&SecretCipher> {
+        if self.cipher.available() {
+            Ok(&self.cipher)
+        } else {
+            Err(crate::domain::error::ErrorCode::MfaUnavailable.into())
+        }
     }
 
     fn seal(&self, plain: &[u8]) -> DomainResult<Vec<u8>> {
-        let mut nonce = [0u8; NONCE_BYTES];
-        getrandom::fill(&mut nonce).map_err(Failure::internal)?;
-        let encrypted = self
-            .cipher()?
-            .encrypt((&nonce).into(), plain)
-            .map_err(|_| Failure::internal("secret encryption failed"))?;
-        let mut sealed = nonce.to_vec();
-        sealed.extend(encrypted);
-        Ok(sealed)
+        self.cipher()?.seal(plain)
     }
 
     fn open(&self, sealed: &[u8]) -> DomainResult<Vec<u8>> {
-        if sealed.len() <= NONCE_BYTES {
-            return Err(Failure::internal("stored secret is malformed"));
-        }
-        let (nonce, encrypted) = sealed.split_at(NONCE_BYTES);
-        let nonce: [u8; NONCE_BYTES] = nonce
-            .try_into()
-            .map_err(|_| Failure::internal("stored secret is malformed"))?;
-        self.cipher()?
-            .decrypt((&nonce).into(), encrypted)
-            .map_err(|_| Failure::internal("stored secret cannot be decrypted"))
+        self.cipher()?.open(sealed)
     }
 
     fn totp(secret: Secret, username: &str) -> DomainResult<Totp> {
@@ -71,7 +55,7 @@ impl Aes256GcmTotp {
 
 impl TotpEngine for Aes256GcmTotp {
     fn available(&self) -> bool {
-        self.cipher.is_some()
+        self.cipher.available()
     }
 
     fn enroll(&self, username: &str) -> DomainResult<TotpEnrollment> {

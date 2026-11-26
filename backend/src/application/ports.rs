@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -18,6 +19,7 @@ use crate::domain::invoice::{
 use crate::domain::mfa::EmailPurpose;
 use crate::domain::reconciliation::{InvoiceBankLink, LinkContext};
 use crate::domain::settings::Settings;
+use crate::domain::smtp::{AccountSmtp, StoredAccountSmtp};
 use crate::domain::statement::{
     BankMovement, MovementFilter, NewImport, NewMovement, ReconciliationStatus, StatementImport,
 };
@@ -490,6 +492,31 @@ pub trait Mailer: Send + Sync {
     /// False when no SMTP server is configured.
     fn available(&self) -> bool;
     async fn send(&self, message: EmailMessage) -> DomainResult<()>;
+}
+
+/// Seals secrets (such as an SMTP password) with the server's key.
+pub trait SecretSealer: Send + Sync {
+    /// False when no encryption key is configured.
+    fn available(&self) -> bool;
+    fn seal(&self, plain: &[u8]) -> DomainResult<Vec<u8>>;
+    fn open(&self, sealed: &[u8]) -> DomainResult<Vec<u8>>;
+}
+
+/// Per-account outgoing mail settings. The password only travels sealed.
+#[async_trait]
+pub trait AccountSmtpRepository: Send + Sync {
+    async fn find(&self, account_id: i64) -> DomainResult<Option<StoredAccountSmtp>>;
+    async fn save(
+        &self,
+        account_id: i64,
+        stored: &StoredAccountSmtp,
+    ) -> DomainResult<StoredAccountSmtp>;
+    async fn delete(&self, account_id: i64) -> DomainResult<()>;
+}
+
+/// Builds a mailer that sends through one account's SMTP server.
+pub trait MailerFactory: Send + Sync {
+    fn build(&self, smtp: &AccountSmtp, password: Option<&str>) -> DomainResult<Arc<dyn Mailer>>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

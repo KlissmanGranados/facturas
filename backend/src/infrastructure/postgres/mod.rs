@@ -1,3 +1,4 @@
+pub mod account_smtp;
 pub mod attachments;
 pub mod backups;
 pub mod bank_accounts;
@@ -50,6 +51,7 @@ pub struct PostgresRepositories {
     pub invoices: Arc<invoices::PgInvoiceRepository>,
     pub attachments: Arc<attachments::PgAttachmentRepository>,
     pub settings: Arc<settings::PgSettingsRepository>,
+    pub account_smtp: Arc<account_smtp::PgAccountSmtpRepository>,
     pub exports: Arc<exports::PgExportRepository>,
     pub backups: Arc<backups::PgBackupRepository>,
     pub exchange_rates: Arc<exchange_rates::PgExchangeRateRepository>,
@@ -72,6 +74,7 @@ impl PostgresRepositories {
             invoices: Arc::new(invoices::PgInvoiceRepository::new(pool.clone())),
             attachments: Arc::new(attachments::PgAttachmentRepository::new(pool.clone())),
             settings: Arc::new(settings::PgSettingsRepository::new(pool.clone())),
+            account_smtp: Arc::new(account_smtp::PgAccountSmtpRepository::new(pool.clone())),
             exports: Arc::new(exports::PgExportRepository::new(pool.clone())),
             backups: Arc::new(backups::PgBackupRepository::new(pool.clone())),
             exchange_rates: Arc::new(exchange_rates::PgExchangeRateRepository::new(pool.clone())),

@@ -15,12 +15,13 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use facturas_backend::application::Services;
 use facturas_backend::application::ports::{
-    ArchiveSummary, BackupArchiver, EmailMessage, Mailer, NewUserRecord, PasswordHasher,
-    PdfTextExtractor, RateProvider, UserRepository,
+    ArchiveSummary, BackupArchiver, EmailMessage, Mailer, MailerFactory, NewUserRecord,
+    PasswordHasher, PdfTextExtractor, RateProvider, UserRepository,
 };
-use facturas_backend::domain::error::DomainResult;
+use facturas_backend::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use facturas_backend::domain::exchange_rate::{RateError, RateQuote};
 use facturas_backend::domain::settings::Language;
+use facturas_backend::domain::smtp::AccountSmtp;
 use facturas_backend::domain::user::{Role, User};
 use facturas_backend::infrastructure::backup::files::LocalBackupFiles;
 use facturas_backend::infrastructure::backup::queue::BackupNotifyQueue;
@@ -86,6 +87,24 @@ pub const MFA_KEY: [u8; 32] = [42; 32];
 pub struct FakeMailer {
     available: bool,
     sent: Mutex<Vec<EmailMessage>>,
+    failure: Mutex<Option<String>>,
+}
+
+/// Builds the per-account mailers: every one is the same `FakeMailer`, and
+/// each build is recorded with the password it was given.
+pub struct FakeFactory {
+    pub mailer: Arc<FakeMailer>,
+    pub built: Mutex<Vec<(AccountSmtp, Option<String>)>>,
+}
+
+impl MailerFactory for FakeFactory {
+    fn build(&self, smtp: &AccountSmtp, password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
+        self.built
+            .lock()
+            .unwrap()
+            .push((smtp.clone(), password.map(str::to_string)));
+        Ok(self.mailer.clone())
+    }
 }
 
 impl FakeMailer {
@@ -93,7 +112,13 @@ impl FakeMailer {
         Self {
             available,
             sent: Mutex::new(Vec::new()),
+            failure: Mutex::new(None),
         }
+    }
+
+    /// Makes every later send fail the way an SMTP server refusal does.
+    pub fn fail_with(&self, reason: &str) {
+        *self.failure.lock().unwrap() = Some(reason.to_string());
     }
 
     pub fn messages(&self) -> Vec<EmailMessage> {
@@ -135,6 +160,9 @@ impl Mailer for FakeMailer {
     }
 
     async fn send(&self, message: EmailMessage) -> DomainResult<()> {
+        if let Some(reason) = self.failure.lock().unwrap().clone() {
+            return Err(Failure::new(ErrorCode::EmailSendFailed).with(ErrorParam::Reason, reason));
+        }
         self.sent.lock().unwrap().push(message);
         Ok(())
     }
@@ -217,6 +245,9 @@ pub struct TestApp {
     pub bcv: Arc<FakeRates>,
     pub frankfurter: Arc<FakeRates>,
     pub mailer: Arc<FakeMailer>,
+    /// What the per-account mailers send (and the builds they were given).
+    pub account_mailer: Arc<FakeMailer>,
+    pub factory: Arc<FakeFactory>,
     pub router: Router,
     pub pool: PgPool,
     /// No background worker runs in tests: they drive it with `run_once`.
@@ -272,6 +303,11 @@ pub async fn app_with_proxy_trust(trust_proxy_headers: bool) -> Option<TestApp> 
 pub async fn app_with(options: AppOptions) -> Option<TestApp> {
     let trust_proxy_headers = options.trust_proxy_headers;
     let mailer = Arc::new(FakeMailer::new(options.mailer));
+    let account_mailer = Arc::new(FakeMailer::new(true));
+    let factory = Arc::new(FakeFactory {
+        mailer: account_mailer.clone(),
+        built: Mutex::new(Vec::new()),
+    });
     let Ok(url) = std::env::var(TEST_DATABASE_URL) else {
         eprintln!("skipping HTTP integration test: {TEST_DATABASE_URL} is not set");
         return None;
@@ -321,6 +357,7 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
             SecurityOptions {
                 mailer: mailer.clone(),
                 mfa_key: options.mfa_key.then_some(MFA_KEY),
+                mailer_factory: factory.clone(),
             },
         )
         .expect("services"),
@@ -338,6 +375,8 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
         bcv,
         frankfurter,
         mailer,
+        account_mailer,
+        factory,
         router: router(state, &["http://localhost:8081".to_string()]),
         pool,
         services,

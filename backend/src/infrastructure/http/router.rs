@@ -15,7 +15,7 @@ use tower_http::trace::TraceLayer;
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
     accounts, attachments, auth, backups, banks, clients, exchange_rates, exports, health,
-    invoices, security, settings, taxes, users, withholdings,
+    invoices, security, settings, smtp, taxes, users, withholdings,
 };
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENTS, BACKUP, BACKUP_DOWNLOAD, BACKUPS,
@@ -24,8 +24,8 @@ use super::routes::{
     HEALTH, INVOICE, INVOICE_BANK_LINK, INVOICE_BANK_LINKS, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER,
     INVOICE_PDF, INVOICE_STATUS, INVOICES, INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL,
     LOGIN_MFA_RECOVER, LOGOUT, ME, MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE,
-    MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP, REFRESH, SETTINGS, STATEMENT, TAX, TAXES,
-    USERS, WITHHOLDING, WITHHOLDINGS,
+    MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP, REFRESH, SETTINGS, SMTP, SMTP_TEST,
+    STATEMENT, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -93,6 +93,8 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
         .route(EXCHANGE_RATE_SUGGESTION, get(exchange_rates::suggestion))
         .route(ACCOUNTS, get(accounts::list))
         .route(SETTINGS, get(settings::get).put(settings::save))
+        .route(SMTP, get(smtp::get).put(smtp::save).delete(smtp::delete))
+        .route(SMTP_TEST, post(smtp::test))
         .route(CLIENTS, get(clients::list).post(clients::create))
         .route(CLIENT, put(clients::update).delete(clients::delete))
         .route(TAXES, get(taxes::list).post(taxes::create))

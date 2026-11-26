@@ -17,6 +17,7 @@ use crate::domain::invoice::{
     InvoiceTaxInput, InvoiceWithholdingInput,
 };
 use crate::domain::settings::{Settings, SettingsInput};
+use crate::domain::smtp::{AccountSmtp, AccountSmtpInput};
 use crate::domain::tax::{Tax, TaxInput};
 use crate::domain::user::{User, UserInput, UserSummary};
 use crate::domain::withholding::{Withholding, WithholdingBase, WithholdingInput};
@@ -870,6 +871,64 @@ pub struct RefreshRequest {
 #[derive(Deserialize)]
 pub struct BackupPath {
     pub id: i64,
+}
+
+/// An account's SMTP settings. The password is write-only: responses carry
+/// `password_set` instead.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SmtpDto {
+    pub host: String,
+    pub port: i64,
+    pub tls: String,
+    pub username: String,
+    /// Request only. Empty or absent keeps the stored password.
+    #[serde(skip_serializing)]
+    pub password: Option<String>,
+    pub from_email: String,
+    pub from_name: String,
+    pub enabled: bool,
+    #[serde(skip_deserializing)]
+    pub password_set: bool,
+}
+
+impl From<AccountSmtp> for SmtpDto {
+    fn from(smtp: AccountSmtp) -> Self {
+        Self {
+            host: smtp.host,
+            port: i64::from(smtp.port),
+            tls: smtp.tls.as_str().to_string(),
+            username: smtp.username,
+            password: None,
+            from_email: smtp.from_email,
+            from_name: smtp.from_name,
+            enabled: smtp.enabled,
+            password_set: smtp.password_set,
+        }
+    }
+}
+
+impl From<SmtpDto> for AccountSmtpInput {
+    fn from(dto: SmtpDto) -> Self {
+        Self {
+            host: dto.host,
+            port: dto.port,
+            tls: dto.tls,
+            username: dto.username,
+            password: dto.password,
+            from_email: dto.from_email,
+            from_name: dto.from_name,
+            enabled: dto.enabled,
+        }
+    }
+}
+
+/// Body of `POST /accounts/{account_id}/smtp/test`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct SmtpTestDto {
+    /// Defaults to the actor's own email.
+    pub to: Option<String>,
 }
 
 /// Body of `PUT /admin/backups/settings`.

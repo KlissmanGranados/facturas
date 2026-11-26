@@ -104,10 +104,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         &config.jwt_secret,
         config.jwt_ttl_minutes,
         config.session_max_days,
-        SecurityOptions {
-            mailer,
-            mfa_key: config.mfa_encryption_key,
-        },
+        SecurityOptions::new(mailer, config.mfa_encryption_key),
     )?);
     if let Some(admin) = &config.admin {
         match services.users.bootstrap_admin(admin).await {

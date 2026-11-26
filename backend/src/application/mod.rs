@@ -14,6 +14,7 @@ pub mod notifications;
 pub mod ports;
 pub mod reconciliation;
 pub mod settings;
+pub mod smtp;
 pub mod statement_imports;
 pub mod statements;
 pub mod taxes;
@@ -35,15 +36,17 @@ use grants::GrantService;
 use invoices::InvoiceService;
 use mfa::MfaService;
 use ports::{
-    AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue, BackupRepository,
-    BankAccountRepository, ClientRepository, Clock, EmailCodeRepository, ExchangeRateRepository,
-    ExportArchiver, ExportQueue, ExportRepository, FileStorage, GrantRepository, InvoiceRepository,
-    Mailer, PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider, ReconciliationRepository,
-    SecurityRepository, SessionRepository, SettingsRepository, StatementRepository, TaxRepository,
-    TokenService, TotpEngine, UserRepository, WithholdingRepository,
+    AccountSmtpRepository, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
+    BackupRepository, BankAccountRepository, ClientRepository, Clock, EmailCodeRepository,
+    ExchangeRateRepository, ExportArchiver, ExportQueue, ExportRepository, FileStorage,
+    GrantRepository, InvoiceRepository, Mailer, MailerFactory, PasswordHasher, PdfTextExtractor,
+    RateLimiter, RateProvider, ReconciliationRepository, SecretSealer, SecurityRepository,
+    SessionRepository, SettingsRepository, StatementRepository, TaxRepository, TokenService,
+    TotpEngine, UserRepository, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
 use settings::SettingsService;
+use smtp::SmtpService;
 use statement_imports::StatementImportService;
 use statements::ParserRegistry;
 use taxes::TaxService;
@@ -60,6 +63,9 @@ pub struct Ports {
     pub invoices: Arc<dyn InvoiceRepository>,
     pub attachments: Arc<dyn AttachmentRepository>,
     pub settings: Arc<dyn SettingsRepository>,
+    pub account_smtp: Arc<dyn AccountSmtpRepository>,
+    pub secrets: Arc<dyn SecretSealer>,
+    pub mailer_factory: Arc<dyn MailerFactory>,
     pub storage: Arc<dyn FileStorage>,
     pub exports: Arc<dyn ExportRepository>,
     pub archiver: Arc<dyn ExportArchiver>,
@@ -99,6 +105,7 @@ pub struct Services {
     pub invoices: InvoiceService,
     pub attachments: AttachmentService,
     pub settings: SettingsService,
+    pub smtp: SmtpService,
     pub exports: ExportService,
     pub export_worker: Arc<ExportWorker>,
     pub backups: BackupService,
@@ -157,6 +164,13 @@ impl Services {
                 ports.storage.clone(),
             ),
             settings: SettingsService::new(access.clone(), ports.settings.clone()),
+            smtp: SmtpService::new(
+                access.clone(),
+                ports.account_smtp.clone(),
+                ports.secrets.clone(),
+                ports.mailer_factory.clone(),
+                ports.mailer.clone(),
+            ),
             exports: ExportService::new(
                 access.clone(),
                 ports.invoices.clone(),

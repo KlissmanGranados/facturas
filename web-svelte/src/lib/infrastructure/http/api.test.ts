@@ -396,6 +396,58 @@ describe('HttpApi security', () => {
 	});
 });
 
+describe('HttpApi smtp', () => {
+	const smtpDto = {
+		host: 'smtp.gmail.com',
+		port: 587,
+		tls: 'starttls',
+		username: 'me@gmail.com',
+		from_email: 'me@gmail.com',
+		from_name: 'Me',
+		enabled: true,
+		password_set: true
+	};
+
+	it('reads the settings and maps password_set', async () => {
+		const { calls, api } = fakeServer(200, smtpDto);
+		const smtp = await api.getSmtp(7);
+		expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/7/smtp');
+		expect(smtp).toEqual({
+			host: 'smtp.gmail.com',
+			port: 587,
+			tls: 'starttls',
+			username: 'me@gmail.com',
+			fromEmail: 'me@gmail.com',
+			fromName: 'Me',
+			enabled: true,
+			passwordSet: true
+		});
+		expect('password' in smtp).toBe(false);
+	});
+
+	it('sends the password only when one was typed', async () => {
+		const { calls, api } = fakeServer(200, smtpDto);
+		const smtp = await api.getSmtp(7);
+		await api.putSmtp(7, smtp, '');
+		await api.putSmtp(7, smtp, 'app-pass');
+		expect(calls[1].method).toBe('PUT');
+		expect(calls[1].body).not.toHaveProperty('password');
+		expect(calls[1].body).not.toHaveProperty('password_set');
+		expect(calls[2].body).toMatchObject({ password: 'app-pass', host: 'smtp.gmail.com', port: 587 });
+	});
+
+	it('deletes and sends the test email, with or without a target', async () => {
+		const { calls, api } = fakeServer(204, '');
+		await api.deleteSmtp(7);
+		await api.sendSmtpTest(7);
+		await api.sendSmtpTest(7, ' x@example.com ');
+		expect(calls[0].method).toBe('DELETE');
+		expect(calls[1].url).toBe('http://h:8080/api/v1/accounts/7/smtp/test');
+		expect(calls[1].body).toEqual({});
+		expect(calls[2].body).toEqual({ to: 'x@example.com' });
+	});
+});
+
 describe('HttpApi backups', () => {
 	const settingsDto = {
 		enabled: true,

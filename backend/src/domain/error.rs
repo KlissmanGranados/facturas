@@ -144,6 +144,13 @@ pub enum ErrorCode {
     MfaUnavailable,
     EmailSendFailed,
     EmailInvalid,
+    SmtpHostRequired,
+    SmtpPortInvalid,
+    SmtpTlsInvalid,
+    SmtpFromInvalid,
+    SmtpNotConfigured,
+    SmtpSecretKeyMissing,
+    SmtpTestFailed,
     EmailCodeInvalid,
     MfaCodeInvalid,
     MfaPasswordInvalid,
@@ -280,6 +287,13 @@ impl ErrorCode {
             Self::MfaUnavailable => "mfa.unavailable",
             Self::EmailSendFailed => "email.send_failed",
             Self::EmailInvalid => "email.invalid",
+            Self::SmtpHostRequired => "smtp.host_required",
+            Self::SmtpPortInvalid => "smtp.port_invalid",
+            Self::SmtpTlsInvalid => "smtp.tls_invalid",
+            Self::SmtpFromInvalid => "smtp.from_invalid",
+            Self::SmtpNotConfigured => "smtp.not_configured",
+            Self::SmtpSecretKeyMissing => "smtp.secret_key_missing",
+            Self::SmtpTestFailed => "smtp.test_failed",
             Self::EmailCodeInvalid => "email.code_invalid",
             Self::MfaCodeInvalid => "mfa.code_invalid",
             Self::MfaPasswordInvalid => "mfa.password_invalid",
@@ -343,9 +357,11 @@ impl ErrorCode {
             | Self::ReconciliationMovementNotAvailable
             | Self::ReconciliationMovementAlreadyLinked
             | Self::ReconciliationInvoiceHasLinks => ErrorCategory::Conflict,
-            Self::MfaEmailUnavailable | Self::MfaUnavailable | Self::EmailSendFailed => {
-                ErrorCategory::ServiceUnavailable
-            }
+            Self::MfaEmailUnavailable
+            | Self::MfaUnavailable
+            | Self::EmailSendFailed
+            | Self::SmtpSecretKeyMissing
+            | Self::SmtpTestFailed => ErrorCategory::ServiceUnavailable,
             Self::ExportExpired => ErrorCategory::Gone,
             Self::InternalUnexpected
             | Self::ExportArchiveTooLarge
@@ -402,6 +418,11 @@ impl ErrorCode {
             | Self::MfaEmailUnverified
             | Self::MfaEmailLocked
             | Self::EmailInvalid
+            | Self::SmtpHostRequired
+            | Self::SmtpPortInvalid
+            | Self::SmtpTlsInvalid
+            | Self::SmtpFromInvalid
+            | Self::SmtpNotConfigured
             | Self::EmailCodeInvalid
             | Self::MfaCodeInvalid
             | Self::MfaPasswordInvalid
@@ -448,6 +469,7 @@ pub enum ErrorParam {
     Amount,
     From,
     To,
+    Reason,
 }
 
 impl ErrorParam {
@@ -471,6 +493,7 @@ impl ErrorParam {
             Self::Amount => "amount",
             Self::From => "from",
             Self::To => "to",
+            Self::Reason => "reason",
         }
     }
 }

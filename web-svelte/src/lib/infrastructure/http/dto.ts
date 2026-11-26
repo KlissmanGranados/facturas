@@ -9,6 +9,7 @@ import {
 	parseLocaleOrDefault,
 	parsePermission,
 	parseRole,
+	parseSmtpTls,
 	parseTheme,
 	type AccountAccess,
 	type AppSettings,
@@ -20,6 +21,7 @@ import {
 	type RateSuggestion,
 	RATE_UNAVAILABLE,
 	type Grant,
+	type SmtpSettings,
 	type Invoice,
 	type NewUser,
 	type Tax,
@@ -91,6 +93,19 @@ export interface SettingsDto {
 	issuer_address?: string;
 	issuer_phone?: string;
 	issuer_email?: string;
+}
+
+export interface SmtpDto {
+	host: string;
+	port: number;
+	tls: string;
+	username?: string;
+	/** Request only: the server never returns it. */
+	password?: string;
+	from_email: string;
+	from_name?: string;
+	enabled: boolean;
+	password_set?: boolean;
 }
 
 export interface ClientDto {
@@ -219,6 +234,29 @@ export const fromSettings = (settings: AppSettings): SettingsDto => ({
 	issuer_address: settings.issuerAddress,
 	issuer_phone: settings.issuerPhone,
 	issuer_email: settings.issuerEmail
+});
+
+export const toSmtp = (dto: SmtpDto): SmtpSettings => ({
+	host: dto.host,
+	port: dto.port,
+	tls: parseSmtpTls(dto.tls),
+	username: dto.username ?? '',
+	fromEmail: dto.from_email,
+	fromName: dto.from_name ?? '',
+	enabled: dto.enabled,
+	passwordSet: dto.password_set ?? false
+});
+
+/** The password is sent only when the user typed one; empty keeps the stored password. */
+export const fromSmtp = (smtp: SmtpSettings, password: string): SmtpDto => ({
+	host: smtp.host.trim(),
+	port: smtp.port,
+	tls: smtp.tls,
+	username: smtp.username.trim(),
+	from_email: smtp.fromEmail.trim(),
+	from_name: smtp.fromName.trim(),
+	enabled: smtp.enabled,
+	...(password === '' ? {} : { password })
 });
 
 export const toClient = (dto: ClientDto): Client => ({

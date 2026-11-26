@@ -3,43 +3,15 @@ use lettre::message::header::ContentType;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
-use crate::application::ports::{EmailMessage, Mailer};
-use crate::domain::error::{DomainResult, ErrorCode, Failure};
+use std::sync::Arc;
 
-pub const TLS_STARTTLS: &str = "starttls";
-pub const TLS_IMPLICIT: &str = "tls";
-pub const TLS_NONE: &str = "none";
-const PORT_STARTTLS: u16 = 587;
-const PORT_IMPLICIT: u16 = 465;
-const PORT_PLAIN: u16 = 25;
+use crate::application::ports::{EmailMessage, Mailer, MailerFactory};
+use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
+use crate::domain::smtp::AccountSmtp;
+
 const REDACTED: &str = "<redacted>";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SmtpTls {
-    #[default]
-    StartTls,
-    Implicit,
-    None,
-}
-
-impl SmtpTls {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            TLS_STARTTLS => Some(Self::StartTls),
-            TLS_IMPLICIT => Some(Self::Implicit),
-            TLS_NONE => Some(Self::None),
-            _ => None,
-        }
-    }
-
-    pub fn default_port(self) -> u16 {
-        match self {
-            Self::StartTls => PORT_STARTTLS,
-            Self::Implicit => PORT_IMPLICIT,
-            Self::None => PORT_PLAIN,
-        }
-    }
-}
+pub use crate::domain::smtp::SmtpTls;
 
 #[derive(Clone, PartialEq)]
 pub struct SmtpConfig {
@@ -121,7 +93,7 @@ impl Mailer for SmtpMailer {
             .map_err(Failure::internal)?;
         self.transport.send(email).await.map_err(|error| {
             tracing::warn!(%error, "email delivery failed");
-            Failure::new(ErrorCode::EmailSendFailed)
+            Failure::new(ErrorCode::EmailSendFailed).with(ErrorParam::Reason, error)
         })?;
         Ok(())
     }
@@ -137,5 +109,39 @@ impl Mailer for UnavailableMailer {
 
     async fn send(&self, _message: EmailMessage) -> DomainResult<()> {
         Err(ErrorCode::MfaEmailUnavailable.into())
+    }
+}
+
+/// Builds the per-account mailers from the same lettre transport the server
+/// mailer uses.
+pub struct SmtpMailerFactory;
+
+impl MailerFactory for SmtpMailerFactory {
+    fn build(&self, smtp: &AccountSmtp, password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
+        let from = if smtp.from_name.is_empty() {
+            smtp.from_email.clone()
+        } else {
+            let name: String = smtp
+                .from_name
+                .chars()
+                .filter(|c| !matches!(c, '"' | '\\' | '<' | '>' | '\r' | '\n'))
+                .collect();
+            format!("\"{name}\" <{}>", smtp.from_email)
+        };
+        let credentials = !smtp.username.is_empty();
+        let config = SmtpConfig {
+            host: smtp.host.clone(),
+            port: smtp.port,
+            username: credentials.then(|| smtp.username.clone()),
+            password: password.filter(|_| credentials).map(str::to_string),
+            from,
+            tls: smtp.tls,
+        };
+        let mailer = SmtpMailer::new(&config).map_err(|error| match error {
+            MailerError::InvalidFrom => Failure::new(ErrorCode::SmtpFromInvalid)
+                .with(ErrorParam::Email, &smtp.from_email),
+            MailerError::Transport(_) => Failure::new(ErrorCode::SmtpHostRequired),
+        })?;
+        Ok(Arc::new(mailer))
     }
 }

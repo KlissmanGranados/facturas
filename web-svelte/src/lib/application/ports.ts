@@ -23,7 +23,8 @@ import type {
 	Tax,
 	Withholding,
 	User,
-	RateSuggestion
+	RateSuggestion,
+	SmtpSettings
 } from '#lib/domain';
 
 export interface LoginResult {
@@ -207,6 +208,16 @@ export interface SettingsPort {
 	putSettings(accountId: number, settings: AppSettings): Promise<AppSettings>;
 }
 
+/** Per-account outgoing mail (SMTP). The password only goes up, never down. */
+export interface SmtpPort {
+	getSmtp(accountId: number): Promise<SmtpSettings>;
+	/** An empty `password` keeps the stored one. */
+	putSmtp(accountId: number, smtp: SmtpSettings, password: string): Promise<SmtpSettings>;
+	deleteSmtp(accountId: number): Promise<void>;
+	/** Sends a test email; without `to` the server uses the actor's own address. */
+	sendSmtpTest(accountId: number, to?: string): Promise<void>;
+}
+
 /** Hands files to the user (browser downloads, new tabs). */
 export interface DocumentPort {
 	saveFile(fileName: string, data: Blob): void;
@@ -227,4 +238,5 @@ export type Api = ConnectionPort &
 	BackupPort &
 	BankPort &
 	AttachmentPort &
-	SettingsPort;
+	SettingsPort &
+	SmtpPort;

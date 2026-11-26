@@ -5,13 +5,15 @@ use sqlx::PgPool;
 use crate::application::backups::BackupWorker;
 use crate::application::ports::{
     BackupArchiver, BackupFiles, BackupQueue, ExportArchiver, ExportQueue, FileStorage, Mailer,
-    PdfTextExtractor, RateProvider,
+    MailerFactory, PdfTextExtractor, RateProvider,
 };
 use crate::application::{Ports, Services};
 
 use super::exchange_rates::SystemClock;
+use super::mail::SmtpMailerFactory;
 use super::postgres::PostgresRepositories;
 use super::security::argon::Argon2Hasher;
+use super::security::cipher::SecretCipher;
 use super::security::jwt::JwtTokenService;
 use super::security::rate_limit::InMemoryRateLimiter;
 use super::security::totp::{Aes256GcmTotp, KEY_BYTES};
@@ -19,6 +21,18 @@ use super::security::totp::{Aes256GcmTotp, KEY_BYTES};
 pub struct SecurityOptions {
     pub mailer: Arc<dyn Mailer>,
     pub mfa_key: Option<[u8; KEY_BYTES]>,
+    /// Builds the per-account mailers; the server one in production.
+    pub mailer_factory: Arc<dyn MailerFactory>,
+}
+
+impl SecurityOptions {
+    pub fn new(mailer: Arc<dyn Mailer>, mfa_key: Option<[u8; KEY_BYTES]>) -> Self {
+        Self {
+            mailer,
+            mfa_key,
+            mailer_factory: Arc::new(SmtpMailerFactory),
+        }
+    }
 }
 
 /// The adapters behind the backup ports.
@@ -67,6 +81,9 @@ pub fn postgres_services(
         invoices: repositories.invoices,
         attachments: repositories.attachments,
         settings: repositories.settings,
+        account_smtp: repositories.account_smtp,
+        secrets: Arc::new(SecretCipher::new(security.mfa_key)),
+        mailer_factory: security.mailer_factory,
         storage,
         exports: repositories.exports,
         archiver,

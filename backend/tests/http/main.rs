@@ -3,6 +3,7 @@ mod banks;
 mod exchange_rates;
 mod mfa;
 mod reconciliation;
+mod smtp;
 mod support;
 
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};

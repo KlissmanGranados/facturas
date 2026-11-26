@@ -12,5 +12,6 @@ export * from './invoice';
 export * from './locale';
 export * from './money';
 export * from './settings';
+export * from './smtp';
 export * from './tax';
 export * from './withholding';

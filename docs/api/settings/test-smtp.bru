@@ -1,0 +1,34 @@
+meta {
+  name: Send SMTP test email
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/smtp/test
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "to": "me@example.com"
+  }
+}
+
+docs {
+  Sends a test email through the stored account SMTP (enabled or not). Owner only.
+
+  - `to` is optional and defaults to the actor's own email.
+  - `204` when sent. `422 smtp.not_configured` when the account has no settings, `422 email.invalid`.
+  - `503 smtp.test_failed` with the SMTP failure in the message; the password is never echoed.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

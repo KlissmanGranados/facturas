@@ -4,6 +4,7 @@ import type {
 	Attachment,
 	Backup,
 	BackupSettings,
+	SmtpSettings,
 	BankAccount,
 	BankLinks,
 	BankMovement,
@@ -470,6 +471,24 @@ export class HttpApi implements Api {
 	async putSettings(accountId: number, settings: AppSettings): Promise<AppSettings> {
 		const path = routes.account(accountId, routes.SETTINGS);
 		return dto.toSettings(await this.write<dto.SettingsDto>('PUT', path, dto.fromSettings(settings)));
+	}
+
+	async getSmtp(accountId: number): Promise<SmtpSettings> {
+		return dto.toSmtp(await this.get<dto.SmtpDto>(routes.account(accountId, routes.SMTP)));
+	}
+
+	async putSmtp(accountId: number, smtp: SmtpSettings, password: string): Promise<SmtpSettings> {
+		const path = routes.account(accountId, routes.SMTP);
+		return dto.toSmtp(await this.write<dto.SmtpDto>('PUT', path, dto.fromSmtp(smtp, password)));
+	}
+
+	deleteSmtp(accountId: number): Promise<void> {
+		return this.remove(routes.account(accountId, routes.SMTP));
+	}
+
+	async sendSmtpTest(accountId: number, to?: string): Promise<void> {
+		const body = to && to.trim() !== '' ? { to: to.trim() } : {};
+		await this.send('POST', routes.account(accountId, routes.SMTP_TEST), { body });
 	}
 
 	async getBackupSettings(): Promise<BackupSettings> {

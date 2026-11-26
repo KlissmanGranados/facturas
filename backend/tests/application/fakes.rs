@@ -6,14 +6,14 @@ use chrono::{DateTime, Utc};
 
 use facturas_backend::application::ports::DeletedImport;
 use facturas_backend::application::ports::{
-    ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
-    BackupRepository, BankAccountRepository, ClientRepository, EmailCodeRepository, EmailMessage,
-    ExchangeRateRepository, ExportArchiver, ExportBundle, ExportQueue, ExportRepository,
-    FileStorage, GrantRepository, InvoiceRepository, InvoiceView, IssuedToken, LinkCheck, Mailer,
-    MfaTokenClaims, NewEmailCode, NewSession, NewUserRecord, PasswordHasher, PdfTextExtractor,
-    RateProvider, ReconciliationRepository, SecurityRecord, SecurityRepository, SessionRepository,
-    SettingsRepository, StatementRepository, StoredEmailCode, StoredSession, TaxRepository,
-    TokenClaims, TokenService, UploadSource, UserCredentials, UserRepository,
+    AccountSmtpRepository, ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles,
+    BackupQueue, BackupRepository, BankAccountRepository, ClientRepository, EmailCodeRepository,
+    EmailMessage, ExchangeRateRepository, ExportArchiver, ExportBundle, ExportQueue,
+    ExportRepository, FileStorage, GrantRepository, InvoiceRepository, InvoiceView, IssuedToken,
+    LinkCheck, Mailer, MfaTokenClaims, NewEmailCode, NewSession, NewUserRecord, PasswordHasher,
+    PdfTextExtractor, RateProvider, ReconciliationRepository, SecurityRecord, SecurityRepository,
+    SessionRepository, SettingsRepository, StatementRepository, StoredEmailCode, StoredSession,
+    TaxRepository, TokenClaims, TokenService, UploadSource, UserCredentials, UserRepository,
     WithholdingRepository,
 };
 use facturas_backend::application::{Ports, Services};
@@ -35,6 +35,7 @@ use facturas_backend::domain::invoice::{
 use facturas_backend::domain::mfa::EmailPurpose;
 use facturas_backend::domain::reconciliation::InvoiceBankLink;
 use facturas_backend::domain::settings::Settings;
+use facturas_backend::domain::smtp::StoredAccountSmtp;
 use facturas_backend::domain::statement::{
     BankMovement, MovementFilter, NewImport, NewMovement, ReconciliationStatus, StatementImport,
 };
@@ -42,6 +43,8 @@ use facturas_backend::domain::tax::{Tax, TaxDraft};
 use facturas_backend::domain::user::{Role, User, UserSummary};
 use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
 use facturas_backend::infrastructure::exchange_rates::SystemClock;
+use facturas_backend::infrastructure::mail::SmtpMailerFactory;
+use facturas_backend::infrastructure::security::cipher::SecretCipher;
 use facturas_backend::infrastructure::security::rate_limit::InMemoryRateLimiter;
 use facturas_backend::infrastructure::security::totp::Aes256GcmTotp;
 
@@ -79,6 +82,29 @@ impl ExchangeRateRepository for NoRateHistory {
         _to: DateTime<Utc>,
     ) -> DomainResult<Vec<RateQuote>> {
         Ok(Vec::new())
+    }
+}
+
+/// No per-account SMTP: these tests use the server mailer only (the
+/// per-account settings run against Postgres in the HTTP tests).
+pub struct NoSmtp;
+
+#[async_trait]
+impl AccountSmtpRepository for NoSmtp {
+    async fn find(&self, _account_id: i64) -> DomainResult<Option<StoredAccountSmtp>> {
+        Ok(None)
+    }
+
+    async fn save(
+        &self,
+        _account_id: i64,
+        stored: &StoredAccountSmtp,
+    ) -> DomainResult<StoredAccountSmtp> {
+        Ok(stored.clone())
+    }
+
+    async fn delete(&self, _account_id: i64) -> DomainResult<()> {
+        Ok(())
     }
 }
 
@@ -283,6 +309,9 @@ impl Memory {
             invoices: shared.clone(),
             attachments: shared.clone(),
             settings: shared.clone(),
+            account_smtp: Arc::new(NoSmtp),
+            secrets: Arc::new(SecretCipher::new(None)),
+            mailer_factory: Arc::new(SmtpMailerFactory),
             storage: shared.clone(),
             exports: shared.clone(),
             archiver: shared.clone(),

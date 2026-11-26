@@ -1,0 +1,154 @@
+use std::sync::Arc;
+
+use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
+use crate::domain::mfa::normalize_email;
+use crate::domain::smtp::{AccountSmtp, AccountSmtpInput, StoredAccountSmtp};
+use crate::domain::user::User;
+
+use super::access::AccessService;
+use super::ports::{AccountSmtpRepository, EmailMessage, Mailer, MailerFactory, SecretSealer};
+
+const TEST_SUBJECT: &str = "Facturador: SMTP test / prueba de correo";
+const TEST_BODY: &str = "This account can send email through this SMTP server.\n\
+Esta cuenta puede enviar correo a través de este servidor SMTP.";
+
+/// Per-account outgoing mail. Only the account owner manages it.
+pub struct SmtpService {
+    access: Arc<AccessService>,
+    repository: Arc<dyn AccountSmtpRepository>,
+    secrets: Arc<dyn SecretSealer>,
+    factory: Arc<dyn MailerFactory>,
+    /// The server's own SMTP (environment): system mail and the fallback.
+    server_mailer: Arc<dyn Mailer>,
+}
+
+impl SmtpService {
+    pub fn new(
+        access: Arc<AccessService>,
+        repository: Arc<dyn AccountSmtpRepository>,
+        secrets: Arc<dyn SecretSealer>,
+        factory: Arc<dyn MailerFactory>,
+        server_mailer: Arc<dyn Mailer>,
+    ) -> Self {
+        Self {
+            access,
+            repository,
+            secrets,
+            factory,
+            server_mailer,
+        }
+    }
+
+    pub async fn get(&self, actor: &User, account_id: i64) -> DomainResult<AccountSmtp> {
+        self.access.require_owner(actor, account_id).await?;
+        Ok(self
+            .repository
+            .find(account_id)
+            .await?
+            .map(|stored| stored.smtp)
+            .unwrap_or_default())
+    }
+
+    pub async fn save(
+        &self,
+        actor: &User,
+        account_id: i64,
+        input: &AccountSmtpInput,
+    ) -> DomainResult<AccountSmtp> {
+        self.access.require_owner(actor, account_id).await?;
+        let mut prepared = input.prepare()?;
+        let current = self.repository.find(account_id).await?;
+        let sealed_password = match &prepared.new_password {
+            Some(password) => {
+                if !self.secrets.available() {
+                    return Err(ErrorCode::SmtpSecretKeyMissing.into());
+                }
+                Some(self.secrets.seal(password.as_bytes())?)
+            }
+            None => current.and_then(|stored| stored.sealed_password),
+        };
+        prepared.smtp.password_set = sealed_password.is_some();
+        let stored = StoredAccountSmtp {
+            smtp: prepared.smtp,
+            sealed_password,
+        };
+        Ok(self.repository.save(account_id, &stored).await?.smtp)
+    }
+
+    /// Removes the account's SMTP settings, password included.
+    pub async fn delete(&self, actor: &User, account_id: i64) -> DomainResult<()> {
+        self.access.require_owner(actor, account_id).await?;
+        self.repository.delete(account_id).await
+    }
+
+    /// Sends a test email through the stored settings (enabled or not), to
+    /// `to` or, when omitted, to the actor's own email.
+    pub async fn send_test(
+        &self,
+        actor: &User,
+        account_id: i64,
+        to: Option<&str>,
+    ) -> DomainResult<()> {
+        self.access.require_owner(actor, account_id).await?;
+        let stored = self
+            .repository
+            .find(account_id)
+            .await?
+            .ok_or_else(|| Failure::new(ErrorCode::SmtpNotConfigured))?;
+        let target = match to.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(value) => value.to_string(),
+            None => actor
+                .email
+                .clone()
+                .ok_or_else(|| Failure::new(ErrorCode::EmailInvalid).with(ErrorParam::Email, ""))?,
+        };
+        let target = normalize_email(&target)?;
+        let password = self.open_password(&stored)?;
+        let mailer = self.factory.build(&stored.smtp, password.as_deref())?;
+        mailer
+            .send(EmailMessage {
+                to: target,
+                subject: TEST_SUBJECT.to_string(),
+                body: TEST_BODY.to_string(),
+            })
+            .await
+            .map_err(|failure| match failure.code {
+                ErrorCode::EmailSendFailed => {
+                    let reason = failure.param(ErrorParam::Reason).unwrap_or_default();
+                    Failure::new(ErrorCode::SmtpTestFailed)
+                        .with(ErrorParam::Reason, redact(reason, password.as_deref()))
+                }
+                _ => failure,
+            })
+    }
+
+    /// The mailer an account sends its invoices with: its own enabled SMTP,
+    /// else the server's (which may be unavailable).
+    pub async fn mailer_for(&self, account_id: i64) -> DomainResult<Arc<dyn Mailer>> {
+        if let Some(stored) = self.repository.find(account_id).await?
+            && stored.smtp.enabled
+        {
+            let password = self.open_password(&stored)?;
+            return self.factory.build(&stored.smtp, password.as_deref());
+        }
+        Ok(self.server_mailer.clone())
+    }
+
+    fn open_password(&self, stored: &StoredAccountSmtp) -> DomainResult<Option<String>> {
+        stored
+            .sealed_password
+            .as_deref()
+            .map(|sealed| {
+                let plain = self.secrets.open(sealed)?;
+                String::from_utf8(plain).map_err(Failure::internal)
+            })
+            .transpose()
+    }
+}
+
+fn redact(reason: &str, password: Option<&str>) -> String {
+    match password {
+        Some(password) if !password.is_empty() => reason.replace(password, "***"),
+        _ => reason.to_string(),
+    }
+}

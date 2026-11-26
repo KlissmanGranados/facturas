@@ -10,6 +10,7 @@ pub mod health;
 pub mod invoices;
 pub mod security;
 pub mod settings;
+pub mod smtp;
 pub mod taxes;
 pub mod users;
 pub mod withholdings;
