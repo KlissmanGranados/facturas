@@ -5,6 +5,7 @@ import {
 	parseExportStatus,
 	parseWeekday,
 	parseInvoiceDirection,
+	parseEmailMode,
 	parseInvoiceStatus,
 	parseLocaleOrDefault,
 	parsePermission,
@@ -156,6 +157,10 @@ export interface InvoiceDto {
 	taxes?: { id?: number | null; tax_id?: number | null; name: string; rate: number }[];
 	withholdings?: { id?: number | null; withholding_id?: number | null; name: string; rate: number; base?: string; subtrahend?: number | null; subtrahend_currency_code?: string | null; subtrahend_currency_symbol?: string | null; subtrahend_converted?: number | null; amount?: number }[];
 	status?: string;
+	emailed_at?: string | null;
+	emailed_to?: string | null;
+	email_mode?: string | null;
+	email_error?: string | null;
 }
 
 export interface ExportDto {
@@ -355,7 +360,13 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 		subtrahendCurrencyCode: item.subtrahend_currency_code ?? null,
 		subtrahendCurrencySymbol: item.subtrahend_currency_symbol ?? null
 	})),
-	status: parseInvoiceStatus(dto.status ?? '')
+	status: parseInvoiceStatus(dto.status ?? ''),
+	email: {
+		sentAt: dto.emailed_at ?? null,
+		sentTo: dto.emailed_to ?? null,
+		mode: parseEmailMode(dto.email_mode),
+		error: dto.email_error ?? null
+	}
 });
 
 export const fromInvoice = (invoice: Invoice) => ({

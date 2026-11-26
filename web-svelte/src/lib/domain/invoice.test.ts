@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
 	INVOICE_STATUSES,
 	billableItems,
+	emailAction,
 	displayTotals,
 	needsExchangeRate,
 	newInvoice,
 	newInvoiceItem,
+	parseEmailMode,
 	parseInvoiceDirection,
 	parseInvoiceStatus,
 	subtotal,
@@ -33,6 +35,38 @@ function priced(currency: [string, string], rate: number, rateCurrency: string, 
 		items: [{ ...newInvoiceItem(), description: 'x', quantity: 1, unitPrice: price }]
 	};
 }
+
+describe('emailAction', () => {
+	const issued = (patch: Partial<ReturnType<typeof newInvoice>> = {}) => ({ ...newInvoice('issued'), id: 5, ...patch });
+
+	it('offers the button for a saved, issued, non-voided invoice with a billing email', () => {
+		expect(emailAction(issued(), 'a@b.co', true)).toBe('ready');
+	});
+
+	it('explains the missing billing email instead of hiding the button', () => {
+		expect(emailAction(issued(), '  ', true)).toBe('no_billing_email');
+	});
+
+	it('hides it for received, voided, unsaved invoices and for readers', () => {
+		expect(emailAction({ ...newInvoice('received'), id: 5 }, 'a@b.co', true)).toBe('hidden');
+		expect(emailAction(issued({ status: 'ANULADA' }), 'a@b.co', true)).toBe('hidden');
+		expect(emailAction(newInvoice('issued'), 'a@b.co', true)).toBe('hidden');
+		expect(emailAction(issued(), 'a@b.co', false)).toBe('hidden');
+	});
+
+	it('shows the outcome once sent, even to readers, and keeps offering a retry after a failure', () => {
+		const sent = issued({ email: { sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'automatic', error: null } });
+		expect(emailAction(sent, '', false)).toBe('sent');
+		expect(emailAction(issued({ email: { sentAt: null, sentTo: null, mode: null, error: 'boom' } }), 'a@b.co', true)).toBe('ready');
+	});
+
+	it('reads unknown modes as none', () => {
+		expect(parseEmailMode('manual')).toBe('manual');
+		expect(parseEmailMode('automatic')).toBe('automatic');
+		expect(parseEmailMode('x')).toBeNull();
+		expect(parseEmailMode(null)).toBeNull();
+	});
+});
 
 describe('invoice', () => {
 	it('round-trips status wire values and reads unknown ones as pending', () => {

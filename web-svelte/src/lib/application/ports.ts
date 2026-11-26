@@ -141,6 +141,8 @@ export interface InvoicePort {
 	/** The invoice rendered by the server as a PDF file. */
 	downloadInvoicePdf(accountId: number, invoiceId: number): Promise<Blob>;
 	updateInvoiceStatus(accountId: number, invoiceId: number, status: InvoiceStatus): Promise<Invoice>;
+	/** Emails the invoice PDF to the client's billing address (the server allows one manual send). */
+	sendInvoiceEmail(accountId: number, invoiceId: number): Promise<Invoice>;
 }
 
 /** Suggested exchange rates; a failure is an unavailable suggestion, never an error. */

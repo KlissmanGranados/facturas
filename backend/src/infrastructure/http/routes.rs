@@ -32,6 +32,7 @@ pub const INVOICE_NEXT_NUMBER: &str = "/accounts/{account_id}/invoices/next-numb
 pub const INVOICE_LAST_RATE: &str = "/accounts/{account_id}/invoices/last-rate";
 pub const INVOICE: &str = "/accounts/{account_id}/invoices/{id}";
 pub const INVOICE_PDF: &str = "/accounts/{account_id}/invoices/{id}/pdf";
+pub const INVOICE_EMAIL: &str = "/accounts/{account_id}/invoices/{id}/email";
 pub const INVOICE_STATUS: &str = "/accounts/{account_id}/invoices/{id}/status";
 pub const INVOICES_EXPORT: &str = "/accounts/{account_id}/invoices/export";
 pub const EXPORTS: &str = "/accounts/{account_id}/exports";

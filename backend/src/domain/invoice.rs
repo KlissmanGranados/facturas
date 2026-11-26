@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::client::normalize_document;
@@ -225,6 +225,40 @@ impl InvoiceStatus {
             .find(|status| status.as_str() == value)
             .ok_or(Failure::new(ErrorCode::InvoiceStatusInvalid))
     }
+}
+
+/// Who triggered the email of an invoice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailMode {
+    Manual,
+    Automatic,
+}
+
+impl EmailMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Automatic => "automatic",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "manual" => Some(Self::Manual),
+            "automatic" => Some(Self::Automatic),
+            _ => None,
+        }
+    }
+}
+
+/// Outcome of emailing an invoice to the client's billing address. A failed
+/// attempt leaves `emailed_at` empty and the reason in `error`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InvoiceEmail {
+    pub emailed_at: Option<DateTime<Utc>>,
+    pub emailed_to: Option<String>,
+    pub mode: Option<EmailMode>,
+    pub error: Option<String>,
 }
 
 /// Which side of the business an invoice belongs to: `issued` invoices are

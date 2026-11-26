@@ -240,6 +240,12 @@ export class InvoiceService {
 		return this.invoices.updateInvoiceStatus(accountId(account), invoiceId, status);
 	}
 
+	/** Emails the invoice to the client's billing address. Owner only. */
+	sendEmail(account: AccountAccess, invoiceId: number): Promise<Invoice> {
+		ensureWritable(account);
+		return this.invoices.sendInvoiceEmail(accountId(account), invoiceId);
+	}
+
 	async openAttachment(account: AccountAccess, attachment: Attachment): Promise<void> {
 		const data = await this.attachmentsPort.downloadAttachment(accountId(account), attachment.invoiceId, attachment.id);
 		this.documents.openFile(attachment.fileName, data);

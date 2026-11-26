@@ -63,6 +63,41 @@ export interface Invoice {
 	taxes: InvoiceTax[];
 	withholdings: InvoiceWithholding[];
 	status: InvoiceStatus;
+	/** Outcome of emailing the invoice to the client's billing address (server-owned). */
+	email: InvoiceEmail;
+}
+
+/** Who triggered the email; wire values. */
+export type EmailMode = 'manual' | 'automatic';
+
+export interface InvoiceEmail {
+	/** ISO timestamp of the successful send; null until the invoice was emailed. */
+	sentAt: string | null;
+	sentTo: string | null;
+	mode: EmailMode | null;
+	/** Last failed attempt; cleared once an email goes out. */
+	error: string | null;
+}
+
+export const noEmail = (): InvoiceEmail => ({ sentAt: null, sentTo: null, mode: null, error: null });
+
+export function parseEmailMode(value: string | null | undefined): EmailMode | null {
+	return value === 'manual' || value === 'automatic' ? value : null;
+}
+
+/**
+ * What the invoice detail offers for emailing: nothing (`hidden`: received,
+ * voided, or the user cannot write and it was never sent), the outcome
+ * (`sent`), a disabled button because the client has no billing email, or the
+ * button (`ready`, which also covers retrying after a failure).
+ */
+export type EmailAction = 'hidden' | 'sent' | 'no_billing_email' | 'ready';
+
+export function emailAction(invoice: Invoice, billingEmail: string, canWrite: boolean): EmailAction {
+	if (invoice.direction !== 'issued' || invoice.id === null) return 'hidden';
+	if (invoice.email.sentAt) return 'sent';
+	if (!canWrite || invoice.status === 'ANULADA') return 'hidden';
+	return billingEmail.trim() === '' ? 'no_billing_email' : 'ready';
 }
 
 export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): Invoice {
@@ -81,7 +116,8 @@ export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTI
 		items: [],
 		taxes: [],
 		withholdings: [],
-		status: DEFAULT_INVOICE_STATUS
+		status: DEFAULT_INVOICE_STATUS,
+		email: noEmail()
 	};
 }
 

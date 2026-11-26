@@ -27,6 +27,7 @@ import {
 	type Export,
 	type Grant,
 	type Invoice,
+	type InvoiceEmail,
 	type InvoiceDirection,
 	type InvoiceStatus,
 	type Locale,
@@ -895,6 +896,38 @@ export class AppStore {
 		if (!updated) return;
 		this.applyInvoiceStatus(invoiceId, updated.status);
 		this.toastOk(t('toast.status_updated', { number: updated.invoiceNumber, status: invoiceStatusLabel(updated.status, updated.direction) }));
+	}
+
+	/** Asks for confirmation, showing the recipient, before emailing the invoice. */
+	askSendInvoiceEmail(invoice: Invoice, recipient: string): void {
+		const id = invoice.id;
+		if (id === null) return;
+		this.confirm({
+			title: t('invoice_email.confirm_title'),
+			message: t('invoice_email.confirm_message', { number: invoice.invoiceNumber, email: recipient }),
+			confirmLabel: t('invoice_email.send'),
+			onConfirm: () => this.sendInvoiceEmail(id)
+		});
+	}
+
+	/** Emails the invoice; on failure the server keeps the reason, so the fresh copy shows it and allows a retry. */
+	private async sendInvoiceEmail(invoiceId: number): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		const sent = await this.take(this.invoiceService.sendEmail(account, invoiceId));
+		if (sent) {
+			this.applyInvoiceEmail(invoiceId, sent.email);
+			this.toastOk(t('invoice_email.sent_toast', { number: sent.invoiceNumber, email: sent.email.sentTo ?? '' }));
+			return;
+		}
+		const fresh = await this.take(this.invoiceService.get(account, invoiceId));
+		if (fresh) this.applyInvoiceEmail(invoiceId, fresh.email);
+	}
+
+	private applyInvoiceEmail(invoiceId: number, email: InvoiceEmail): void {
+		for (const invoice of [...this.invoices, ...this.receivedInvoices, ...this.invoiceResults, ...(this.detail ? [this.detail.invoice] : [])]) {
+			if (invoice.id === invoiceId) invoice.email = email;
+		}
 	}
 
 	/** Updates every loaded copy of the invoice with its new payment status. */

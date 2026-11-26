@@ -110,6 +110,7 @@ impl SmtpService {
                 to: target,
                 subject: TEST_SUBJECT.to_string(),
                 body: TEST_BODY.to_string(),
+                attachment: None,
             })
             .await
             .map_err(|failure| match failure.code {
@@ -125,13 +126,39 @@ impl SmtpService {
     /// The mailer an account sends its invoices with: its own enabled SMTP,
     /// else the server's (which may be unavailable).
     pub async fn mailer_for(&self, account_id: i64) -> DomainResult<Arc<dyn Mailer>> {
+        Ok(self.resolve(account_id).await?.0)
+    }
+
+    /// Sends `message` through the account's mailer. The failure's reason is
+    /// redacted so the SMTP password never reaches callers. Unavailable
+    /// mail (no account SMTP and no server SMTP) is `smtp.not_configured`.
+    pub async fn deliver(&self, account_id: i64, message: EmailMessage) -> DomainResult<()> {
+        let (mailer, password) = self.resolve(account_id).await?;
+        if !mailer.available() {
+            return Err(ErrorCode::SmtpNotConfigured.into());
+        }
+        mailer
+            .send(message)
+            .await
+            .map_err(|failure| match failure.code {
+                ErrorCode::EmailSendFailed => {
+                    let reason = failure.param(ErrorParam::Reason).unwrap_or_default();
+                    Failure::new(ErrorCode::EmailSendFailed)
+                        .with(ErrorParam::Reason, redact(reason, password.as_deref()))
+                }
+                _ => failure,
+            })
+    }
+
+    async fn resolve(&self, account_id: i64) -> DomainResult<(Arc<dyn Mailer>, Option<String>)> {
         if let Some(stored) = self.repository.find(account_id).await?
             && stored.smtp.enabled
         {
             let password = self.open_password(&stored)?;
-            return self.factory.build(&stored.smtp, password.as_deref());
+            let mailer = self.factory.build(&stored.smtp, password.as_deref())?;
+            return Ok((mailer, password));
         }
-        Ok(self.server_mailer.clone())
+        Ok((self.server_mailer.clone(), None))
     }
 
     fn open_password(&self, stored: &StoredAccountSmtp) -> DomainResult<Option<String>> {

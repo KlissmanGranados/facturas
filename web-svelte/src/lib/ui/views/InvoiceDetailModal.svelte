@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { displayLocalTimestamp, emailAction } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import { icons } from '#lib/ui/icons';
@@ -23,6 +24,8 @@
 	{@const invoice = store.detail.invoice}
 	{@const attachments = store.detail.attachments}
 	{@const id = invoice.id}
+	{@const billingEmail = store.client(invoice.clientId)?.billingEmail ?? ''}
+	{@const emailing = emailAction(invoice, billingEmail, store.canWrite)}
 	<Modal title={t('editor.title_edit', { number: invoice.invoiceNumber })} width={820} onclose={close}>
 		{#snippet header()}
 			<InvoiceStatusBadge status={invoice.status} direction={invoice.direction} />
@@ -51,6 +54,32 @@
 			{/if}
 		</div>
 
+		{#if emailing === 'sent'}
+			<p class="email-note" data-testid="invoice-emailed">
+				{t('invoice_email.sent', { date: displayLocalTimestamp(invoice.email.sentAt ?? ''), email: invoice.email.sentTo ?? '' })}
+				{#if invoice.email.mode === 'automatic'}({t('invoice_email.automatic')}){/if}
+			</p>
+		{:else if emailing === 'no_billing_email'}
+			<p class="email-note" data-testid="invoice-email-missing">{t('invoice_email.no_billing_email')}</p>
+		{/if}
+		{#if emailing === 'ready' || emailing === 'no_billing_email'}
+			<div class="row email-actions">
+				<button
+					type="button"
+					class="btn"
+					data-testid="invoice-send-email"
+					disabled={emailing === 'no_billing_email'}
+					title={emailing === 'no_billing_email' ? t('invoice_email.no_billing_email') : undefined}
+					onclick={() => store.askSendInvoiceEmail(invoice, billingEmail)}
+				>
+					{invoice.email.error ? t('invoice_email.retry') : t('invoice_email.send')}
+				</button>
+			</div>
+			{#if invoice.email.error}
+				<p class="email-note email-error" role="alert" data-testid="invoice-email-error">{t('invoice_email.failed', { error: invoice.email.error })}</p>
+			{/if}
+		{/if}
+
 		<div class="canvas">
 			<InvoiceSheet {invoice} client={store.client(invoice.clientId)} settings={store.settings} />
 		</div>
@@ -76,6 +105,21 @@
 	.actions {
 		justify-content: flex-end;
 		margin-bottom: var(--space-md);
+	}
+
+	.email-actions {
+		justify-content: flex-end;
+		margin-bottom: var(--space-sm, 8px);
+	}
+
+	.email-note {
+		margin: 0 0 var(--space-sm, 8px);
+		font-size: 13px;
+		color: var(--text-faint);
+	}
+
+	.email-error {
+		color: var(--danger, #c0392b);
 	}
 
 	.canvas {

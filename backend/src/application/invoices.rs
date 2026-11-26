@@ -108,6 +108,12 @@ impl InvoiceService {
         id: i64,
     ) -> DomainResult<InvoiceDocument> {
         self.access.require_read(actor, account_id).await?;
+        self.load_document(account_id, id).await
+    }
+
+    /// The same document without an actor: for work done on the account's
+    /// behalf (emailing, the scheduled generator).
+    pub async fn load_document(&self, account_id: i64, id: i64) -> DomainResult<InvoiceDocument> {
         let view = self.find(account_id, id).await?;
         let client = self
             .clients
@@ -182,6 +188,15 @@ impl InvoiceService {
             }
         }
         Ok(())
+    }
+
+    /// Fresh view of an invoice for work done on the account's behalf.
+    pub(crate) async fn get_unchecked(
+        &self,
+        account_id: i64,
+        id: i64,
+    ) -> DomainResult<InvoiceView> {
+        self.find(account_id, id).await
     }
 
     async fn find(&self, account_id: i64, id: i64) -> DomainResult<InvoiceView> {

@@ -151,6 +151,10 @@ pub enum ErrorCode {
     SmtpNotConfigured,
     SmtpSecretKeyMissing,
     SmtpTestFailed,
+    InvoiceBillingEmailMissing,
+    InvoiceEmailNotIssued,
+    InvoiceEmailVoided,
+    InvoiceAlreadyEmailed,
     EmailCodeInvalid,
     MfaCodeInvalid,
     MfaPasswordInvalid,
@@ -294,6 +298,10 @@ impl ErrorCode {
             Self::SmtpNotConfigured => "smtp.not_configured",
             Self::SmtpSecretKeyMissing => "smtp.secret_key_missing",
             Self::SmtpTestFailed => "smtp.test_failed",
+            Self::InvoiceBillingEmailMissing => "invoice.billing_email_missing",
+            Self::InvoiceEmailNotIssued => "invoice.email_not_issued",
+            Self::InvoiceEmailVoided => "invoice.email_voided",
+            Self::InvoiceAlreadyEmailed => "invoice.already_emailed",
             Self::EmailCodeInvalid => "email.code_invalid",
             Self::MfaCodeInvalid => "mfa.code_invalid",
             Self::MfaPasswordInvalid => "mfa.password_invalid",
@@ -341,6 +349,7 @@ impl ErrorCode {
             | Self::TaxNameDuplicated
             | Self::WithholdingNameDuplicated
             | Self::InvoiceNumberDuplicated
+            | Self::InvoiceAlreadyEmailed
             | Self::ExportNotReady
             | Self::ExportFailed
             | Self::BackupAlreadyRunning
@@ -360,6 +369,7 @@ impl ErrorCode {
             Self::MfaEmailUnavailable
             | Self::MfaUnavailable
             | Self::EmailSendFailed
+            | Self::SmtpNotConfigured
             | Self::SmtpSecretKeyMissing
             | Self::SmtpTestFailed => ErrorCategory::ServiceUnavailable,
             Self::ExportExpired => ErrorCategory::Gone,
@@ -422,7 +432,9 @@ impl ErrorCode {
             | Self::SmtpPortInvalid
             | Self::SmtpTlsInvalid
             | Self::SmtpFromInvalid
-            | Self::SmtpNotConfigured
+            | Self::InvoiceBillingEmailMissing
+            | Self::InvoiceEmailNotIssued
+            | Self::InvoiceEmailVoided
             | Self::EmailCodeInvalid
             | Self::MfaCodeInvalid
             | Self::MfaPasswordInvalid
@@ -470,6 +482,7 @@ pub enum ErrorParam {
     From,
     To,
     Reason,
+    Date,
 }
 
 impl ErrorParam {
@@ -494,6 +507,7 @@ impl ErrorParam {
             Self::From => "from",
             Self::To => "to",
             Self::Reason => "reason",
+            Self::Date => "date",
         }
     }
 }

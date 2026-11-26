@@ -1,6 +1,7 @@
 mod backups;
 mod banks;
 mod exchange_rates;
+mod invoice_email;
 mod mfa;
 mod reconciliation;
 mod smtp;

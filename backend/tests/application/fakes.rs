@@ -10,11 +10,11 @@ use facturas_backend::application::ports::{
     BackupQueue, BackupRepository, BankAccountRepository, ClientRepository, EmailCodeRepository,
     EmailMessage, ExchangeRateRepository, ExportArchiver, ExportBundle, ExportQueue,
     ExportRepository, FileStorage, GrantRepository, InvoiceRepository, InvoiceView, IssuedToken,
-    LinkCheck, Mailer, MfaTokenClaims, NewEmailCode, NewSession, NewUserRecord, PasswordHasher,
-    PdfTextExtractor, RateProvider, ReconciliationRepository, SecurityRecord, SecurityRepository,
-    SessionRepository, SettingsRepository, StatementRepository, StoredEmailCode, StoredSession,
-    TaxRepository, TokenClaims, TokenService, UploadSource, UserCredentials, UserRepository,
-    WithholdingRepository,
+    LinkCheck, Mailer, MailerFactory, MfaTokenClaims, NewEmailCode, NewSession, NewUserRecord,
+    PasswordHasher, PdfTextExtractor, RateProvider, ReconciliationRepository, SecretSealer,
+    SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository, StatementRepository,
+    StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService, UploadSource,
+    UserCredentials, UserRepository, WithholdingRepository,
 };
 use facturas_backend::application::{Ports, Services};
 use facturas_backend::domain::access::Grant;
@@ -30,7 +30,7 @@ use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
 use facturas_backend::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
 use facturas_backend::domain::export::{Export, ExportState, MAX_EXPORT_ATTEMPTS, NewExport};
 use facturas_backend::domain::invoice::{
-    Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceStatus,
+    Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceStatus,
 };
 use facturas_backend::domain::mfa::EmailPurpose;
 use facturas_backend::domain::reconciliation::InvoiceBankLink;
@@ -44,6 +44,7 @@ use facturas_backend::domain::user::{Role, User, UserSummary};
 use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
 use facturas_backend::infrastructure::exchange_rates::SystemClock;
 use facturas_backend::infrastructure::mail::SmtpMailerFactory;
+use facturas_backend::infrastructure::pdf::PdfInvoiceRenderer;
 use facturas_backend::infrastructure::security::cipher::SecretCipher;
 use facturas_backend::infrastructure::security::rate_limit::InMemoryRateLimiter;
 use facturas_backend::infrastructure::security::totp::Aes256GcmTotp;
@@ -268,6 +269,9 @@ struct State {
     codes: Vec<(i64, NewEmailCode, i32, bool)>,
     mails: Vec<EmailMessage>,
     mailer_off: bool,
+    /// Failures for the next mail sends.
+    mail_failures: Vec<Failure>,
+    emails: HashMap<(i64, i64), InvoiceEmail>,
     grants: Vec<(i64, i64, DateTime<Utc>)>,
     clients: Vec<(i64, Client)>,
     taxes: Vec<(i64, Tax)>,
@@ -298,6 +302,19 @@ pub struct Memory {
 
 impl Memory {
     pub fn services(&self) -> Services {
+        self.services_with(
+            Arc::new(NoSmtp),
+            Arc::new(SecretCipher::new(None)),
+            Arc::new(SmtpMailerFactory),
+        )
+    }
+
+    pub fn services_with(
+        &self,
+        account_smtp: Arc<dyn AccountSmtpRepository>,
+        secrets: Arc<dyn SecretSealer>,
+        mailer_factory: Arc<dyn MailerFactory>,
+    ) -> Services {
         let shared = Arc::new(self.clone());
         let backups = FakeBackups::default();
         Services::new(Ports {
@@ -309,9 +326,10 @@ impl Memory {
             invoices: shared.clone(),
             attachments: shared.clone(),
             settings: shared.clone(),
-            account_smtp: Arc::new(NoSmtp),
-            secrets: Arc::new(SecretCipher::new(None)),
-            mailer_factory: Arc::new(SmtpMailerFactory),
+            account_smtp,
+            secrets,
+            mailer_factory,
+            invoice_renderer: Arc::new(PdfInvoiceRenderer),
             storage: shared.clone(),
             exports: shared.clone(),
             archiver: shared.clone(),
@@ -378,6 +396,15 @@ impl Memory {
             .find(|run| run.len() == 6)
             .unwrap_or_default()
             .to_string()
+    }
+
+    pub fn fail_next_mails(&self, failures: Vec<Failure>) {
+        self.state.lock().unwrap().mail_failures = failures;
+    }
+
+    pub fn invoice_email(&self, owner: i64, id: i64) -> InvoiceEmail {
+        let state = self.state.lock().unwrap();
+        state.emails.get(&(owner, id)).cloned().unwrap_or_default()
     }
 
     pub fn turn_mailer_off(&self) {
@@ -653,6 +680,11 @@ fn view(state: &State, owner: i64, invoice: &Invoice) -> InvoiceView {
         client_document_type: client.document_type,
         client_document_number: client.document_number,
         attachment_count: i64::try_from(attachments).unwrap(),
+        email: state
+            .emails
+            .get(&(owner, invoice.id))
+            .cloned()
+            .unwrap_or_default(),
     }
 }
 
@@ -1092,6 +1124,31 @@ impl WithholdingRepository for Memory {
 
 #[async_trait]
 impl InvoiceRepository for Memory {
+    async fn record_email(
+        &self,
+        owner_id: i64,
+        id: i64,
+        email: &InvoiceEmail,
+    ) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        if !state
+            .invoices
+            .iter()
+            .any(|(o, i)| *o == owner_id && i.id == id)
+        {
+            return Ok(false);
+        }
+        if state
+            .emails
+            .get(&(owner_id, id))
+            .is_some_and(|stored| stored.emailed_at.is_some())
+        {
+            return Ok(false);
+        }
+        state.emails.insert((owner_id, id), email.clone());
+        Ok(true)
+    }
+
     async fn list(&self, owner_id: i64, filter: &InvoiceFilter) -> DomainResult<Vec<InvoiceView>> {
         let state = self.state.lock().unwrap();
         let mut found: Vec<InvoiceView> = state
@@ -1736,7 +1793,11 @@ impl Mailer for Memory {
     }
 
     async fn send(&self, message: EmailMessage) -> DomainResult<()> {
-        self.state.lock().unwrap().mails.push(message);
+        let mut state = self.state.lock().unwrap();
+        if !state.mail_failures.is_empty() {
+            return Err(state.mail_failures.remove(0));
+        }
+        state.mails.push(message);
         Ok(())
     }
 }

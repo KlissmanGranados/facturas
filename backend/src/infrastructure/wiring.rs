@@ -11,6 +11,7 @@ use crate::application::{Ports, Services};
 
 use super::exchange_rates::SystemClock;
 use super::mail::SmtpMailerFactory;
+use super::pdf::PdfInvoiceRenderer;
 use super::postgres::PostgresRepositories;
 use super::security::argon::Argon2Hasher;
 use super::security::cipher::SecretCipher;
@@ -84,6 +85,7 @@ pub fn postgres_services(
         account_smtp: repositories.account_smtp,
         secrets: Arc::new(SecretCipher::new(security.mfa_key)),
         mailer_factory: security.mailer_factory,
+        invoice_renderer: Arc::new(PdfInvoiceRenderer),
         storage,
         exports: repositories.exports,
         archiver,

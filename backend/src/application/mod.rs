@@ -8,6 +8,7 @@ pub mod clients;
 pub mod exchange_rates;
 pub mod exports;
 pub mod grants;
+pub mod invoice_mail;
 pub mod invoices;
 pub mod mfa;
 pub mod notifications;
@@ -33,16 +34,17 @@ use clients::ClientService;
 use exchange_rates::ExchangeRateService;
 use exports::{ExportService, ExportWorker};
 use grants::GrantService;
+use invoice_mail::InvoiceMailService;
 use invoices::InvoiceService;
 use mfa::MfaService;
 use ports::{
     AccountSmtpRepository, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
     BackupRepository, BankAccountRepository, ClientRepository, Clock, EmailCodeRepository,
     ExchangeRateRepository, ExportArchiver, ExportQueue, ExportRepository, FileStorage,
-    GrantRepository, InvoiceRepository, Mailer, MailerFactory, PasswordHasher, PdfTextExtractor,
-    RateLimiter, RateProvider, ReconciliationRepository, SecretSealer, SecurityRepository,
-    SessionRepository, SettingsRepository, StatementRepository, TaxRepository, TokenService,
-    TotpEngine, UserRepository, WithholdingRepository,
+    GrantRepository, InvoiceRenderer, InvoiceRepository, Mailer, MailerFactory, PasswordHasher,
+    PdfTextExtractor, RateLimiter, RateProvider, ReconciliationRepository, SecretSealer,
+    SecurityRepository, SessionRepository, SettingsRepository, StatementRepository, TaxRepository,
+    TokenService, TotpEngine, UserRepository, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
 use settings::SettingsService;
@@ -66,6 +68,7 @@ pub struct Ports {
     pub account_smtp: Arc<dyn AccountSmtpRepository>,
     pub secrets: Arc<dyn SecretSealer>,
     pub mailer_factory: Arc<dyn MailerFactory>,
+    pub invoice_renderer: Arc<dyn InvoiceRenderer>,
     pub storage: Arc<dyn FileStorage>,
     pub exports: Arc<dyn ExportRepository>,
     pub archiver: Arc<dyn ExportArchiver>,
@@ -102,10 +105,11 @@ pub struct Services {
     pub clients: ClientService,
     pub taxes: TaxService,
     pub withholdings: WithholdingService,
-    pub invoices: InvoiceService,
+    pub invoices: Arc<InvoiceService>,
+    pub invoice_mail: InvoiceMailService,
     pub attachments: AttachmentService,
     pub settings: SettingsService,
-    pub smtp: SmtpService,
+    pub smtp: Arc<SmtpService>,
     pub exports: ExportService,
     pub export_worker: Arc<ExportWorker>,
     pub backups: BackupService,
@@ -132,7 +136,33 @@ impl Services {
             ports.sessions.clone(),
             ports.rate_limiter.clone(),
         ));
+        let invoices = Arc::new(InvoiceService::new(
+            access.clone(),
+            ports.invoices.clone(),
+            ports.clients.clone(),
+            ports.taxes.clone(),
+            ports.withholdings.clone(),
+            ports.settings.clone(),
+            ports.storage.clone(),
+        ));
+        let smtp = Arc::new(SmtpService::new(
+            access.clone(),
+            ports.account_smtp.clone(),
+            ports.secrets.clone(),
+            ports.mailer_factory.clone(),
+            ports.mailer.clone(),
+        ));
         Self {
+            invoice_mail: InvoiceMailService::new(
+                access.clone(),
+                invoices.clone(),
+                ports.invoices.clone(),
+                smtp.clone(),
+                ports.invoice_renderer.clone(),
+                ports.clock.clone(),
+            ),
+            invoices,
+            smtp,
             auth: AuthService::new(
                 ports.users.clone(),
                 ports.hasher.clone(),
@@ -148,15 +178,6 @@ impl Services {
             clients: ClientService::new(access.clone(), ports.clients.clone()),
             taxes: TaxService::new(access.clone(), ports.taxes.clone()),
             withholdings: WithholdingService::new(access.clone(), ports.withholdings.clone()),
-            invoices: InvoiceService::new(
-                access.clone(),
-                ports.invoices.clone(),
-                ports.clients.clone(),
-                ports.taxes.clone(),
-                ports.withholdings.clone(),
-                ports.settings.clone(),
-                ports.storage.clone(),
-            ),
             attachments: AttachmentService::new(
                 access.clone(),
                 ports.invoices.clone(),
@@ -164,13 +185,6 @@ impl Services {
                 ports.storage.clone(),
             ),
             settings: SettingsService::new(access.clone(), ports.settings.clone()),
-            smtp: SmtpService::new(
-                access.clone(),
-                ports.account_smtp.clone(),
-                ports.secrets.clone(),
-                ports.mailer_factory.clone(),
-                ports.mailer.clone(),
-            ),
             exports: ExportService::new(
                 access.clone(),
                 ports.invoices.clone(),

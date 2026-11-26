@@ -7,8 +7,8 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use crate::application::ports::{InvoiceRepository, InvoiceView};
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::invoice::{
-    Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceItem, InvoiceStatus, InvoiceTax,
-    InvoiceWithholding,
+    EmailMode, Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceItem,
+    InvoiceStatus, InvoiceTax, InvoiceWithholding,
 };
 use crate::domain::withholding::WithholdingBase;
 
@@ -23,6 +23,7 @@ macro_rules! view_query {
              i.currency_symbol, i.exchange_rate, i.rate_currency_code, i.rate_currency_symbol, \
              i.status, c.name AS client_name, c.document_type AS client_document_type, \
              c.document_number AS client_document_number, \
+             i.emailed_at, i.emailed_to, i.email_mode, i.email_error, \
              (SELECT count(*) FROM invoice_attachments a WHERE a.owner_id = i.owner_id AND a.invoice_id = i.id) \
              AS attachment_count \
              FROM invoices i JOIN clients c ON c.id = i.client_id AND c.owner_id = i.owner_id ",
@@ -186,6 +187,16 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
         client_document_type: row.try_get("client_document_type").map_err(failure)?,
         client_document_number: row.try_get("client_document_number").map_err(failure)?,
         attachment_count: row.try_get("attachment_count").map_err(failure)?,
+        email: InvoiceEmail {
+            emailed_at: row.try_get("emailed_at").map_err(failure)?,
+            emailed_to: row.try_get("emailed_to").map_err(failure)?,
+            mode: row
+                .try_get::<Option<String>, _>("email_mode")
+                .map_err(failure)?
+                .as_deref()
+                .and_then(EmailMode::parse),
+            error: row.try_get("email_error").map_err(failure)?,
+        },
     })
 }
 
@@ -255,6 +266,28 @@ async fn insert_lines(
 
 #[async_trait]
 impl InvoiceRepository for PgInvoiceRepository {
+    async fn record_email(
+        &self,
+        owner_id: i64,
+        id: i64,
+        email: &InvoiceEmail,
+    ) -> DomainResult<bool> {
+        let updated = sqlx::query(
+            "UPDATE invoices SET emailed_at = $3, emailed_to = $4, email_mode = $5, email_error = $6 \
+             WHERE owner_id = $1 AND id = $2 AND emailed_at IS NULL",
+        )
+        .bind(owner_id)
+        .bind(id)
+        .bind(email.emailed_at)
+        .bind(email.emailed_to.as_deref())
+        .bind(email.mode.map(EmailMode::as_str))
+        .bind(email.error.as_deref())
+        .execute(&self.pool)
+        .await
+        .map_err(failure)?;
+        Ok(updated.rows_affected() > 0)
+    }
+
     async fn list(&self, owner_id: i64, filter: &InvoiceFilter) -> DomainResult<Vec<InvoiceView>> {
         let rows = sqlx::query(
             view_query!(

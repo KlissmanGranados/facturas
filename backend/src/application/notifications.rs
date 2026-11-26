@@ -20,6 +20,7 @@ pub fn compose(to: &str, language: Language, notice: &Notice<'_>) -> EmailMessag
         to: to.to_string(),
         subject,
         body,
+        attachment: None,
     }
 }
 

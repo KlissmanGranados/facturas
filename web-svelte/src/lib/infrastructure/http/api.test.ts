@@ -105,6 +105,18 @@ describe('HttpApi', () => {
 		expect(newInvoice().status).toBe('PENDIENTE');
 	});
 
+	it('posts the invoice email and maps the outcome fields', async () => {
+		const base = { id: 1, invoice_number: '1', date: '', client_id: 0, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
+		const sent = fakeServer(200, { ...base, emailed_at: '2026-11-26T10:00:00Z', emailed_to: 'a@b.co', email_mode: 'manual', email_error: null });
+		const invoice = await sent.api.sendInvoiceEmail(2, 1);
+		expect(sent.calls[0]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/invoices/1/email', method: 'POST' });
+		expect(invoice.email).toEqual({ sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'manual', error: null });
+		const never = fakeServer(200, base);
+		expect((await never.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: null });
+		const failed = fakeServer(200, { ...base, email_error: '550 refused', email_mode: 'bogus' });
+		expect((await failed.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: '550 refused' });
+	});
+
 	it('turns error envelopes into server errors and 401 into unauthorized', async () => {
 		const { api } = fakeServer(410, { error: { code: 'export.expired', message: 'Expiró' } });
 		await expect(api.downloadExport(2, 7)).rejects.toSatisfy(

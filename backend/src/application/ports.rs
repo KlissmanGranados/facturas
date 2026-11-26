@@ -14,7 +14,7 @@ use crate::domain::error::{DomainResult, ErrorCode};
 use crate::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
 use crate::domain::export::{Export, NewExport};
 use crate::domain::invoice::{
-    Invoice, InvoiceDirection, InvoiceDraft, InvoiceFilter, InvoiceStatus,
+    Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceStatus,
 };
 use crate::domain::mfa::EmailPurpose;
 use crate::domain::reconciliation::{InvoiceBankLink, LinkContext};
@@ -48,6 +48,7 @@ pub struct InvoiceView {
     pub client_document_type: String,
     pub client_document_number: String,
     pub attachment_count: i64,
+    pub email: InvoiceEmail,
 }
 
 /// One invoice of an export job, with the attachments to copy from storage.
@@ -186,6 +187,14 @@ pub trait InvoiceRepository: Send + Sync {
     async fn set_status(&self, owner_id: i64, id: i64, status: InvoiceStatus)
     -> DomainResult<bool>;
     async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<Option<Vec<String>>>;
+    /// Stores the outcome of an email attempt; false when nothing changed
+    /// (the invoice is gone, or it was already emailed: that outcome is final).
+    async fn record_email(
+        &self,
+        owner_id: i64,
+        id: i64,
+        email: &InvoiceEmail,
+    ) -> DomainResult<bool>;
 }
 
 #[async_trait]
@@ -485,6 +494,28 @@ pub struct EmailMessage {
     pub to: String,
     pub subject: String,
     pub body: String,
+    pub attachment: Option<EmailAttachment>,
+}
+
+/// One file sent along with an email.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmailAttachment {
+    pub file_name: String,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
+/// An invoice rendered as a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedInvoice {
+    pub file_name: String,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Renders an invoice document (the PDF the download endpoint serves).
+pub trait InvoiceRenderer: Send + Sync {
+    fn render(&self, document: &super::invoices::InvoiceDocument) -> RenderedInvoice;
 }
 
 #[async_trait]

@@ -13,7 +13,7 @@ use crate::domain::client::{Client, ClientInput};
 use crate::domain::exchange_rate::{CurrencyPair, RateError, RateQuote};
 use crate::domain::export::Export;
 use crate::domain::invoice::{
-    DATE_FORMAT, InvoiceDirection, InvoiceFilterInput, InvoiceInput, InvoiceItemInput,
+    DATE_FORMAT, EmailMode, InvoiceDirection, InvoiceFilterInput, InvoiceInput, InvoiceItemInput,
     InvoiceTaxInput, InvoiceWithholdingInput,
 };
 use crate::domain::settings::{Settings, SettingsInput};
@@ -539,6 +539,12 @@ pub struct InvoiceDto {
     pub attachment_count: i64,
     /// `PENDIENTE`, `PAGADA` or `ANULADA`.
     pub status: &'static str,
+    pub emailed_at: Option<String>,
+    pub emailed_to: Option<String>,
+    /// `manual` or `automatic`; empty until the invoice is emailed.
+    pub email_mode: Option<&'static str>,
+    /// Last failed attempt; cleared once an email goes out.
+    pub email_error: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -670,6 +676,10 @@ impl From<InvoiceView> for InvoiceDto {
             amount_due_in_rate_currency: totals.amount_due_in_rate_currency,
             attachment_count: view.attachment_count,
             status: invoice.status.as_str(),
+            emailed_at: view.email.emailed_at.map(timestamp),
+            emailed_to: view.email.emailed_to,
+            email_mode: view.email.mode.map(EmailMode::as_str),
+            email_error: view.email.error,
         }
     }
 }

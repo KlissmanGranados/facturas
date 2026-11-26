@@ -346,6 +346,10 @@ export class HttpApi implements Api {
 		return dto.toInvoice(await this.write<dto.InvoiceDto>('PUT', path, { status }));
 	}
 
+	async sendInvoiceEmail(accountId: number, invoiceId: number): Promise<Invoice> {
+		return dto.toInvoice(await this.write<dto.InvoiceDto>('POST', routes.invoiceEmail(accountId, invoiceId), undefined));
+	}
+
 	async requestExport(
 		accountId: number,
 		invoiceIds: number[],

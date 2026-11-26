@@ -1,0 +1,35 @@
+meta {
+  name: Send invoice by email
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}/email
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Emails the invoice as a PDF attachment to the client's `billing_email`, through the account's SMTP (or the server's when the account has none). Manual send: allowed ONCE per invoice. Owner only.
+
+  - `200 Invoice` with `emailed_at`, `emailed_to`, `email_mode` (`manual`) set and `email_error` cleared.
+  - `403 access.read_only` for readers.
+  - `404 invoice.not_found`.
+  - `409 invoice.already_emailed` (message includes the date) when it was already emailed.
+  - `422 invoice.billing_email_missing` (the client has no billing email), `422 invoice.email_not_issued` (received invoices), `422 invoice.email_voided` (ANULADA).
+  - `503 smtp.not_configured` when neither the account nor the server can send mail.
+  - `503 email.send_failed` when the SMTP server refuses: `emailed_at` stays empty, the (password-free) reason is stored in `email_error` and the send may be retried.
+
+  Every invoice response carries `emailed_at`, `emailed_to`, `email_mode` (`manual` | `automatic`) and `email_error`, all `null` until an attempt is made.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

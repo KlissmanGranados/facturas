@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use lettre::message::header::ContentType;
+use lettre::message::{Attachment, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
@@ -84,13 +85,29 @@ impl Mailer for SmtpMailer {
             .to
             .parse()
             .map_err(|_| Failure::new(ErrorCode::EmailInvalid))?;
-        let email = Message::builder()
+        let builder = Message::builder()
             .from(self.from.clone())
             .to(to)
-            .subject(message.subject)
-            .header(ContentType::TEXT_PLAIN)
-            .body(message.body)
-            .map_err(Failure::internal)?;
+            .subject(message.subject);
+        let email = match message.attachment {
+            None => builder
+                .header(ContentType::TEXT_PLAIN)
+                .body(message.body)
+                .map_err(Failure::internal)?,
+            Some(file) => {
+                let content_type =
+                    ContentType::parse(&file.content_type).map_err(Failure::internal)?;
+                builder
+                    .multipart(
+                        MultiPart::mixed()
+                            .singlepart(SinglePart::plain(message.body))
+                            .singlepart(
+                                Attachment::new(file.file_name).body(file.bytes, content_type),
+                            ),
+                    )
+                    .map_err(Failure::internal)?
+            }
+        };
         self.transport.send(email).await.map_err(|error| {
             tracing::warn!(%error, "email delivery failed");
             Failure::new(ErrorCode::EmailSendFailed).with(ErrorParam::Reason, error)
@@ -138,8 +155,9 @@ impl MailerFactory for SmtpMailerFactory {
             tls: smtp.tls,
         };
         let mailer = SmtpMailer::new(&config).map_err(|error| match error {
-            MailerError::InvalidFrom => Failure::new(ErrorCode::SmtpFromInvalid)
-                .with(ErrorParam::Email, &smtp.from_email),
+            MailerError::InvalidFrom => {
+                Failure::new(ErrorCode::SmtpFromInvalid).with(ErrorParam::Email, &smtp.from_email)
+            }
             MailerError::Transport(_) => Failure::new(ErrorCode::SmtpHostRequired),
         })?;
         Ok(Arc::new(mailer))

@@ -107,6 +107,20 @@ pub async fn pdf(
         .into_response())
 }
 
+/// Emails the invoice PDF to the client's billing address (once).
+pub async fn send_email(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<ResourcePath>,
+) -> Result<Json<InvoiceDto>, ApiError> {
+    let invoice = state
+        .services
+        .invoice_mail
+        .send(&actor, path.account_id, path.id)
+        .await?;
+    Ok(Json(invoice.into()))
+}
+
 pub async fn set_status(
     State(state): State<AppState>,
     CurrentUser(actor): CurrentUser,
