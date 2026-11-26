@@ -60,11 +60,19 @@ describe('HttpApi', () => {
 			document_type: 'RIF',
 			document_number: 'J-1',
 			email: '',
+			billing_email: '',
 			phone: '',
 			address: '',
 			city: ''
 		});
-		expect(saved).toMatchObject({ id: 9, name: 'ACME', documentNumber: 'J-1', email: '' });
+		expect(saved).toMatchObject({ id: 9, name: 'ACME', documentNumber: 'J-1', email: '', billingEmail: '' });
+	});
+
+	it('sends and reads the billing email of a client', async () => {
+		const { calls, api } = fakeServer(200, { id: 9, name: 'ACME', billing_email: 'cobros@acme.test' });
+		const saved = await api.createClient(2, { ...newClient(), name: 'ACME', billingEmail: 'cobros@acme.test' });
+		expect((calls[0].body as { billing_email: string }).billing_email).toBe('cobros@acme.test');
+		expect(saved.billingEmail).toBe('cobros@acme.test');
 	});
 
 	it('posts the export request with ids and the local timestamp', async () => {

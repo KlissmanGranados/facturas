@@ -458,8 +458,67 @@ async fn clients_follow_the_original_rules() {
         listed,
         json!([{
             "id": client_id, "name": "Acme", "document_type": "RIF", "document_number": "J-123",
-            "email": "", "phone": "", "address": "", "city": "", "invoice_count": 0
+            "email": "", "billing_email": "", "phone": "", "address": "", "city": "", "invoice_count": 0
         }])
+    );
+
+    let with_billing = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(json!({
+                "name": "C", "document_type": "RIF", "document_number": "J-3",
+                "billing_email": " cobros@acme.test "
+            })),
+        )
+        .await;
+    assert_eq!(with_billing.status, StatusCode::CREATED);
+    assert_eq!(with_billing.json()["billing_email"], "cobros@acme.test");
+    let billing_id = with_billing.json()["id"].as_i64().unwrap();
+    let updated = app
+        .send(
+            Method::PUT,
+            &format!("{path}/{billing_id}"),
+            Some(&owner_token),
+            None,
+            Some(json!({
+                "name": "C", "document_type": "RIF", "document_number": "J-3",
+                "billing_email": "otro@acme.test"
+            })),
+        )
+        .await;
+    assert_eq!(updated.status, StatusCode::OK);
+    assert_eq!(updated.json()["billing_email"], "otro@acme.test");
+    let stored: String = sqlx::query_scalar("SELECT billing_email FROM clients WHERE id = $1")
+        .bind(billing_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "otro@acme.test");
+    sqlx::query("DELETE FROM clients WHERE id = $1")
+        .bind(billing_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let invalid_billing = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            Some("en"),
+            Some(json!({
+                "name": "D", "document_type": "RIF", "document_number": "J-4",
+                "billing_email": "nope"
+            })),
+        )
+        .await;
+    assert_eq!(invalid_billing.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        invalid_billing.message(),
+        "The billing email \"nope\" is not valid"
     );
 
     let duplicated = app

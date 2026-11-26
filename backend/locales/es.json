@@ -41,6 +41,7 @@
   "client.name_required": "El nombre del cliente es obligatorio",
   "client.document_required": "El número de documento es obligatorio",
   "client.email_invalid": "El email \"{email}\" no es válido",
+  "client.billing_email_invalid": "El correo de facturación \"{email}\" no es válido",
   "tax.name_required": "El nombre del impuesto es obligatorio",
   "tax.rate_invalid": "La tasa debe estar entre 0 y 100 %",
   "withholding.name_required": "El nombre de la retención es obligatorio",

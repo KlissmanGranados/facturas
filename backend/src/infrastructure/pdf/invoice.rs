@@ -960,6 +960,7 @@ mod tests {
                 document_type: "RIF".into(),
                 document_number: "J-12345678-9".into(),
                 email: "pagos@acme.test".into(),
+                billing_email: String::new(),
                 phone: "+58 212 555 0000".into(),
                 address: "Av. Principal".into(),
                 city: "Caracas".into(),

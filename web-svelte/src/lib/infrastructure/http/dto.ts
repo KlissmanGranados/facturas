@@ -99,6 +99,7 @@ export interface ClientDto {
 	document_type?: string;
 	document_number?: string;
 	email?: string;
+	billing_email?: string;
 	phone?: string;
 	address?: string;
 	city?: string;
@@ -226,6 +227,7 @@ export const toClient = (dto: ClientDto): Client => ({
 	documentType: dto.document_type ?? '',
 	documentNumber: dto.document_number ?? '',
 	email: dto.email ?? '',
+	billingEmail: dto.billing_email ?? '',
 	phone: dto.phone ?? '',
 	address: dto.address ?? '',
 	city: dto.city ?? ''
@@ -236,6 +238,7 @@ export const fromClient = (client: Client) => ({
 	document_type: client.documentType,
 	document_number: client.documentNumber,
 	email: client.email,
+	billing_email: client.billingEmail,
 	phone: client.phone,
 	address: client.address,
 	city: client.city

@@ -11,6 +11,7 @@ pub struct Client {
     pub document_type: String,
     pub document_number: String,
     pub email: String,
+    pub billing_email: String,
     pub phone: String,
     pub address: String,
     pub city: String,
@@ -23,6 +24,7 @@ pub struct ClientInput {
     pub document_type: String,
     pub document_number: String,
     pub email: String,
+    pub billing_email: String,
     pub phone: String,
     pub address: String,
     pub city: String,
@@ -34,6 +36,7 @@ pub struct ClientDraft {
     pub document_type: String,
     pub document_number: String,
     pub email: String,
+    pub billing_email: String,
     pub phone: String,
     pub address: String,
     pub city: String,
@@ -46,6 +49,7 @@ impl ClientInput {
             document_type: self.document_type.trim().to_string(),
             document_number: self.document_number.trim().to_uppercase(),
             email: self.email.trim().to_string(),
+            billing_email: self.billing_email.trim().to_string(),
             phone: self.phone.trim().to_string(),
             address: self.address.trim().to_string(),
             city: self.city.trim().to_string(),
@@ -60,6 +64,10 @@ impl ClientInput {
             return Err(
                 Failure::new(ErrorCode::ClientEmailInvalid).with(ErrorParam::Email, &draft.email)
             );
+        }
+        if !draft.billing_email.is_empty() && !is_plausible_email(&draft.billing_email) {
+            return Err(Failure::new(ErrorCode::ClientBillingEmailInvalid)
+                .with(ErrorParam::Email, &draft.billing_email));
         }
         Ok(draft)
     }
@@ -136,6 +144,27 @@ mod tests {
         .prepare()
         .unwrap_err();
         assert_eq!(bad.code, ErrorCode::ClientEmailInvalid);
+        assert_eq!(bad.param(ErrorParam::Email), Some("nope"));
+    }
+
+    #[test]
+    fn billing_email_is_optional_trimmed_and_validated() {
+        let draft = input("A", "J-1").prepare().unwrap();
+        assert_eq!(draft.billing_email, "");
+        let draft = ClientInput {
+            billing_email: " cobros@acme.co ".into(),
+            ..input("A", "J-1")
+        }
+        .prepare()
+        .unwrap();
+        assert_eq!(draft.billing_email, "cobros@acme.co");
+        let bad = ClientInput {
+            billing_email: "nope".into(),
+            ..input("A", "J-1")
+        }
+        .prepare()
+        .unwrap_err();
+        assert_eq!(bad.code, ErrorCode::ClientBillingEmailInvalid);
         assert_eq!(bad.param(ErrorParam::Email), Some("nope"));
     }
 

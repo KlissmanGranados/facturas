@@ -62,6 +62,7 @@ pub enum ErrorCode {
     ClientNameRequired,
     ClientDocumentRequired,
     ClientEmailInvalid,
+    ClientBillingEmailInvalid,
     TaxNameRequired,
     TaxRateInvalid,
     WithholdingNameRequired,
@@ -195,6 +196,7 @@ impl ErrorCode {
             Self::ClientNameRequired => "client.name_required",
             Self::ClientDocumentRequired => "client.document_required",
             Self::ClientEmailInvalid => "client.email_invalid",
+            Self::ClientBillingEmailInvalid => "client.billing_email_invalid",
             Self::TaxNameRequired => "tax.name_required",
             Self::TaxRateInvalid => "tax.rate_invalid",
             Self::WithholdingNameRequired => "withholding.name_required",
@@ -360,6 +362,7 @@ impl ErrorCode {
             | Self::ClientNameRequired
             | Self::ClientDocumentRequired
             | Self::ClientEmailInvalid
+            | Self::ClientBillingEmailInvalid
             | Self::TaxNameRequired
             | Self::TaxRateInvalid
             | Self::WithholdingNameRequired

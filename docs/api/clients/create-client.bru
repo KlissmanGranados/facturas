@@ -24,6 +24,7 @@ body:json {
     "document_type": "RIF",
     "document_number": "J-123",
     "email": "",
+    "billing_email": "",
     "phone": "",
     "address": "",
     "city": ""
@@ -40,7 +41,7 @@ docs {
   Creates a client. Owner only.
 
   - Every field is trimmed and `document_number` is uppercased.
-  - `422 client.name_required`, `422 client.document_required`, `422 client.email_invalid` (non-empty email must be plausible).
+  - `422 client.name_required`, `422 client.document_required`, `422 client.email_invalid` (non-empty email must be plausible), `422 client.billing_email_invalid` (same rule for the optional `billing_email`, the address where the client's invoices are emailed).
   - `409 client.document_duplicated` when `document_type` + `document_number` already exist in the account.
   - `201 Client`.
 

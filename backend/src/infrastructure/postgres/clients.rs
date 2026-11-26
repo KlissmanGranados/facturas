@@ -25,6 +25,7 @@ fn map_client(row: &PgRow) -> DomainResult<Client> {
         document_type: row.try_get("document_type").map_err(failure)?,
         document_number: row.try_get("document_number").map_err(failure)?,
         email: row.try_get("email").map_err(failure)?,
+        billing_email: row.try_get("billing_email").map_err(failure)?,
         phone: row.try_get("phone").map_err(failure)?,
         address: row.try_get("address").map_err(failure)?,
         city: row.try_get("city").map_err(failure)?,
@@ -36,7 +37,7 @@ fn map_client(row: &PgRow) -> DomainResult<Client> {
 impl ClientRepository for PgClientRepository {
     async fn list(&self, owner_id: i64) -> DomainResult<Vec<Client>> {
         let rows = sqlx::query(
-            "SELECT c.id, c.name, c.document_type, c.document_number, c.email, c.phone, c.address, c.city, \
+            "SELECT c.id, c.name, c.document_type, c.document_number, c.email, c.billing_email, c.phone, c.address, c.city, \
              (SELECT count(*) FROM invoices i WHERE i.owner_id = c.owner_id AND i.client_id = c.id) AS invoice_count \
              FROM clients c WHERE c.owner_id = $1 ORDER BY lower(c.name), c.id",
         )
@@ -49,7 +50,7 @@ impl ClientRepository for PgClientRepository {
 
     async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<Client>> {
         let row = sqlx::query(
-            "SELECT c.id, c.name, c.document_type, c.document_number, c.email, c.phone, c.address, c.city, \
+            "SELECT c.id, c.name, c.document_type, c.document_number, c.email, c.billing_email, c.phone, c.address, c.city, \
              (SELECT count(*) FROM invoices i WHERE i.owner_id = c.owner_id AND i.client_id = c.id) AS invoice_count \
              FROM clients c WHERE c.owner_id = $1 AND c.id = $2",
         )
@@ -83,15 +84,16 @@ impl ClientRepository for PgClientRepository {
 
     async fn create(&self, owner_id: i64, draft: &ClientDraft) -> DomainResult<Client> {
         let row = sqlx::query(
-            "INSERT INTO clients (owner_id, name, document_type, document_number, email, phone, address, city) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
-             RETURNING id, name, document_type, document_number, email, phone, address, city, 0::BIGINT AS invoice_count",
+            "INSERT INTO clients (owner_id, name, document_type, document_number, email, billing_email, phone, address, city) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             RETURNING id, name, document_type, document_number, email, billing_email, phone, address, city, 0::BIGINT AS invoice_count",
         )
         .bind(owner_id)
         .bind(&draft.name)
         .bind(&draft.document_type)
         .bind(&draft.document_number)
         .bind(&draft.email)
+        .bind(&draft.billing_email)
         .bind(&draft.phone)
         .bind(&draft.address)
         .bind(&draft.city)
@@ -108,9 +110,9 @@ impl ClientRepository for PgClientRepository {
         draft: &ClientDraft,
     ) -> DomainResult<Option<Client>> {
         let row = sqlx::query(
-            "UPDATE clients c SET name = $3, document_type = $4, document_number = $5, email = $6, phone = $7, \
-             address = $8, city = $9 WHERE c.owner_id = $1 AND c.id = $2 \
-             RETURNING c.id, c.name, c.document_type, c.document_number, c.email, c.phone, c.address, c.city, \
+            "UPDATE clients c SET name = $3, document_type = $4, document_number = $5, email = $6, billing_email = $7, \
+             phone = $8, address = $9, city = $10 WHERE c.owner_id = $1 AND c.id = $2 \
+             RETURNING c.id, c.name, c.document_type, c.document_number, c.email, c.billing_email, c.phone, c.address, c.city, \
              (SELECT count(*) FROM invoices i WHERE i.owner_id = c.owner_id AND i.client_id = c.id) AS invoice_count",
         )
         .bind(owner_id)
@@ -119,6 +121,7 @@ impl ClientRepository for PgClientRepository {
         .bind(&draft.document_type)
         .bind(&draft.document_number)
         .bind(&draft.email)
+        .bind(&draft.billing_email)
         .bind(&draft.phone)
         .bind(&draft.address)
         .bind(&draft.city)

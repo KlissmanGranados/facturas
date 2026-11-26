@@ -41,6 +41,7 @@
   "client.name_required": "The client name is required",
   "client.document_required": "The document number is required",
   "client.email_invalid": "The email \"{email}\" is not valid",
+  "client.billing_email_invalid": "The billing email \"{email}\" is not valid",
   "tax.name_required": "The tax name is required",
   "tax.rate_invalid": "The rate must be between 0 and 100 %",
   "withholding.name_required": "The withholding name is required",

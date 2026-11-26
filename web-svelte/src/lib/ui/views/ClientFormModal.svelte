@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { DOCUMENT_TYPES } from '#lib/domain';
+	import { DOCUMENT_TYPES, isBillingEmailValid } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
@@ -27,6 +27,10 @@
 		const account = store.account;
 		const current = store.clientForm;
 		if (!account || !current || busy) return;
+		if (!isBillingEmailValid(current.client.billingEmail)) {
+			current.error = t('clients.billing_email_invalid', { email: current.client.billingEmail.trim() });
+			return;
+		}
 		const wasEditing = current.client.id !== null;
 		busy = true;
 		try {
@@ -70,6 +74,14 @@
 			<TextField label={t('field.email')} bind:value={form.client.email} placeholder={t('clients.email_hint')} />
 			<TextField label={t('field.phone')} bind:value={form.client.phone} placeholder={PHONE_EXAMPLE} />
 		</div>
+		<TextField
+			label={t('field.billing_email')}
+			type="email"
+			bind:value={form.client.billingEmail}
+			placeholder={t('clients.billing_email_hint')}
+			aria-describedby="client-form-billing-help"
+		/>
+		<p id="client-form-billing-help" class="muted hint">{t('clients.billing_email_help')}</p>
 		<TextField label={t('field.address')} bind:value={form.client.address} placeholder={t('clients.address_hint')} />
 		<div class="grid-2">
 			<TextField label={t('field.city')} bind:value={form.client.city} placeholder={t('clients.city_hint')} />
