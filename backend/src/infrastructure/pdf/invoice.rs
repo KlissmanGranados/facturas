@@ -953,6 +953,7 @@ mod tests {
                 client_document_type: "RIF".into(),
                 client_document_number: "J-123".into(),
                 attachment_count: 0,
+                recurring_invoice_id: None,
                 email: Default::default(),
             },
             client: Some(Client {

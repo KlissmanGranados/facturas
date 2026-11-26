@@ -4,6 +4,7 @@ mod exchange_rates;
 mod invoice_email;
 mod mfa;
 mod reconciliation;
+mod recurring;
 mod smtp;
 mod support;
 

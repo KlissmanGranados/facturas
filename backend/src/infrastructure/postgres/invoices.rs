@@ -24,7 +24,7 @@ macro_rules! view_query {
              i.currency_symbol, i.exchange_rate, i.rate_currency_code, i.rate_currency_symbol, \
              i.status, c.name AS client_name, c.document_type AS client_document_type, \
              c.document_number AS client_document_number, \
-             i.emailed_at, i.emailed_to, i.email_mode, i.email_error, \
+             i.emailed_at, i.emailed_to, i.email_mode, i.email_error, i.recurring_invoice_id, \
              (SELECT count(*) FROM invoice_attachments a WHERE a.owner_id = i.owner_id AND a.invoice_id = i.id) \
              AS attachment_count \
              FROM invoices i JOIN clients c ON c.id = i.client_id AND c.owner_id = i.owner_id ",
@@ -188,6 +188,7 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
         client_document_type: row.try_get("client_document_type").map_err(failure)?,
         client_document_number: row.try_get("client_document_number").map_err(failure)?,
         attachment_count: row.try_get("attachment_count").map_err(failure)?,
+        recurring_invoice_id: row.try_get("recurring_invoice_id").map_err(failure)?,
         email: InvoiceEmail {
             emailed_at: row.try_get("emailed_at").map_err(failure)?,
             emailed_to: row.try_get("emailed_to").map_err(failure)?,
@@ -457,8 +458,8 @@ impl InvoiceRepository for PgInvoiceRepository {
         let mut transaction = self.pool.begin().await.map_err(failure)?;
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO invoices (owner_id, invoice_number, date, client_id, notes, currency_code, currency_symbol, \
-             exchange_rate, rate_currency_code, rate_currency_symbol, direction) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+             exchange_rate, rate_currency_code, rate_currency_symbol, direction, recurring_invoice_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
         )
         .bind(owner_id)
         .bind(&draft.invoice_number)
@@ -471,6 +472,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         .bind(&draft.rate_currency_code)
         .bind(&draft.rate_currency_symbol)
         .bind(draft.direction.as_str())
+        .bind(draft.recurring_invoice_id)
         .fetch_one(&mut *transaction)
         .await
         .map_err(|error| with_conflict_detail(error, duplicated(draft)))?;

@@ -141,5 +141,15 @@
   "reconciliation.amount_mismatch": "El monto vinculado ({actual}) no coincide con el monto a pagar de la factura ({expected})",
   "reconciliation.currency_mismatch": "La factura no se puede comparar con la moneda de la cuenta ({currency})",
   "reconciliation.invoice_has_links": "La factura tiene movimientos bancarios vinculados; desvincúlalos antes de anularla",
-  "reconciliation.link_not_found": "El movimiento no está vinculado a esta factura"
+  "reconciliation.link_not_found": "El movimiento no está vinculado a esta factura",
+  "recurring.not_found": "Factura recurrente no encontrada",
+  "recurring.name_required": "El nombre de la factura recurrente es obligatorio",
+  "recurring.frequency_invalid": "La frecuencia debe ser weekly, biweekly o monthly",
+  "recurring.weekday_invalid": "El día de la semana debe ser monday, tuesday, wednesday, thursday, friday, saturday o sunday",
+  "recurring.day_of_month_invalid": "El día del mes debe estar entre 1 y 31",
+  "recurring.time_invalid": "La hora debe tener el formato HH:MM",
+  "recurring.timezone_invalid": "La zona horaria no es válida",
+  "recurring.start_date_invalid": "La fecha de inicio debe tener el formato AAAA-MM-DD",
+  "recurring.end_date_invalid": "La fecha de fin debe tener el formato AAAA-MM-DD y no ser anterior a la de inicio",
+  "recurring.billing_email_missing": "El cliente \"{name}\" no tiene correo de facturación, por lo que no se pueden enviar facturas automáticamente"
 }

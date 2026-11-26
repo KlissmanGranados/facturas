@@ -96,7 +96,7 @@ pub fn weekday_name(weekday: Weekday) -> &'static str {
     }
 }
 
-fn parse_weekday(name: &str) -> Option<Weekday> {
+pub fn parse_weekday(name: &str) -> Option<Weekday> {
     [
         Weekday::Mon,
         Weekday::Tue,

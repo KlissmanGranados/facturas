@@ -12,9 +12,10 @@ use facturas_backend::application::ports::{
     ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRepository, InvoiceView,
     IssuedToken, LinkCheck, Mailer, MailerFactory, MfaTokenClaims, NewEmailCode, NewSession,
     NewUserRecord, PasswordHasher, PdfTextExtractor, RateProvider, ReconciliationRepository,
-    SecretSealer, SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository,
-    StatementRepository, StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService,
-    UploadSource, UserCredentials, UserRepository, WithholdingRepository,
+    RecurringInvoiceRepository, SecretSealer, SecurityRecord, SecurityRepository,
+    SessionRepository, SettingsRepository, StatementRepository, StoredEmailCode, StoredSession,
+    TaxRepository, TokenClaims, TokenService, UploadSource, UserCredentials, UserRepository,
+    WithholdingRepository,
 };
 use facturas_backend::application::{Ports, Services};
 use facturas_backend::domain::access::Grant;
@@ -34,6 +35,7 @@ use facturas_backend::domain::invoice::{
 };
 use facturas_backend::domain::mfa::EmailPurpose;
 use facturas_backend::domain::reconciliation::InvoiceBankLink;
+use facturas_backend::domain::recurring::{NewRun, RecurringDraft, RecurringInvoice, RecurringRun};
 use facturas_backend::domain::settings::Settings;
 use facturas_backend::domain::smtp::StoredAccountSmtp;
 use facturas_backend::domain::statement::{
@@ -133,6 +135,92 @@ impl AccountSmtpRepository for NoSmtp {
     }
 
     async fn delete(&self, _account_id: i64) -> DomainResult<()> {
+        Ok(())
+    }
+}
+
+/// No recurring invoices: these tests do not use them (the templates run
+/// against Postgres in the HTTP and repository tests).
+pub struct NoRecurring;
+
+#[async_trait]
+impl RecurringInvoiceRepository for NoRecurring {
+    async fn list(&self, _: i64, _: Option<i64>) -> DomainResult<Vec<RecurringInvoice>> {
+        Ok(Vec::new())
+    }
+
+    async fn find(&self, _: i64, _: i64) -> DomainResult<Option<RecurringInvoice>> {
+        Ok(None)
+    }
+
+    async fn create(
+        &self,
+        _: i64,
+        _: &RecurringDraft,
+        _: Option<DateTime<Utc>>,
+    ) -> DomainResult<RecurringInvoice> {
+        unreachable!("recurring invoices are not used by these tests")
+    }
+
+    async fn update(
+        &self,
+        _: i64,
+        _: i64,
+        _: &RecurringDraft,
+        _: Option<DateTime<Utc>>,
+    ) -> DomainResult<Option<RecurringInvoice>> {
+        Ok(None)
+    }
+
+    async fn delete(&self, _: i64, _: i64) -> DomainResult<bool> {
+        Ok(false)
+    }
+
+    async fn set_active(
+        &self,
+        _: i64,
+        _: i64,
+        _: bool,
+        _: Option<DateTime<Utc>>,
+    ) -> DomainResult<Option<RecurringInvoice>> {
+        Ok(None)
+    }
+
+    async fn set_auto_send(
+        &self,
+        _: i64,
+        _: i64,
+        _: bool,
+    ) -> DomainResult<Option<RecurringInvoice>> {
+        Ok(None)
+    }
+
+    async fn list_runs(&self, _: i64, _: i64, _: i64) -> DomainResult<Vec<RecurringRun>> {
+        Ok(Vec::new())
+    }
+
+    async fn claim_due(
+        &self,
+        _: DateTime<Utc>,
+        _: DateTime<Utc>,
+    ) -> DomainResult<Option<RecurringInvoice>> {
+        Ok(None)
+    }
+
+    async fn record_run(&self, _: &NewRun) -> DomainResult<Option<RecurringRun>> {
+        Ok(None)
+    }
+
+    async fn set_run_email_status(&self, _: i64, _: &str) -> DomainResult<()> {
+        Ok(())
+    }
+
+    async fn advance(
+        &self,
+        _: i64,
+        _: Option<DateTime<Utc>>,
+        _: Option<DateTime<Utc>>,
+    ) -> DomainResult<()> {
         Ok(())
     }
 }
@@ -391,6 +479,7 @@ impl Memory {
             bank_accounts: Arc::new(NoBank),
             statements: Arc::new(NoBank),
             reconciliation: Arc::new(NoBank),
+            recurring: Arc::new(NoRecurring),
             pdf_text: Arc::new(NoBank),
             bcv_rates: Arc::new(NoRates),
             frankfurter_rates: Arc::new(NoRates),
@@ -729,6 +818,7 @@ fn view(state: &State, owner: i64, invoice: &Invoice) -> InvoiceView {
         client_document_type: client.document_type,
         client_document_number: client.document_number,
         attachment_count: i64::try_from(attachments).unwrap(),
+        recurring_invoice_id: None,
         email: state
             .emails
             .get(&(owner, invoice.id))

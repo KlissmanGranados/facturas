@@ -1,0 +1,36 @@
+meta {
+  name: Enable or disable automatic sending
+  type: http
+  seq: 7
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/recurring-invoices/{{recurringInvoiceId}}/auto-send
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "auto_send": true
+  }
+}
+
+docs {
+  Turns the automatic email of each generated invoice on or off (off by default). Owner only.
+
+  - `200` template.
+  - `403 access.read_only` for readers.
+  - `404 recurring.not_found`.
+  - `422 recurring.billing_email_missing` when enabling for a client without a billing email.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

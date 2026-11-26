@@ -10,6 +10,7 @@ pub mod exports;
 pub mod grants;
 pub mod invoices;
 pub mod reconciliation;
+pub mod recurring;
 pub mod security;
 pub mod sessions;
 pub mod settings;
@@ -58,6 +59,7 @@ pub struct PostgresRepositories {
     pub bank_accounts: Arc<bank_accounts::PgBankAccountRepository>,
     pub statements: Arc<statements::PgStatementRepository>,
     pub reconciliation: Arc<reconciliation::PgReconciliationRepository>,
+    pub recurring: Arc<recurring::PgRecurringInvoiceRepository>,
 }
 
 impl PostgresRepositories {
@@ -82,6 +84,7 @@ impl PostgresRepositories {
             reconciliation: Arc::new(reconciliation::PgReconciliationRepository::new(
                 pool.clone(),
             )),
+            recurring: Arc::new(recurring::PgRecurringInvoiceRepository::new(pool.clone())),
             statements: Arc::new(statements::PgStatementRepository::new(pool)),
         }
     }

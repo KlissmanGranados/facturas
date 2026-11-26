@@ -537,6 +537,7 @@ mod tests {
                     client_document_type: "RIF".into(),
                     client_document_number: "J-1".into(),
                     attachment_count: i64::try_from(files.len()).unwrap(),
+                    recurring_invoice_id: None,
                     email: Default::default(),
                 },
                 client: None,

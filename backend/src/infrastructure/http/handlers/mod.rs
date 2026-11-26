@@ -8,6 +8,7 @@ pub mod exchange_rates;
 pub mod exports;
 pub mod health;
 pub mod invoices;
+pub mod recurring;
 pub mod security;
 pub mod settings;
 pub mod smtp;

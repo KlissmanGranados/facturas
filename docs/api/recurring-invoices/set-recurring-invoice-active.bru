@@ -1,0 +1,35 @@
+meta {
+  name: Pause or resume recurring invoice
+  type: http
+  seq: 6
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/recurring-invoices/{{recurringInvoiceId}}/active
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "active": false
+  }
+}
+
+docs {
+  Pauses (`false`) or resumes (`true`) generation. Pausing clears `next_run_at`; resuming schedules from now, the periods missed while paused are not generated. Owner only.
+
+  - `200` template.
+  - `403 access.read_only` for readers.
+  - `404 recurring.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

@@ -1,0 +1,28 @@
+meta {
+  name: Get recurring invoice
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/recurring-invoices/{{recurringInvoiceId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  One template. Readable by readers.
+
+  - `200` template.
+  - `404 recurring.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

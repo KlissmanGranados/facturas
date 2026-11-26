@@ -14,6 +14,7 @@ pub mod mfa;
 pub mod notifications;
 pub mod ports;
 pub mod reconciliation;
+pub mod recurring;
 pub mod settings;
 pub mod smtp;
 pub mod statement_imports;
@@ -43,10 +44,12 @@ use ports::{
     ExchangeRateRepository, ExportArchiver, ExportQueue, ExportRepository, FileStorage,
     GrantRepository, HostResolver, InvoiceRenderer, InvoiceRepository, Mailer, MailerFactory,
     PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider, ReconciliationRepository,
-    SecretSealer, SecurityRepository, SessionRepository, SettingsRepository, StatementRepository,
-    TaxRepository, TokenService, TotpEngine, UserRepository, WithholdingRepository,
+    RecurringInvoiceRepository, SecretSealer, SecurityRepository, SessionRepository,
+    SettingsRepository, StatementRepository, TaxRepository, TokenService, TotpEngine,
+    UserRepository, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
+use recurring::RecurringInvoiceService;
 use settings::SettingsService;
 use smtp::SmtpService;
 use statement_imports::StatementImportService;
@@ -84,6 +87,7 @@ pub struct Ports {
     pub bank_accounts: Arc<dyn BankAccountRepository>,
     pub statements: Arc<dyn StatementRepository>,
     pub reconciliation: Arc<dyn ReconciliationRepository>,
+    pub recurring: Arc<dyn RecurringInvoiceRepository>,
     pub pdf_text: Arc<dyn PdfTextExtractor>,
     pub bcv_rates: Arc<dyn RateProvider>,
     pub frankfurter_rates: Arc<dyn RateProvider>,
@@ -122,6 +126,7 @@ pub struct Services {
     pub statement_imports: StatementImportService,
     pub bank_movements: BankMovementService,
     pub reconciliation: ReconciliationService,
+    pub recurring: RecurringInvoiceService,
 }
 
 impl Services {
@@ -237,6 +242,14 @@ impl Services {
                 access.clone(),
                 ports.invoices.clone(),
                 ports.reconciliation.clone(),
+            ),
+            recurring: RecurringInvoiceService::new(
+                access.clone(),
+                ports.recurring.clone(),
+                ports.clients.clone(),
+                ports.taxes.clone(),
+                ports.withholdings.clone(),
+                ports.clock.clone(),
             ),
             access,
         }

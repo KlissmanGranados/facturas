@@ -390,21 +390,24 @@ impl DisplayTotals {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct InvoiceItemInput {
     pub description: String,
     pub quantity: f64,
     pub unit_price: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct InvoiceTaxInput {
     pub tax_id: Option<i64>,
     pub name: String,
     pub rate: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct InvoiceWithholdingInput {
     pub withholding_id: Option<i64>,
     pub name: String,
@@ -447,6 +450,8 @@ pub struct InvoiceDraft {
     pub items: Vec<InvoiceItem>,
     pub taxes: Vec<InvoiceTax>,
     pub withholdings: Vec<InvoiceWithholding>,
+    /// The recurring template that generates this invoice, if any.
+    pub recurring_invoice_id: Option<i64>,
 }
 
 impl InvoiceDraft {
@@ -607,6 +612,7 @@ impl InvoiceInput {
             items,
             taxes,
             withholdings,
+            recurring_invoice_id: None,
         })
     }
 }

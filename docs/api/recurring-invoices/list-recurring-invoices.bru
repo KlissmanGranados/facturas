@@ -1,0 +1,28 @@
+meta {
+  name: List recurring invoices
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/recurring-invoices?client_id=
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Recurring invoice templates of the account, optionally of one client (`client_id` query). Readable by readers.
+
+  - `200` array of templates (fields below), each with `next_run_at` (null while paused or past `end_date`), `last_run_at`, `active` and `auto_send`.
+  - `403 access.denied` without access to the account.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

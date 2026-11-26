@@ -1,0 +1,55 @@
+meta {
+  name: Create recurring invoice
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/recurring-invoices
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "client_id": 1,
+    "name": "Monthly retainer",
+    "notes": "Thanks for your business",
+    "currency_code": "USD",
+    "currency_symbol": "$",
+    "rate_currency_code": "VES",
+    "rate_currency_symbol": "Bs",
+    "items": [{ "description": "Service", "quantity": 1, "unit_price": 100 }],
+    "taxes": [{ "tax_id": null, "name": "IVA", "rate": 16 }],
+    "withholdings": [],
+    "frequency": "monthly",
+    "day_of_month": 31,
+    "time": "08:00",
+    "timezone": "America/Caracas",
+    "start_date": "2026-12-01",
+    "end_date": null,
+    "active": true,
+    "auto_send": false
+  }
+}
+
+docs {
+  Creates a template issued as `PENDIENTE` invoices on a schedule. Owner only. `next_run_at` is the first run at or after `start_date` at `time` (never in the past).
+
+  Template fields: `client_id`, `name`, the invoice content (`notes`, `currency_code`, `currency_symbol`, `rate_currency_code`, `rate_currency_symbol`, `items`, `taxes`, `withholdings`, validated by the same rules as an invoice; the exchange rate is not stored, it is taken when each invoice is generated) and the schedule: `frequency` (`weekly` with `weekday` `monday`..`sunday`, `biweekly` every 14 days counted from `start_date`, or `monthly` with `day_of_month` 1..31, a shorter month runs on its last day), `time` (`HH:MM`, local), `timezone` (IANA name), `start_date` (`YYYY-MM-DD`) and an optional `end_date`. `active` (default `true`) and `auto_send` (default `false`) are flags.
+
+  - `201` template.
+  - `403 access.read_only` for readers.
+  - `422 invoice.client_invalid` (client not in the account), `invoice.items_required`, `invoice.tax_invalid` and the other invoice content rules; `recurring.name_required`, `recurring.frequency_invalid`, `recurring.weekday_invalid`, `recurring.day_of_month_invalid`, `recurring.time_invalid`, `recurring.timezone_invalid`, `recurring.start_date_invalid`, `recurring.end_date_invalid`.
+  - `422 recurring.billing_email_missing` when `auto_send` is true and the client has no billing email.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

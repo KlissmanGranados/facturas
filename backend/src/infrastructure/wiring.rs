@@ -106,6 +106,7 @@ pub fn postgres_services(
         bank_accounts: repositories.bank_accounts,
         statements: repositories.statements,
         reconciliation: repositories.reconciliation,
+        recurring: repositories.recurring,
         pdf_text,
         bcv_rates: rates.bcv,
         frankfurter_rates: rates.frankfurter,

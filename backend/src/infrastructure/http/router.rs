@@ -15,17 +15,19 @@ use tower_http::trace::TraceLayer;
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
     accounts, attachments, auth, backups, banks, clients, exchange_rates, exports, health,
-    invoices, security, settings, smtp, taxes, users, withholdings,
+    invoices, recurring, security, settings, smtp, taxes, users, withholdings,
 };
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENTS, BACKUP, BACKUP_DOWNLOAD, BACKUPS,
     BACKUPS_SETTINGS, BANK_ACCOUNT, BANK_ACCOUNT_STATEMENTS, BANK_ACCOUNTS, BANK_MOVEMENT,
     BANK_MOVEMENTS, CLIENT, CLIENTS, EXCHANGE_RATE_SUGGESTION, EXPORT, EXPORT_DOWNLOAD, EXPORTS,
-    HEALTH, INVOICE, INVOICE_BANK_LINK, INVOICE_BANK_LINKS, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER,
-    INVOICE_EMAIL, INVOICE_PDF, INVOICE_STATUS, INVOICES, INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL,
-    LOGIN_MFA_RECOVER, LOGOUT, ME, MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE,
-    MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP, REFRESH, SETTINGS, SMTP, SMTP_TEST,
-    STATEMENT, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
+    HEALTH, INVOICE, INVOICE_BANK_LINK, INVOICE_BANK_LINKS, INVOICE_EMAIL, INVOICE_LAST_RATE,
+    INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS, INVOICES, INVOICES_EXPORT, LOGIN, LOGIN_MFA,
+    LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, ME, MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS,
+    MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP, RECURRING_INVOICE,
+    RECURRING_INVOICE_ACTIVE, RECURRING_INVOICE_AUTO_SEND, RECURRING_INVOICE_RUNS,
+    RECURRING_INVOICES, REFRESH, SETTINGS, SMTP, SMTP_TEST, STATEMENT, TAX, TAXES, USERS,
+    WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -107,6 +109,19 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
             WITHHOLDING,
             put(withholdings::update).delete(withholdings::delete),
         )
+        .route(
+            RECURRING_INVOICES,
+            get(recurring::list).post(recurring::create),
+        )
+        .route(
+            RECURRING_INVOICE,
+            get(recurring::get)
+                .put(recurring::update)
+                .delete(recurring::delete),
+        )
+        .route(RECURRING_INVOICE_ACTIVE, put(recurring::set_active))
+        .route(RECURRING_INVOICE_AUTO_SEND, put(recurring::set_auto_send))
+        .route(RECURRING_INVOICE_RUNS, get(recurring::runs))
         .route(INVOICES, get(invoices::list).post(invoices::create))
         .route(INVOICE_NEXT_NUMBER, get(invoices::next_number))
         .route(INVOICE_LAST_RATE, get(invoices::last_rate))

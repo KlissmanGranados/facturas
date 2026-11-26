@@ -19,7 +19,7 @@ auth:bearer {
 }
 
 docs {
-  One invoice with items, taxes and computed totals (every line rounded to cents before summing). The response includes `direction` (`issued` or `received`).
+  One invoice with items, taxes and computed totals (every line rounded to cents before summing). The response includes `direction` (`issued` or `received`) and `recurring_invoice_id`: the id of the recurring template that generated it (shown as "Automática"), `null` for invoices created by hand.
 
   - `200 Invoice`; `404 invoice.not_found`.
 

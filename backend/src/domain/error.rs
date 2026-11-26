@@ -158,6 +158,16 @@ pub enum ErrorCode {
     InvoiceEmailVoided,
     InvoiceAlreadyEmailed,
     InvoiceEmailInProgress,
+    RecurringNotFound,
+    RecurringNameRequired,
+    RecurringFrequencyInvalid,
+    RecurringWeekdayInvalid,
+    RecurringDayOfMonthInvalid,
+    RecurringTimeInvalid,
+    RecurringTimezoneInvalid,
+    RecurringStartDateInvalid,
+    RecurringEndDateInvalid,
+    RecurringBillingEmailMissing,
     EmailCodeInvalid,
     MfaCodeInvalid,
     MfaPasswordInvalid,
@@ -308,6 +318,16 @@ impl ErrorCode {
             Self::InvoiceEmailVoided => "invoice.email_voided",
             Self::InvoiceAlreadyEmailed => "invoice.already_emailed",
             Self::InvoiceEmailInProgress => "invoice.email_in_progress",
+            Self::RecurringNotFound => "recurring.not_found",
+            Self::RecurringNameRequired => "recurring.name_required",
+            Self::RecurringFrequencyInvalid => "recurring.frequency_invalid",
+            Self::RecurringWeekdayInvalid => "recurring.weekday_invalid",
+            Self::RecurringDayOfMonthInvalid => "recurring.day_of_month_invalid",
+            Self::RecurringTimeInvalid => "recurring.time_invalid",
+            Self::RecurringTimezoneInvalid => "recurring.timezone_invalid",
+            Self::RecurringStartDateInvalid => "recurring.start_date_invalid",
+            Self::RecurringEndDateInvalid => "recurring.end_date_invalid",
+            Self::RecurringBillingEmailMissing => "recurring.billing_email_missing",
             Self::EmailCodeInvalid => "email.code_invalid",
             Self::MfaCodeInvalid => "mfa.code_invalid",
             Self::MfaPasswordInvalid => "mfa.password_invalid",
@@ -344,6 +364,7 @@ impl ErrorCode {
             | Self::AttachmentNotFound
             | Self::ExportNotFound
             | Self::BackupNotFound
+            | Self::RecurringNotFound
             | Self::BankAccountNotFound
             | Self::StatementNotFound
             | Self::BankMovementNotFound
@@ -442,6 +463,15 @@ impl ErrorCode {
             | Self::SmtpHostNotAllowed
             | Self::SmtpPasswordRequired
             | Self::InvoiceBillingEmailMissing
+            | Self::RecurringNameRequired
+            | Self::RecurringFrequencyInvalid
+            | Self::RecurringWeekdayInvalid
+            | Self::RecurringDayOfMonthInvalid
+            | Self::RecurringTimeInvalid
+            | Self::RecurringTimezoneInvalid
+            | Self::RecurringStartDateInvalid
+            | Self::RecurringEndDateInvalid
+            | Self::RecurringBillingEmailMissing
             | Self::InvoiceEmailNotIssued
             | Self::InvoiceEmailVoided
             | Self::EmailCodeInvalid

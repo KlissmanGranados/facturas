@@ -1,0 +1,326 @@
+//! Recurring invoice templates against Postgres: the claim, the run history
+//! and its uniqueness, and the link from generated invoices.
+
+use std::sync::Arc;
+
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use facturas_backend::application::ports::{InvoiceRepository, RecurringInvoiceRepository};
+use facturas_backend::domain::error::DomainResult;
+use facturas_backend::domain::invoice::{InvoiceInput, InvoiceItemInput};
+use facturas_backend::domain::recurring::{NewRun, RecurringInput, RecurringInvoice, RunStatus};
+use facturas_backend::infrastructure::postgres::invoices::PgInvoiceRepository;
+use facturas_backend::infrastructure::postgres::recurring::PgRecurringInvoiceRepository;
+use facturas_backend::infrastructure::postgres::{connect, migrate};
+use sqlx::PgPool;
+
+const TEST_DATABASE_URL: &str = "TEST_DATABASE_URL";
+
+/// A fresh, migrated database so the claim never meets another test's rows.
+async fn fresh_database() -> Option<(PgPool, PgPool, String)> {
+    let Ok(url) = std::env::var(TEST_DATABASE_URL) else {
+        eprintln!("skipping Postgres recurring test: {TEST_DATABASE_URL} is not set");
+        return None;
+    };
+    let admin = connect(&url, 2).await.expect("test database");
+    let name = format!("recurring_{}", uuid::Uuid::new_v4().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+        .execute(&admin)
+        .await
+        .expect("create database");
+    let (base, _) = url.rsplit_once('/').expect("database url");
+    let pool = connect(&format!("{base}/{name}"), 4)
+        .await
+        .expect("fresh database");
+    migrate(&pool).await.expect("migrations");
+    Some((admin, pool, name))
+}
+
+async fn drop_database(admin: PgPool, pool: PgPool, name: &str) {
+    pool.close().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE {name} WITH (FORCE)"
+    )))
+    .execute(&admin)
+    .await
+    .expect("drop database");
+}
+
+fn at(day: u32, hour: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, day, hour, 0, 0).unwrap()
+}
+
+async fn user_with_client(pool: &PgPool, username: &str) -> (i64, i64) {
+    let user_id: i64 = sqlx::query_scalar(
+        "INSERT INTO users (username, display_name, password_hash, role) \
+         VALUES ($1, $1, 'x', 'user') RETURNING id",
+    )
+    .bind(username)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let client_id: i64 = sqlx::query_scalar(
+        "INSERT INTO clients (owner_id, name, document_type, document_number) \
+         VALUES ($1, 'Acme', 'RIF', 'J-1') RETURNING id",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    (user_id, client_id)
+}
+
+fn input(client_id: i64) -> RecurringInput {
+    RecurringInput {
+        client_id,
+        name: "Retainer".into(),
+        currency_code: "USD".into(),
+        currency_symbol: "$".into(),
+        rate_currency_code: "VES".into(),
+        rate_currency_symbol: "Bs".into(),
+        items: vec![InvoiceItemInput {
+            description: "Service".into(),
+            quantity: 1.0,
+            unit_price: 100.0,
+        }],
+        frequency: "monthly".into(),
+        day_of_month: Some(1),
+        time: "08:00".into(),
+        timezone: "UTC".into(),
+        start_date: "2026-01-01".into(),
+        active: true,
+        ..RecurringInput::default()
+    }
+}
+
+async fn create(
+    repo: &PgRecurringInvoiceRepository,
+    owner: i64,
+    client: i64,
+    active: bool,
+    next: Option<DateTime<Utc>>,
+) -> RecurringInvoice {
+    let mut value = input(client);
+    value.active = active;
+    let draft = value.prepare(true).unwrap();
+    repo.create(owner, &draft, next).await.unwrap()
+}
+
+fn run(recurring_id: i64, period: &str) -> NewRun {
+    NewRun {
+        recurring_id,
+        period_key: period.into(),
+        scheduled_for: at(1, 8),
+        status: RunStatus::Failed,
+        invoice_id: None,
+        error: Some("rate missing".into()),
+        email_status: None,
+    }
+}
+
+#[tokio::test]
+async fn a_template_round_trips_through_storage() {
+    let Some((admin, pool, name)) = fresh_database().await else {
+        return;
+    };
+    let (owner, client) = user_with_client(&pool, "boss").await;
+    let repo = PgRecurringInvoiceRepository::new(pool.clone());
+    let stored = create(&repo, owner, client, true, Some(at(1, 8))).await;
+    assert_eq!(stored.account_id, owner);
+    assert!(stored.active);
+    assert!(!stored.auto_send);
+    assert_eq!(stored.template.currency_code, "USD");
+    assert_eq!(stored.template.items[0].description, "Service");
+    assert_eq!(stored.next_run_at, Some(at(1, 8)));
+    assert_eq!(
+        repo.find(owner, stored.id).await.unwrap(),
+        Some(stored.clone())
+    );
+    assert_eq!(repo.list(owner, Some(client)).await.unwrap().len(), 1);
+    assert!(repo.list(owner, Some(client + 1)).await.unwrap().is_empty());
+    // Scoped to the account.
+    let (other, _) = user_with_client(&pool, "other").await;
+    assert_eq!(repo.find(other, stored.id).await.unwrap(), None);
+    assert!(!repo.delete(other, stored.id).await.unwrap());
+    assert!(repo.delete(owner, stored.id).await.unwrap());
+    drop_database(admin, pool, &name).await;
+}
+
+#[tokio::test]
+async fn claim_due_returns_a_due_template_once_while_leased() {
+    let Some((admin, pool, name)) = fresh_database().await else {
+        return;
+    };
+    let (owner, client) = user_with_client(&pool, "boss").await;
+    let repo = Arc::new(PgRecurringInvoiceRepository::new(pool.clone()));
+    let due = create(&repo, owner, client, true, Some(at(1, 8))).await;
+    let _later = create(&repo, owner, client, true, Some(at(5, 8))).await;
+    let _paused = create(&repo, owner, client, false, Some(at(1, 8))).await;
+    let _never = create(&repo, owner, client, true, None).await;
+
+    let now = at(2, 0);
+    let claimed = repo.claim_due(now, now + Duration::hours(1)).await.unwrap();
+    assert_eq!(claimed.map(|template| template.id), Some(due.id));
+    // Leased: nothing else is due, and the same one is not handed out again.
+    assert!(
+        repo.claim_due(now, now + Duration::hours(1))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // A lapsed lease no longer blocks.
+    let after = now + Duration::hours(2);
+    let again = repo
+        .claim_due(after, after + Duration::hours(1))
+        .await
+        .unwrap();
+    assert_eq!(again.map(|template| template.id), Some(due.id));
+
+    // Advancing releases the lease and moves the next run out of reach.
+    repo.advance(due.id, Some(at(20, 8)), Some(at(1, 8)))
+        .await
+        .unwrap();
+    assert!(
+        repo.claim_due(after, after + Duration::hours(1))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let advanced = repo.find(owner, due.id).await.unwrap().unwrap();
+    assert_eq!(advanced.next_run_at, Some(at(20, 8)));
+    assert_eq!(advanced.last_run_at, Some(at(1, 8)));
+    drop_database(admin, pool, &name).await;
+}
+
+#[tokio::test]
+async fn concurrent_claims_hand_a_template_to_one_caller() {
+    let Some((admin, pool, name)) = fresh_database().await else {
+        return;
+    };
+    let (owner, client) = user_with_client(&pool, "boss").await;
+    let repo = Arc::new(PgRecurringInvoiceRepository::new(pool.clone()));
+    create(&repo, owner, client, true, Some(at(1, 8))).await;
+    let now = at(2, 0);
+    let claims: Vec<DomainResult<Option<RecurringInvoice>>> =
+        futures_util::future::join_all((0..4).map(|_| {
+            let repo = repo.clone();
+            async move { repo.claim_due(now, now + Duration::hours(1)).await }
+        }))
+        .await;
+    let won = claims
+        .into_iter()
+        .filter(|claim| claim.as_ref().unwrap().is_some())
+        .count();
+    assert_eq!(won, 1);
+    drop_database(admin, pool, &name).await;
+}
+
+#[tokio::test]
+async fn a_period_runs_once_and_the_history_lists_newest_first() {
+    let Some((admin, pool, name)) = fresh_database().await else {
+        return;
+    };
+    let (owner, client) = user_with_client(&pool, "boss").await;
+    let repo = PgRecurringInvoiceRepository::new(pool.clone());
+    let template = create(&repo, owner, client, true, Some(at(1, 8))).await;
+
+    let first = repo
+        .record_run(&run(template.id, "2026-12-01"))
+        .await
+        .unwrap()
+        .expect("first run of the period");
+    assert_eq!(first.status, RunStatus::Failed);
+    assert_eq!(first.error.as_deref(), Some("rate missing"));
+    // The same period again is rejected and writes nothing.
+    assert!(
+        repo.record_run(&NewRun {
+            status: RunStatus::Created,
+            error: None,
+            ..run(template.id, "2026-12-01")
+        })
+        .await
+        .unwrap()
+        .is_none()
+    );
+    let mut next = run(template.id, "2027-01-01");
+    next.scheduled_for = Utc.with_ymd_and_hms(2027, 1, 1, 8, 0, 0).unwrap();
+    let second = repo.record_run(&next).await.unwrap().expect("next period");
+    repo.set_run_email_status(second.id, "sent").await.unwrap();
+
+    let runs = repo.list_runs(owner, template.id, 10).await.unwrap();
+    assert_eq!(
+        runs.iter()
+            .map(|run| run.period_key.as_str())
+            .collect::<Vec<_>>(),
+        ["2027-01-01", "2026-12-01"]
+    );
+    assert_eq!(runs[0].email_status.as_deref(), Some("sent"));
+    assert_eq!(runs[1].status, RunStatus::Failed);
+    // Another account sees no history, and a limit trims it.
+    let (other, _) = user_with_client(&pool, "other").await;
+    assert!(
+        repo.list_runs(other, template.id, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        repo.list_runs(owner, template.id, 1).await.unwrap().len(),
+        1
+    );
+
+    // The runs go with the template.
+    repo.delete(owner, template.id).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM recurring_invoice_runs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    drop_database(admin, pool, &name).await;
+}
+
+#[tokio::test]
+async fn generated_invoices_point_at_their_template_until_it_is_deleted() {
+    let Some((admin, pool, name)) = fresh_database().await else {
+        return;
+    };
+    let (owner, client) = user_with_client(&pool, "boss").await;
+    let recurring = PgRecurringInvoiceRepository::new(pool.clone());
+    let invoices = PgInvoiceRepository::new(pool.clone());
+    let template = create(&recurring, owner, client, true, Some(at(1, 8))).await;
+
+    let mut draft = InvoiceInput {
+        invoice_number: "000001".into(),
+        date: "2026-12-01".into(),
+        ..template.template.to_input(
+            "000001".into(),
+            NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            client,
+            1.0,
+        )
+    }
+    .prepare(true)
+    .unwrap();
+    draft.recurring_invoice_id = Some(template.id);
+    let generated = invoices.create(owner, &draft).await.unwrap();
+    draft.invoice_number = "000002".into();
+    draft.recurring_invoice_id = None;
+    let manual = invoices.create(owner, &draft).await.unwrap();
+
+    let view = |id| invoices.find(owner, id);
+    assert_eq!(
+        view(generated).await.unwrap().unwrap().recurring_invoice_id,
+        Some(template.id)
+    );
+    assert_eq!(
+        view(manual).await.unwrap().unwrap().recurring_invoice_id,
+        None
+    );
+
+    // Deleting the template keeps the invoice, now unbadged.
+    recurring.delete(owner, template.id).await.unwrap();
+    assert_eq!(
+        view(generated).await.unwrap().unwrap().recurring_invoice_id,
+        None
+    );
+    drop_database(admin, pool, &name).await;
+}

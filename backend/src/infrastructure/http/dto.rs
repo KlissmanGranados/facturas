@@ -545,6 +545,8 @@ pub struct InvoiceDto {
     pub email_mode: Option<&'static str>,
     /// Last failed attempt; cleared once an email goes out.
     pub email_error: Option<String>,
+    /// The recurring template that generated the invoice ("Automática").
+    pub recurring_invoice_id: Option<i64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -680,6 +682,7 @@ impl From<InvoiceView> for InvoiceDto {
             emailed_to: view.email.emailed_to,
             email_mode: view.email.mode.map(EmailMode::as_str),
             email_error: view.email.error,
+            recurring_invoice_id: view.recurring_invoice_id,
         }
     }
 }

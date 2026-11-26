@@ -141,5 +141,15 @@
   "reconciliation.amount_mismatch": "The linked amount ({actual}) does not match the invoice amount due ({expected})",
   "reconciliation.currency_mismatch": "The invoice cannot be compared with the account currency ({currency})",
   "reconciliation.invoice_has_links": "The invoice has linked bank movements; unlink them before annulling it",
-  "reconciliation.link_not_found": "The movement is not linked to this invoice"
+  "reconciliation.link_not_found": "The movement is not linked to this invoice",
+  "recurring.not_found": "Recurring invoice not found",
+  "recurring.name_required": "The recurring invoice name is required",
+  "recurring.frequency_invalid": "The frequency must be weekly, biweekly or monthly",
+  "recurring.weekday_invalid": "The weekday must be monday, tuesday, wednesday, thursday, friday, saturday or sunday",
+  "recurring.day_of_month_invalid": "The day of the month must be between 1 and 31",
+  "recurring.time_invalid": "The time must use the HH:MM format",
+  "recurring.timezone_invalid": "The timezone is not valid",
+  "recurring.start_date_invalid": "The start date must use the YYYY-MM-DD format",
+  "recurring.end_date_invalid": "The end date must use the YYYY-MM-DD format and not be before the start date",
+  "recurring.billing_email_missing": "Client \"{name}\" has no billing email, so invoices cannot be sent automatically"
 }

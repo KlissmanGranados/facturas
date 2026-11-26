@@ -1,0 +1,29 @@
+meta {
+  name: Delete recurring invoice
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/recurring-invoices/{{recurringInvoiceId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes the template and its run history. Invoices it already generated stay, with `recurring_invoice_id` cleared. Owner only.
+
+  - `204` empty.
+  - `403 access.read_only` for readers.
+  - `404 recurring.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

@@ -18,6 +18,7 @@ use crate::domain::invoice::{
 };
 use crate::domain::mfa::EmailPurpose;
 use crate::domain::reconciliation::{InvoiceBankLink, LinkContext};
+use crate::domain::recurring::{NewRun, RecurringDraft, RecurringInvoice, RecurringRun};
 use crate::domain::settings::Settings;
 use crate::domain::smtp::{AccountSmtp, StoredAccountSmtp};
 use crate::domain::statement::{
@@ -49,6 +50,8 @@ pub struct InvoiceView {
     pub client_document_number: String,
     pub attachment_count: i64,
     pub email: InvoiceEmail,
+    /// The recurring template that generated the invoice, if any.
+    pub recurring_invoice_id: Option<i64>,
 }
 
 /// One invoice of an export job, with the attachments to copy from storage.
@@ -550,6 +553,73 @@ pub trait SecretSealer: Send + Sync {
     fn available(&self) -> bool;
     fn seal(&self, plain: &[u8]) -> DomainResult<Vec<u8>>;
     fn open(&self, sealed: &[u8]) -> DomainResult<Vec<u8>>;
+}
+
+/// Recurring invoice templates and their run history. Every method that takes
+/// an `owner_id` is scoped to that account; the claim methods are for the
+/// scheduler and work across accounts.
+#[async_trait]
+pub trait RecurringInvoiceRepository: Send + Sync {
+    async fn list(
+        &self,
+        owner_id: i64,
+        client_id: Option<i64>,
+    ) -> DomainResult<Vec<RecurringInvoice>>;
+    async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<RecurringInvoice>>;
+    async fn create(
+        &self,
+        owner_id: i64,
+        draft: &RecurringDraft,
+        next_run_at: Option<DateTime<Utc>>,
+    ) -> DomainResult<RecurringInvoice>;
+    async fn update(
+        &self,
+        owner_id: i64,
+        id: i64,
+        draft: &RecurringDraft,
+        next_run_at: Option<DateTime<Utc>>,
+    ) -> DomainResult<Option<RecurringInvoice>>;
+    async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<bool>;
+    /// Pauses or resumes; `next_run_at` is the already computed next run.
+    async fn set_active(
+        &self,
+        owner_id: i64,
+        id: i64,
+        active: bool,
+        next_run_at: Option<DateTime<Utc>>,
+    ) -> DomainResult<Option<RecurringInvoice>>;
+    async fn set_auto_send(
+        &self,
+        owner_id: i64,
+        id: i64,
+        auto_send: bool,
+    ) -> DomainResult<Option<RecurringInvoice>>;
+    /// Newest first, at most `limit`.
+    async fn list_runs(
+        &self,
+        owner_id: i64,
+        id: i64,
+        limit: i64,
+    ) -> DomainResult<Vec<RecurringRun>>;
+    /// Atomically takes one active template due at `now` that no live lease
+    /// holds, leasing it until `lease_until`.
+    async fn claim_due(
+        &self,
+        now: DateTime<Utc>,
+        lease_until: DateTime<Utc>,
+    ) -> DomainResult<Option<RecurringInvoice>>;
+    /// Records the outcome of a period; `None` when that period of the
+    /// template already has a run (nothing is written).
+    async fn record_run(&self, run: &NewRun) -> DomainResult<Option<RecurringRun>>;
+    /// Stores how the automatic email of a run's invoice went.
+    async fn set_run_email_status(&self, run_id: i64, email_status: &str) -> DomainResult<()>;
+    /// Sets the next run, stamps the last one and releases the lease.
+    async fn advance(
+        &self,
+        id: i64,
+        next_run_at: Option<DateTime<Utc>>,
+        last_run_at: Option<DateTime<Utc>>,
+    ) -> DomainResult<()>;
 }
 
 /// Per-account outgoing mail settings. The password only travels sealed.

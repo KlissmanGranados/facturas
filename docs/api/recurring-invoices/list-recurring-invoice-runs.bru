@@ -1,0 +1,28 @@
+meta {
+  name: List recurring invoice runs
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/recurring-invoices/{{recurringInvoiceId}}/runs
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Run history of a template, newest first (at most 100). Each run has `period_key` (the scheduled local date), `scheduled_for`, `status` (`created`, `failed` or `skipped`), `invoice_id` (null when none was created), `error`, `email_status` (null when no email was attempted) and `created_at`. Readable by readers.
+
+  - `200` array of runs.
+  - `404 recurring.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

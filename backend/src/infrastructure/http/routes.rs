@@ -27,6 +27,12 @@ pub const TAXES: &str = "/accounts/{account_id}/taxes";
 pub const TAX: &str = "/accounts/{account_id}/taxes/{id}";
 pub const WITHHOLDINGS: &str = "/accounts/{account_id}/withholdings";
 pub const WITHHOLDING: &str = "/accounts/{account_id}/withholdings/{id}";
+pub const RECURRING_INVOICES: &str = "/accounts/{account_id}/recurring-invoices";
+pub const RECURRING_INVOICE: &str = "/accounts/{account_id}/recurring-invoices/{id}";
+pub const RECURRING_INVOICE_ACTIVE: &str = "/accounts/{account_id}/recurring-invoices/{id}/active";
+pub const RECURRING_INVOICE_AUTO_SEND: &str =
+    "/accounts/{account_id}/recurring-invoices/{id}/auto-send";
+pub const RECURRING_INVOICE_RUNS: &str = "/accounts/{account_id}/recurring-invoices/{id}/runs";
 pub const INVOICES: &str = "/accounts/{account_id}/invoices";
 pub const INVOICE_NEXT_NUMBER: &str = "/accounts/{account_id}/invoices/next-number";
 pub const INVOICE_LAST_RATE: &str = "/accounts/{account_id}/invoices/last-rate";
