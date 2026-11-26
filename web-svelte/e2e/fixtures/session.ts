@@ -28,6 +28,8 @@ function resolve(path: string, params: URLSearchParams): unknown {
 	switch (resource) {
 		case 'settings':
 			return data.SETTINGS;
+		case 'smtp':
+			return data.SMTP;
 		case 'clients':
 			return data.CLIENTS;
 		case 'taxes':
@@ -77,6 +79,8 @@ export async function mockApi(page: Page): Promise<void> {
 		if (request.method() === 'PUT' && url.pathname.endsWith('/send-by-email')) {
 			return json(route, { ...data.ATTACHMENT, send_by_email: request.postDataJSON().send_by_email });
 		}
+		if (request.method() === 'POST' && url.pathname.endsWith('/smtp/microsoft/connect')) return json(route, data.MS_CONNECT);
+		if (request.method() === 'POST' && url.pathname.endsWith('/smtp/microsoft/poll')) return json(route, { status: 'pending', smtp: null, message: null });
 		if (url.pathname.endsWith('/auth/refresh')) return json(route, { token: 'e2e-token', expires_at: '2099-01-01T00:00:00Z', user: data.USER });
 		return json(route, {});
 	});

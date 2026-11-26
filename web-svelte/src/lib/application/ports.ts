@@ -24,6 +24,8 @@ import type {
 	Withholding,
 	User,
 	RateSuggestion,
+	MicrosoftConnectSession,
+	MicrosoftPollResult,
 	SmtpSettings,
 	SmtpTestRequest,
 	RecurringInvoice,
@@ -223,6 +225,11 @@ export interface SmtpPort {
 	deleteSmtp(accountId: number): Promise<void>;
 	/** Sends a test email; without `to` the server uses the actor's own address. */
 	sendSmtpTest(accountId: number, request?: SmtpTestRequest): Promise<void>;
+	/** Starts the Microsoft device-code sign-in for Outlook personal. */
+	connectMicrosoftSmtp(accountId: number): Promise<MicrosoftConnectSession>;
+	pollMicrosoftSmtp(accountId: number, sessionId: string): Promise<MicrosoftPollResult>;
+	/** Drops the Microsoft tokens and turns the account SMTP off. */
+	disconnectMicrosoftSmtp(accountId: number): Promise<void>;
 }
 
 /** Per-client recurring invoice templates, their run history and the manual "generate now". */

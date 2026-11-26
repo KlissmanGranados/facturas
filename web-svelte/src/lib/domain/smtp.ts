@@ -1,7 +1,10 @@
 import { isPlausibleEmail } from './client';
 
 export type SmtpTls = 'starttls' | 'tls' | 'none';
-export type SmtpProvider = 'gmail' | 'outlook' | 'custom';
+export type SmtpAuthMethod = 'password' | 'microsoft';
+export type SmtpOauthStatus = 'connected' | 'reconnect_required';
+/** `outlook` is Microsoft 365 (password); `outlook_personal` connects with the Microsoft sign-in. */
+export type SmtpProvider = 'gmail' | 'outlook' | 'outlook_personal' | 'custom';
 
 export const SMTP_TLS_MODES: SmtpTls[] = ['starttls', 'tls', 'none'];
 const MAX_PORT = 65535;
@@ -16,6 +19,13 @@ export interface SmtpSettings {
 	fromName: string;
 	enabled: boolean;
 	passwordSet: boolean;
+	authMethod: SmtpAuthMethod;
+	/** Read-only: the connected Microsoft mailbox. */
+	oauthEmail: string | null;
+	/** Read-only. */
+	oauthStatus: SmtpOauthStatus | null;
+	/** Read-only: whether the server has a Microsoft client id configured. */
+	microsoftAvailable: boolean;
 }
 
 interface SmtpPreset {
@@ -24,10 +34,11 @@ interface SmtpPreset {
 	tls: SmtpTls;
 }
 
-/** Both need an app password ("contraseña de aplicación"). */
+/** Gmail and Microsoft 365 need an app password; Outlook personal uses OAuth (fixed server). */
 export const SMTP_PRESETS: Record<Exclude<SmtpProvider, 'custom'>, SmtpPreset> = {
 	gmail: { host: 'smtp.gmail.com', port: 587, tls: 'starttls' },
-	outlook: { host: 'smtp.office365.com', port: 587, tls: 'starttls' }
+	outlook: { host: 'smtp.office365.com', port: 587, tls: 'starttls' },
+	outlook_personal: { host: 'smtp-mail.outlook.com', port: 587, tls: 'starttls' }
 };
 
 export function emptySmtp(): SmtpSettings {
@@ -39,7 +50,11 @@ export function emptySmtp(): SmtpSettings {
 		fromEmail: '',
 		fromName: '',
 		enabled: false,
-		passwordSet: false
+		passwordSet: false,
+		authMethod: 'password',
+		oauthEmail: null,
+		oauthStatus: null,
+		microsoftAvailable: false
 	};
 }
 
@@ -48,9 +63,11 @@ export function parseSmtpTls(value: string): SmtpTls {
 }
 
 /** The preset whose server the settings point at, else custom. */
-export function detectSmtpProvider(smtp: Pick<SmtpSettings, 'host' | 'port' | 'tls'>): SmtpProvider {
+export function detectSmtpProvider(smtp: Pick<SmtpSettings, 'host' | 'port' | 'tls'> & Partial<Pick<SmtpSettings, 'authMethod'>>): SmtpProvider {
+	if (smtp.authMethod === 'microsoft') return 'outlook_personal';
 	const host = smtp.host.trim().toLowerCase();
 	for (const [provider, preset] of Object.entries(SMTP_PRESETS)) {
+		if (provider === 'outlook_personal') continue;
 		if (host === preset.host && smtp.port === preset.port && smtp.tls === preset.tls) {
 			return provider as SmtpProvider;
 		}
@@ -119,4 +136,48 @@ export function smtpTestBody(request: SmtpTestRequest): SmtpTestRequest {
 	if (subject !== '') body.subject = subject;
 	if ((request.body ?? '').trim() !== '') body.body = request.body;
 	return body;
+}
+
+/** Device-code session started to connect a Microsoft mailbox. */
+export interface MicrosoftConnectSession {
+	sessionId: string;
+	userCode: string;
+	verificationUri: string;
+	/** RFC 3339. */
+	expiresAt: string;
+	/** Seconds between polls. */
+	interval: number;
+}
+
+export type MicrosoftPollStatus = 'pending' | 'connected' | 'expired' | 'declined' | 'failed';
+
+export interface MicrosoftPollResult {
+	status: MicrosoftPollStatus;
+	smtp: SmtpSettings | null;
+	message: string | null;
+}
+
+const DEFAULT_POLL_SECONDS = 5;
+
+/** Only a pending session is worth polling again. */
+export function isPollActive(status: MicrosoftPollStatus): boolean {
+	return status === 'pending';
+}
+
+/** Milliseconds between polls: the server interval, never faster than once a second. */
+export function microsoftPollDelayMs(intervalSeconds: number): number {
+	const seconds = Number.isFinite(intervalSeconds) ? intervalSeconds : DEFAULT_POLL_SECONDS;
+	return Math.max(1, seconds) * 1000;
+}
+
+/** Whole seconds until `expiresAt`, 0 when past or unparseable. */
+export function secondsLeft(expiresAt: string, nowMs: number): number {
+	const end = Date.parse(expiresAt);
+	return Number.isNaN(end) ? 0 : Math.max(0, Math.ceil((end - nowMs) / 1000));
+}
+
+/** `m:ss`. */
+export function formatCountdown(seconds: number): string {
+	const total = Math.max(0, Math.floor(seconds));
+	return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }

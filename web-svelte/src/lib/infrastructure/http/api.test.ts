@@ -432,9 +432,58 @@ describe('HttpApi smtp', () => {
 			fromEmail: 'me@gmail.com',
 			fromName: 'Me',
 			enabled: true,
-			passwordSet: true
+			passwordSet: true,
+			authMethod: 'password',
+			oauthEmail: null,
+			oauthStatus: null,
+			microsoftAvailable: false
 		});
 		expect('password' in smtp).toBe(false);
+	});
+
+	it('maps the microsoft fields and never sends them back', async () => {
+		const { calls, api } = fakeServer(200, {
+			...smtpDto,
+			auth_method: 'microsoft',
+			oauth_email: 'me@outlook.com',
+			oauth_status: 'reconnect_required',
+			microsoft_available: true
+		});
+		const smtp = await api.getSmtp(7);
+		expect([smtp.authMethod, smtp.oauthEmail, smtp.oauthStatus, smtp.microsoftAvailable]).toEqual(['microsoft', 'me@outlook.com', 'reconnect_required', true]);
+		await api.putSmtp(7, smtp, '');
+		for (const key of ['auth_method', 'oauth_email', 'oauth_status', 'microsoft_available', 'authMethod']) expect(calls[1].body).not.toHaveProperty(key);
+	});
+
+	it('connects, polls and disconnects the microsoft account', async () => {
+		const session = { session_id: 's1', user_code: 'ABCD1234', verification_uri: 'https://microsoft.com/devicelogin', expires_at: '2026-01-01T00:15:00Z', interval: 5 };
+		const connect = fakeServer(200, session);
+		expect(await connect.api.connectMicrosoftSmtp(7)).toEqual({
+			sessionId: 's1',
+			userCode: 'ABCD1234',
+			verificationUri: 'https://microsoft.com/devicelogin',
+			expiresAt: '2026-01-01T00:15:00Z',
+			interval: 5
+		});
+		expect(connect.calls[0].method).toBe('POST');
+		expect(connect.calls[0].url).toBe('http://h:8080/api/v1/accounts/7/smtp/microsoft/connect');
+
+		const poll = fakeServer(200, { status: 'connected', smtp: { ...smtpDto, auth_method: 'microsoft', oauth_email: 'me@outlook.com', oauth_status: 'connected', microsoft_available: true }, message: null });
+		const result = await poll.api.pollMicrosoftSmtp(7, 's1');
+		expect(poll.calls[0].method).toBe('POST');
+		expect(poll.calls[0].url).toBe('http://h:8080/api/v1/accounts/7/smtp/microsoft/poll');
+		expect(poll.calls[0].body).toEqual({ session_id: 's1' });
+		expect(result.status).toBe('connected');
+		expect(result.smtp?.oauthEmail).toBe('me@outlook.com');
+		expect(result.message).toBeNull();
+
+		const pending = fakeServer(200, { status: 'pending', smtp: null, message: null });
+		expect(await pending.api.pollMicrosoftSmtp(7, 's1')).toEqual({ status: 'pending', smtp: null, message: null });
+
+		const gone = fakeServer(204, '');
+		await gone.api.disconnectMicrosoftSmtp(7);
+		expect(gone.calls[0].method).toBe('DELETE');
+		expect(gone.calls[0].url).toBe('http://h:8080/api/v1/accounts/7/smtp/microsoft');
 	});
 
 	it('sends the password only when one was typed', async () => {

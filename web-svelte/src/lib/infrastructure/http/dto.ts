@@ -22,6 +22,9 @@ import {
 	type RateSuggestion,
 	RATE_UNAVAILABLE,
 	type Grant,
+	type MicrosoftConnectSession,
+	type MicrosoftPollResult,
+	type MicrosoftPollStatus,
 	type SmtpSettings,
 	type Invoice,
 	type InvoiceItem,
@@ -110,6 +113,25 @@ export interface SmtpDto {
 	from_name?: string;
 	enabled: boolean;
 	password_set?: boolean;
+	/** Response only. */
+	auth_method?: string;
+	oauth_email?: string | null;
+	oauth_status?: string | null;
+	microsoft_available?: boolean;
+}
+
+export interface MicrosoftConnectDto {
+	session_id: string;
+	user_code: string;
+	verification_uri: string;
+	expires_at: string;
+	interval: number;
+}
+
+export interface MicrosoftPollDto {
+	status: string;
+	smtp: SmtpDto | null;
+	message: string | null;
 }
 
 export interface ClientDto {
@@ -254,7 +276,27 @@ export const toSmtp = (dto: SmtpDto): SmtpSettings => ({
 	fromEmail: dto.from_email,
 	fromName: dto.from_name ?? '',
 	enabled: dto.enabled,
-	passwordSet: dto.password_set ?? false
+	passwordSet: dto.password_set ?? false,
+	authMethod: dto.auth_method === 'microsoft' ? 'microsoft' : 'password',
+	oauthEmail: dto.oauth_email ?? null,
+	oauthStatus: dto.oauth_status === 'connected' || dto.oauth_status === 'reconnect_required' ? dto.oauth_status : null,
+	microsoftAvailable: dto.microsoft_available ?? false
+});
+
+export const toMicrosoftConnect = (dto: MicrosoftConnectDto): MicrosoftConnectSession => ({
+	sessionId: dto.session_id,
+	userCode: dto.user_code,
+	verificationUri: dto.verification_uri,
+	expiresAt: dto.expires_at,
+	interval: dto.interval
+});
+
+const POLL_STATUSES: MicrosoftPollStatus[] = ['pending', 'connected', 'expired', 'declined', 'failed'];
+
+export const toMicrosoftPoll = (dto: MicrosoftPollDto): MicrosoftPollResult => ({
+	status: POLL_STATUSES.find((status) => status === dto.status) ?? 'failed',
+	smtp: dto.smtp ? toSmtp(dto.smtp) : null,
+	message: dto.message ?? null
 });
 
 /** The password is sent only when the user typed one; empty keeps the stored password. */

@@ -4,6 +4,8 @@ import type {
 	Attachment,
 	Backup,
 	BackupSettings,
+	MicrosoftConnectSession,
+	MicrosoftPollResult,
 	SmtpSettings,
 	SmtpTestRequest,
 	RecurringInvoice,
@@ -498,6 +500,20 @@ export class HttpApi implements Api {
 
 	deleteSmtp(accountId: number): Promise<void> {
 		return this.remove(routes.account(accountId, routes.SMTP));
+	}
+
+	async connectMicrosoftSmtp(accountId: number): Promise<MicrosoftConnectSession> {
+		const path = routes.account(accountId, routes.SMTP_MICROSOFT_CONNECT);
+		return dto.toMicrosoftConnect(await this.write<dto.MicrosoftConnectDto>('POST', path, {}));
+	}
+
+	async pollMicrosoftSmtp(accountId: number, sessionId: string): Promise<MicrosoftPollResult> {
+		const path = routes.account(accountId, routes.SMTP_MICROSOFT_POLL);
+		return dto.toMicrosoftPoll(await this.write<dto.MicrosoftPollDto>('POST', path, { session_id: sessionId }));
+	}
+
+	disconnectMicrosoftSmtp(accountId: number): Promise<void> {
+		return this.remove(routes.account(accountId, routes.SMTP_MICROSOFT));
 	}
 
 	async sendSmtpTest(accountId: number, request: SmtpTestRequest = {}): Promise<void> {

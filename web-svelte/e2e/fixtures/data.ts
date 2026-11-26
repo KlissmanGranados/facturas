@@ -177,3 +177,6 @@ export const RECURRING = [
 export const RECURRING_RUNS = [
 	{ id: 1, period_key: '2026-11', scheduled_for: '2026-11-30T13:00:00Z', status: 'failed', invoice_id: null, error: 'recurring.rate_unavailable', email_status: null, created_at: '2026-11-30T13:00:01Z' }
 ];
+
+export const SMTP = { host: '', port: 587, tls: 'starttls', username: '', from_email: '', from_name: '', enabled: false, password_set: false, auth_method: 'password', oauth_email: null, oauth_status: null, microsoft_available: true };
+export const MS_CONNECT = { session_id: 'e2e-session', user_code: 'ABCD1234', verification_uri: 'https://microsoft.com/devicelogin', expires_at: '2099-01-01T00:15:00Z', interval: 5 };

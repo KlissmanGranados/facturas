@@ -5,6 +5,10 @@ import {
 	emptySmtp,
 	isSmtpValid,
 	followUsername,
+	formatCountdown,
+	isPollActive,
+	microsoftPollDelayMs,
+	secondsLeft,
 	sameSmtp,
 	sendsPasswordUnencrypted,
 	smtpTestBody
@@ -83,5 +87,46 @@ describe('smtpTestBody', () => {
 			subject: 'Asunto',
 			body: 'Hola,\nprueba'
 		});
+	});
+});
+
+describe('outlook personal (microsoft)', () => {
+	const connected = { ...valid, host: 'smtp-mail.outlook.com', authMethod: 'microsoft' as const, oauthEmail: 'me@outlook.com', oauthStatus: 'connected' as const };
+
+	it('defaults to password auth with no oauth data', () => {
+		const empty = emptySmtp();
+		expect([empty.authMethod, empty.oauthEmail, empty.oauthStatus, empty.microsoftAvailable]).toEqual(['password', null, null, false]);
+	});
+
+	it('detects outlook_personal from the auth method, keeping the server presets', () => {
+		expect(detectSmtpProvider(connected)).toBe('outlook_personal');
+		expect(detectSmtpProvider({ host: 'smtp.office365.com', port: 587, tls: 'starttls', authMethod: 'password' })).toBe('outlook');
+		expect(detectSmtpProvider({ host: 'smtp.gmail.com', port: 587, tls: 'starttls' })).toBe('gmail');
+	});
+
+	it('ignores the read-only oauth fields when comparing', () => {
+		expect(sameSmtp(connected, { ...connected, oauthStatus: 'reconnect_required', microsoftAvailable: true, oauthEmail: null })).toBe(true);
+		expect(sameSmtp(connected, { ...connected, fromName: 'x' })).toBe(false);
+	});
+
+	it('keeps polling only while pending', () => {
+		expect(isPollActive('pending')).toBe(true);
+		for (const status of ['connected', 'expired', 'declined', 'failed'] as const) expect(isPollActive(status)).toBe(false);
+	});
+
+	it('never polls faster than once a second', () => {
+		expect(microsoftPollDelayMs(5)).toBe(5000);
+		expect(microsoftPollDelayMs(0)).toBe(1000);
+		expect(microsoftPollDelayMs(Number.NaN)).toBe(5000);
+	});
+
+	it('counts down to the expiry and never goes negative', () => {
+		const now = Date.parse('2026-01-01T00:00:00Z');
+		expect(secondsLeft('2026-01-01T00:15:00Z', now)).toBe(900);
+		expect(secondsLeft('2025-12-31T23:00:00Z', now)).toBe(0);
+		expect(secondsLeft('garbage', now)).toBe(0);
+		expect(formatCountdown(900)).toBe('15:00');
+		expect(formatCountdown(65)).toBe('1:05');
+		expect(formatCountdown(0)).toBe('0:00');
 	});
 });
