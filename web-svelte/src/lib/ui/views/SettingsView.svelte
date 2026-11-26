@@ -8,6 +8,7 @@
 	import TextField from '../components/TextField.svelte';
 	import SecuritySection from './SecuritySection.svelte';
 	import MailSendersSection from './MailSendersSection.svelte';
+	import MailTemplatesSection from './MailTemplatesSection.svelte';
 	import { sameSettings } from './parts/forms';
 
 	const PREVIEW_AMOUNT = 1234.56;
@@ -76,6 +77,8 @@
 	<SecuritySection />
 
 	<MailSendersSection />
+
+	<MailTemplatesSection />
 
 	<fieldset class="stack" disabled={!store.canWrite}>
 		<section class="card">

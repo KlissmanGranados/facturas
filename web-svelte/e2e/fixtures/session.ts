@@ -30,6 +30,8 @@ function resolve(path: string, params: URLSearchParams): unknown {
 			return data.SETTINGS;
 		case 'mail-senders':
 			return data.MAIL_SENDERS;
+		case 'mail-templates':
+			return sub === 'variables' ? data.TEMPLATE_VARIABLES : data.NO_TEMPLATES;
 		case 'clients':
 			return data.CLIENTS;
 		case 'taxes':
@@ -60,6 +62,20 @@ function resolve(path: string, params: URLSearchParams): unknown {
 	}
 }
 
+/** Renders a template preview with the example values; unknown names answer 422 like the server. */
+function previewResponse(body: { subject: string; body: string }): { status: number; body: unknown } {
+	const examples = new Map(data.TEMPLATE_VARIABLES.variables.map((item) => [item.name, item.example]));
+	let unknown: string | null = null;
+	const render = (text: string) =>
+		text.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (_all, name: string) => {
+			if (!examples.has(name)) unknown ??= name;
+			return examples.get(name) ?? '';
+		});
+	const rendered = { subject: render(body.subject), body: render(body.body) };
+	if (unknown !== null) return { status: 422, body: { error: { code: 'mail_template.unknown_variable', message: `Variable desconocida: ${unknown}` } } };
+	return { status: 200, body: rendered };
+}
+
 /** Serves every API call from the fixtures and installs a valid stored session. */
 export async function mockApi(page: Page): Promise<void> {
 	await page.addInitScript(
@@ -78,6 +94,10 @@ export async function mockApi(page: Page): Promise<void> {
 		}
 		if (request.method() === 'PUT' && url.pathname.endsWith('/send-by-email')) {
 			return json(route, { ...data.ATTACHMENT, send_by_email: request.postDataJSON().send_by_email });
+		}
+		if (request.method() === 'POST' && url.pathname.endsWith('/mail-templates/preview')) {
+			const answer = previewResponse(request.postDataJSON());
+			return json(route, answer.body, answer.status);
 		}
 		if (request.method() === 'POST' && url.pathname.endsWith('/mail-senders')) return json(route, data.NEW_MS_SENDER, 201);
 		if (request.method() === 'POST' && url.pathname.endsWith('/microsoft/connect')) return json(route, data.MS_CONNECT);

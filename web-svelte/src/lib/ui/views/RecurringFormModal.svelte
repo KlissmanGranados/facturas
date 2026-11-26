@@ -12,6 +12,8 @@
 		WEEKDAYS,
 		clampsToMonthEnd,
 		templateSenderChoice,
+		recurringTemplateChoice,
+		type MailTemplate,
 		type MailSender,
 		validateRecurring
 	} from '#lib/domain';
@@ -40,11 +42,16 @@
 	let busy = $state(false);
 	let senders = $state<MailSender[]>([]);
 	const senderOptions = $derived(templateSenderChoice(senders));
+	let mailTemplates = $state<MailTemplate[]>([]);
+	const templateOptions = $derived(recurringTemplateChoice(mailTemplates));
 
 	$effect(() => {
 		let current = true;
 		void store.loadMailSenders().then((list) => {
 			if (current && list) senders = list.senders;
+		});
+		void store.loadMailTemplates().then((list) => {
+			if (current && list) mailTemplates = list;
 		});
 		return () => {
 			current = false;
@@ -141,6 +148,17 @@
 						<option value={null}>{senderOptions.defaultName ? t('recurring.sender_default', { name: senderOptions.defaultName }) : t('recurring.sender_default_plain')}</option>
 						{#each senderOptions.options as sender (sender.id)}
 							<option value={sender.id}>{sender.name}</option>
+						{/each}
+					</select>
+				</div>
+			{/if}
+			{#if templateOptions.visible}
+				<div class="field">
+					<label class="field-label" for="recurring-mail-template">{t('recurring.mail_template')}</label>
+					<select id="recurring-mail-template" class="select" data-testid="recurring-mail-template" bind:value={form.recurring.mailTemplateId}>
+						<option value={null}>{templateOptions.defaultName ? t('recurring.mail_template_default', { name: templateOptions.defaultName }) : t('recurring.mail_template_default_plain')}</option>
+						{#each templateOptions.options as item (item.id)}
+							<option value={item.id}>{item.name}</option>
 						{/each}
 					</select>
 				</div>

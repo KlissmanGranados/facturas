@@ -110,11 +110,11 @@ describe('HttpApi', () => {
 		const sent = fakeServer(200, { ...base, emailed_at: '2026-11-26T10:00:00Z', emailed_to: 'a@b.co', email_mode: 'manual', email_error: null });
 		const invoice = await sent.api.sendInvoiceEmail(2, 1);
 		expect(sent.calls[0]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/invoices/1/email', method: 'POST' });
-		expect(invoice.email).toEqual({ sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'manual', error: null, emailedVia: null });
+		expect(invoice.email).toEqual({ sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'manual', error: null, emailedVia: null, emailedTemplate: null });
 		const never = fakeServer(200, base);
-		expect((await never.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: null, emailedVia: null });
+		expect((await never.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: null, emailedVia: null, emailedTemplate: null });
 		const failed = fakeServer(200, { ...base, email_error: '550 refused', email_mode: 'bogus' });
-		expect((await failed.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: '550 refused', emailedVia: null });
+		expect((await failed.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: '550 refused', emailedVia: null, emailedTemplate: null });
 	});
 
 	it('turns error envelopes into server errors and 401 into unauthorized', async () => {
@@ -523,6 +523,74 @@ describe('HttpApi mail senders', () => {
 		expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/7/invoices/1/email');
 		expect(calls[0].body).toBeUndefined();
 		expect(calls[1].body).toEqual({ sender_id: 5 });
+	});
+
+	it('sends the manual email with the chosen template, alone or with the sender', async () => {
+		const invoice = { id: 1, invoice_number: '1', date: '2026-01-01', client_id: 1, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
+		const { calls, api } = fakeServer(200, invoice);
+		await api.sendInvoiceEmail(7, 1, undefined, 8);
+		await api.sendInvoiceEmail(7, 1, 5, 8);
+		expect(calls[0].body).toEqual({ mail_template_id: 8 });
+		expect(calls[1].body).toEqual({ sender_id: 5, mail_template_id: 8 });
+	});
+});
+
+describe('HttpApi mail templates', () => {
+	const base = 'http://h:8080/api/v1/accounts/7/mail-templates';
+	const templateDto = { id: 5, name: 'Mensual', subject: '{{client_name}}', body: 'Hola', is_default: false };
+
+	it('lists the templates', async () => {
+		const { calls, api } = fakeServer(200, { templates: [templateDto] });
+		expect(await api.listMailTemplates(7)).toEqual([{ id: 5, name: 'Mensual', subject: '{{client_name}}', body: 'Hola', isDefault: false }]);
+		expect([calls[0].method, calls[0].url]).toEqual(['GET', base]);
+	});
+
+	it('creates and updates with only name, subject and body', async () => {
+		const draft = { name: 'Mensual', subject: '{{client_name}}', body: 'Hola' };
+		const created = fakeServer(201, templateDto);
+		expect((await created.api.createMailTemplate(7, draft)).id).toBe(5);
+		expect([created.calls[0].method, created.calls[0].url]).toEqual(['POST', base]);
+		expect(created.calls[0].body).toEqual(draft);
+
+		const updated = fakeServer(200, templateDto);
+		await updated.api.updateMailTemplate(7, 5, { ...draft, name: 'Otro' });
+		expect([updated.calls[0].method, updated.calls[0].url]).toEqual(['PUT', `${base}/5`]);
+		expect(updated.calls[0].body).toEqual({ ...draft, name: 'Otro' });
+	});
+
+	it('deletes and marks the default', async () => {
+		const gone = fakeServer(204, '');
+		await gone.api.deleteMailTemplate(7, 5);
+		expect([gone.calls[0].method, gone.calls[0].url]).toEqual(['DELETE', `${base}/5`]);
+
+		const def = fakeServer(200, { ...templateDto, is_default: true });
+		expect((await def.api.setDefaultMailTemplate(7, 5)).isDefault).toBe(true);
+		expect([def.calls[0].method, def.calls[0].url]).toEqual(['PUT', `${base}/5/default`]);
+	});
+
+	it('surfaces the 409 in_use message', async () => {
+		const { api } = fakeServer(409, { error: { code: 'mail_template.in_use', message: 'En uso por: Mensual' } });
+		await expect(api.deleteMailTemplate(7, 5)).rejects.toMatchObject({ detail: { status: 409, code: 'mail_template.in_use' } });
+	});
+
+	it('reads the variables', async () => {
+		const { calls, api } = fakeServer(200, { variables: [{ name: 'invoice_number', description: 'Número', example: 'F-000001' }] });
+		expect(await api.listMailTemplateVariables(7)).toEqual([{ name: 'invoice_number', description: 'Número', example: 'F-000001' }]);
+		expect(calls[0].url).toBe(`${base}/variables`);
+	});
+
+	it('previews with example values, or with an invoice', async () => {
+		const { calls, api } = fakeServer(200, { subject: 'S', body: 'B' });
+		expect(await api.previewMailTemplate(7, { subject: 'a', body: 'b' })).toEqual({ subject: 'S', body: 'B' });
+		await api.previewMailTemplate(7, { subject: 'a', body: 'b' }, 12);
+		expect([calls[0].method, calls[0].url]).toEqual(['POST', `${base}/preview`]);
+		expect(calls[0].body).toEqual({ subject: 'a', body: 'b' });
+		expect(calls[1].body).toEqual({ subject: 'a', body: 'b', invoice_id: 12 });
+	});
+
+	it('keeps the 422 unknown variable as the app error', async () => {
+		const { api } = fakeServer(422, { error: { code: 'mail_template.unknown_variable', message: 'Variable desconocida: x' } });
+		await expect(api.previewMailTemplate(7, { subject: '{{x}}', body: '' })).rejects.toMatchObject({ detail: { status: 422, code: 'mail_template.unknown_variable' } });
 	});
 });
 

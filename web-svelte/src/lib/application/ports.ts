@@ -29,6 +29,10 @@ import type {
 	MailSender,
 	MailSenderDraft,
 	MailSenderList,
+	MailTemplate,
+	MailTemplateDraft,
+	MailTemplatePreview,
+	MailTemplateVariable,
 	SmtpTestRequest,
 	RecurringInvoice,
 	RecurringRun,
@@ -150,7 +154,7 @@ export interface InvoicePort {
 	downloadInvoicePdf(accountId: number, invoiceId: number): Promise<Blob>;
 	updateInvoiceStatus(accountId: number, invoiceId: number, status: InvoiceStatus): Promise<Invoice>;
 	/** Emails the invoice PDF to the client's billing address (the server allows one manual send). */
-	sendInvoiceEmail(accountId: number, invoiceId: number, senderId?: number): Promise<Invoice>;
+	sendInvoiceEmail(accountId: number, invoiceId: number, senderId?: number, mailTemplateId?: number): Promise<Invoice>;
 }
 
 /** Suggested exchange rates; a failure is an unavailable suggestion, never an error. */
@@ -254,6 +258,21 @@ export interface DocumentPort {
 	openFile(fileName: string, data: Blob): void;
 }
 
+/** Per-account email templates (subject and body with `{{variables}}`). */
+export interface MailTemplatePort {
+	/** Default first, then by name. */
+	listMailTemplates(accountId: number): Promise<MailTemplate[]>;
+	/** Rejected with 422 `mail_template.unknown_variable` for names outside the variables. */
+	createMailTemplate(accountId: number, template: MailTemplateDraft): Promise<MailTemplate>;
+	updateMailTemplate(accountId: number, templateId: number, template: MailTemplateDraft): Promise<MailTemplate>;
+	/** Rejected with 409 `mail_template.in_use` while recurring templates use it. */
+	deleteMailTemplate(accountId: number, templateId: number): Promise<void>;
+	setDefaultMailTemplate(accountId: number, templateId: number): Promise<MailTemplate>;
+	listMailTemplateVariables(accountId: number): Promise<MailTemplateVariable[]>;
+	/** Rendered with the invoice's data, or with the example values without `invoiceId`. */
+	previewMailTemplate(accountId: number, template: Pick<MailTemplateDraft, 'subject' | 'body'>, invoiceId?: number): Promise<MailTemplatePreview>;
+}
+
 export type Api = ConnectionPort &
 	AuthPort &
 	SecurityPort &
@@ -270,4 +289,5 @@ export type Api = ConnectionPort &
 	AttachmentPort &
 	SettingsPort &
 	MailSenderPort &
+	MailTemplatePort &
 	RecurringPort;

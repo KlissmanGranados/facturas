@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fromMailSender, toAttachment, toInvoice, toMailSender, toMailSenderList, toMicrosoftPoll, toRateSuggestion } from './dto';
+import { fromMailTemplate, fromMailSender, toAttachment, toInvoice, toMailSender, toMailSenderList, toMailTemplate, toMailTemplateList, toMailTemplatePreview, toMailTemplateVariables, toMicrosoftPoll, toRateSuggestion } from './dto';
 
 const base = { available: true, rate: 36.5, source: 'BCV', source_url: 'https://bcv.org.ve', fetched_at: '2026-01-01T00:00:00Z' };
 
@@ -121,5 +121,40 @@ describe('mail sender dto', () => {
 		expect(body).toMatchObject({ name: 'Ventas', host: 'smtp.gmail.com', from_email: 'v@gmail.com' });
 		for (const key of ['id', 'is_default', 'password', 'password_set', 'auth_method', 'oauth_email', 'oauth_status']) expect(body).not.toHaveProperty(key);
 		expect(fromMailSender(toMailSender(sender), 'pw')).toMatchObject({ password: 'pw' });
+	});
+});
+
+describe('toInvoice template', () => {
+	const invoice = { id: 1, invoice_number: '1', date: '2026-01-01', client_id: 1, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
+
+	it('maps email_template_id and emailed_template', () => {
+		const mapped = toInvoice({ ...invoice, emailed_at: '2026-01-02T00:00:00Z', emailed_to: 'a@b.co', email_template_id: 3, emailed_template: 'Mensual' });
+		expect(mapped.emailTemplateId).toBe(3);
+		expect(mapped.email.emailedTemplate).toBe('Mensual');
+	});
+
+	it('defaults both to null', () => {
+		const mapped = toInvoice(invoice);
+		expect(mapped.emailTemplateId).toBeNull();
+		expect(mapped.email.emailedTemplate).toBeNull();
+	});
+});
+
+describe('mail templates', () => {
+	const templateDto = { id: 3, name: 'Mensual', subject: '{{client_name}} Factura {{invoice_number}}', body: 'Hola', is_default: true };
+
+	it('maps a template and its list', () => {
+		expect(toMailTemplate(templateDto)).toEqual({ id: 3, name: 'Mensual', subject: '{{client_name}} Factura {{invoice_number}}', body: 'Hola', isDefault: true });
+		expect(toMailTemplateList({ templates: [templateDto] })).toEqual([toMailTemplate(templateDto)]);
+	});
+
+	it('sends only name, subject and body', () => {
+		expect(fromMailTemplate({ name: 'A', subject: 'B', body: 'C' })).toEqual({ name: 'A', subject: 'B', body: 'C' });
+		expect(fromMailTemplate({ ...toMailTemplate(templateDto) })).toEqual({ name: 'Mensual', subject: templateDto.subject, body: 'Hola' });
+	});
+
+	it('maps the variables and the preview', () => {
+		expect(toMailTemplateVariables({ variables: [{ name: 'client_name', description: 'Cliente', example: 'ACME' }] })).toEqual([{ name: 'client_name', description: 'Cliente', example: 'ACME' }]);
+		expect(toMailTemplatePreview({ subject: 'S', body: 'B' })).toEqual({ subject: 'S', body: 'B' });
 	});
 });

@@ -29,6 +29,10 @@ import {
 	type MailSender,
 	type MailSenderDraft,
 	type MailSenderList,
+	type MailTemplate,
+	type MailTemplateDraft,
+	type MailTemplatePreview,
+	type MailTemplateVariable,
 	type Invoice,
 	type InvoiceItem,
 	type InvoiceTax,
@@ -128,6 +132,25 @@ export interface MailSenderDto extends SmtpDto {
 	is_default: boolean;
 }
 
+export interface MailTemplateDto {
+	id: number;
+	name: string;
+	subject: string;
+	body: string;
+	is_default: boolean;
+}
+
+export interface MailTemplateVariableDto {
+	name: string;
+	description: string;
+	example: string;
+}
+
+export interface MailTemplatePreviewDto {
+	subject: string;
+	body: string;
+}
+
 export interface MailSenderListDto {
 	senders: MailSenderDto[];
 	microsoft_available: boolean;
@@ -204,6 +227,8 @@ export interface InvoiceDto {
 	email_bcc?: string[];
 	email_sender_id?: number | null;
 	emailed_via?: string | null;
+	email_template_id?: number | null;
+	emailed_template?: string | null;
 }
 
 export interface ExportDto {
@@ -309,6 +334,28 @@ export const toMailSender = (dto: MailSenderDto): MailSender => ({
 export const toMailSenderList = (dto: MailSenderListDto): MailSenderList => ({
 	senders: dto.senders.map(toMailSender),
 	microsoftAvailable: dto.microsoft_available
+});
+
+export const toMailTemplate = (dto: MailTemplateDto): MailTemplate => ({
+	id: dto.id,
+	name: dto.name,
+	subject: dto.subject,
+	body: dto.body,
+	isDefault: dto.is_default
+});
+
+export const toMailTemplateList = (dto: { templates: MailTemplateDto[] }): MailTemplate[] => dto.templates.map(toMailTemplate);
+
+export const toMailTemplateVariables = (dto: { variables: MailTemplateVariableDto[] }): MailTemplateVariable[] =>
+	dto.variables.map((item) => ({ name: item.name, description: item.description, example: item.example }));
+
+export const toMailTemplatePreview = (dto: MailTemplatePreviewDto): MailTemplatePreview => ({ subject: dto.subject, body: dto.body });
+
+/** Only the editable fields travel; the id and the default flag are server-owned. */
+export const fromMailTemplate = (draft: MailTemplateDraft): MailTemplatePreviewDto & { name: string } => ({
+	name: draft.name,
+	subject: draft.subject,
+	body: draft.body
 });
 
 export const toMicrosoftConnect = (dto: MicrosoftConnectDto): MicrosoftConnectSession => ({
@@ -478,9 +525,11 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 		sentTo: dto.emailed_to ?? null,
 		mode: parseEmailMode(dto.email_mode),
 		error: dto.email_error ?? null,
-		emailedVia: dto.emailed_via ?? null
+		emailedVia: dto.emailed_via ?? null,
+		emailedTemplate: dto.emailed_template ?? null
 	},
 	emailSenderId: dto.email_sender_id ?? null,
+	emailTemplateId: dto.email_template_id ?? null,
 	emailCc: dto.email_cc ?? [],
 	emailBcc: dto.email_bcc ?? []
 });

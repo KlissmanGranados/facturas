@@ -22,7 +22,9 @@ import {
 	EMAIL_ATTACHMENTS_LIMIT_BYTES,
 	emailSendSummary,
 	type MailSenderList,
+	type MailTemplate,
 	senderChoice,
+	templateChoice,
 	fileSize,
 	ReloadOutage,
 	type AccountAccess,
@@ -98,14 +100,20 @@ export interface ConfirmRequest {
 	confirmLabel: string;
 	/** An optional choice shown in the dialog; its value reaches `onConfirm`. */
 	select?: ConfirmSelect;
+	/** A second choice shown below the first; its value reaches `onConfirm` as `extra`. */
+	extraSelect?: ConfirmSelect;
 	/** Runs when the user confirms; the dialog is already closed. */
-	onConfirm: (choice?: number) => void | Promise<void>;
+	onConfirm: (choice?: number, extra?: number) => void | Promise<void>;
 }
 
 export interface ConfirmSelect {
 	label: string;
 	options: { value: number; label: string }[];
 	value: number;
+	/** Test id of the `<select>`; defaults to `confirm-select`. */
+	testId?: string;
+	/** Optional line shown under the select for the selected value (e.g. the rendered subject). */
+	hints?: Record<number, string>;
 }
 
 export interface ClientFormState {
@@ -785,7 +793,7 @@ export class AppStore {
 	async resolveConfirm(accepted: boolean): Promise<void> {
 		const request = this.confirmRequest;
 		this.confirmRequest = null;
-		if (accepted && request) await request.onConfirm(request.select?.value);
+		if (accepted && request) await request.onConfirm(request.select?.value, request.extraSelect?.value);
 	}
 
 	/** The account's mail senders; null when they cannot be read (callers fall back to the default). */
@@ -793,6 +801,14 @@ export class AppStore {
 		const account = this.account;
 		if (!account) return null;
 		const result = await this.attempt(this.api.listMailSenders(accountId(account)));
+		return 'value' in result ? result.value : null;
+	}
+
+	/** The account's mail templates; null when they cannot be read (callers fall back to the generic text). */
+	async loadMailTemplates(): Promise<MailTemplate[] | null> {
+		const account = this.account;
+		if (!account) return null;
+		const result = await this.attempt(this.api.listMailTemplates(accountId(account)));
 		return 'value' in result ? result.value : null;
 	}
 
@@ -1132,6 +1148,10 @@ export class AppStore {
 		// A failed lookup falls back to the server's own choice of sender.
 		const loaded = await this.attempt(this.api.listMailSenders(accountId(account)));
 		const choice = senderChoice('value' in loaded ? loaded.value.senders : [], invoice);
+		// Same for templates: without them (or when unreadable) the server sends its generic text.
+		const templates = await this.attempt(this.api.listMailTemplates(accountId(account)));
+		const templateOptions = templateChoice('value' in templates ? templates.value : [], invoice);
+		const subjects = await this.renderedSubjects(account, id, templateOptions.options);
 		const summary = emailSendSummary(attachments);
 		const lines = [t('invoice_email.confirm_message', { number: invoice.invoiceNumber, email: recipient })];
 		lines.push(...emailRecipientLines(invoice.emailCc, invoice.emailBcc, t));
@@ -1139,6 +1159,20 @@ export class AppStore {
 		for (const file of summary.files) lines.push(`• ${file.fileName} (${fileSize(file.sizeBytes, this.locale)})`);
 		if (summary.files.length > 0) lines.push(t('invoice_email.confirm_total', { size: fileSize(summary.totalBytes, this.locale) }));
 		if (summary.overLimit) lines.push(t('invoice_email.confirm_too_large', { limit: fileSize(EMAIL_ATTACHMENTS_LIMIT_BYTES, this.locale) }));
+		const templateId = templateOptions.templateId;
+		if (templateOptions.mode === 'single' && templateId !== null && subjects[templateId]) {
+			lines.push(t('invoice_email.confirm_subject', { subject: subjects[templateId] }));
+		}
+		const extraSelect: ConfirmSelect | undefined =
+			templateOptions.mode === 'choose' && templateId !== null
+				? {
+						label: t('invoice_email.template'),
+						options: templateOptions.options.map((item) => ({ value: item.id, label: item.isDefault ? t('mail_templates.option_default', { name: item.name }) : item.name })),
+						value: templateId,
+						testId: 'confirm-select-template',
+						hints: Object.fromEntries(Object.entries(subjects).map(([key, subject]) => [key, t('invoice_email.confirm_subject', { subject })]))
+					}
+				: undefined;
 		const select: ConfirmSelect | undefined =
 			choice.mode === 'choose' && choice.senderId !== null
 				? {
@@ -1152,15 +1186,27 @@ export class AppStore {
 			message: lines.join('\n'),
 			confirmLabel: t('invoice_email.send'),
 			select,
-			onConfirm: (picked) => this.sendInvoiceEmail(id, picked ?? choice.senderId ?? undefined)
+			extraSelect,
+			onConfirm: (picked, pickedTemplate) => this.sendInvoiceEmail(id, picked ?? choice.senderId ?? undefined, pickedTemplate ?? templateId ?? undefined)
 		});
 	}
 
+	/** Each template's subject rendered with the invoice's data, by template id; failures are left out. */
+	private async renderedSubjects(account: AccountAccess, invoiceId: number, templates: readonly MailTemplate[]): Promise<Record<number, string>> {
+		const entries = await Promise.all(
+			templates.map(async (item) => {
+				const result = await this.attempt(this.api.previewMailTemplate(accountId(account), item, invoiceId));
+				return 'value' in result ? ([item.id, result.value.subject] as const) : null;
+			})
+		);
+		return Object.fromEntries(entries.filter((entry) => entry !== null));
+	}
+
 	/** Emails the invoice; on failure the server keeps the reason, so the fresh copy shows it and allows a retry. */
-	private async sendInvoiceEmail(invoiceId: number, senderId?: number): Promise<void> {
+	private async sendInvoiceEmail(invoiceId: number, senderId?: number, mailTemplateId?: number): Promise<void> {
 		const account = this.account;
 		if (!account) return;
-		const sent = await this.take(this.invoiceService.sendEmail(account, invoiceId, senderId));
+		const sent = await this.take(this.invoiceService.sendEmail(account, invoiceId, senderId, mailTemplateId));
 		if (sent) {
 			this.applyInvoiceEmail(invoiceId, sent.email);
 			this.toastOk(t('invoice_email.sent_toast', { number: sent.invoiceNumber, email: sent.email.sentTo ?? '' }));

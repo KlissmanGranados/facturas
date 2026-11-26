@@ -72,6 +72,8 @@ export interface Invoice {
 	emailBcc: string[];
 	/** Read-only: the sender its next email uses by default (its template's); null means the default sender. */
 	emailSenderId: number | null;
+	/** Read-only: the mail template its next email uses by default (its recurring template's); null means the default template. */
+	emailTemplateId: number | null;
 }
 
 /** Who triggered the email; wire values. */
@@ -86,9 +88,11 @@ export interface InvoiceEmail {
 	error: string | null;
 	/** Name of the sender that sent it; null when unsent or the sender was deleted. */
 	emailedVia: string | null;
+	/** Name of the mail template used; null when unsent, generic text, or the template was deleted. */
+	emailedTemplate: string | null;
 }
 
-export const noEmail = (): InvoiceEmail => ({ sentAt: null, sentTo: null, mode: null, error: null, emailedVia: null });
+export const noEmail = (): InvoiceEmail => ({ sentAt: null, sentTo: null, mode: null, error: null, emailedVia: null, emailedTemplate: null });
 
 export function parseEmailMode(value: string | null | undefined): EmailMode | null {
 	return value === 'manual' || value === 'automatic' ? value : null;
@@ -134,6 +138,7 @@ export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTI
 		recurringInvoiceId: null,
 		email: noEmail(),
 		emailSenderId: null,
+		emailTemplateId: null,
 		emailCc: [],
 		emailBcc: []
 	};

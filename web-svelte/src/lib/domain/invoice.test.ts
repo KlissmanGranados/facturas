@@ -56,9 +56,9 @@ describe('emailAction', () => {
 	});
 
 	it('shows the outcome once sent, even to readers, and keeps offering a retry after a failure', () => {
-		const sent = issued({ email: { sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'automatic', error: null, emailedVia: null } });
+		const sent = issued({ email: { sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'automatic', error: null, emailedVia: null, emailedTemplate: null } });
 		expect(emailAction(sent, '', false)).toBe('sent');
-		expect(emailAction(issued({ email: { sentAt: null, sentTo: null, mode: null, error: 'boom', emailedVia: null } }), 'a@b.co', true)).toBe('ready');
+		expect(emailAction(issued({ email: { sentAt: null, sentTo: null, mode: null, error: 'boom', emailedVia: null, emailedTemplate: null } }), 'a@b.co', true)).toBe('ready');
 	});
 
 	it('reads unknown modes as none', () => {

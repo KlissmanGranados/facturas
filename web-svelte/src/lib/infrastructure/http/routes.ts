@@ -17,6 +17,7 @@ export const ACCOUNTS = '/accounts';
 export const ME_GRANTS = '/me/grants';
 export const SETTINGS = '/settings';
 export const MAIL_SENDERS = '/mail-senders';
+export const MAIL_TEMPLATES = '/mail-templates';
 export const CLIENTS = '/clients';
 export const TAXES = '/taxes';
 export const WITHHOLDINGS = '/withholdings';
@@ -49,6 +50,10 @@ export const mailSender = (accountId: number, senderId: number) => accountItem(a
 export const mailSenderDefault = (accountId: number, senderId: number) => `${mailSender(accountId, senderId)}/default`;
 export const mailSenderTest = (accountId: number, senderId: number) => `${mailSender(accountId, senderId)}/test`;
 export const mailSenderMicrosoft = (accountId: number, senderId: number) => `${mailSender(accountId, senderId)}/microsoft`;
+export const mailTemplate = (accountId: number, templateId: number) => accountItem(accountId, MAIL_TEMPLATES, templateId);
+export const mailTemplateDefault = (accountId: number, templateId: number) => `${mailTemplate(accountId, templateId)}/default`;
+export const mailTemplateVariables = (accountId: number) => account(accountId, `${MAIL_TEMPLATES}/variables`);
+export const mailTemplatePreview = (accountId: number) => account(accountId, `${MAIL_TEMPLATES}/preview`);
 export const invoiceStatus = (accountId: number, invoiceId: number) =>
 	`${accountItem(accountId, INVOICES, invoiceId)}/status`;
 export const exportDownload = (accountId: number, exportId: number) =>

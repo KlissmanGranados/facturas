@@ -12,17 +12,21 @@
 	<Modal title={request.title} width={420} role="alertdialog" describedby="confirm-message" zIndex={60} closeButton={false} onclose={() => store.resolveConfirm(false)}>
 		{#snippet icon()}<span class="icon">{icons.error}</span>{/snippet}
 		<p id="confirm-message" class="muted message">{request.message}</p>
-		{#if request.select}
-			{@const select = request.select}
-			<div class="field choice">
-				<label class="field-label" for="confirm-select">{select.label}</label>
-				<select id="confirm-select" class="select" data-testid="confirm-select" value={select.value} onchange={(event) => (select.value = Number(event.currentTarget.value))}>
-					{#each select.options as option (option.value)}
-						<option value={option.value}>{option.label}</option>
-					{/each}
-				</select>
-			</div>
-		{/if}
+		{#each [request.select, request.extraSelect] as select, index (index)}
+			{#if select}
+				<div class="field choice">
+					<label class="field-label" for="confirm-select-{index}">{select.label}</label>
+					<select id="confirm-select-{index}" class="select" data-testid={select.testId ?? 'confirm-select'} value={select.value} onchange={(event) => (select.value = Number(event.currentTarget.value))}>
+						{#each select.options as option (option.value)}
+							<option value={option.value}>{option.label}</option>
+						{/each}
+					</select>
+					{#if select.hints?.[select.value]}
+						<p class="muted small hint" data-testid="confirm-hint">{select.hints[select.value]}</p>
+					{/if}
+				</div>
+			{/if}
+		{/each}
 		{#snippet footer()}
 			<button type="button" class="btn" onclick={() => store.resolveConfirm(false)}>{t('action.cancel')}</button>
 			<button type="button" class="btn btn-danger" data-autofocus onclick={() => store.resolveConfirm(true)}>{request.confirmLabel}</button>
@@ -33,6 +37,11 @@
 <style>
 	.message {
 		white-space: pre-line;
+	}
+
+	.hint {
+		margin: var(--space-xs, 4px) 0 0;
+		overflow-wrap: anywhere;
 	}
 
 	.choice {

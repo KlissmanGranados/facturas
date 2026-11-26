@@ -82,7 +82,9 @@ export const INVOICES = Array.from({ length: 8 }, (_, index) => {
 		withholdings: [{ id: index * 10 + 1, withholding_id: 1, name: 'Retención ISLR servicios', rate: 5, base: 'subtotal', amount: 100 }],
 		status: ['PENDIENTE', 'PAGADA', 'ANULADA', 'PENDIENTE'][index % 4],
 		// The second invoice comes from a template that sends from the second sender.
-		email_sender_id: index === 1 ? 2 : null
+		email_sender_id: index === 1 ? 2 : null,
+		// ... and from a recurring template with the second mail template (when the account has any).
+		email_template_id: index === 1 ? 2 : null
 	};
 });
 
@@ -211,3 +213,26 @@ export const MAIL_SENDERS = {
 /** What the server answers when an Outlook personal sender is created: not connected yet. */
 export const NEW_MS_SENDER = { ...SENDER_BASE, id: 9, name: 'Personal', is_default: false, host: 'smtp-mail.outlook.com', username: '', from_email: '', from_name: '', enabled: false, password_set: false, auth_method: 'microsoft' };
 export const MS_CONNECT = { session_id: 'e2e-session', user_code: 'ABCD1234', verification_uri: 'https://microsoft.com/devicelogin', expires_at: '2099-01-01T00:15:00Z', interval: 5 };
+
+/** Accounts start without mail templates (so existing flows send the generic text); specs install TEMPLATES. */
+export const NO_TEMPLATES = { templates: [] };
+export const TEMPLATES = {
+	templates: [
+		{ id: 1, name: 'Mensual', subject: '{{client_name}} Factura {{invoice_number}} : {{invoice_date}}', body: 'Hola, aquí le estoy dejando la factura de {{invoice_month}}', is_default: true },
+		{ id: 2, name: 'Recordatorio con un nombre bastante largo para probar el ajuste', subject: 'Recordatorio {{invoice_number}}', body: 'Total: {{ invoice_total }}', is_default: false }
+	]
+};
+export const TEMPLATE_VARIABLES = {
+	variables: [
+		{ name: 'client_name', description: 'Nombre del cliente', example: 'Cliente Ejemplo C.A.' },
+		{ name: 'client_document', description: 'Documento del cliente (tipo y número)', example: 'J-12345678-9' },
+		{ name: 'invoice_number', description: 'Número de la factura', example: 'F-000123' },
+		{ name: 'invoice_date', description: 'Fecha de la factura (dd/mm/aaaa)', example: '26/11/2026' },
+		{ name: 'invoice_month', description: 'Mes y año de la factura', example: 'noviembre 2026' },
+		{ name: 'invoice_year', description: 'Año de la factura', example: '2026' },
+		{ name: 'invoice_total', description: 'Total a cobrar con su moneda', example: 'Bs. 1.234,56' },
+		{ name: 'invoice_currency', description: 'Código de la moneda', example: 'VES' },
+		{ name: 'issuer_name', description: 'Nombre del emisor', example: 'Mi Empresa' },
+		{ name: 'sender_name', description: 'Nombre del remitente', example: 'Empresa' }
+	]
+};

@@ -9,6 +9,10 @@ import type {
 	MailSender,
 	MailSenderDraft,
 	MailSenderList,
+	MailTemplate,
+	MailTemplateDraft,
+	MailTemplatePreview,
+	MailTemplateVariable,
 	SmtpTestRequest,
 	RecurringInvoice,
 	RecurringRun,
@@ -355,8 +359,9 @@ export class HttpApi implements Api {
 		return dto.toInvoice(await this.write<dto.InvoiceDto>('PUT', path, { status }));
 	}
 
-	async sendInvoiceEmail(accountId: number, invoiceId: number, senderId?: number): Promise<Invoice> {
-		const body = senderId === undefined ? undefined : { sender_id: senderId };
+	async sendInvoiceEmail(accountId: number, invoiceId: number, senderId?: number, mailTemplateId?: number): Promise<Invoice> {
+		const choices = { ...(senderId === undefined ? {} : { sender_id: senderId }), ...(mailTemplateId === undefined ? {} : { mail_template_id: mailTemplateId }) };
+		const body = Object.keys(choices).length === 0 ? undefined : choices;
 		return dto.toInvoice(await this.write<dto.InvoiceDto>('POST', routes.invoiceEmail(accountId, invoiceId), body));
 	}
 
@@ -490,6 +495,35 @@ export class HttpApi implements Api {
 	async putSettings(accountId: number, settings: AppSettings): Promise<AppSettings> {
 		const path = routes.account(accountId, routes.SETTINGS);
 		return dto.toSettings(await this.write<dto.SettingsDto>('PUT', path, dto.fromSettings(settings)));
+	}
+
+	async listMailTemplates(accountId: number): Promise<MailTemplate[]> {
+		return dto.toMailTemplateList(await this.get<{ templates: dto.MailTemplateDto[] }>(routes.account(accountId, routes.MAIL_TEMPLATES)));
+	}
+
+	async createMailTemplate(accountId: number, template: MailTemplateDraft): Promise<MailTemplate> {
+		return dto.toMailTemplate(await this.write<dto.MailTemplateDto>('POST', routes.account(accountId, routes.MAIL_TEMPLATES), dto.fromMailTemplate(template)));
+	}
+
+	async updateMailTemplate(accountId: number, templateId: number, template: MailTemplateDraft): Promise<MailTemplate> {
+		return dto.toMailTemplate(await this.write<dto.MailTemplateDto>('PUT', routes.mailTemplate(accountId, templateId), dto.fromMailTemplate(template)));
+	}
+
+	deleteMailTemplate(accountId: number, templateId: number): Promise<void> {
+		return this.remove(routes.mailTemplate(accountId, templateId));
+	}
+
+	async setDefaultMailTemplate(accountId: number, templateId: number): Promise<MailTemplate> {
+		return dto.toMailTemplate(await this.write<dto.MailTemplateDto>('PUT', routes.mailTemplateDefault(accountId, templateId), undefined));
+	}
+
+	async listMailTemplateVariables(accountId: number): Promise<MailTemplateVariable[]> {
+		return dto.toMailTemplateVariables(await this.get<{ variables: dto.MailTemplateVariableDto[] }>(routes.mailTemplateVariables(accountId)));
+	}
+
+	async previewMailTemplate(accountId: number, template: Pick<MailTemplateDraft, 'subject' | 'body'>, invoiceId?: number): Promise<MailTemplatePreview> {
+		const body = { subject: template.subject, body: template.body, ...(invoiceId === undefined ? {} : { invoice_id: invoiceId }) };
+		return dto.toMailTemplatePreview(await this.write<dto.MailTemplatePreviewDto>('POST', routes.mailTemplatePreview(accountId), body));
 	}
 
 	async listMailSenders(accountId: number): Promise<MailSenderList> {

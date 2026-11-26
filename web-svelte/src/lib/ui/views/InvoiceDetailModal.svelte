@@ -67,6 +67,7 @@
 					email: invoice.email.sentTo ?? '',
 					via: invoice.email.emailedVia ?? ''
 				})}
+				{#if invoice.email.emailedTemplate}{t('invoice_email.sent_template', { name: invoice.email.emailedTemplate })}{/if}
 				{#if invoice.email.mode === 'automatic'}({t('invoice_email.automatic')}){/if}
 			</p>
 		{:else if emailing === 'no_billing_email'}

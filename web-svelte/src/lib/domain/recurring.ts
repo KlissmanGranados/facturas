@@ -55,6 +55,8 @@ export interface RecurringInvoice {
 	bcc: string[];
 	/** Mail sender of the generated emails; null uses the account default. */
 	senderId: number | null;
+	/** Mail template of the generated emails; null uses the account default. */
+	mailTemplateId: number | null;
 	/**
 	 * `invoice`: item prices are in the template's invoice currency. `base`: they are
 	 * in the rate (base) currency and the invoice (final) currency is converted at generation.
@@ -119,6 +121,7 @@ export function newRecurring(clientId: number): RecurringInvoice {
 		cc: [],
 		bcc: [],
 		senderId: null,
+		mailTemplateId: null,
 		amountsIn: 'invoice',
 		nextRunAt: null,
 		lastRunAt: null

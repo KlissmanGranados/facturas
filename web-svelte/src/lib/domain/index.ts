@@ -14,6 +14,7 @@ export * from './money';
 export * from './recurring';
 export * from './settings';
 export * from './mail-sender';
+export * from './mail-template';
 export * from './smtp';
 export * from './recipients';
 export * from './tax';

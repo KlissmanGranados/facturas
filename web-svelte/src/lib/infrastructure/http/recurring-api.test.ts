@@ -91,6 +91,7 @@ describe('recurring dto mapping', () => {
 			cc: [],
 			bcc: [],
 			sender_id: null,
+			mail_template_id: null,
 			amounts_in: 'invoice'
 		});
 	});
@@ -101,6 +102,14 @@ describe('recurring dto mapping', () => {
 		expect(fromRecurring(r)).toMatchObject({ sender_id: 3 });
 		expect(toRecurring(dto).senderId).toBeNull();
 		expect(newRecurring(1).senderId).toBeNull();
+	});
+
+	it('round-trips mail_template_id, null meaning the default template', () => {
+		const r = toRecurring({ ...dto, mail_template_id: 4 });
+		expect(r.mailTemplateId).toBe(4);
+		expect(fromRecurring(r)).toMatchObject({ mail_template_id: 4 });
+		expect(toRecurring(dto).mailTemplateId).toBeNull();
+		expect(newRecurring(1).mailTemplateId).toBeNull();
 	});
 
 	it('round-trips cc and bcc, defaulting to empty lists', () => {
