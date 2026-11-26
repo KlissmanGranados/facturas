@@ -7,6 +7,7 @@
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
 	import InvoiceStatusBadge from '#lib/ui/components/InvoiceStatusBadge.svelte';
 	import InvoiceStatusMenu from '#lib/ui/components/InvoiceStatusMenu.svelte';
+	import DataList, { type Column } from '#lib/ui/components/DataList.svelte';
 	import Pagination from '#lib/ui/components/Pagination.svelte';
 	import ActionMenu from './ActionMenu.svelte';
 	import { rowStatus, sameCurrency } from './rules';
@@ -18,7 +19,6 @@
 
 	const filtered = $derived(isFilterActive(store.invoiceFilter));
 	const results = $derived(store.invoiceResults);
-	const master = $derived(store.invoiceSelection.state);
 	const displayCode = $derived(store.settings.currencyCode);
 	const rows = $derived(results.slice(store.invoicePage * PAGE_SIZE, (store.invoicePage + 1) * PAGE_SIZE));
 	const sum = $derived.by(() => {
@@ -32,10 +32,82 @@
 		return sameCurrency(invoice.currencyCode, displayCode) ? null : totalIn(invoice, displayCode);
 	}
 
-	function indeterminate(node: HTMLInputElement) {
-		node.indeterminate = master === 'partial';
-	}
+	const columns: Column<Invoice>[] = $derived([
+		{ id: 'date', label: t('col.date'), cell: dateCell },
+		{ id: 'number', label: t('col.number'), cell: numberCell },
+		{
+			id: 'client',
+			label: received ? t('counterparty.supplier') : t('col.client'),
+			cell: clientCell,
+			primary: true
+		},
+		{ id: 'status', label: t('col.status'), cell: statusCell },
+		{ id: 'total', label: t('col.total'), align: 'end', cell: totalCell }
+	]);
 </script>
+
+{#snippet dateCell(invoice: Invoice)}<span class="muted nowrap">{displayDate(invoice.date)}</span>{/snippet}
+
+{#snippet numberCell(invoice: Invoice)}
+	<button type="button" class="btn-link is-underlined is-bold" title={t('action.view_detail')} onclick={() => store.openDetail(invoice.id ?? 0)}>
+		{invoice.invoiceNumber}
+	</button>
+{/snippet}
+
+{#snippet clientCell(invoice: Invoice)}
+	{@const client = store.client(invoice.clientId)}
+	<div class="client">
+		{#if client}
+			<strong class="truncate">{client.name}</strong>
+			<div class="muted small">{client.documentType} {client.documentNumber}</div>
+		{:else}
+			<span class="muted">{store.clientLabel(invoice.clientId, direction)}</span>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet statusCell(invoice: Invoice)}
+	<div class="row status">
+		<InvoiceStatusBadge status={invoice.status} {direction} />
+		{#if rowStatus(invoice, store.editor) === 'unsaved'}
+			<EditorStatusBadge status="unsaved" {direction} />
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet totalCell(invoice: Invoice)}
+	{@const other = converted(invoice)}
+	<strong>{store.invoiceMoney(invoice, total(invoice))}</strong>
+	{#if other !== null}
+		<div class="muted small">≈ {store.money(other)}</div>
+	{/if}
+{/snippet}
+
+{#snippet actions(invoice: Invoice)}
+	{@const id = invoice.id ?? 0}
+	<div class="row nowrap-row actions">
+		<button type="button" class="btn" title={t('action.view_invoice')} onclick={() => store.openDetail(id)}>{t('action.view')}</button>
+		<ActionMenu label={t('action.more')}>
+			{#snippet trigger()}<strong>{icons.more}</strong>{/snippet}
+			<button type="button" role="menuitem" onclick={() => store.downloadInvoicePdf(invoice)}>{icons.download} {t('action.download')}</button>
+			{#if store.canWrite}
+				<InvoiceStatusMenu current={invoice.status} {direction} onpick={(status) => store.setInvoiceStatus(id, status)} />
+				<hr />
+				<button type="button" role="menuitem" onclick={() => store.editInvoice(id)}>{icons.edit} {t('action.edit')}</button>
+				<hr />
+				<button type="button" role="menuitem" class="danger" onclick={() => store.askDeleteInvoice(id, invoice.invoiceNumber)}>
+					{icons.delete} {t('action.delete')}
+				</button>
+			{/if}
+		</ActionMenu>
+	</div>
+{/snippet}
+
+{#snippet bulkActions()}
+	<button type="button" class="btn" title={t('invoices.export_tip')} onclick={() => store.exportSelectedInvoices()}>
+		{icons.download} {t('invoices.export')}
+	</button>
+{/snippet}
 
 <section class="card">
 	<div class="head">
@@ -60,94 +132,7 @@
 			/>
 		{/if}
 	{:else}
-		<div class="table-wrap">
-			<table class="table">
-				<thead>
-					<tr>
-						<th class="check">
-							<input
-								type="checkbox"
-								title={t('invoices.select_all')}
-								aria-label={t('invoices.select_all')}
-								checked={master === 'all'}
-								{@attach indeterminate}
-								onchange={() => store.invoiceSelection.toggleAll()}
-							/>
-						</th>
-						<th>{t('col.date')}</th>
-						<th>{t('col.number')}</th>
-						<th>{received ? t('counterparty.supplier') : t('col.client')}</th>
-						<th>{t('col.status')}</th>
-						<th class="num">{t('col.total')}</th>
-						<th><span class="sr-only">{t('col.actions')}</span></th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each rows as invoice (invoice.id)}
-						{@const id = invoice.id ?? 0}
-						{@const client = store.client(invoice.clientId)}
-						{@const other = converted(invoice)}
-						<tr>
-							<td class="check">
-								<input
-									type="checkbox"
-									title={t('invoices.select_row')}
-									aria-label={t('invoices.select_row')}
-									checked={store.invoiceSelection.isSelected(id)}
-									onchange={() => store.invoiceSelection.toggle(id)}
-								/>
-							</td>
-							<td class="muted nowrap">{displayDate(invoice.date)}</td>
-							<td>
-								<button type="button" class="btn-link is-underlined is-bold" title={t('action.view_detail')} onclick={() => store.openDetail(id)}>
-									{invoice.invoiceNumber}
-								</button>
-							</td>
-							<td class="client">
-								{#if client}
-									<strong class="truncate">{client.name}</strong>
-									<div class="muted small">{client.documentType} {client.documentNumber}</div>
-								{:else}
-									<span class="muted">{store.clientLabel(invoice.clientId, direction)}</span>
-								{/if}
-							</td>
-							<td>
-								<div class="row nowrap-row">
-									<InvoiceStatusBadge status={invoice.status} {direction} />
-									{#if rowStatus(invoice, store.editor) === 'unsaved'}
-										<EditorStatusBadge status="unsaved" {direction} />
-									{/if}
-								</div>
-							</td>
-							<td class="num">
-								<strong>{store.invoiceMoney(invoice, total(invoice))}</strong>
-								{#if other !== null}
-									<div class="muted small">≈ {store.money(other)}</div>
-								{/if}
-							</td>
-							<td>
-								<div class="row nowrap-row actions">
-									<button type="button" class="btn" title={t('action.view_invoice')} onclick={() => store.openDetail(id)}>{t('action.view')}</button>
-									<ActionMenu label={t('action.more')}>
-										{#snippet trigger()}<strong>{icons.more}</strong>{/snippet}
-										<button type="button" role="menuitem" onclick={() => store.downloadInvoicePdf(invoice)}>{icons.download} {t('action.download')}</button>
-										{#if store.canWrite}
-											<InvoiceStatusMenu current={invoice.status} {direction} onpick={(status) => store.setInvoiceStatus(id, status)} />
-											<hr />
-											<button type="button" role="menuitem" onclick={() => store.editInvoice(id)}>{icons.edit} {t('action.edit')}</button>
-											<hr />
-											<button type="button" role="menuitem" class="danger" onclick={() => store.askDeleteInvoice(id, invoice.invoiceNumber)}>
-												{icons.delete} {t('action.delete')}
-											</button>
-										{/if}
-									</ActionMenu>
-								</div>
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
+		<DataList {rows} key={(invoice) => invoice.id ?? 0} {columns} {actions} selection={store.invoiceSelection} {bulkActions} />
 		{#if results.length > PAGE_SIZE}
 			<Pagination bind:page={store.invoicePage} pageSize={PAGE_SIZE} total={results.length} />
 		{/if}
@@ -168,15 +153,15 @@
 		margin: 0;
 	}
 
-	.check {
-		width: 32px;
-	}
-
 	.nowrap {
 		white-space: nowrap;
 	}
 
 	.nowrap-row {
+		flex-wrap: nowrap;
+	}
+
+	.status {
 		flex-wrap: nowrap;
 	}
 
@@ -186,7 +171,7 @@
 	}
 
 	.client {
-		min-width: 200px;
+		min-width: 0;
 		max-width: 460px;
 	}
 
@@ -201,12 +186,17 @@
 		font-size: 12px;
 	}
 
-	.sr-only {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
-		white-space: nowrap;
+	@media (max-width: 639px) {
+		.status {
+			justify-content: flex-end;
+		}
+
+		.client {
+			max-width: none;
+		}
+
+		.truncate {
+			white-space: normal;
+		}
 	}
 </style>

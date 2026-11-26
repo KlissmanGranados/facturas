@@ -4,6 +4,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
 	import { icons } from '../../icons';
+	import DataList, { type Column } from '../../components/DataList.svelte';
 	import MovementPicker from './MovementPicker.svelte';
 
 	interface Props {
@@ -44,6 +45,15 @@
 		return cents === null || value === null ? icons.emptyCell : `${amount(value)} ${links?.currencyCode ?? ''}`.trim();
 	}
 
+	type Link = BankLinks['links'][number];
+	const columns: Column<Link>[] = [
+		{ id: 'date', label: t('col.date'), cell: dateCell },
+		{ id: 'reference', label: t('banks.col_reference'), cell: referenceCell, primary: true },
+		{ id: 'bank', label: t('banks.col_bank'), cell: bankCell },
+		{ id: 'description', label: t('banks.col_description'), cell: descriptionCell },
+		{ id: 'amount', label: t('col.amount'), align: 'end', cell: amountCell }
+	];
+
 	function linked(updated: BankLinks) {
 		links = updated;
 		picking = false;
@@ -73,6 +83,15 @@
 	}
 </script>
 
+{#snippet unlink(link: Link)}
+	<button type="button" class="btn" onclick={() => askUnlink(link.movementId, link.movement.reference)}>{t('links.unlink')}</button>
+{/snippet}
+{#snippet dateCell(link: Link)}<span class="nowrap">{displayDate(link.movement.bookedOn)}</span>{/snippet}
+{#snippet referenceCell(link: Link)}<span class="nowrap">{link.movement.reference}</span>{/snippet}
+{#snippet bankCell(link: Link)}{bankLabel.get(link.movement.bankAccountId) ?? icons.emptyCell}{/snippet}
+{#snippet descriptionCell(link: Link)}{link.movement.description}{/snippet}
+{#snippet amountCell(link: Link)}{money(link.movement.amountCents, Math.abs(link.movement.amount))}{/snippet}
+
 {#if links && (links.links.length > 0 || actionable)}
 	<section class="links">
 		<div class="row head">
@@ -101,34 +120,7 @@
 		{#if links.links.length === 0}
 			<p class="muted note">{t('links.empty')}</p>
 		{:else}
-			<div class="table-wrap">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>{t('col.date')}</th>
-							<th>{t('banks.col_reference')}</th>
-							<th>{t('banks.col_bank')}</th>
-							<th>{t('banks.col_description')}</th>
-							<th>{t('col.amount')}</th>
-							{#if actionable}<th></th>{/if}
-						</tr>
-					</thead>
-					<tbody>
-						{#each links.links as link (link.id)}
-							<tr>
-								<td class="nowrap">{displayDate(link.movement.bookedOn)}</td>
-								<td class="nowrap">{link.movement.reference}</td>
-								<td class="nowrap">{bankLabel.get(link.movement.bankAccountId) ?? icons.emptyCell}</td>
-								<td>{link.movement.description}</td>
-								<td class="nowrap">{money(link.movement.amountCents, Math.abs(link.movement.amount))}</td>
-								{#if actionable}
-									<td><button type="button" class="btn" onclick={() => askUnlink(link.movementId, link.movement.reference)}>{t('links.unlink')}</button></td>
-								{/if}
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<DataList rows={links.links} key={(link) => link.id} {columns} actions={actionable ? unlink : undefined} />
 		{/if}
 	</section>
 {/if}

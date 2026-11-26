@@ -185,6 +185,11 @@
 	.number {
 		flex-wrap: nowrap;
 		gap: 4px;
+		min-width: 0;
+	}
+
+	.number .input {
+		min-width: 0;
 	}
 
 	.reset {
@@ -198,6 +203,9 @@
 
 	.rate :global(.rate-input) {
 		width: 150px;
+		max-width: 100%;
+		flex: 1 1 120px;
+		min-width: 0;
 	}
 
 	.hint {

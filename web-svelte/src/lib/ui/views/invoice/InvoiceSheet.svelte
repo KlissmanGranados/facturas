@@ -170,6 +170,8 @@
 
 <style>
 	.sheet {
+		box-sizing: border-box;
+		width: 100%;
 		max-width: 700px;
 		margin: 0 auto;
 		padding: 36px;
@@ -233,7 +235,7 @@
 
 	dl {
 		display: grid;
-		grid-template-columns: 110px 1fr;
+		grid-template-columns: minmax(80px, 110px) minmax(0, 1fr);
 		margin: 0;
 		font-size: 12.5px;
 		row-gap: 2px;
@@ -317,6 +319,31 @@
 		margin: 0;
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
+	}
+
+	@media (max-width: 639px) {
+		.columns {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.end {
+			align-items: flex-start;
+			text-align: left;
+		}
+
+		.items th,
+		.items td {
+			padding: 6px 4px;
+			font-size: 12px;
+		}
+
+		.items th {
+			font-size: 10.5px;
+		}
+
+		.items td.num {
+			white-space: nowrap;
+		}
 	}
 
 	@media (max-width: 560px) {

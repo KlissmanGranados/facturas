@@ -19,9 +19,6 @@
 	import InvoiceSheet from './invoice/InvoiceSheet.svelte';
 	import { contactLine, editorDocument, numberMissing } from './invoice/rules';
 
-	/** Below this window width the form and the preview share one pane with a toggle. */
-	const TWO_PANE_MIN_WIDTH = 1210;
-
 	const store = app();
 	const editor = $derived(store.editor);
 	const draft = $derived(editorDocument(editor.invoice, editor.items));
@@ -38,9 +35,7 @@
 	);
 
 	const blockedBySubtrahend = $derived(withholdingsWithUnavailableCurrency(editor.invoice).length > 0);
-	let width = $state(TWO_PANE_MIN_WIDTH);
 	let saving = $state(false);
-	const twoPanes = $derived(width >= TWO_PANE_MIN_WIDTH);
 
 	// Read-only accounts cannot edit invoices.
 	$effect(() => {
@@ -126,22 +121,28 @@
 	}
 </script>
 
-<svelte:window {onkeydown} bind:innerWidth={width} />
+<svelte:window {onkeydown} />
+
+{#snippet saveButton()}
+	<button type="button" class="btn btn-primary" title={t('editor.save_shortcut')} disabled={saving || blockedBySubtrahend} onclick={save}>{t('editor.save')}</button>
+{/snippet}
+
+{#snippet paneToggle()}
+	<div class="segmented" role="group">
+		<button type="button" aria-pressed={store.editorPane === 'edit'} onclick={() => (store.editorPane = 'edit')}>{t('editor.pane_edit')}</button>
+		<button type="button" aria-pressed={store.editorPane === 'preview'} onclick={() => (store.editorPane = 'preview')}>
+			{t('editor.pane_preview')}
+		</button>
+	</div>
+{/snippet}
 
 <div class="page">
 	<PageHeader {title} {subtitle}>
 		{#snippet badge()}<EditorStatusBadge status={editor.status} direction={editor.invoice.direction} />{/snippet}
 		{#snippet actions()}
-			<button type="button" class="btn btn-primary" title={t('editor.save_shortcut')} disabled={saving || blockedBySubtrahend} onclick={save}>{t('editor.save')}</button>
+			<span class="header-save">{@render saveButton()}</span>
 			<button type="button" class="btn" onclick={cancel}>{t('action.cancel')}</button>
-			{#if !twoPanes}
-				<div class="segmented" role="group">
-					<button type="button" aria-pressed={store.editorPane === 'edit'} onclick={() => (store.editorPane = 'edit')}>{t('editor.pane_edit')}</button>
-					<button type="button" aria-pressed={store.editorPane === 'preview'} onclick={() => (store.editorPane = 'preview')}>
-						{t('editor.pane_preview')}
-					</button>
-				</div>
-			{/if}
+			<span class="header-toggle">{@render paneToggle()}</span>
 		{/snippet}
 	</PageHeader>
 
@@ -149,40 +150,41 @@
 		<div class="alert" role="alert">{editor.error}</div>
 	{/if}
 
-	<div class="panes" class:two={twoPanes}>
-		{#if twoPanes || store.editorPane === 'edit'}
-			<div class="stack form">
-				<section class="card">
-					<div class="head">
-						<h2 class="section-title">{received ? t('counterparty.supplier') : t('sheet.bill_to')}</h2>
-						<button
-							type="button"
-							class="btn-link"
-							title={received ? t('editor.new_supplier_tip') : t('editor.new_client_tip')}
-							onclick={() => store.openClientForm(null, true)}
-						>
-							{icons.add} {received ? t('editor.new_supplier') : t('clients.new')}
-						</button>
-					</div>
-					<ClientPicker />
-					{#if contact}<p class="contact muted">{contact}</p>{/if}
-				</section>
-				<EditorDetailsCard />
-				<EditorItemsCard />
-				<EditorTaxesCard />
-				<EditorWithholdingsCard />
-				<EditorExtras />
-			</div>
-		{/if}
-		{#if twoPanes || store.editorPane === 'preview'}
-			<div class="preview">
-				<div class="row preview-head">
-					<strong class="muted">{t('editor.pane_preview')}</strong>
-					<span class="faint small">{t('editor.preview_hint')}</span>
+	<div class="panes" data-pane={store.editorPane}>
+		<div class="stack form">
+			<section class="card">
+				<div class="head">
+					<h2 class="section-title">{received ? t('counterparty.supplier') : t('sheet.bill_to')}</h2>
+					<button
+						type="button"
+						class="btn-link"
+						title={received ? t('editor.new_supplier_tip') : t('editor.new_client_tip')}
+						onclick={() => store.openClientForm(null, true)}
+					>
+						{icons.add} {received ? t('editor.new_supplier') : t('clients.new')}
+					</button>
 				</div>
-				<InvoiceSheet invoice={draft} client={picked} settings={store.settings} />
+				<ClientPicker />
+				{#if contact}<p class="contact muted">{contact}</p>{/if}
+			</section>
+			<EditorDetailsCard />
+			<EditorItemsCard />
+			<EditorTaxesCard />
+			<EditorWithholdingsCard />
+			<EditorExtras />
+		</div>
+		<div class="preview">
+			<div class="row preview-head">
+				<strong class="muted">{t('editor.pane_preview')}</strong>
+				<span class="faint small">{t('editor.preview_hint')}</span>
 			</div>
-		{/if}
+			<InvoiceSheet invoice={draft} client={picked} settings={store.settings} />
+		</div>
+	</div>
+
+	<div class="action-bar">
+		{@render saveButton()}
+		{@render paneToggle()}
 	</div>
 </div>
 
@@ -192,10 +194,6 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-lg);
 		align-items: start;
-	}
-
-	.panes.two {
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	}
 
 	.form {
@@ -208,13 +206,6 @@
 		border-radius: var(--radius-lg);
 		padding: 20px;
 		min-width: 0;
-	}
-
-	.two .preview {
-		position: sticky;
-		top: calc(var(--nav-height) + 16px);
-		max-height: calc(100vh - var(--nav-height) - 32px);
-		overflow-y: auto;
 	}
 
 	.preview-head {
@@ -236,5 +227,72 @@
 		margin: 6px 0 0;
 		font-size: 12.5px;
 		white-space: pre-wrap;
+	}
+
+	.action-bar {
+		display: none;
+	}
+
+	/* Two panes from 1210px; below that one pane at a time, chosen by the toggle. */
+	@media (min-width: 1210px) {
+		.panes {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		}
+
+		.preview {
+			position: sticky;
+			top: calc(var(--nav-height) + 16px);
+			max-height: calc(100vh - var(--nav-height) - 32px);
+			overflow-y: auto;
+		}
+
+		.header-toggle {
+			display: none;
+		}
+	}
+
+	@media (max-width: 1209px) {
+		.panes[data-pane='edit'] .preview,
+		.panes[data-pane='preview'] .form {
+			display: none;
+		}
+	}
+
+	@media (max-width: 899px) {
+		.header-save,
+		.header-toggle {
+			display: none;
+		}
+
+		.action-bar {
+			position: fixed;
+			left: 0;
+			right: 0;
+			bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
+			z-index: 20;
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: var(--space-sm);
+			padding: 8px var(--space-md);
+			background: var(--surface);
+			border-top: 1px solid var(--border);
+			box-shadow: var(--shadow-lg);
+		}
+
+		.action-bar :global(.btn-primary) {
+			flex: 1;
+		}
+
+		.panes {
+			padding-bottom: 64px;
+		}
+	}
+
+	@media (pointer: coarse) {
+		.segmented button {
+			min-height: 44px;
+			padding-inline: 16px;
+		}
 	}
 </style>

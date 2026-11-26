@@ -63,15 +63,20 @@
 					aria-label={t('col.description')}
 					onkeydown={(event) => onDescriptionKey(event, i)}
 				/>
-				<AmountInput
-					class="input num"
-					max={MAX_QUANTITY}
-					step="0.001"
-					title={t('editor.drag_hint')}
-					aria-label={t('col.quantity')}
-					bind:value={item.quantity}
-				/>
-				<div class="price">
+				<label class="cell qty">
+					<span class="cell-label">{t('col.quantity')}</span>
+					<AmountInput
+						class="input num"
+						max={MAX_QUANTITY}
+						step="0.001"
+						title={t('editor.drag_hint')}
+						aria-label={t('col.quantity')}
+						bind:value={item.quantity}
+					/>
+				</label>
+				<label class="cell">
+					<span class="cell-label">{t('col.unit_price')}</span>
+					<span class="price">
 					<span class="symbol muted">{symbol.trim()}</span>
 					<AmountInput
 						class="input num"
@@ -81,11 +86,15 @@
 						aria-label={t('col.unit_price')}
 						bind:value={item.unitPrice}
 					/>
+					</span>
+				</label>
+				<div class="cell total">
+					<span class="cell-label">{t('col.amount')}</span>
+					<strong class="num">{money(itemSubtotal(item), symbol)}</strong>
 				</div>
-				<strong class="num">{money(itemSubtotal(item), symbol)}</strong>
 				<button
 					type="button"
-					class="btn btn-icon"
+					class="btn btn-icon remove"
 					disabled={editor.items.length <= 1}
 					title={t('editor.remove_line')}
 					aria-label={t('editor.remove_line')}
@@ -112,7 +121,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
-		overflow-x: auto;
 	}
 
 	.line {
@@ -120,7 +128,14 @@
 		grid-template-columns: minmax(160px, 1fr) 80px 130px 108px 32px;
 		gap: 8px;
 		align-items: center;
-		min-width: 560px;
+	}
+
+	.cell {
+		display: contents;
+	}
+
+	.cell-label {
+		display: none;
 	}
 
 	.head {
@@ -133,6 +148,7 @@
 
 	.price {
 		position: relative;
+		display: block;
 	}
 
 	.price :global(.input) {
@@ -157,6 +173,53 @@
 		font-weight: 700;
 		padding: 6px 0;
 		cursor: pointer;
+	}
+
+	@media (max-width: 639px) {
+		.head {
+			display: none;
+		}
+
+		.line {
+			grid-template-columns: 1fr 1fr 1fr;
+			gap: 8px;
+			padding: 12px;
+			border: 1px solid var(--border);
+			border-radius: var(--radius-md);
+			position: relative;
+		}
+
+		.line > .input {
+			grid-column: 1 / -1;
+			padding-right: 48px;
+		}
+
+		.cell {
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+			min-width: 0;
+		}
+
+		.cell-label {
+			display: block;
+			font-size: 11.5px;
+			font-weight: 700;
+			color: var(--text-faint);
+		}
+
+		.total {
+			align-self: stretch;
+			justify-content: flex-end;
+			text-align: right;
+			overflow-wrap: anywhere;
+		}
+
+		.remove {
+			position: absolute;
+			top: 6px;
+			right: 6px;
+		}
 	}
 
 	hr {

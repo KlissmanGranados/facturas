@@ -86,6 +86,19 @@
 		overflow-y: auto;
 	}
 
+	/* On phones the modal body is the only scroll container. */
+	@media (max-width: 639px) {
+		.canvas {
+			max-height: none;
+			overflow: visible;
+			padding: 8px;
+		}
+
+		.actions {
+			justify-content: flex-start;
+		}
+	}
+
 	.attachments {
 		margin-top: var(--space-md);
 	}
