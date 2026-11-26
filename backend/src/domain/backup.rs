@@ -1,13 +1,11 @@
 //! Server backups: the schedule and its next-run computation, the backup
 //! record and the rotation rule.
 
-use chrono::{
-    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc,
-    Weekday,
-};
+use chrono::{DateTime, NaiveTime, Utc, Weekday};
 use chrono_tz::Tz;
 
 use super::error::{DomainResult, ErrorCode, Failure};
+use super::schedule::{Frequency, Schedule};
 
 pub const MIN_RETENTION: i32 = 1;
 pub const MAX_RETENTION: i32 = 365;
@@ -19,10 +17,6 @@ const TIME_FORMAT: &str = "%H:%M";
 const TIME_LENGTH: usize = 5;
 /// Backup archives are named after their creation instant and id.
 const FILE_STAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
-/// No schedule needs more days than a month plus a spare to find a run.
-const SEARCH_DAYS: i64 = 40;
-/// DST gaps are at most a few hours long.
-const MAX_GAP_MINUTES: i64 = 24 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackupFrequency {
@@ -81,11 +75,11 @@ impl BackupFrequency {
         }
     }
 
-    fn matches(self, date: NaiveDate) -> bool {
+    fn shared(self) -> Frequency {
         match self {
-            Self::Daily => true,
-            Self::Weekly(weekday) => date.weekday() == weekday,
-            Self::Monthly(day) => date.day() == day,
+            Self::Daily => Frequency::Daily,
+            Self::Weekly(weekday) => Frequency::Weekly(weekday),
+            Self::Monthly(day) => Frequency::Monthly(day),
         }
     }
 }
@@ -220,24 +214,12 @@ impl BackupSchedule {
         if !self.enabled {
             return None;
         }
-        let first_day = now.with_timezone(&self.timezone).date_naive();
-        (0..SEARCH_DAYS)
-            .filter_map(|offset| first_day.checked_add_signed(Duration::days(offset)))
-            .filter(|date| self.frequency.matches(*date))
-            .filter_map(|date| self.instant_on(date))
-            .find(|instant| *instant > now)
-    }
-
-    fn instant_on(&self, date: NaiveDate) -> Option<DateTime<Utc>> {
-        let wanted = date.and_time(self.time);
-        (0..=MAX_GAP_MINUTES).find_map(|minutes| {
-            let local: NaiveDateTime = wanted + Duration::minutes(minutes);
-            match self.timezone.from_local_datetime(&local) {
-                LocalResult::Single(instant) => Some(instant.with_timezone(&Utc)),
-                LocalResult::Ambiguous(first, _) => Some(first.with_timezone(&Utc)),
-                LocalResult::None => None,
-            }
-        })
+        Schedule {
+            frequency: self.frequency.shared(),
+            time: self.time,
+            timezone: self.timezone,
+        }
+        .next_run_after(now)
     }
 }
 
