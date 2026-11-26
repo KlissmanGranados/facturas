@@ -4,14 +4,14 @@ use serde_json::{Value, json};
 use super::support::{TestApp, app};
 use crate::{client_body, invoice_body, owner_with_client};
 
-struct Setup {
-    admin_token: String,
-    id: i64,
-    token: String,
-    client_id: i64,
+pub(super) struct Setup {
+    pub(super) admin_token: String,
+    pub(super) id: i64,
+    pub(super) token: String,
+    pub(super) client_id: i64,
 }
 
-async fn setup(app: &TestApp) -> Setup {
+pub(super) async fn setup(app: &TestApp) -> Setup {
     let (_, admin_token) = app.admin().await;
     let (id, token, client_id) = owner_with_client(app, &admin_token, "owner").await;
     Setup {
@@ -34,11 +34,11 @@ fn body(client_id: i64) -> Value {
     })
 }
 
-fn base(s: &Setup) -> String {
+pub(super) fn base(s: &Setup) -> String {
     format!("/accounts/{}/recurring-invoices", s.id)
 }
 
-async fn create(app: &TestApp, s: &Setup, payload: Value) -> Value {
+pub(super) async fn create(app: &TestApp, s: &Setup, payload: Value) -> Value {
     let reply = app
         .send(Method::POST, &base(s), Some(&s.token), None, Some(payload))
         .await;
@@ -46,7 +46,7 @@ async fn create(app: &TestApp, s: &Setup, payload: Value) -> Value {
     reply.json()
 }
 
-async fn set_billing(app: &TestApp, s: &Setup, email: &str) {
+pub(super) async fn set_billing(app: &TestApp, s: &Setup, email: &str) {
     let mut payload = client_body("Acme", "j-123");
     payload["billing_email"] = json!(email);
     let reply = app
@@ -507,11 +507,11 @@ use facturas_backend::domain::exchange_rate::RateError;
 
 /// The worker claims templates of every account, so tests that make a
 /// template due run one at a time.
-static GENERATOR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static GENERATOR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A template whose rate pair is private to the test (`code` against VES), so
 /// the shared rate history of other tests cannot answer for it.
-fn generated_body(client_id: i64, code: &str) -> Value {
+pub(super) fn generated_body(client_id: i64, code: &str) -> Value {
     let mut payload = body(client_id);
     payload["currency_code"] = json!(code);
     payload["frequency"] = json!("weekly");
@@ -520,7 +520,7 @@ fn generated_body(client_id: i64, code: &str) -> Value {
     payload
 }
 
-async fn make_due(app: &TestApp, id: i64) {
+pub(super) async fn make_due(app: &TestApp, id: i64) {
     sqlx::query(
         "UPDATE recurring_invoices SET next_run_at = now() - interval '2 hours' WHERE id = $1",
     )
@@ -530,7 +530,7 @@ async fn make_due(app: &TestApp, id: i64) {
     .unwrap();
 }
 
-async fn drain(app: &TestApp) {
+pub(super) async fn drain(app: &TestApp) {
     while app
         .services
         .recurring_generator
@@ -540,7 +540,7 @@ async fn drain(app: &TestApp) {
     {}
 }
 
-async fn runs_of(app: &TestApp, s: &Setup, id: i64) -> Vec<Value> {
+pub(super) async fn runs_of(app: &TestApp, s: &Setup, id: i64) -> Vec<Value> {
     let reply = app
         .send(
             Method::GET,
@@ -554,7 +554,7 @@ async fn runs_of(app: &TestApp, s: &Setup, id: i64) -> Vec<Value> {
     reply.json().as_array().unwrap().clone()
 }
 
-async fn invoices_of(app: &TestApp, s: &Setup) -> Vec<Value> {
+pub(super) async fn invoices_of(app: &TestApp, s: &Setup) -> Vec<Value> {
     let reply = app
         .send(
             Method::GET,

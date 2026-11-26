@@ -1,0 +1,27 @@
+meta {
+  name: Connect Microsoft
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-senders/{{senderId}}/microsoft/connect
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Starts the Microsoft device code flow for the sender (Outlook.com / Hotmail personal mailboxes). Owner only.
+
+  - `200` `{ "session_id", "user_code", "verification_uri", "expires_at", "interval" }`. Show `user_code` and `verification_uri`; then poll every `interval` seconds. The session is bound to the account, the user and the sender.
+  - `503 smtp.microsoft_unavailable` without `MS_OAUTH_CLIENT_ID`; `503 smtp.secret_key_missing` without `MFA_ENCRYPTION_KEY`; `429 auth.rate_limited` (5 per 10 minutes per account); `404 mail_sender.not_found`.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

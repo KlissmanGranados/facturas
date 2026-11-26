@@ -1,0 +1,40 @@
+meta {
+  name: Test mail sender
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-senders/{{senderId}}/test
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "to": "me@example.com",
+    "subject": "Prueba",
+    "body": "Hola",
+    "cc": ["boss@example.com"],
+    "bcc": ["audit@example.com"]
+  }
+}
+
+docs {
+  Sends a test email through this sender (enabled or not). Owner only. All fields are optional: `to` defaults to the actor's own email, a blank `subject`/`body` use the defaults (max 200 / 10000 characters: `422 smtp.test_content_too_long`), `cc`/`bcc` follow the invoice recipient rules (max 10 each: `422 email.recipient_invalid`, `422 email.too_many_recipients`).
+
+  - `204`.
+  - `429 auth.rate_limited`: 5 attempts per 10 minutes per account (shared by all its senders; every attempt counts).
+  - `422 smtp.host_not_allowed` when the host is or resolves to an internal address; `422 smtp.microsoft_reconnect_required` for a Microsoft sender that is not connected or whose grant was revoked.
+  - `503 smtp.test_failed` with the (password-free) reason when the server refuses.
+  - `404 mail_sender.not_found`.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

@@ -5,13 +5,13 @@ use chrono::Duration;
 
 use crate::domain::error::{DomainResult, ErrorCode, Failure};
 use crate::domain::mfa::normalize_email;
-use crate::domain::smtp::{AccountSmtp, OauthStatus};
+use crate::domain::smtp::{MailSender, OauthStatus};
 use crate::domain::user::User;
 
 use super::access::AccessService;
 use super::auth::rate_limited;
 use super::ports::{
-    AccountSmtpRepository, Clock, DevicePoll, MicrosoftConnection, MicrosoftOAuth, OAuthSession,
+    Clock, DevicePoll, MailSenderRepository, MicrosoftConnection, MicrosoftOAuth, OAuthSession,
     OAuthTokens, RateLimiter, RateScope, RefreshOutcome, SecretSealer, SmtpOAuthRepository,
 };
 
@@ -34,23 +34,23 @@ pub struct DeviceSession {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PollOutcome {
     Pending,
-    Connected(AccountSmtp),
+    Connected(MailSender),
     Expired,
     Declined,
     Failed(ErrorCode),
 }
 
-/// The Microsoft (Outlook.com personal) side of an account's SMTP: the
-/// device code connection and the tokens that authenticate every send.
+/// The Microsoft (Outlook.com personal) side of a mail sender: the device
+/// code connection and the tokens that authenticate every send.
 pub struct MicrosoftSmtp {
     access: Arc<AccessService>,
     repository: Arc<dyn SmtpOAuthRepository>,
-    smtp: Arc<dyn AccountSmtpRepository>,
+    senders: Arc<dyn MailSenderRepository>,
     oauth: Arc<dyn MicrosoftOAuth>,
     secrets: Arc<dyn SecretSealer>,
     limiter: Arc<dyn RateLimiter>,
     clock: Arc<dyn Clock>,
-    /// One in-process lock per account: callers of the same process queue up
+    /// One in-process lock per sender: callers of the same process queue up
     /// instead of all waiting on the database row lock.
     refreshing: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -60,7 +60,7 @@ impl MicrosoftSmtp {
     pub fn new(
         access: Arc<AccessService>,
         repository: Arc<dyn SmtpOAuthRepository>,
-        smtp: Arc<dyn AccountSmtpRepository>,
+        senders: Arc<dyn MailSenderRepository>,
         oauth: Arc<dyn MicrosoftOAuth>,
         secrets: Arc<dyn SecretSealer>,
         limiter: Arc<dyn RateLimiter>,
@@ -69,7 +69,7 @@ impl MicrosoftSmtp {
         Self {
             access,
             repository,
-            smtp,
+            senders,
             oauth,
             secrets,
             limiter,
@@ -82,9 +82,15 @@ impl MicrosoftSmtp {
         self.oauth.available()
     }
 
-    /// Starts the device code flow for the account.
-    pub async fn connect(&self, actor: &User, account_id: i64) -> DomainResult<DeviceSession> {
+    /// Starts the device code flow for one of the account's senders.
+    pub async fn connect(
+        &self,
+        actor: &User,
+        account_id: i64,
+        sender_id: i64,
+    ) -> DomainResult<DeviceSession> {
         self.access.require_owner(actor, account_id).await?;
+        self.require_sender(account_id, sender_id).await?;
         if !self.oauth.available() {
             return Err(ErrorCode::SmtpMicrosoftUnavailable.into());
         }
@@ -106,6 +112,7 @@ impl MicrosoftSmtp {
         let session = OAuthSession {
             id: random_id()?,
             account_id,
+            sender_id,
             user_id: actor.id,
             device_code_sealed: self.secrets.seal(code.device_code.as_bytes())?,
             expires_at: now + Duration::seconds(expires_in),
@@ -124,20 +131,26 @@ impl MicrosoftSmtp {
     }
 
     /// Asks Microsoft whether the user authorized the device, at most once
-    /// per session interval. A session of another account or user is not
-    /// found.
+    /// per session interval. A session of another account, sender or user is
+    /// not found.
     pub async fn poll(
         &self,
         actor: &User,
         account_id: i64,
+        sender_id: i64,
         session_id: &str,
     ) -> DomainResult<PollOutcome> {
         self.access.require_owner(actor, account_id).await?;
+        self.require_sender(account_id, sender_id).await?;
         let session = self
             .repository
             .find_session(session_id)
             .await?
-            .filter(|session| session.account_id == account_id && session.user_id == actor.id)
+            .filter(|session| {
+                session.account_id == account_id
+                    && session.sender_id == sender_id
+                    && session.user_id == actor.id
+            })
             .ok_or_else(|| Failure::new(ErrorCode::SmtpMicrosoftSessionNotFound))?;
         let now = self.clock.now();
         if session.expires_at <= now {
@@ -160,6 +173,7 @@ impl MicrosoftSmtp {
                 tracing::warn!(
                     code = ?failure.code,
                     account_id,
+                    sender_id,
                     "microsoft device poll failed transiently; session kept"
                 );
                 return Ok(PollOutcome::Pending);
@@ -187,33 +201,47 @@ impl MicrosoftSmtp {
         }
     }
 
-    /// Drops the tokens and disables the account's SMTP.
-    pub async fn disconnect(&self, actor: &User, account_id: i64) -> DomainResult<()> {
+    /// Drops the sender's tokens and disables it.
+    pub async fn disconnect(
+        &self,
+        actor: &User,
+        account_id: i64,
+        sender_id: i64,
+    ) -> DomainResult<()> {
         self.access.require_owner(actor, account_id).await?;
-        self.repository.disconnect(account_id).await
+        self.require_sender(account_id, sender_id).await?;
+        self.repository.disconnect(account_id, sender_id).await
     }
 
-    /// A valid access token for the account, refreshing it first when it
+    async fn require_sender(&self, account_id: i64, sender_id: i64) -> DomainResult<()> {
+        self.senders
+            .find(account_id, sender_id)
+            .await?
+            .map(|_| ())
+            .ok_or_else(|| Failure::new(ErrorCode::MailSenderNotFound))
+    }
+
+    /// A valid access token for the sender, refreshing it first when it
     /// expires within five minutes.
     ///
     /// Single flight: refresh tokens rotate, so two refreshes at once would
     /// leave one caller with a dead token. Callers of this process queue on
-    /// a per-account mutex; those of other processes queue on the database
+    /// a per-sender mutex; those of other processes queue on the database
     /// row lock taken by `lock_tokens`, and each re-checks the expiry after
     /// getting its turn, so the first refreshes and the rest reuse the result.
-    pub async fn access_token(&self, account_id: i64) -> DomainResult<String> {
+    pub async fn access_token(&self, account_id: i64, sender_id: i64) -> DomainResult<String> {
         let gate = self
             .refreshing
             .lock()
             .map_err(|_| Failure::internal("refresh lock poisoned"))?
-            .entry(account_id)
+            .entry(sender_id)
             .or_default()
             .clone();
         let _turn = gate.lock().await;
         let reconnect = || Failure::new(ErrorCode::SmtpMicrosoftReconnectRequired);
         let lock = self
             .repository
-            .lock_tokens(account_id)
+            .lock_tokens(account_id, sender_id)
             .await?
             .ok_or_else(reconnect)?;
         let stored = lock.tokens().clone();
@@ -261,22 +289,20 @@ impl MicrosoftSmtp {
                 .await;
         };
         let now = self.clock.now();
-        let from_name = self
-            .smtp
-            .find(session.account_id)
-            .await?
-            .map(|stored| stored.smtp.from_name)
-            .unwrap_or_default();
         let connection = MicrosoftConnection {
             email,
-            from_name,
             refresh_sealed: self.secrets.seal(tokens.refresh.as_bytes())?,
             access_sealed: self.secrets.seal(tokens.access.as_bytes())?,
             access_expires_at: now + Duration::seconds(tokens.expires_in),
         };
         let smtp = self
             .repository
-            .connect(session.account_id, &session.id, &connection)
+            .connect(
+                session.account_id,
+                session.sender_id,
+                &session.id,
+                &connection,
+            )
             .await?;
         Ok(PollOutcome::Connected(smtp))
     }

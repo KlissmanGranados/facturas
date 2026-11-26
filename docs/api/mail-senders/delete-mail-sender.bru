@@ -1,0 +1,29 @@
+meta {
+  name: Delete mail sender
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-senders/{{senderId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes a sender with its password and tokens. Owner only.
+
+  - `204`. Deleting the default promotes the oldest remaining sender to default (same transaction).
+  - `409 mail_sender.in_use` while recurring templates use it; the message lists their names (param `names`, comma separated). Point them at another sender (or null) first.
+  - `404 mail_sender.not_found`.
+  - Invoices already sent through it keep their date; `emailed_via` becomes null.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

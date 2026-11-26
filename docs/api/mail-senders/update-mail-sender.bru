@@ -1,0 +1,42 @@
+meta {
+  name: Update mail sender
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-senders/{{senderId}}
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "name": "Gmail",
+    "host": "smtp.gmail.com",
+    "port": 587,
+    "tls": "starttls",
+    "username": "me@gmail.com",
+    "password": "app-password",
+    "from_email": "me@gmail.com",
+    "from_name": "My Company",
+    "enabled": true
+  }
+}
+
+docs {
+  Updates a sender's name and settings. Owner only. `404 mail_sender.not_found` when it is not one of the account's. The default flag does not change here.
+
+  - An empty or omitted `password` keeps the stored one. Changing the host or username without a new password answers `422 smtp.password_required`.
+  - On a connected Microsoft mailbox (`auth_method: microsoft`) host, port, tls and username are fixed: changing them answers `422 smtp.microsoft_fixed` (disconnect first). `name`, `from_name` and `enabled` can change; the sender address stays the mailbox and `password` is ignored. `auth_method` in the body is ignored.
+  - `200 MailSenderDto`.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

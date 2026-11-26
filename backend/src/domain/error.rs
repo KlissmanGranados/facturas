@@ -161,6 +161,9 @@ pub enum ErrorCode {
     SmtpMicrosoftReconnectRequired,
     SmtpMicrosoftFailed,
     SmtpMicrosoftSessionNotFound,
+    MailSenderNameRequired,
+    MailSenderNotFound,
+    MailSenderInUse,
     InvoiceBillingEmailMissing,
     InvoiceEmailNotIssued,
     InvoiceEmailVoided,
@@ -331,6 +334,9 @@ impl ErrorCode {
             Self::SmtpMicrosoftReconnectRequired => "smtp.microsoft_reconnect_required",
             Self::SmtpMicrosoftFailed => "smtp.microsoft_failed",
             Self::SmtpMicrosoftSessionNotFound => "smtp.microsoft_session_not_found",
+            Self::MailSenderNameRequired => "mail_sender.name_required",
+            Self::MailSenderNotFound => "mail_sender.not_found",
+            Self::MailSenderInUse => "mail_sender.in_use",
             Self::InvoiceBillingEmailMissing => "invoice.billing_email_missing",
             Self::InvoiceEmailNotIssued => "invoice.email_not_issued",
             Self::InvoiceEmailVoided => "invoice.email_voided",
@@ -389,7 +395,8 @@ impl ErrorCode {
             | Self::StatementNotFound
             | Self::BankMovementNotFound
             | Self::ReconciliationLinkNotFound
-            | Self::SmtpMicrosoftSessionNotFound => ErrorCategory::NotFound,
+            | Self::SmtpMicrosoftSessionNotFound
+            | Self::MailSenderNotFound => ErrorCategory::NotFound,
             Self::UserUsernameTaken
             | Self::GrantDuplicated
             | Self::ClientDocumentDuplicated
@@ -414,7 +421,8 @@ impl ErrorCode {
             | Self::ReconciliationInvoiceAnnulled
             | Self::ReconciliationMovementNotAvailable
             | Self::ReconciliationMovementAlreadyLinked
-            | Self::ReconciliationInvoiceHasLinks => ErrorCategory::Conflict,
+            | Self::ReconciliationInvoiceHasLinks
+            | Self::MailSenderInUse => ErrorCategory::Conflict,
             Self::MfaEmailUnavailable
             | Self::MfaUnavailable
             | Self::EmailSendFailed
@@ -481,6 +489,7 @@ impl ErrorCode {
             | Self::EmailInvalid
             | Self::RecipientInvalid
             | Self::TooManyRecipients
+            | Self::MailSenderNameRequired
             | Self::SmtpHostRequired
             | Self::SmtpPortInvalid
             | Self::SmtpTlsInvalid
@@ -552,6 +561,7 @@ pub enum ErrorParam {
     To,
     Reason,
     Date,
+    Names,
 }
 
 impl ErrorParam {
@@ -577,6 +587,7 @@ impl ErrorParam {
             Self::To => "to",
             Self::Reason => "reason",
             Self::Date => "date",
+            Self::Names => "names",
         }
     }
 }

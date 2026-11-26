@@ -259,6 +259,9 @@ pub struct InvoiceEmail {
     pub emailed_to: Option<String>,
     pub mode: Option<EmailMode>,
     pub error: Option<String>,
+    /// The mail sender it went out through; `None` for the server's own
+    /// SMTP (or when that sender was deleted since).
+    pub sender_id: Option<i64>,
 }
 
 /// Which side of the business an invoice belongs to: `issued` invoices are

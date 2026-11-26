@@ -4,45 +4,17 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use facturas_backend::application::Services;
-use facturas_backend::application::ports::{
-    AccountSmtpRepository, EmailMessage, Mailer, MailerFactory,
-};
-use facturas_backend::application::smtp::TestEmailRequest;
+use facturas_backend::application::ports::{EmailMessage, Mailer, MailerFactory};
+use facturas_backend::application::smtp::{MailSenderInput, TestEmailRequest};
 use facturas_backend::domain::error::{DomainResult, ErrorCode};
 use facturas_backend::domain::smtp::{
-    AccountSmtp, AccountSmtpInput, StoredAccountSmtp, TEST_EMAIL_BODY, TEST_EMAIL_SUBJECT,
+    AccountSmtp, AccountSmtpInput, MailSender, TEST_EMAIL_BODY, TEST_EMAIL_SUBJECT,
 };
 use facturas_backend::domain::user::{Role, User};
 use facturas_backend::infrastructure::security::cipher::SecretCipher;
 
 use crate::code;
 use crate::fakes::{FakeResolver, Memory};
-
-#[derive(Default)]
-struct MemSmtp {
-    stored: Mutex<Option<StoredAccountSmtp>>,
-}
-
-#[async_trait]
-impl AccountSmtpRepository for MemSmtp {
-    async fn find(&self, _account_id: i64) -> DomainResult<Option<StoredAccountSmtp>> {
-        Ok(self.stored.lock().unwrap().clone())
-    }
-
-    async fn save(
-        &self,
-        _account_id: i64,
-        stored: &StoredAccountSmtp,
-    ) -> DomainResult<StoredAccountSmtp> {
-        *self.stored.lock().unwrap() = Some(stored.clone());
-        Ok(stored.clone())
-    }
-
-    async fn delete(&self, _account_id: i64) -> DomainResult<()> {
-        *self.stored.lock().unwrap() = None;
-        Ok(())
-    }
-}
 
 /// Counts the mailers built and the messages sent through them.
 #[derive(Default)]
@@ -90,7 +62,7 @@ fn setup(allow_private_hosts: bool) -> Setup {
     let resolver = Arc::new(FakeResolver::default());
     let factory = Arc::new(CountingFactory::default());
     let services = memory.services_with_hosts(
-        Arc::new(MemSmtp::default()),
+        Arc::new(crate::fakes::MemSenders::default()),
         Arc::new(SecretCipher::new(Some([9; 32]))),
         factory.clone(),
         resolver.clone(),
@@ -127,18 +99,40 @@ fn to(address: &str) -> TestEmailRequest<'_> {
 }
 
 impl Setup {
+    /// The account's one sender is created on the first save and updated
+    /// after, as the single-SMTP settings used to behave.
     async fn save(&self, input: &AccountSmtpInput) -> Result<AccountSmtp, ErrorCode> {
-        self.services
+        let request = MailSenderInput {
+            name: "Principal".into(),
+            smtp: input.clone(),
+            microsoft: false,
+        };
+        let smtp = &self.services.smtp;
+        let result = match self.sender().await {
+            Some(current) => {
+                smtp.update(&self.owner, self.owner.id, current.id, &request)
+                    .await
+            }
+            None => smtp.create(&self.owner, self.owner.id, &request).await,
+        };
+        result.map(|sender| sender.smtp).map_err(|f| f.code)
+    }
+
+    async fn sender(&self) -> Option<MailSender> {
+        let list = self
+            .services
             .smtp
-            .save(&self.owner, self.owner.id, input)
+            .list(&self.owner, self.owner.id)
             .await
-            .map_err(|failure| failure.code)
+            .unwrap();
+        list.into_iter().next()
     }
 
     async fn test(&self) -> Result<(), ErrorCode> {
+        let id = self.sender().await.map_or(0, |sender| sender.id);
         self.services
             .smtp
-            .send_test(&self.owner, self.owner.id, &to("dest@example.com"))
+            .send_test(&self.owner, self.owner.id, id, &to("dest@example.com"))
             .await
             .map_err(|failure| failure.code)
     }
@@ -167,15 +161,7 @@ async fn internal_ip_literals_are_refused_when_saving() {
             "{host}"
         );
     }
-    assert!(
-        s.services
-            .smtp
-            .get(&s.owner, s.owner.id)
-            .await
-            .unwrap()
-            .host
-            .is_empty()
-    );
+    assert!(s.sender().await.is_none(), "nothing was saved");
     for host in ["8.8.8.8", "2001:4860:4860::8888"] {
         assert!(s.save(&input(host, Some("pw"))).await.is_ok(), "{host}");
     }
@@ -237,7 +223,7 @@ async fn a_host_that_turns_internal_is_refused_when_connecting() {
         bcc: Vec::new(),
     };
     assert_eq!(
-        code(s.services.smtp.deliver(s.owner.id, message).await),
+        code(s.services.smtp.deliver(s.owner.id, None, message).await),
         ErrorCode::SmtpHostNotAllowed
     );
     assert_eq!(
@@ -259,7 +245,11 @@ async fn the_server_smtp_is_not_subject_to_the_host_check() {
         cc: Vec::new(),
         bcc: Vec::new(),
     };
-    s.services.smtp.deliver(s.owner.id, message).await.unwrap();
+    s.services
+        .smtp
+        .deliver(s.owner.id, None, message)
+        .await
+        .unwrap();
     assert_eq!(s.memory.mails().len(), 1);
 }
 
@@ -282,7 +272,7 @@ async fn changing_host_or_username_requires_the_password_again() {
             );
         }
     }
-    let stored = s.services.smtp.get(&s.owner, s.owner.id).await.unwrap();
+    let stored = s.sender().await.unwrap().smtp;
     assert_eq!(stored.host, "smtp.example.com", "nothing was saved");
     // A new password makes the change valid.
     let mut moved = input("smtp.other.com", Some("new-pw"));
@@ -324,12 +314,25 @@ async fn the_test_email_is_rate_limited_per_account() {
     assert_eq!(s.factory.sent.load(Ordering::SeqCst), 5);
     // Another account has its own budget.
     let other = s.memory.add_user("other", Role::User);
+    let created = s
+        .services
+        .smtp
+        .create(
+            &other,
+            other.id,
+            &MailSenderInput {
+                name: "Otro".into(),
+                smtp: input("8.8.8.8", Some("pw")),
+                microsoft: false,
+            },
+        )
+        .await
+        .unwrap();
     let result = s
         .services
         .smtp
-        .send_test(&other, other.id, &to("dest@example.com"))
+        .send_test(&other, other.id, created.id, &to("dest@example.com"))
         .await;
-    // (The fake repository is shared, so the other account is configured too.)
     assert!(result.is_ok(), "{result:?}");
 }
 
@@ -346,9 +349,10 @@ async fn the_test_email_carries_the_chosen_recipient_subject_and_body() {
         body: Some("Hola,\nesto es una prueba."),
         ..TestEmailRequest::default()
     };
+    let id = s.sender().await.unwrap().id;
     s.services
         .smtp
-        .send_test(&s.owner, s.owner.id, &request)
+        .send_test(&s.owner, s.owner.id, id, &request)
         .await
         .unwrap();
     let sent = s.factory.last.lock().unwrap().clone().unwrap();
@@ -358,7 +362,7 @@ async fn the_test_email_carries_the_chosen_recipient_subject_and_body() {
 
     s.services
         .smtp
-        .send_test(&s.owner, s.owner.id, &to("dest@example.com"))
+        .send_test(&s.owner, s.owner.id, id, &to("dest@example.com"))
         .await
         .unwrap();
     let sent = s.factory.last.lock().unwrap().clone().unwrap();

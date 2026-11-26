@@ -20,7 +20,9 @@ use crate::domain::mfa::EmailPurpose;
 use crate::domain::reconciliation::{InvoiceBankLink, LinkContext};
 use crate::domain::recurring::{NewRun, RecurringDraft, RecurringInvoice, RecurringRun};
 use crate::domain::settings::Settings;
-use crate::domain::smtp::{AccountSmtp, OauthStatus, StoredAccountSmtp};
+use crate::domain::smtp::{
+    AccountSmtp, MailSender, OauthStatus, StoredAccountSmtp, StoredMailSender,
+};
 use crate::domain::statement::{
     BankMovement, MovementFilter, NewImport, NewMovement, ReconciliationStatus, StatementImport,
 };
@@ -57,6 +59,12 @@ pub struct InvoiceView {
     pub email_cc: Vec<String>,
     /// BCC of that template, as stored.
     pub email_bcc: Vec<String>,
+    /// The mail sender of the generating template, if it has one: the one
+    /// the invoice's next email defaults to (`None`: the account's default).
+    pub email_sender_id: Option<i64>,
+    /// Name of the sender the invoice was emailed through; `None` when not
+    /// sent, sent by the server, or the sender was deleted.
+    pub emailed_via: Option<String>,
 }
 
 /// One invoice of an export job, with the attachments to copy from storage.
@@ -667,16 +675,48 @@ pub trait RecurringInvoiceRepository: Send + Sync {
     ) -> DomainResult<()>;
 }
 
-/// Per-account outgoing mail settings. The password only travels sealed.
+/// What deleting a sender came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SenderDeletion {
+    Deleted,
+    NotFound,
+    /// Recurring templates (by name) still use it: nothing was deleted.
+    InUse(Vec<String>),
+}
+
+/// An account's outgoing mail senders. The password only travels sealed.
+/// Every method is keyed by the account, so a sender of another account is
+/// never reached.
 #[async_trait]
-pub trait AccountSmtpRepository: Send + Sync {
-    async fn find(&self, account_id: i64) -> DomainResult<Option<StoredAccountSmtp>>;
-    async fn save(
+pub trait MailSenderRepository: Send + Sync {
+    /// Default first, then by name.
+    async fn list(&self, account_id: i64) -> DomainResult<Vec<StoredMailSender>>;
+    async fn find(&self, account_id: i64, id: i64) -> DomainResult<Option<StoredMailSender>>;
+    async fn find_default(&self, account_id: i64) -> DomainResult<Option<StoredMailSender>>;
+    /// Adds a sender; the account's first one becomes its default.
+    async fn create(
         &self,
         account_id: i64,
+        name: &str,
         stored: &StoredAccountSmtp,
-    ) -> DomainResult<StoredAccountSmtp>;
-    async fn delete(&self, account_id: i64) -> DomainResult<()>;
+    ) -> DomainResult<StoredMailSender>;
+    /// Replaces a sender's name and settings (never its default flag or its
+    /// auth method: a row of the other auth method is `SmtpMicrosoftFixed`).
+    /// `None` when the sender does not exist.
+    async fn update(
+        &self,
+        account_id: i64,
+        id: i64,
+        name: &str,
+        stored: &StoredAccountSmtp,
+    ) -> DomainResult<Option<StoredMailSender>>;
+    /// Deletes a sender nobody uses; deleting the default promotes the
+    /// oldest remaining one, in the same transaction.
+    async fn delete(&self, account_id: i64, id: i64) -> DomainResult<SenderDeletion>;
+    /// Makes `id` the account's only default, atomically. `None` when the
+    /// sender does not exist.
+    async fn set_default(&self, account_id: i64, id: i64)
+    -> DomainResult<Option<StoredMailSender>>;
 }
 
 /// What Microsoft returns to start a device code authorization.
@@ -756,6 +796,7 @@ pub trait MicrosoftOAuth: Send + Sync {
 pub struct OAuthSession {
     pub id: String,
     pub account_id: i64,
+    pub sender_id: i64,
     pub user_id: i64,
     pub device_code_sealed: Vec<u8>,
     pub expires_at: DateTime<Utc>,
@@ -769,6 +810,7 @@ impl std::fmt::Debug for OAuthSession {
         f.debug_struct("OAuthSession")
             .field("id", &self.id)
             .field("account_id", &self.account_id)
+            .field("sender_id", &self.sender_id)
             .field("user_id", &self.user_id)
             .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
@@ -795,18 +837,17 @@ impl std::fmt::Debug for StoredOAuth {
 }
 
 /// What a granted authorization stores: the fixed Outlook settings and the
-/// sealed tokens. `from_name` of an existing configuration is kept by the
+/// sealed tokens. The sender's name and `from_name` are kept by the
 /// repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MicrosoftConnection {
     pub email: String,
-    pub from_name: String,
     pub refresh_sealed: Vec<u8>,
     pub access_sealed: Vec<u8>,
     pub access_expires_at: DateTime<Utc>,
 }
 
-/// An exclusive hold on one account's stored tokens (a database row lock
+/// An exclusive hold on one sender's stored tokens (a database row lock
 /// inside a transaction). Dropping it without storing rolls back.
 #[async_trait]
 pub trait OAuthTokenLock: Send {
@@ -822,10 +863,10 @@ pub trait OAuthTokenLock: Send {
     async fn require_reconnect(self: Box<Self>) -> DomainResult<()>;
 }
 
-/// Sessions and tokens of the Microsoft connection of an account.
+/// Sessions and tokens of the Microsoft connection of a sender.
 #[async_trait]
 pub trait SmtpOAuthRepository: Send + Sync {
-    /// Stores a session, dropping the account's earlier ones and every
+    /// Stores a session, dropping the sender's earlier ones and every
     /// expired one.
     async fn create_session(&self, session: &OAuthSession, now: DateTime<Utc>) -> DomainResult<()>;
     async fn find_session(&self, id: &str) -> DomainResult<Option<OAuthSession>>;
@@ -844,18 +885,23 @@ pub trait SmtpOAuthRepository: Send + Sync {
         next_poll_at: DateTime<Utc>,
     ) -> DomainResult<()>;
     async fn delete_session(&self, id: &str) -> DomainResult<()>;
-    /// Upserts the account's SMTP as the connected mailbox (password
-    /// cleared, enabled) and deletes the session, in one transaction.
+    /// Turns the sender into the connected mailbox (password cleared,
+    /// enabled) and deletes the session, in one transaction.
     async fn connect(
         &self,
         account_id: i64,
+        sender_id: i64,
         session_id: &str,
         connection: &MicrosoftConnection,
-    ) -> DomainResult<AccountSmtp>;
-    /// Drops the tokens and disables the account SMTP (password auth again).
-    async fn disconnect(&self, account_id: i64) -> DomainResult<()>;
-    /// Locks the account's tokens; `None` when it has no Microsoft connection.
-    async fn lock_tokens(&self, account_id: i64) -> DomainResult<Option<Box<dyn OAuthTokenLock>>>;
+    ) -> DomainResult<MailSender>;
+    /// Drops the tokens and disables the sender (password auth again).
+    async fn disconnect(&self, account_id: i64, sender_id: i64) -> DomainResult<()>;
+    /// Locks the sender's tokens; `None` when it has no Microsoft connection.
+    async fn lock_tokens(
+        &self,
+        account_id: i64,
+        sender_id: i64,
+    ) -> DomainResult<Option<Box<dyn OAuthTokenLock>>>;
 }
 
 /// Resolves a host name to its IP addresses; empty when it cannot.

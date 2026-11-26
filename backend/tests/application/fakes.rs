@@ -5,12 +5,13 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
 use facturas_backend::application::ports::DeletedImport;
+use facturas_backend::application::ports::SenderDeletion;
 use facturas_backend::application::ports::{
-    AccountSmtpRepository, ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles,
-    BackupQueue, BackupRepository, BankAccountRepository, ClientRepository, Clock,
-    EmailCodeRepository, EmailMessage, ExchangeRateRepository, ExportArchiver, ExportBundle,
-    ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRepository,
-    InvoiceView, IssuedToken, LinkCheck, Mailer, MailerFactory, MfaTokenClaims,
+    ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
+    BackupRepository, BankAccountRepository, ClientRepository, Clock, EmailCodeRepository,
+    EmailMessage, ExchangeRateRepository, ExportArchiver, ExportBundle, ExportQueue,
+    ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRepository, InvoiceView,
+    IssuedToken, LinkCheck, MailSenderRepository, Mailer, MailerFactory, MfaTokenClaims,
     MicrosoftConnection, MicrosoftOAuth, NewEmailCode, NewSession, NewUserRecord, OAuthSession,
     OAuthTokenLock, PasswordHasher, PdfTextExtractor, RateProvider, ReconciliationRepository,
     RecurringInvoiceRepository, SecretSealer, SecurityRecord, SecurityRepository,
@@ -38,7 +39,7 @@ use facturas_backend::domain::mfa::EmailPurpose;
 use facturas_backend::domain::reconciliation::InvoiceBankLink;
 use facturas_backend::domain::recurring::{NewRun, RecurringDraft, RecurringInvoice, RecurringRun};
 use facturas_backend::domain::settings::Settings;
-use facturas_backend::domain::smtp::{AccountSmtp, StoredAccountSmtp};
+use facturas_backend::domain::smtp::{MailSender, StoredAccountSmtp, StoredMailSender};
 use facturas_backend::domain::statement::{
     BankMovement, MovementFilter, NewImport, NewMovement, ReconciliationStatus, StatementImport,
 };
@@ -150,39 +151,165 @@ impl SmtpOAuthRepository for NoOAuth {
         Ok(())
     }
 
-    async fn connect(&self, _: i64, _: &str, _: &MicrosoftConnection) -> DomainResult<AccountSmtp> {
-        Ok(AccountSmtp::default())
+    async fn connect(
+        &self,
+        _: i64,
+        _: i64,
+        _: &str,
+        _: &MicrosoftConnection,
+    ) -> DomainResult<MailSender> {
+        unreachable!("no Microsoft connections in these tests")
     }
 
-    async fn disconnect(&self, _: i64) -> DomainResult<()> {
+    async fn disconnect(&self, _: i64, _: i64) -> DomainResult<()> {
         Ok(())
     }
 
-    async fn lock_tokens(&self, _: i64) -> DomainResult<Option<Box<dyn OAuthTokenLock>>> {
+    async fn lock_tokens(&self, _: i64, _: i64) -> DomainResult<Option<Box<dyn OAuthTokenLock>>> {
         Ok(None)
     }
 }
 
-/// No per-account SMTP: these tests use the server mailer only (the
-/// per-account settings run against Postgres in the HTTP tests).
-pub struct NoSmtp;
+/// In-memory mail senders (the real rules run against Postgres in the HTTP
+/// tests). Empty by default: these tests then use the server mailer only.
+#[derive(Default)]
+pub struct MemSenders {
+    rows: Mutex<Vec<(i64, StoredMailSender)>>,
+}
+
+impl MemSenders {
+    /// Adds a sender for `account_id`; the first one is the default.
+    pub fn add(&self, account_id: i64, name: &str, stored: StoredAccountSmtp) -> i64 {
+        let mut rows = self.rows.lock().unwrap();
+        let id = i64::try_from(rows.len()).unwrap() + 1;
+        let is_default = !rows.iter().any(|(owner, _)| *owner == account_id);
+        rows.push((
+            account_id,
+            StoredMailSender {
+                sender: MailSender {
+                    id,
+                    name: name.to_string(),
+                    is_default,
+                    smtp: stored.smtp,
+                },
+                sealed_password: stored.sealed_password,
+            },
+        ));
+        id
+    }
+
+    /// The stored row of a sender.
+    pub fn get(&self, id: i64) -> Option<StoredMailSender> {
+        self.rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, row)| row.sender.id == id)
+            .map(|(_, row)| row.clone())
+    }
+}
 
 #[async_trait]
-impl AccountSmtpRepository for NoSmtp {
-    async fn find(&self, _account_id: i64) -> DomainResult<Option<StoredAccountSmtp>> {
-        Ok(None)
+impl MailSenderRepository for MemSenders {
+    async fn list(&self, account_id: i64) -> DomainResult<Vec<StoredMailSender>> {
+        let mut found: Vec<_> = self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(owner, _)| *owner == account_id)
+            .map(|(_, row)| row.clone())
+            .collect();
+        found.sort_by(|a, b| {
+            b.sender
+                .is_default
+                .cmp(&a.sender.is_default)
+                .then_with(|| a.sender.name.cmp(&b.sender.name))
+        });
+        Ok(found)
     }
 
-    async fn save(
+    async fn find(&self, account_id: i64, id: i64) -> DomainResult<Option<StoredMailSender>> {
+        Ok(self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(owner, row)| *owner == account_id && row.sender.id == id)
+            .map(|(_, row)| row.clone()))
+    }
+
+    async fn find_default(&self, account_id: i64) -> DomainResult<Option<StoredMailSender>> {
+        Ok(self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(owner, row)| *owner == account_id && row.sender.is_default)
+            .map(|(_, row)| row.clone()))
+    }
+
+    async fn create(
         &self,
-        _account_id: i64,
+        account_id: i64,
+        name: &str,
         stored: &StoredAccountSmtp,
-    ) -> DomainResult<StoredAccountSmtp> {
-        Ok(stored.clone())
+    ) -> DomainResult<StoredMailSender> {
+        let id = self.add(account_id, name, stored.clone());
+        Ok(self.get(id).unwrap())
     }
 
-    async fn delete(&self, _account_id: i64) -> DomainResult<()> {
-        Ok(())
+    async fn update(
+        &self,
+        account_id: i64,
+        id: i64,
+        name: &str,
+        stored: &StoredAccountSmtp,
+    ) -> DomainResult<Option<StoredMailSender>> {
+        let mut rows = self.rows.lock().unwrap();
+        let Some((_, row)) = rows
+            .iter_mut()
+            .find(|(owner, row)| *owner == account_id && row.sender.id == id)
+        else {
+            return Ok(None);
+        };
+        row.sender.name = name.to_string();
+        row.sender.smtp = stored.smtp.clone();
+        row.sealed_password = stored.sealed_password.clone();
+        Ok(Some(row.clone()))
+    }
+
+    async fn delete(&self, account_id: i64, id: i64) -> DomainResult<SenderDeletion> {
+        let mut rows = self.rows.lock().unwrap();
+        let before = rows.len();
+        rows.retain(|(owner, row)| !(*owner == account_id && row.sender.id == id));
+        Ok(if rows.len() < before {
+            SenderDeletion::Deleted
+        } else {
+            SenderDeletion::NotFound
+        })
+    }
+
+    async fn set_default(
+        &self,
+        account_id: i64,
+        id: i64,
+    ) -> DomainResult<Option<StoredMailSender>> {
+        let mut rows = self.rows.lock().unwrap();
+        if !rows
+            .iter()
+            .any(|(owner, row)| *owner == account_id && row.sender.id == id)
+        {
+            return Ok(None);
+        }
+        for (owner, row) in rows.iter_mut().filter(|(owner, _)| *owner == account_id) {
+            row.sender.is_default = row.sender.id == id;
+            let _ = owner;
+        }
+        Ok(rows
+            .iter()
+            .find(|(_, row)| row.sender.id == id)
+            .map(|(_, row)| row.clone()))
     }
 }
 
@@ -483,7 +610,7 @@ pub struct Memory {
 impl Memory {
     pub fn services(&self) -> Services {
         self.services_with(
-            Arc::new(NoSmtp),
+            Arc::new(MemSenders::default()),
             Arc::new(SecretCipher::new(None)),
             Arc::new(SmtpMailerFactory),
         )
@@ -491,12 +618,12 @@ impl Memory {
 
     pub fn services_with(
         &self,
-        account_smtp: Arc<dyn AccountSmtpRepository>,
+        mail_senders: Arc<dyn MailSenderRepository>,
         secrets: Arc<dyn SecretSealer>,
         mailer_factory: Arc<dyn MailerFactory>,
     ) -> Services {
         self.services_with_hosts(
-            account_smtp,
+            mail_senders,
             secrets,
             mailer_factory,
             Arc::new(FakeResolver::default()),
@@ -506,14 +633,14 @@ impl Memory {
 
     pub fn services_with_hosts(
         &self,
-        account_smtp: Arc<dyn AccountSmtpRepository>,
+        mail_senders: Arc<dyn MailSenderRepository>,
         secrets: Arc<dyn SecretSealer>,
         mailer_factory: Arc<dyn MailerFactory>,
         host_resolver: Arc<dyn HostResolver>,
         allow_private_smtp_hosts: bool,
     ) -> Services {
         self.services_with_microsoft(
-            account_smtp,
+            mail_senders,
             secrets,
             mailer_factory,
             host_resolver,
@@ -528,7 +655,7 @@ impl Memory {
 
     pub fn services_with_microsoft(
         &self,
-        account_smtp: Arc<dyn AccountSmtpRepository>,
+        mail_senders: Arc<dyn MailSenderRepository>,
         secrets: Arc<dyn SecretSealer>,
         mailer_factory: Arc<dyn MailerFactory>,
         host_resolver: Arc<dyn HostResolver>,
@@ -546,7 +673,7 @@ impl Memory {
             invoices: shared.clone(),
             attachments: shared.clone(),
             settings: shared.clone(),
-            account_smtp,
+            mail_senders,
             smtp_oauth: microsoft.repository,
             microsoft: microsoft.oauth,
             secrets,
@@ -916,6 +1043,8 @@ fn view(state: &State, owner: i64, invoice: &Invoice) -> InvoiceView {
         client_document_number: client.document_number,
         attachment_count: i64::try_from(attachments).unwrap(),
         recurring_invoice_id: None,
+        email_sender_id: None,
+        emailed_via: None,
         email_cc: state
             .template_recipients
             .get(&(owner, invoice.id))

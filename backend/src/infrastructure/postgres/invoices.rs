@@ -29,6 +29,10 @@ macro_rules! view_query {
              AND t.owner_id = i.owner_id), '{}'::text[]) AS email_cc, \
              COALESCE((SELECT t.bcc FROM recurring_invoices t WHERE t.id = i.recurring_invoice_id \
              AND t.owner_id = i.owner_id), '{}'::text[]) AS email_bcc, \
+             (SELECT t.sender_id FROM recurring_invoices t WHERE t.id = i.recurring_invoice_id \
+             AND t.owner_id = i.owner_id) AS email_sender_id, \
+             (SELECT s.name FROM mail_senders s WHERE s.id = i.emailed_sender_id \
+             AND s.account_id = i.owner_id) AS emailed_via, i.emailed_sender_id, \
              (SELECT count(*) FROM invoice_attachments a WHERE a.owner_id = i.owner_id AND a.invoice_id = i.id) \
              AS attachment_count \
              FROM invoices i JOIN clients c ON c.id = i.client_id AND c.owner_id = i.owner_id ",
@@ -195,6 +199,8 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
         recurring_invoice_id: row.try_get("recurring_invoice_id").map_err(failure)?,
         email_cc: row.try_get("email_cc").map_err(failure)?,
         email_bcc: row.try_get("email_bcc").map_err(failure)?,
+        email_sender_id: row.try_get("email_sender_id").map_err(failure)?,
+        emailed_via: row.try_get("emailed_via").map_err(failure)?,
         email: InvoiceEmail {
             emailed_at: row.try_get("emailed_at").map_err(failure)?,
             emailed_to: row.try_get("emailed_to").map_err(failure)?,
@@ -204,6 +210,7 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
                 .as_deref()
                 .and_then(EmailMode::parse),
             error: row.try_get("email_error").map_err(failure)?,
+            sender_id: row.try_get("emailed_sender_id").map_err(failure)?,
         },
     })
 }
@@ -312,7 +319,7 @@ impl InvoiceRepository for PgInvoiceRepository {
     ) -> DomainResult<bool> {
         let updated = sqlx::query(
             "UPDATE invoices SET emailed_at = $3, emailed_to = $4, email_mode = $5, email_error = $6, \
-             email_sending_until = NULL \
+             emailed_sender_id = $7, email_sending_until = NULL \
              WHERE owner_id = $1 AND id = $2 AND emailed_at IS NULL",
         )
         .bind(owner_id)
@@ -321,6 +328,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         .bind(email.emailed_to.as_deref())
         .bind(email.mode.map(EmailMode::as_str))
         .bind(email.error.as_deref())
+        .bind(email.sender_id)
         .execute(&self.pool)
         .await
         .map_err(failure)?;

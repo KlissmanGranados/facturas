@@ -6,7 +6,7 @@ meta {
 
 post {
   url: {{baseUrl}}/accounts/{{accountId}}/invoices/{{invoiceId}}/email
-  body: none
+  body: json
   auth: bearer
 }
 
@@ -18,8 +18,14 @@ auth:bearer {
   token: {{token}}
 }
 
+body:json {
+  {
+    "sender_id": 1
+  }
+}
+
 docs {
-  Emails the invoice as a PDF attachment, followed by every attachment of the invoice flagged `send_by_email: true` (in upload order, with their original file name and content type), to the client's `billing_email`, through the account's SMTP (or the server's when the account has none). Manual send: allowed ONCE per invoice. Owner only.
+  Emails the invoice as a PDF attachment, followed by every attachment of the invoice flagged `send_by_email: true` (in upload order, with their original file name and content type), to the client's `billing_email`, through a mail sender of the account (or the server's SMTP when the account has none). The body is optional: `{ "sender_id": number }` picks the sender; a sender of another account answers `404 mail_sender.not_found` and nothing is sent. Resolution: `sender_id` > the sender of the template that generated the invoice > the account's default sender > the server SMTP > `503 smtp.not_configured`. A chosen or template sender that is disabled answers `503 smtp.not_configured` (it is not silently replaced). The sender used is recorded: `emailed_via` is its name. Manual send: allowed ONCE per invoice. Owner only.
 
   - `200 Invoice` with `emailed_at`, `emailed_to`, `email_mode` (`manual`) set and `email_error` cleared.
   - `403 access.read_only` for readers.
@@ -29,6 +35,8 @@ docs {
   - `422 invoice.email_attachments_too_large` when the PDF plus the flagged files exceed 20 MiB in total (message includes the total and the limit in MB). Checked before sending: nothing is sent and the invoice is not marked as emailed. Automatic (recurring) sends record the same error on the run and keep the invoice.
   - `503 smtp.not_configured` when neither the account nor the server can send mail.
   - `503 email.send_failed` when the SMTP server refuses: `emailed_at` stays empty, the (password-free) reason is stored in `email_error` and the send may be retried.
+
+  Every invoice response also carries `email_sender_id` (the sender its next email defaults to: the template's, or null for the account default) and `emailed_via` (name of the sender that sent it; null when not sent, sent by the server's SMTP or the sender was deleted).
 
   Every invoice response carries `emailed_at`, `emailed_to`, `email_mode` (`manual` | `automatic`) and `email_error`, all `null` until an attempt is made.
 

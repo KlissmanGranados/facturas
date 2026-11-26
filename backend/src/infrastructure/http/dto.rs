@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::application::auth::{MfaChallenge, Session};
 use crate::application::mfa::{MfaSetup, RecoveryNotice};
 use crate::application::ports::InvoiceView;
+use crate::application::smtp::MailSenderInput;
 use crate::domain::access::{AccountAccess, Grant};
 use crate::domain::attachment::Attachment;
 use crate::domain::backup::{
@@ -17,7 +18,7 @@ use crate::domain::invoice::{
     InvoiceTaxInput, InvoiceWithholdingInput,
 };
 use crate::domain::settings::{Settings, SettingsInput};
-use crate::domain::smtp::{AccountSmtp, AccountSmtpInput};
+use crate::domain::smtp::{AccountSmtpInput, MailSender, SmtpAuthMethod};
 use crate::domain::tax::{Tax, TaxInput};
 use crate::domain::user::{User, UserInput, UserSummary};
 use crate::domain::withholding::{Withholding, WithholdingBase, WithholdingInput};
@@ -552,6 +553,20 @@ pub struct InvoiceDto {
     pub email_cc: Vec<String>,
     /// BCC its next email goes with, as `email_cc`.
     pub email_bcc: Vec<String>,
+    /// The sender its next email defaults to: the generating template's
+    /// sender; null means the account's default. Read-only.
+    pub email_sender_id: Option<i64>,
+    /// Name of the sender that emailed it; null when not sent, sent by the
+    /// server's own SMTP, or the sender was deleted.
+    pub emailed_via: Option<String>,
+}
+
+/// Optional body of `POST .../invoices/{id}/email`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct InvoiceEmailRequest {
+    /// The mail sender to use; omitted: the template's, else the default.
+    pub sender_id: Option<i64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -690,6 +705,8 @@ impl From<InvoiceView> for InvoiceDto {
             recurring_invoice_id: view.recurring_invoice_id,
             email_cc: view.email_cc,
             email_bcc: view.email_bcc,
+            email_sender_id: view.email_sender_id,
+            emailed_via: view.emailed_via,
         }
     }
 }
@@ -900,11 +917,16 @@ pub struct BackupPath {
     pub id: i64,
 }
 
-/// An account's SMTP settings. The password is write-only: responses carry
-/// `password_set` instead.
+/// A mail sender. The password is write-only: responses carry `password_set`
+/// instead.
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
-pub struct SmtpDto {
+pub struct MailSenderDto {
+    #[serde(skip_deserializing)]
+    pub id: i64,
+    pub name: String,
+    #[serde(skip_deserializing)]
+    pub is_default: bool,
     pub host: String,
     pub port: i64,
     pub tls: String,
@@ -917,29 +939,23 @@ pub struct SmtpDto {
     pub enabled: bool,
     #[serde(skip_deserializing)]
     pub password_set: bool,
-    /// `password` or `microsoft`. Response only: a PUT never changes it
-    /// (connecting and disconnecting a Microsoft mailbox have their own routes).
-    #[serde(skip_deserializing)]
+    /// `password` or `microsoft`. A POST with `microsoft` creates a not yet
+    /// connected Microsoft sender; a PUT never changes it (connecting and
+    /// disconnecting a Microsoft mailbox have their own routes).
     pub auth_method: String,
     #[serde(skip_deserializing)]
     pub oauth_email: Option<String>,
     #[serde(skip_deserializing)]
     pub oauth_status: Option<String>,
-    /// Whether the server can connect Microsoft mailboxes.
-    #[serde(skip_deserializing)]
-    pub microsoft_available: bool,
 }
 
-impl SmtpDto {
-    pub fn with_microsoft_available(mut self, available: bool) -> Self {
-        self.microsoft_available = available;
-        self
-    }
-}
-
-impl From<AccountSmtp> for SmtpDto {
-    fn from(smtp: AccountSmtp) -> Self {
+impl From<MailSender> for MailSenderDto {
+    fn from(sender: MailSender) -> Self {
+        let smtp = sender.smtp;
         Self {
+            id: sender.id,
+            name: sender.name,
+            is_default: sender.is_default,
             host: smtp.host,
             port: i64::from(smtp.port),
             tls: smtp.tls.as_str().to_string(),
@@ -952,27 +968,46 @@ impl From<AccountSmtp> for SmtpDto {
             auth_method: smtp.auth_method.as_str().to_string(),
             oauth_email: smtp.oauth_email,
             oauth_status: smtp.oauth_status.map(|status| status.as_str().to_string()),
-            microsoft_available: false,
         }
     }
 }
 
-impl From<SmtpDto> for AccountSmtpInput {
-    fn from(dto: SmtpDto) -> Self {
+impl From<MailSenderDto> for MailSenderInput {
+    fn from(dto: MailSenderDto) -> Self {
         Self {
-            host: dto.host,
-            port: dto.port,
-            tls: dto.tls,
-            username: dto.username,
-            password: dto.password,
-            from_email: dto.from_email,
-            from_name: dto.from_name,
-            enabled: dto.enabled,
+            microsoft: SmtpAuthMethod::parse(dto.auth_method.trim())
+                == Some(SmtpAuthMethod::Microsoft),
+            name: dto.name,
+            smtp: AccountSmtpInput {
+                host: dto.host,
+                port: dto.port,
+                tls: dto.tls,
+                username: dto.username,
+                password: dto.password,
+                from_email: dto.from_email,
+                from_name: dto.from_name,
+                enabled: dto.enabled,
+            },
         }
     }
 }
 
-/// Response of `POST /accounts/{account_id}/smtp/microsoft/connect`.
+/// Response of `GET /accounts/{account_id}/mail-senders`.
+#[derive(Serialize)]
+pub struct MailSendersDto {
+    pub senders: Vec<MailSenderDto>,
+    /// Whether the server can connect Microsoft mailboxes.
+    pub microsoft_available: bool,
+}
+
+/// Path of the routes of one sender.
+#[derive(Deserialize)]
+pub struct SenderPath {
+    pub account_id: i64,
+    pub sender_id: i64,
+}
+
+/// Response of `POST .../mail-senders/{sender_id}/microsoft/connect`.
 #[derive(Serialize)]
 pub struct MicrosoftConnectDto {
     pub session_id: String,
@@ -983,22 +1018,22 @@ pub struct MicrosoftConnectDto {
     pub interval: i64,
 }
 
-/// Body of `POST /accounts/{account_id}/smtp/microsoft/poll`.
+/// Body of `POST .../mail-senders/{sender_id}/microsoft/poll`.
 #[derive(Deserialize)]
 pub struct MicrosoftPollDto {
     pub session_id: String,
 }
 
-/// Response of `POST /accounts/{account_id}/smtp/microsoft/poll`.
+/// Response of `POST .../mail-senders/{sender_id}/microsoft/poll`.
 #[derive(Serialize)]
 pub struct MicrosoftPollResponseDto {
     /// `pending`, `connected`, `expired`, `declined` or `failed`.
     pub status: &'static str,
-    pub smtp: Option<SmtpDto>,
+    pub sender: Option<MailSenderDto>,
     pub message: Option<String>,
 }
 
-/// Body of `POST /accounts/{account_id}/smtp/test`.
+/// Body of `POST .../mail-senders/{sender_id}/test`.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct SmtpTestDto {

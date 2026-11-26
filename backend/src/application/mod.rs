@@ -41,10 +41,10 @@ use invoice_mail::InvoiceMailService;
 use invoices::InvoiceService;
 use mfa::MfaService;
 use ports::{
-    AccountSmtpRepository, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
-    BackupRepository, BankAccountRepository, ClientRepository, Clock, EmailCodeRepository,
-    ExchangeRateRepository, ExportArchiver, ExportQueue, ExportRepository, FileStorage,
-    GrantRepository, HostResolver, InvoiceRenderer, InvoiceRepository, Mailer, MailerFactory,
+    AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue, BackupRepository,
+    BankAccountRepository, ClientRepository, Clock, EmailCodeRepository, ExchangeRateRepository,
+    ExportArchiver, ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver,
+    InvoiceRenderer, InvoiceRepository, MailSenderRepository, Mailer, MailerFactory,
     MicrosoftOAuth, PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider,
     ReconciliationRepository, RecurringInvoiceRepository, SecretSealer, SecurityRepository,
     SessionRepository, SettingsRepository, SmtpOAuthRepository, StatementRepository, TaxRepository,
@@ -72,7 +72,7 @@ pub struct Ports {
     pub invoices: Arc<dyn InvoiceRepository>,
     pub attachments: Arc<dyn AttachmentRepository>,
     pub settings: Arc<dyn SettingsRepository>,
-    pub account_smtp: Arc<dyn AccountSmtpRepository>,
+    pub mail_senders: Arc<dyn MailSenderRepository>,
     pub smtp_oauth: Arc<dyn SmtpOAuthRepository>,
     pub microsoft: Arc<dyn MicrosoftOAuth>,
     pub secrets: Arc<dyn SecretSealer>,
@@ -164,7 +164,7 @@ impl Services {
         let microsoft_smtp = Arc::new(MicrosoftSmtp::new(
             access.clone(),
             ports.smtp_oauth.clone(),
-            ports.account_smtp.clone(),
+            ports.mail_senders.clone(),
             ports.microsoft.clone(),
             ports.secrets.clone(),
             ports.rate_limiter.clone(),
@@ -172,7 +172,7 @@ impl Services {
         ));
         let smtp = Arc::new(SmtpService::new(
             access.clone(),
-            ports.account_smtp.clone(),
+            ports.mail_senders.clone(),
             ports.secrets.clone(),
             ports.mailer_factory.clone(),
             ports.mailer.clone(),
@@ -279,6 +279,7 @@ impl Services {
                 access.clone(),
                 ports.recurring.clone(),
                 ports.clients.clone(),
+                ports.mail_senders.clone(),
                 ports.taxes.clone(),
                 ports.withholdings.clone(),
                 ports.clock.clone(),

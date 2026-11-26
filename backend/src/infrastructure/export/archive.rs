@@ -540,6 +540,8 @@ mod tests {
                     recurring_invoice_id: None,
                     email_cc: Vec::new(),
                     email_bcc: Vec::new(),
+                    email_sender_id: None,
+                    emailed_via: None,
                     email: Default::default(),
                 },
                 client: None,

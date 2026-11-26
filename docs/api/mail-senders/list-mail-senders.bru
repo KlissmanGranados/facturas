@@ -1,0 +1,28 @@
+meta {
+  name: List mail senders
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-senders
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Lists the account's outgoing mail senders, the default first, then by name. Owner only.
+
+  - `200` `{ "senders": MailSenderDto[], "microsoft_available": boolean }`. `microsoft_available` is false when the server has no `MS_OAUTH_CLIENT_ID`.
+  - `403` for anyone but the owner.
+  - Fields of a sender (`MailSenderDto`): `id`, `name`, `is_default`, `host`, `port`, `tls` (`starttls`|`tls`|`none`), `username`, `from_email`, `from_name`, `enabled`, `password_set`, `auth_method` (`password`|`microsoft`), `oauth_email`, `oauth_status` (`connected`|`reconnect_required`|null). The password is write-only: responses carry `password_set` only. Tokens are never returned.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

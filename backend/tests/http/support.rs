@@ -348,6 +348,21 @@ pub async fn app_with_microsoft(
     options: AppOptions,
     microsoft: Arc<dyn MicrosoftOAuth>,
 ) -> Option<TestApp> {
+    let Ok(url) = std::env::var(TEST_DATABASE_URL) else {
+        eprintln!("skipping HTTP integration test: {TEST_DATABASE_URL} is not set");
+        return None;
+    };
+    let pool = connect(&url, POOL_SIZE).await.expect("test database");
+    Some(app_on_pool(pool, options, microsoft).await)
+}
+
+/// Like `app_with_microsoft`, on a database the caller prepared (migrations
+/// are applied here, so it may be at an older schema version).
+pub async fn app_on_pool(
+    pool: PgPool,
+    options: AppOptions,
+    microsoft: Arc<dyn MicrosoftOAuth>,
+) -> TestApp {
     let trust_proxy_headers = options.trust_proxy_headers;
     let mailer = Arc::new(FakeMailer::new(options.mailer));
     let account_mailer = Arc::new(FakeMailer::new(true));
@@ -356,11 +371,6 @@ pub async fn app_with_microsoft(
         mailer: account_mailer.clone(),
         built: Mutex::new(Vec::new()),
     });
-    let Ok(url) = std::env::var(TEST_DATABASE_URL) else {
-        eprintln!("skipping HTTP integration test: {TEST_DATABASE_URL} is not set");
-        return None;
-    };
-    let pool = connect(&url, POOL_SIZE).await.expect("test database");
     migrate(&pool).await.expect("migrations");
     let storage_dir = std::env::temp_dir().join(format!("facturas-http-test-{}", Uuid::new_v4()));
     let exports_dir = storage_dir.with_extension("exports");
@@ -422,7 +432,7 @@ pub async fn app_with_microsoft(
         exports: archiver,
     };
     let prefix = Uuid::new_v4().simple().to_string()[..10].to_string();
-    Some(TestApp {
+    TestApp {
         bcv,
         frankfurter,
         mailer,
@@ -436,7 +446,7 @@ pub async fn app_with_microsoft(
         exports_dir,
         backups_dir,
         prefix,
-    })
+    }
 }
 
 impl TestApp {

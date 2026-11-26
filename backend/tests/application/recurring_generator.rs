@@ -295,6 +295,7 @@ async fn fixture(now: DateTime<Utc>) -> Fixture {
     };
     let draft = input.prepare(true).unwrap();
     let template = RecurringInvoice {
+        sender_id: None,
         id: 1,
         account_id: w.owner.id,
         client_id: client.id,

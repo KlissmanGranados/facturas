@@ -6,10 +6,10 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use crate::application::ports::{
     MicrosoftConnection, OAuthSession, OAuthTokenLock, SmtpOAuthRepository, StoredOAuth,
 };
-use crate::domain::error::{DomainResult, Failure};
-use crate::domain::smtp::{AccountSmtp, MICROSOFT_HOST, MICROSOFT_PORT, OauthStatus, SmtpTls};
+use crate::domain::error::{DomainResult, ErrorCode, Failure};
+use crate::domain::smtp::{MICROSOFT_HOST, MICROSOFT_PORT, MailSender, OauthStatus, SmtpTls};
 
-use super::account_smtp::map_row;
+use super::account_smtp::{columns, map_row};
 use super::errors::failure;
 
 pub struct PgSmtpOAuthRepository {
@@ -26,6 +26,7 @@ fn map_session(row: &PgRow) -> DomainResult<OAuthSession> {
     Ok(OAuthSession {
         id: row.try_get("id").map_err(failure)?,
         account_id: row.try_get("account_id").map_err(failure)?,
+        sender_id: row.try_get("sender_id").map_err(failure)?,
         user_id: row.try_get("user_id").map_err(failure)?,
         device_code_sealed: row.try_get("device_code_sealed").map_err(failure)?,
         expires_at: row.try_get("expires_at").map_err(failure)?,
@@ -37,7 +38,7 @@ fn map_session(row: &PgRow) -> DomainResult<OAuthSession> {
 
 struct PgTokenLock {
     tx: Transaction<'static, Postgres>,
-    account_id: i64,
+    sender_id: i64,
     tokens: StoredOAuth,
 }
 
@@ -54,10 +55,11 @@ impl OAuthTokenLock for PgTokenLock {
         access_expires_at: DateTime<Utc>,
     ) -> DomainResult<()> {
         sqlx::query(
-            "UPDATE account_smtp SET oauth_refresh_sealed = $2, oauth_access_sealed = $3, \
-             oauth_access_expires_at = $4, oauth_status = 'connected' WHERE account_id = $1",
+            "UPDATE mail_senders SET oauth_refresh_sealed = $2, oauth_access_sealed = $3, \
+             oauth_access_expires_at = $4, oauth_status = 'connected', updated_at = now() \
+             WHERE id = $1",
         )
-        .bind(self.account_id)
+        .bind(self.sender_id)
         .bind(refresh_sealed)
         .bind(access_sealed)
         .bind(access_expires_at)
@@ -69,10 +71,11 @@ impl OAuthTokenLock for PgTokenLock {
 
     async fn require_reconnect(mut self: Box<Self>) -> DomainResult<()> {
         sqlx::query(
-            "UPDATE account_smtp SET oauth_status = 'reconnect_required', \
-             oauth_access_sealed = NULL, oauth_access_expires_at = NULL WHERE account_id = $1",
+            "UPDATE mail_senders SET oauth_status = 'reconnect_required', \
+             oauth_access_sealed = NULL, oauth_access_expires_at = NULL, updated_at = now() \
+             WHERE id = $1",
         )
-        .bind(self.account_id)
+        .bind(self.sender_id)
         .execute(&mut *self.tx)
         .await
         .map_err(failure)?;
@@ -84,16 +87,16 @@ impl OAuthTokenLock for PgTokenLock {
 impl SmtpOAuthRepository for PgSmtpOAuthRepository {
     async fn create_session(&self, session: &OAuthSession, now: DateTime<Utc>) -> DomainResult<()> {
         let mut tx = self.pool.begin().await.map_err(failure)?;
-        sqlx::query("DELETE FROM smtp_oauth_sessions WHERE account_id = $1 OR expires_at <= $2")
-            .bind(session.account_id)
+        sqlx::query("DELETE FROM smtp_oauth_sessions WHERE sender_id = $1 OR expires_at <= $2")
+            .bind(session.sender_id)
             .bind(now)
             .execute(&mut *tx)
             .await
             .map_err(failure)?;
         sqlx::query(
-            "INSERT INTO smtp_oauth_sessions (id, account_id, user_id, device_code_sealed, \
-             expires_at, interval_seconds, next_poll_at, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            "INSERT INTO smtp_oauth_sessions (id, account_id, sender_id, user_id, \
+             device_code_sealed, expires_at, interval_seconds, next_poll_at, created_at) \
+             VALUES ($1, $2, $9, $3, $4, $5, $6, $7, $8)",
         )
         .bind(&session.id)
         .bind(session.account_id)
@@ -103,6 +106,7 @@ impl SmtpOAuthRepository for PgSmtpOAuthRepository {
         .bind(i32::try_from(session.interval_seconds).map_err(Failure::internal)?)
         .bind(session.next_poll_at)
         .bind(session.created_at)
+        .bind(session.sender_id)
         .execute(&mut *tx)
         .await
         .map_err(failure)?;
@@ -111,7 +115,7 @@ impl SmtpOAuthRepository for PgSmtpOAuthRepository {
 
     async fn find_session(&self, id: &str) -> DomainResult<Option<OAuthSession>> {
         let row = sqlx::query(
-            "SELECT id, account_id, user_id, device_code_sealed, expires_at, interval_seconds, \
+            "SELECT id, account_id, sender_id, user_id, device_code_sealed, expires_at, interval_seconds, \
              next_poll_at, created_at FROM smtp_oauth_sessions WHERE id = $1",
         )
         .bind(id)
@@ -171,39 +175,33 @@ impl SmtpOAuthRepository for PgSmtpOAuthRepository {
     async fn connect(
         &self,
         account_id: i64,
+        sender_id: i64,
         session_id: &str,
         connection: &MicrosoftConnection,
-    ) -> DomainResult<AccountSmtp> {
+    ) -> DomainResult<MailSender> {
         let mut tx = self.pool.begin().await.map_err(failure)?;
-        // An existing configuration keeps its sender name.
-        let row = sqlx::query(
-            "INSERT INTO account_smtp (account_id, host, port, tls, username, password_sealed, \
-             from_email, from_name, enabled, auth_method, oauth_refresh_sealed, \
-             oauth_access_sealed, oauth_access_expires_at, oauth_email, oauth_status) \
-             VALUES ($1, $2, $3, $4, $5, NULL, $5, $6, TRUE, 'microsoft', $7, $8, $9, $5, \
-             'connected') \
-             ON CONFLICT (account_id) DO UPDATE SET host = EXCLUDED.host, port = EXCLUDED.port, \
-             tls = EXCLUDED.tls, username = EXCLUDED.username, password_sealed = NULL, \
-             from_email = EXCLUDED.from_email, enabled = TRUE, auth_method = 'microsoft', \
-             oauth_refresh_sealed = EXCLUDED.oauth_refresh_sealed, \
-             oauth_access_sealed = EXCLUDED.oauth_access_sealed, \
-             oauth_access_expires_at = EXCLUDED.oauth_access_expires_at, \
-             oauth_email = EXCLUDED.oauth_email, oauth_status = 'connected' \
-             RETURNING host, port, tls, username, password_sealed, from_email, from_name, \
-             enabled, auth_method, oauth_email, oauth_status",
-        )
+        // The sender keeps its name, default flag and sender name.
+        let row = sqlx::query(concat!(
+            "UPDATE mail_senders SET host = $3, port = $4, tls = $5, username = $6, \
+             password_sealed = NULL, from_email = $6, enabled = TRUE, auth_method = 'microsoft', \
+             oauth_refresh_sealed = $7, oauth_access_sealed = $8, oauth_access_expires_at = $9, \
+             oauth_email = $6, oauth_status = 'connected', updated_at = now() \
+             WHERE account_id = $1 AND id = $2 RETURNING ",
+            columns!()
+        ))
         .bind(account_id)
+        .bind(sender_id)
         .bind(MICROSOFT_HOST)
         .bind(i32::from(MICROSOFT_PORT))
         .bind(SmtpTls::StartTls.as_str())
         .bind(&connection.email)
-        .bind(&connection.from_name)
         .bind(&connection.refresh_sealed)
         .bind(&connection.access_sealed)
         .bind(connection.access_expires_at)
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(failure)?;
+        let row = row.ok_or_else(|| Failure::new(ErrorCode::MailSenderNotFound))?;
         let stored = map_row(&row)?;
         sqlx::query("DELETE FROM smtp_oauth_sessions WHERE id = $1")
             .bind(session_id)
@@ -211,37 +209,43 @@ impl SmtpOAuthRepository for PgSmtpOAuthRepository {
             .await
             .map_err(failure)?;
         tx.commit().await.map_err(failure)?;
-        Ok(stored.smtp)
+        Ok(stored.sender)
     }
 
-    async fn disconnect(&self, account_id: i64) -> DomainResult<()> {
+    async fn disconnect(&self, account_id: i64, sender_id: i64) -> DomainResult<()> {
         let mut tx = self.pool.begin().await.map_err(failure)?;
         sqlx::query(
-            "UPDATE account_smtp SET auth_method = 'password', oauth_refresh_sealed = NULL, \
+            "UPDATE mail_senders SET auth_method = 'password', oauth_refresh_sealed = NULL, \
              oauth_access_sealed = NULL, oauth_access_expires_at = NULL, oauth_email = NULL, \
-             oauth_status = NULL, enabled = FALSE \
-             WHERE account_id = $1 AND auth_method = 'microsoft'",
+             oauth_status = NULL, enabled = FALSE, updated_at = now() \
+             WHERE account_id = $1 AND id = $2 AND auth_method = 'microsoft'",
         )
         .bind(account_id)
+        .bind(sender_id)
         .execute(&mut *tx)
         .await
         .map_err(failure)?;
-        sqlx::query("DELETE FROM smtp_oauth_sessions WHERE account_id = $1")
-            .bind(account_id)
+        sqlx::query("DELETE FROM smtp_oauth_sessions WHERE sender_id = $1")
+            .bind(sender_id)
             .execute(&mut *tx)
             .await
             .map_err(failure)?;
         tx.commit().await.map_err(failure)
     }
 
-    async fn lock_tokens(&self, account_id: i64) -> DomainResult<Option<Box<dyn OAuthTokenLock>>> {
+    async fn lock_tokens(
+        &self,
+        account_id: i64,
+        sender_id: i64,
+    ) -> DomainResult<Option<Box<dyn OAuthTokenLock>>> {
         let mut tx = self.pool.begin().await.map_err(failure)?;
         let row = sqlx::query(
             "SELECT oauth_refresh_sealed, oauth_access_sealed, oauth_access_expires_at, \
-             oauth_email, oauth_status FROM account_smtp \
-             WHERE account_id = $1 AND auth_method = 'microsoft' FOR UPDATE",
+             oauth_email, oauth_status FROM mail_senders \
+             WHERE account_id = $1 AND id = $2 AND auth_method = 'microsoft' FOR UPDATE",
         )
         .bind(account_id)
+        .bind(sender_id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(failure)?;
@@ -267,7 +271,7 @@ impl SmtpOAuthRepository for PgSmtpOAuthRepository {
         };
         Ok(Some(Box::new(PgTokenLock {
             tx,
-            account_id,
+            sender_id,
             tokens,
         })))
     }

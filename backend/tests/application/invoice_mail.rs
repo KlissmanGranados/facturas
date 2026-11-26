@@ -2,16 +2,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use facturas_backend::application::ports::{
-    AccountSmtpRepository, EmailMessage, Mailer, MailerFactory,
-};
+use facturas_backend::application::ports::{EmailMessage, Mailer, MailerFactory};
 use facturas_backend::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use facturas_backend::domain::invoice::{EmailMode, InvoiceDirection};
 use facturas_backend::domain::settings::SettingsInput;
 use facturas_backend::domain::smtp::{AccountSmtp, StoredAccountSmtp};
 use facturas_backend::infrastructure::security::cipher::SecretCipher;
 
-use crate::fakes::Memory;
+use crate::fakes::{MemSenders, Memory};
 use crate::{World, client_input, code, invoice_input, shared_world};
 
 const PASSWORD: &str = "s3cret-app-password";
@@ -42,7 +40,7 @@ async fn a_client_without_billing_email_cannot_be_emailed() {
     let failure = w
         .services
         .invoice_mail
-        .send(&w.owner, w.owner.id, id)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::InvoiceBillingEmailMissing);
@@ -69,7 +67,7 @@ async fn received_and_voided_invoices_cannot_be_emailed() {
         code(
             w.services
                 .invoice_mail
-                .send(&w.owner, w.owner.id, received)
+                .send(&w.owner, w.owner.id, received, None)
                 .await
         ),
         ErrorCode::InvoiceEmailNotIssued
@@ -80,7 +78,12 @@ async fn received_and_voided_invoices_cannot_be_emailed() {
         .await
         .unwrap();
     assert_eq!(
-        code(w.services.invoice_mail.send(&w.owner, w.owner.id, id).await),
+        code(
+            w.services
+                .invoice_mail
+                .send(&w.owner, w.owner.id, id, None)
+                .await
+        ),
         ErrorCode::InvoiceEmailVoided
     );
     assert!(w.memory.mails().is_empty());
@@ -94,7 +97,7 @@ async fn only_a_writer_can_send() {
         code(
             w.services
                 .invoice_mail
-                .send(&w.reader, w.owner.id, id)
+                .send(&w.reader, w.owner.id, id, None)
                 .await
         ),
         ErrorCode::AccessReadOnly
@@ -103,7 +106,7 @@ async fn only_a_writer_can_send() {
         code(
             w.services
                 .invoice_mail
-                .send(&w.stranger, w.owner.id, id)
+                .send(&w.stranger, w.owner.id, id, None)
                 .await
         ),
         ErrorCode::AccessDenied
@@ -133,7 +136,7 @@ async fn the_manual_send_attaches_the_pdf_records_it_and_only_works_once() {
     let view = w
         .services
         .invoice_mail
-        .send(&w.owner, w.owner.id, id)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap();
     assert!(view.email.emailed_at.is_some());
@@ -157,7 +160,7 @@ async fn the_manual_send_attaches_the_pdf_records_it_and_only_works_once() {
     let again = w
         .services
         .invoice_mail
-        .send(&w.owner, w.owner.id, id)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap_err();
     assert_eq!(again.code, ErrorCode::InvoiceAlreadyEmailed);
@@ -187,7 +190,7 @@ async fn an_english_account_gets_an_english_subject() {
     let id = issued_invoice(&w, "billing@acme.test").await;
     w.services
         .invoice_mail
-        .send(&w.owner, w.owner.id, id)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap();
     assert_eq!(w.memory.mails()[0].subject, "Invoice 000001 — My Co");
@@ -203,7 +206,7 @@ async fn a_failed_attempt_is_stored_and_can_be_retried() {
     let failure = w
         .services
         .invoice_mail
-        .send(&w.owner, w.owner.id, id)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::EmailSendFailed);
@@ -214,7 +217,7 @@ async fn a_failed_attempt_is_stored_and_can_be_retried() {
     let view = w
         .services
         .invoice_mail
-        .send(&w.owner, w.owner.id, id)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap();
     assert!(view.email.emailed_at.is_some());
@@ -229,7 +232,7 @@ async fn without_any_mailer_sending_is_unavailable_and_nothing_is_recorded() {
     let failure = w
         .services
         .invoice_mail
-        .send(&w.owner, w.owner.id, id)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::SmtpNotConfigured);
@@ -256,41 +259,14 @@ async fn the_automatic_send_records_its_mode_and_never_repeats() {
     assert_eq!(again.email.emailed_at, view.email.emailed_at);
     assert_eq!(w.memory.mails().len(), 1);
     assert_eq!(
-        code(w.services.invoice_mail.send(&w.owner, w.owner.id, id).await),
+        code(
+            w.services
+                .invoice_mail
+                .send(&w.owner, w.owner.id, id, None)
+                .await
+        ),
         ErrorCode::InvoiceAlreadyEmailed
     );
-}
-
-struct OwnSmtp {
-    sealed: Vec<u8>,
-}
-
-#[async_trait]
-impl AccountSmtpRepository for OwnSmtp {
-    async fn find(&self, _account_id: i64) -> DomainResult<Option<StoredAccountSmtp>> {
-        Ok(Some(StoredAccountSmtp {
-            smtp: AccountSmtp {
-                host: "smtp.example.test".into(),
-                from_email: "me@example.test".into(),
-                enabled: true,
-                password_set: true,
-                ..AccountSmtp::default()
-            },
-            sealed_password: Some(self.sealed.clone()),
-        }))
-    }
-
-    async fn save(
-        &self,
-        _account_id: i64,
-        stored: &StoredAccountSmtp,
-    ) -> DomainResult<StoredAccountSmtp> {
-        Ok(stored.clone())
-    }
-
-    async fn delete(&self, _account_id: i64) -> DomainResult<()> {
-        Ok(())
-    }
 }
 
 /// Builds a mailer that rejects every message echoing the password, as a
@@ -327,11 +303,23 @@ impl MailerFactory for LeakyFactory {
 async fn the_smtp_password_never_reaches_the_stored_error_or_the_returned_failure() {
     let memory = Memory::default();
     let cipher = SecretCipher::new(Some([9; 32]));
-    let smtp = Arc::new(OwnSmtp {
-        sealed: cipher.seal(PASSWORD.as_bytes()).unwrap(),
-    });
-    let services = memory.services_with(smtp, Arc::new(cipher), Arc::new(LeakyFactory));
     let owner = memory.add_user("owner", facturas_backend::domain::user::Role::User);
+    let smtp = Arc::new(MemSenders::default());
+    smtp.add(
+        owner.id,
+        "Principal",
+        StoredAccountSmtp {
+            smtp: AccountSmtp {
+                host: "smtp.example.test".into(),
+                from_email: "me@example.test".into(),
+                enabled: true,
+                password_set: true,
+                ..AccountSmtp::default()
+            },
+            sealed_password: Some(cipher.seal(PASSWORD.as_bytes()).unwrap()),
+        },
+    );
+    let services = memory.services_with(smtp, Arc::new(cipher), Arc::new(LeakyFactory));
     let mut input = client_input("Acme", "J-1");
     input.billing_email = "billing@acme.test".into();
     let client = services
@@ -348,7 +336,7 @@ async fn the_smtp_password_never_reaches_the_stored_error_or_the_returned_failur
         .id;
     let failure = services
         .invoice_mail
-        .send(&owner, owner.id, id)
+        .send(&owner, owner.id, id, None)
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::EmailSendFailed);
@@ -401,14 +389,27 @@ async fn slow_world() -> (
     let memory = Memory::default();
     let cipher = SecretCipher::new(Some([9; 32]));
     let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let owner = memory.add_user("owner", facturas_backend::domain::user::Role::User);
+    let senders = Arc::new(MemSenders::default());
+    senders.add(
+        owner.id,
+        "Principal",
+        StoredAccountSmtp {
+            smtp: AccountSmtp {
+                host: "smtp.example.test".into(),
+                from_email: "me@example.test".into(),
+                enabled: true,
+                password_set: true,
+                ..AccountSmtp::default()
+            },
+            sealed_password: Some(cipher.seal(PASSWORD.as_bytes()).unwrap()),
+        },
+    );
     let services = memory.services_with(
-        Arc::new(OwnSmtp {
-            sealed: cipher.seal(PASSWORD.as_bytes()).unwrap(),
-        }),
+        senders,
         Arc::new(cipher),
         Arc::new(SlowFactory { sent: sent.clone() }),
     );
-    let owner = memory.add_user("owner", facturas_backend::domain::user::Role::User);
     let mut input = client_input("Acme", "J-1");
     input.billing_email = "billing@acme.test".into();
     let client = services
@@ -430,8 +431,8 @@ async fn slow_world() -> (
 async fn two_concurrent_sends_of_one_invoice_send_it_only_once() {
     let (services, owner, id, sent) = slow_world().await;
     let (first, second) = tokio::join!(
-        services.invoice_mail.send(&owner, owner.id, id),
-        services.invoice_mail.send(&owner, owner.id, id),
+        services.invoice_mail.send(&owner, owner.id, id, None),
+        services.invoice_mail.send(&owner, owner.id, id, None),
     );
     let mut results = [first, second];
     results.sort_by_key(|result| result.is_err());
@@ -447,7 +448,7 @@ async fn two_concurrent_sends_of_one_invoice_send_it_only_once() {
 async fn a_manual_and_an_automatic_send_do_not_overlap_either() {
     let (services, owner, id, sent) = slow_world().await;
     let (manual, automatic) = tokio::join!(
-        services.invoice_mail.send(&owner, owner.id, id),
+        services.invoice_mail.send(&owner, owner.id, id, None),
         services.invoice_mail.send_automatic(owner.id, id),
     );
     assert_eq!(
@@ -469,7 +470,12 @@ async fn a_send_that_fails_before_recording_releases_its_claim() {
         // Unavailable mail records nothing; the claim must not linger and
         // turn the retry into "in progress".
         assert_eq!(
-            code(w.services.invoice_mail.send(&w.owner, w.owner.id, id).await),
+            code(
+                w.services
+                    .invoice_mail
+                    .send(&w.owner, w.owner.id, id, None)
+                    .await
+            ),
             ErrorCode::SmtpNotConfigured
         );
     }
@@ -506,7 +512,7 @@ async fn flagged_attachments_travel_after_the_pdf_in_manual_and_automatic_sends(
     assert!(flagged.send_by_email);
     w.services
         .invoice_mail
-        .send(&w.owner, w.owner.id, id)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap();
     let mails = w.memory.mails();
@@ -615,7 +621,7 @@ async fn oversized_email_attachments_fail_fast_and_nothing_is_marked_or_sent() {
     let failure = w
         .services
         .invoice_mail
-        .send(&w.owner, w.owner.id, id)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::InvoiceEmailAttachmentsTooLarge);
@@ -631,7 +637,7 @@ async fn oversized_email_attachments_fail_fast_and_nothing_is_marked_or_sent() {
         .unwrap();
     w.services
         .invoice_mail
-        .send(&w.owner, w.owner.id, id)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap();
     assert_eq!(w.memory.mails()[0].attachments.len(), 1);
@@ -650,7 +656,7 @@ async fn the_template_cc_and_bcc_go_with_the_manual_and_the_automatic_send() {
     );
     w.services
         .invoice_mail
-        .send(&w.owner, w.owner.id, manual)
+        .send(&w.owner, w.owner.id, manual, None)
         .await
         .unwrap();
     let mail = w.memory.mails().last().cloned().unwrap();
@@ -685,9 +691,147 @@ async fn an_invoice_without_a_template_is_sent_without_cc_or_bcc() {
     let id = issued_invoice(&w, "billing@acme.test").await;
     w.services
         .invoice_mail
-        .send(&w.owner, w.owner.id, id)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap();
     let mail = w.memory.mails().last().cloned().unwrap();
     assert!(mail.cc.is_empty() && mail.bcc.is_empty());
+}
+
+/// Records the host every mailer is built for.
+#[derive(Default)]
+struct HostFactory {
+    hosts: std::sync::Mutex<Vec<String>>,
+}
+
+impl MailerFactory for HostFactory {
+    fn build(&self, smtp: &AccountSmtp, _password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
+        self.hosts.lock().unwrap().push(smtp.host.clone());
+        Ok(Arc::new(OkMailer))
+    }
+}
+
+struct OkMailer;
+
+#[async_trait]
+impl Mailer for OkMailer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    async fn send(&self, _message: EmailMessage) -> DomainResult<()> {
+        Ok(())
+    }
+}
+
+fn sender_settings(host: &str, enabled: bool) -> StoredAccountSmtp {
+    StoredAccountSmtp {
+        smtp: AccountSmtp {
+            host: host.into(),
+            from_email: "me@example.test".into(),
+            enabled,
+            ..AccountSmtp::default()
+        },
+        sealed_password: None,
+    }
+}
+
+#[tokio::test]
+async fn the_sender_is_the_explicit_one_else_the_default_else_the_server_and_is_recorded() {
+    let memory = Memory::default();
+    let owner = memory.add_user("owner", facturas_backend::domain::user::Role::User);
+    let other = memory.add_user("other", facturas_backend::domain::user::Role::User);
+    let senders = Arc::new(MemSenders::default());
+    let factory = Arc::new(HostFactory::default());
+    let services = memory.services_with(
+        senders.clone(),
+        Arc::new(SecretCipher::new(Some([9; 32]))),
+        factory.clone(),
+    );
+    let mut input = client_input("Acme", "J-1");
+    input.billing_email = "billing@acme.test".into();
+    let client = services
+        .clients
+        .create(&owner, owner.id, &input)
+        .await
+        .unwrap();
+    let invoice = |number: &str| {
+        let services = &services;
+        let owner = &owner;
+        let input = invoice_input(number, client.id);
+        async move {
+            services
+                .invoices
+                .create(owner, owner.id, input)
+                .await
+                .unwrap()
+                .invoice
+                .id
+        }
+    };
+    let (first, second, third, fourth) = (
+        invoice("1").await,
+        invoice("2").await,
+        invoice("3").await,
+        invoice("4").await,
+    );
+
+    // No sender at all: the server's mailer, no sender recorded.
+    services
+        .invoice_mail
+        .send(&owner, owner.id, first, None)
+        .await
+        .unwrap();
+    assert_eq!(memory.invoice_email(owner.id, first).sender_id, None);
+    assert!(factory.hosts.lock().unwrap().is_empty());
+
+    let default = senders.add(owner.id, "Principal", sender_settings("a.test", true));
+    let chosen = senders.add(owner.id, "Otro", sender_settings("b.test", true));
+    let disabled = senders.add(owner.id, "Apagado", sender_settings("c.test", false));
+    let foreign = senders.add(other.id, "Ajeno", sender_settings("d.test", true));
+
+    // Default sender when none is chosen.
+    services
+        .invoice_mail
+        .send(&owner, owner.id, second, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        memory.invoice_email(owner.id, second).sender_id,
+        Some(default)
+    );
+    // The explicit sender wins.
+    services
+        .invoice_mail
+        .send(&owner, owner.id, third, Some(chosen))
+        .await
+        .unwrap();
+    assert_eq!(
+        memory.invoice_email(owner.id, third).sender_id,
+        Some(chosen)
+    );
+    assert_eq!(*factory.hosts.lock().unwrap(), ["a.test", "b.test"]);
+
+    // Another account's sender is a 404 and nothing is claimed or built.
+    assert_eq!(
+        code(
+            services
+                .invoice_mail
+                .send(&owner, owner.id, fourth, Some(foreign))
+                .await
+        ),
+        ErrorCode::MailSenderNotFound
+    );
+    // A disabled explicit sender is not silently replaced by another.
+    assert_eq!(
+        code(
+            services
+                .invoice_mail
+                .send(&owner, owner.id, fourth, Some(disabled))
+                .await
+        ),
+        ErrorCode::SmtpNotConfigured
+    );
+    assert_eq!(factory.hosts.lock().unwrap().len(), 2);
+    assert!(memory.invoice_email(owner.id, fourth).emailed_at.is_none());
 }

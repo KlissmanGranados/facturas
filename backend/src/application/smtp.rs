@@ -4,16 +4,17 @@ use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::mfa::normalize_email;
 use crate::domain::recipients::normalize_recipients;
 use crate::domain::smtp::{
-    AccountSmtp, AccountSmtpInput, MICROSOFT_HOST, MICROSOFT_PORT, SmtpAuthMethod, SmtpTls,
-    StoredAccountSmtp, ip_literal, is_restricted_ip, test_email_content,
+    AccountSmtp, AccountSmtpInput, MICROSOFT_HOST, MICROSOFT_PORT, MailSender, PreparedSmtp,
+    SmtpAuthMethod, SmtpTls, StoredAccountSmtp, StoredMailSender, ip_literal, is_restricted_ip,
+    sender_name, test_email_content,
 };
 use crate::domain::user::User;
 
 use super::access::AccessService;
 use super::auth::rate_limited;
 use super::ports::{
-    AccountSmtpRepository, EmailMessage, HostResolver, Mailer, MailerFactory, RateLimiter,
-    RateScope, SecretSealer,
+    EmailMessage, HostResolver, MailSenderRepository, Mailer, MailerFactory, RateLimiter,
+    RateScope, SecretSealer, SenderDeletion,
 };
 use super::smtp_microsoft::MicrosoftSmtp;
 
@@ -30,10 +31,23 @@ pub struct TestEmailRequest<'a> {
     pub bcc: &'a [String],
 }
 
-/// Per-account outgoing mail. Only the account owner manages it.
+/// The mailer chosen to send, the password it was built with (to redact it
+/// from failures) and the sender it belongs to (`None`: the server's).
+type ResolvedMailer = (Arc<dyn Mailer>, Option<String>, Option<i64>);
+
+/// A sender as the owner submits it.
+#[derive(Debug, Clone)]
+pub struct MailSenderInput {
+    pub name: String,
+    pub smtp: AccountSmtpInput,
+    /// Create only: a Microsoft (Outlook) sender, to be connected after.
+    pub microsoft: bool,
+}
+
+/// An account's outgoing mail senders. Only the account owner manages them.
 pub struct SmtpService {
     access: Arc<AccessService>,
-    repository: Arc<dyn AccountSmtpRepository>,
+    repository: Arc<dyn MailSenderRepository>,
     secrets: Arc<dyn SecretSealer>,
     factory: Arc<dyn MailerFactory>,
     /// The server's own SMTP (environment): system mail and the fallback.
@@ -48,7 +62,7 @@ impl SmtpService {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         access: Arc<AccessService>,
-        repository: Arc<dyn AccountSmtpRepository>,
+        repository: Arc<dyn MailSenderRepository>,
         secrets: Arc<dyn SecretSealer>,
         factory: Arc<dyn MailerFactory>,
         server_mailer: Arc<dyn Mailer>,
@@ -75,38 +89,88 @@ impl SmtpService {
         self.microsoft.available()
     }
 
-    pub async fn get(&self, actor: &User, account_id: i64) -> DomainResult<AccountSmtp> {
+    /// The account's senders, the default first, then by name.
+    pub async fn list(&self, actor: &User, account_id: i64) -> DomainResult<Vec<MailSender>> {
         self.access.require_owner(actor, account_id).await?;
         Ok(self
             .repository
-            .find(account_id)
+            .list(account_id)
             .await?
-            .map(|stored| stored.smtp)
-            .unwrap_or_default())
+            .into_iter()
+            .map(|stored| stored.sender)
+            .collect())
     }
 
-    pub async fn save(
+    /// Adds a sender. The account's first one becomes its default. With
+    /// `microsoft` it starts as a not yet connected Outlook mailbox.
+    pub async fn create(
         &self,
         actor: &User,
         account_id: i64,
-        input: &AccountSmtpInput,
-    ) -> DomainResult<AccountSmtp> {
+        input: &MailSenderInput,
+    ) -> DomainResult<MailSender> {
         self.access.require_owner(actor, account_id).await?;
-        let mut prepared = input.prepare()?;
-        let current = self.repository.find(account_id).await?;
-        if let Some(stored) = &current
-            && stored.smtp.auth_method == SmtpAuthMethod::Microsoft
-        {
-            return self
-                .save_microsoft(account_id, stored, &prepared.smtp)
-                .await;
-        }
+        let name = sender_name(&input.name)?;
+        let stored = if input.microsoft {
+            if !self.microsoft.available() {
+                return Err(ErrorCode::SmtpMicrosoftUnavailable.into());
+            }
+            StoredAccountSmtp {
+                smtp: AccountSmtp::microsoft_placeholder(&input.smtp.from_name),
+                sealed_password: None,
+            }
+        } else {
+            self.prepare_stored(None, input.smtp.prepare()?).await?
+        };
+        Ok(self
+            .repository
+            .create(account_id, &name, &stored)
+            .await?
+            .sender)
+    }
+
+    pub async fn update(
+        &self,
+        actor: &User,
+        account_id: i64,
+        sender_id: i64,
+        input: &MailSenderInput,
+    ) -> DomainResult<MailSender> {
+        self.access.require_owner(actor, account_id).await?;
+        let name = sender_name(&input.name)?;
+        let current = self.require(account_id, sender_id).await?;
+        let stored = if current.sender.smtp.auth_method == SmtpAuthMethod::Microsoft {
+            let prepared = input.smtp.prepare_microsoft()?;
+            Self::microsoft_update(&current, &prepared.smtp)?
+        } else {
+            self.prepare_stored(Some(&current), input.smtp.prepare()?)
+                .await?
+        };
+        self.repository
+            .update(account_id, sender_id, &name, &stored)
+            .await?
+            .map(|stored| stored.sender)
+            .ok_or_else(|| Failure::new(ErrorCode::MailSenderNotFound))
+    }
+
+    /// Validates and seals a password sender's settings. The stored password
+    /// is kept unless a new one comes, and it must be typed again when the
+    /// host or user changes.
+    async fn prepare_stored(
+        &self,
+        current: Option<&StoredMailSender>,
+        mut prepared: PreparedSmtp,
+    ) -> DomainResult<StoredAccountSmtp> {
         self.ensure_host_allowed(&prepared.smtp.host).await?;
         if prepared.new_password.is_none()
-            && let Some(stored) = &current
+            && let Some(stored) = current
             && stored.sealed_password.is_some()
-            && (!stored.smtp.host.eq_ignore_ascii_case(&prepared.smtp.host)
-                || stored.smtp.username != prepared.smtp.username)
+            && (!stored
+                .sender
+                .smtp
+                .host
+                .eq_ignore_ascii_case(&prepared.smtp.host)
+                || stored.sender.smtp.username != prepared.smtp.username)
         {
             // The stored password was given to another server or user: it
             // must not travel to the new one without being typed again.
@@ -119,27 +183,24 @@ impl SmtpService {
                 }
                 Some(self.secrets.seal(password.as_bytes())?)
             }
-            None => current.and_then(|stored| stored.sealed_password),
+            None => current.and_then(|stored| stored.sealed_password.clone()),
         };
         prepared.smtp.password_set = sealed_password.is_some();
-        let stored = StoredAccountSmtp {
+        Ok(StoredAccountSmtp {
             smtp: prepared.smtp,
             sealed_password,
-        };
-        Ok(self.repository.save(account_id, &stored).await?.smtp)
+        })
     }
 
-    /// A connected Microsoft mailbox: server, port, encryption and user are
-    /// fixed (disconnect to change them); the sender name and the enabled
-    /// flag are editable. The sender address stays the mailbox and no
-    /// password is stored.
-    async fn save_microsoft(
-        &self,
-        account_id: i64,
-        stored: &StoredAccountSmtp,
+    /// A Microsoft sender: server, port, encryption and user are fixed
+    /// (disconnect to change them); the sender name and the enabled flag are
+    /// editable. The sender address stays the mailbox and no password is
+    /// stored.
+    fn microsoft_update(
+        stored: &StoredMailSender,
         requested: &AccountSmtp,
-    ) -> DomainResult<AccountSmtp> {
-        let current = &stored.smtp;
+    ) -> DomainResult<StoredAccountSmtp> {
+        let current = &stored.sender.smtp;
         if !current.host.eq_ignore_ascii_case(&requested.host)
             || current.port != requested.port
             || current.tls != requested.tls
@@ -147,30 +208,67 @@ impl SmtpService {
         {
             return Err(ErrorCode::SmtpMicrosoftFixed.into());
         }
-        let updated = StoredAccountSmtp {
+        Ok(StoredAccountSmtp {
             smtp: AccountSmtp {
                 from_name: requested.from_name.clone(),
                 enabled: requested.enabled,
                 ..current.clone()
             },
             sealed_password: None,
-        };
-        Ok(self.repository.save(account_id, &updated).await?.smtp)
+        })
     }
 
-    /// Removes the account's SMTP settings, password included.
-    pub async fn delete(&self, actor: &User, account_id: i64) -> DomainResult<()> {
+    /// Removes a sender, its password and tokens. Refused (`in_use`) while
+    /// recurring templates use it; deleting the default promotes the oldest
+    /// remaining sender.
+    pub async fn delete(&self, actor: &User, account_id: i64, sender_id: i64) -> DomainResult<()> {
         self.access.require_owner(actor, account_id).await?;
-        self.repository.delete(account_id).await
+        match self.repository.delete(account_id, sender_id).await? {
+            SenderDeletion::Deleted => Ok(()),
+            SenderDeletion::NotFound => Err(ErrorCode::MailSenderNotFound.into()),
+            SenderDeletion::InUse(names) => {
+                Err(Failure::new(ErrorCode::MailSenderInUse)
+                    .with(ErrorParam::Names, names.join(", ")))
+            }
+        }
     }
 
-    /// Sends a test email through the stored settings (enabled or not), to
-    /// `request.to` or, when omitted, to the actor's own email, with the
-    /// chosen subject and body or the defaults.
+    pub async fn set_default(
+        &self,
+        actor: &User,
+        account_id: i64,
+        sender_id: i64,
+    ) -> DomainResult<MailSender> {
+        self.access.require_owner(actor, account_id).await?;
+        self.repository
+            .set_default(account_id, sender_id)
+            .await?
+            .map(|stored| stored.sender)
+            .ok_or_else(|| Failure::new(ErrorCode::MailSenderNotFound))
+    }
+
+    /// The sender, or `mail_sender.not_found` when it is not the account's.
+    async fn require(&self, account_id: i64, sender_id: i64) -> DomainResult<StoredMailSender> {
+        self.repository
+            .find(account_id, sender_id)
+            .await?
+            .ok_or_else(|| Failure::new(ErrorCode::MailSenderNotFound))
+    }
+
+    /// Fails with `mail_sender.not_found` unless `sender_id` is one of the
+    /// account's senders.
+    pub async fn ensure_sender(&self, account_id: i64, sender_id: i64) -> DomainResult<()> {
+        self.require(account_id, sender_id).await.map(|_| ())
+    }
+
+    /// Sends a test email through the sender's stored settings (enabled or
+    /// not), to `request.to` or, when omitted, to the actor's own email, with
+    /// the chosen subject and body or the defaults.
     pub async fn send_test(
         &self,
         actor: &User,
         account_id: i64,
+        sender_id: i64,
         request: &TestEmailRequest<'_>,
     ) -> DomainResult<()> {
         self.access.require_owner(actor, account_id).await?;
@@ -182,12 +280,8 @@ impl SmtpService {
         // Every attempt counts, whatever its outcome: a test email is an
         // outbound connection the account owner chooses the target of.
         self.limiter.record_failure(RateScope::SmtpTest, &key);
-        let stored = self
-            .repository
-            .find(account_id)
-            .await?
-            .ok_or_else(|| Failure::new(ErrorCode::SmtpNotConfigured))?;
-        self.ensure_host_allowed(&stored.smtp.host).await?;
+        let stored = self.require(account_id, sender_id).await?;
+        self.ensure_host_allowed(&stored.sender.smtp.host).await?;
         let target = match request.to.map(str::trim).filter(|value| !value.is_empty()) {
             Some(value) => value.to_string(),
             None => actor
@@ -199,7 +293,9 @@ impl SmtpService {
         let cc = normalize_recipients(request.cc, &[&target])?;
         let bcc = normalize_recipients(request.bcc, &[&target])?;
         let password = self.credential(account_id, &stored).await?;
-        let mailer = self.factory.build(&stored.smtp, password.as_deref())?;
+        let mailer = self
+            .factory
+            .build(&stored.sender.smtp, password.as_deref())?;
         mailer
             .send(EmailMessage {
                 to: target,
@@ -220,17 +316,18 @@ impl SmtpService {
             })
     }
 
-    /// The mailer an account sends its invoices with: its own enabled SMTP,
-    /// else the server's (which may be unavailable).
-    pub async fn mailer_for(&self, account_id: i64) -> DomainResult<Arc<dyn Mailer>> {
-        Ok(self.resolve(account_id).await?.0)
-    }
-
-    /// Sends `message` through the account's mailer. The failure's reason is
-    /// redacted so the SMTP password never reaches callers. Unavailable
-    /// mail (no account SMTP and no server SMTP) is `smtp.not_configured`.
-    pub async fn deliver(&self, account_id: i64, message: EmailMessage) -> DomainResult<()> {
-        let (mailer, password) = self.resolve(account_id).await?;
+    /// Sends `message` through the sender `sender_id` or, when none is given,
+    /// the account's default sender, else the server's SMTP. Returns the
+    /// sender used (`None`: the server's). The failure's reason is redacted so
+    /// the SMTP password never reaches callers. Unavailable mail (no sender
+    /// and no server SMTP) is `smtp.not_configured`.
+    pub async fn deliver(
+        &self,
+        account_id: i64,
+        sender_id: Option<i64>,
+        message: EmailMessage,
+    ) -> DomainResult<Option<i64>> {
+        let (mailer, password, used) = self.resolve(account_id, sender_id).await?;
         if !mailer.available() {
             return Err(ErrorCode::SmtpNotConfigured.into());
         }
@@ -244,19 +341,41 @@ impl SmtpService {
                         .with(ErrorParam::Reason, redact(reason, password.as_deref()))
                 }
                 _ => failure,
-            })
+            })?;
+        Ok(used)
     }
 
-    async fn resolve(&self, account_id: i64) -> DomainResult<(Arc<dyn Mailer>, Option<String>)> {
-        if let Some(stored) = self.repository.find(account_id).await?
-            && stored.smtp.enabled
-        {
-            self.ensure_host_allowed(&stored.smtp.host).await?;
+    /// Sender resolution: the requested one (it must belong to the account,
+    /// and be enabled), else the account's default when enabled, else the
+    /// server's mailer.
+    async fn resolve(
+        &self,
+        account_id: i64,
+        sender_id: Option<i64>,
+    ) -> DomainResult<ResolvedMailer> {
+        let chosen = match sender_id {
+            Some(id) => {
+                let stored = self.require(account_id, id).await?;
+                if !stored.sender.smtp.enabled {
+                    return Err(ErrorCode::SmtpNotConfigured.into());
+                }
+                Some(stored)
+            }
+            None => self
+                .repository
+                .find_default(account_id)
+                .await?
+                .filter(|stored| stored.sender.smtp.enabled),
+        };
+        if let Some(stored) = chosen {
+            self.ensure_host_allowed(&stored.sender.smtp.host).await?;
             let password = self.credential(account_id, &stored).await?;
-            let mailer = self.factory.build(&stored.smtp, password.as_deref())?;
-            return Ok((mailer, password));
+            let mailer = self
+                .factory
+                .build(&stored.sender.smtp, password.as_deref())?;
+            return Ok((mailer, password, Some(stored.sender.id)));
         }
-        Ok((self.server_mailer.clone(), None))
+        Ok((self.server_mailer.clone(), None, None))
     }
 
     /// Refuses an account SMTP host that is, or resolves to, an internal
@@ -283,27 +402,30 @@ impl SmtpService {
     async fn credential(
         &self,
         account_id: i64,
-        stored: &StoredAccountSmtp,
+        stored: &StoredMailSender,
     ) -> DomainResult<Option<String>> {
-        match stored.smtp.auth_method {
+        match stored.sender.smtp.auth_method {
             SmtpAuthMethod::Password => self.open_password(stored),
             SmtpAuthMethod::Microsoft => {
                 // Defense in depth: every send path passes here, so a token
                 // never goes to a config other than the fixed Outlook server
                 // (a row edited outside the API, or a stale one).
-                let smtp = &stored.smtp;
+                let smtp = &stored.sender.smtp;
                 if !smtp.host.eq_ignore_ascii_case(MICROSOFT_HOST)
                     || smtp.port != MICROSOFT_PORT
                     || smtp.tls != SmtpTls::StartTls
                 {
                     return Err(ErrorCode::SmtpMicrosoftReconnectRequired.into());
                 }
-                self.microsoft.access_token(account_id).await.map(Some)
+                self.microsoft
+                    .access_token(account_id, stored.sender.id)
+                    .await
+                    .map(Some)
             }
         }
     }
 
-    fn open_password(&self, stored: &StoredAccountSmtp) -> DomainResult<Option<String>> {
+    fn open_password(&self, stored: &StoredMailSender) -> DomainResult<Option<String>> {
         stored
             .sealed_password
             .as_deref()

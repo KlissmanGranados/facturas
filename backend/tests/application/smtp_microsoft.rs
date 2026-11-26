@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -7,15 +7,16 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 
 use facturas_backend::application::Services;
 use facturas_backend::application::ports::{
-    AccountSmtpRepository, Clock, DeviceCode, DevicePoll, EmailMessage, Mailer, MailerFactory,
+    Clock, DeviceCode, DevicePoll, EmailMessage, MailSenderRepository, Mailer, MailerFactory,
     MicrosoftConnection, MicrosoftOAuth, OAuthSession, OAuthTokenLock, OAuthTokens, RefreshOutcome,
-    SmtpOAuthRepository, StoredOAuth,
+    SenderDeletion, SmtpOAuthRepository, StoredOAuth,
 };
-use facturas_backend::application::smtp::TestEmailRequest;
+use facturas_backend::application::smtp::{MailSenderInput, TestEmailRequest};
 use facturas_backend::application::smtp_microsoft::PollOutcome;
 use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
 use facturas_backend::domain::smtp::{
-    AccountSmtp, AccountSmtpInput, OauthStatus, SmtpAuthMethod, SmtpTls, StoredAccountSmtp,
+    AccountSmtp, AccountSmtpInput, MailSender, OauthStatus, SmtpAuthMethod, SmtpTls,
+    StoredAccountSmtp, StoredMailSender,
 };
 use facturas_backend::domain::user::{Role, User};
 use facturas_backend::infrastructure::security::cipher::SecretCipher;
@@ -43,75 +44,160 @@ impl Clock for FakeClock {
 
 #[derive(Clone)]
 struct Row {
+    account_id: i64,
+    name: String,
+    is_default: bool,
     stored: StoredAccountSmtp,
     refresh: Option<Vec<u8>>,
     access: Option<Vec<u8>>,
     expires: Option<DateTime<Utc>>,
 }
 
+impl Row {
+    fn sender(&self, id: i64) -> StoredMailSender {
+        StoredMailSender {
+            sender: MailSender {
+                id,
+                name: self.name.clone(),
+                is_default: self.is_default,
+                smtp: self.stored.smtp.clone(),
+            },
+            sealed_password: self.stored.sealed_password.clone(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Inner {
-    row: Mutex<Option<Row>>,
+    rows: Mutex<BTreeMap<i64, Row>>,
     sessions: Mutex<Vec<OAuthSession>>,
-    /// Stands in for the database row lock.
-    row_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Stand in for the database row lock, one per sender.
+    row_locks: Mutex<BTreeMap<i64, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 #[derive(Clone, Default)]
 struct MemMail(Arc<Inner>);
 
 #[async_trait]
-impl AccountSmtpRepository for MemMail {
-    async fn find(&self, _account_id: i64) -> DomainResult<Option<StoredAccountSmtp>> {
+impl MailSenderRepository for MemMail {
+    async fn list(&self, account_id: i64) -> DomainResult<Vec<StoredMailSender>> {
         Ok(self
             .0
-            .row
+            .rows
             .lock()
             .unwrap()
-            .as_ref()
-            .map(|row| row.stored.clone()))
+            .iter()
+            .filter(|(_, row)| row.account_id == account_id)
+            .map(|(id, row)| row.sender(*id))
+            .collect())
     }
 
-    async fn save(
+    async fn find(&self, account_id: i64, id: i64) -> DomainResult<Option<StoredMailSender>> {
+        Ok(self
+            .0
+            .rows
+            .lock()
+            .unwrap()
+            .get(&id)
+            .filter(|row| row.account_id == account_id)
+            .map(|row| row.sender(id)))
+    }
+
+    async fn find_default(&self, account_id: i64) -> DomainResult<Option<StoredMailSender>> {
+        Ok(self
+            .0
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, row)| row.account_id == account_id && row.is_default)
+            .map(|(id, row)| row.sender(*id)))
+    }
+
+    async fn create(
         &self,
-        _account_id: i64,
+        account_id: i64,
+        name: &str,
         stored: &StoredAccountSmtp,
-    ) -> DomainResult<StoredAccountSmtp> {
-        let mut guard = self.0.row.lock().unwrap();
-        match guard.as_mut() {
-            // Like the database upsert, the OAuth columns are not touched.
-            Some(row) => {
-                let oauth = (
-                    row.stored.smtp.auth_method,
-                    row.stored.smtp.oauth_email.clone(),
-                    row.stored.smtp.oauth_status,
-                );
-                row.stored = stored.clone();
-                row.stored.smtp.auth_method = oauth.0;
-                row.stored.smtp.oauth_email = oauth.1;
-                row.stored.smtp.oauth_status = oauth.2;
-            }
-            None => {
-                *guard = Some(Row {
-                    stored: stored.clone(),
-                    refresh: None,
-                    access: None,
-                    expires: None,
-                })
-            }
-        }
-        Ok(guard.as_ref().unwrap().stored.clone())
+    ) -> DomainResult<StoredMailSender> {
+        let mut rows = self.0.rows.lock().unwrap();
+        let id = rows.keys().next_back().map_or(1, |last| last + 1);
+        let is_default = !rows.values().any(|row| row.account_id == account_id);
+        let row = Row {
+            account_id,
+            name: name.to_string(),
+            is_default,
+            stored: stored.clone(),
+            refresh: None,
+            access: None,
+            expires: None,
+        };
+        let created = row.sender(id);
+        rows.insert(id, row);
+        Ok(created)
     }
 
-    async fn delete(&self, _account_id: i64) -> DomainResult<()> {
-        *self.0.row.lock().unwrap() = None;
-        Ok(())
+    async fn update(
+        &self,
+        account_id: i64,
+        id: i64,
+        name: &str,
+        stored: &StoredAccountSmtp,
+    ) -> DomainResult<Option<StoredMailSender>> {
+        let mut rows = self.0.rows.lock().unwrap();
+        let Some(row) = rows.get_mut(&id).filter(|row| row.account_id == account_id) else {
+            return Ok(None);
+        };
+        // Like the database update, the OAuth columns are not touched.
+        let oauth = (
+            row.stored.smtp.auth_method,
+            row.stored.smtp.oauth_email.clone(),
+            row.stored.smtp.oauth_status,
+        );
+        row.name = name.to_string();
+        row.stored = stored.clone();
+        row.stored.smtp.auth_method = oauth.0;
+        row.stored.smtp.oauth_email = oauth.1;
+        row.stored.smtp.oauth_status = oauth.2;
+        Ok(Some(row.sender(id)))
+    }
+
+    async fn delete(&self, account_id: i64, id: i64) -> DomainResult<SenderDeletion> {
+        let mut rows = self.0.rows.lock().unwrap();
+        if rows
+            .get(&id)
+            .is_some_and(|row| row.account_id == account_id)
+        {
+            rows.remove(&id);
+            Ok(SenderDeletion::Deleted)
+        } else {
+            Ok(SenderDeletion::NotFound)
+        }
+    }
+
+    async fn set_default(
+        &self,
+        account_id: i64,
+        id: i64,
+    ) -> DomainResult<Option<StoredMailSender>> {
+        let mut rows = self.0.rows.lock().unwrap();
+        if !rows
+            .get(&id)
+            .is_some_and(|row| row.account_id == account_id)
+        {
+            return Ok(None);
+        }
+        for (key, row) in rows.iter_mut().filter(|(_, r)| r.account_id == account_id) {
+            row.is_default = *key == id;
+        }
+        Ok(rows.get(&id).map(|row| row.sender(id)))
     }
 }
 
 struct MemLock {
     _guard: tokio::sync::OwnedMutexGuard<()>,
     inner: Arc<Inner>,
+    sender_id: i64,
     tokens: StoredOAuth,
 }
 
@@ -127,8 +213,8 @@ impl OAuthTokenLock for MemLock {
         access_sealed: Vec<u8>,
         access_expires_at: DateTime<Utc>,
     ) -> DomainResult<()> {
-        let mut guard = self.inner.row.lock().unwrap();
-        let row = guard.as_mut().unwrap();
+        let mut guard = self.inner.rows.lock().unwrap();
+        let row = guard.get_mut(&self.sender_id).unwrap();
         row.refresh = Some(refresh_sealed);
         row.access = Some(access_sealed);
         row.expires = Some(access_expires_at);
@@ -137,8 +223,8 @@ impl OAuthTokenLock for MemLock {
     }
 
     async fn require_reconnect(self: Box<Self>) -> DomainResult<()> {
-        let mut guard = self.inner.row.lock().unwrap();
-        let row = guard.as_mut().unwrap();
+        let mut guard = self.inner.rows.lock().unwrap();
+        let row = guard.get_mut(&self.sender_id).unwrap();
         row.stored.smtp.oauth_status = Some(OauthStatus::ReconnectRequired);
         row.access = None;
         row.expires = None;
@@ -150,7 +236,7 @@ impl OAuthTokenLock for MemLock {
 impl SmtpOAuthRepository for MemMail {
     async fn create_session(&self, session: &OAuthSession, now: DateTime<Utc>) -> DomainResult<()> {
         let mut sessions = self.0.sessions.lock().unwrap();
-        sessions.retain(|old| old.account_id != session.account_id && old.expires_at > now);
+        sessions.retain(|old| old.sender_id != session.sender_id && old.expires_at > now);
         sessions.push(session.clone());
         Ok(())
     }
@@ -212,43 +298,44 @@ impl SmtpOAuthRepository for MemMail {
 
     async fn connect(
         &self,
-        _account_id: i64,
+        account_id: i64,
+        sender_id: i64,
         session_id: &str,
         connection: &MicrosoftConnection,
-    ) -> DomainResult<AccountSmtp> {
-        let mut guard = self.0.row.lock().unwrap();
-        let smtp = AccountSmtp {
+    ) -> DomainResult<MailSender> {
+        let mut guard = self.0.rows.lock().unwrap();
+        let row = guard
+            .get_mut(&sender_id)
+            .filter(|row| row.account_id == account_id)
+            .ok_or_else(|| Failure::new(ErrorCode::MailSenderNotFound))?;
+        row.stored.smtp = AccountSmtp {
             host: "smtp-mail.outlook.com".into(),
             port: 587,
             tls: SmtpTls::StartTls,
             username: connection.email.clone(),
             from_email: connection.email.clone(),
-            from_name: connection.from_name.clone(),
+            from_name: row.stored.smtp.from_name.clone(),
             enabled: true,
             password_set: false,
             auth_method: SmtpAuthMethod::Microsoft,
             oauth_email: Some(connection.email.clone()),
             oauth_status: Some(OauthStatus::Connected),
         };
-        *guard = Some(Row {
-            stored: StoredAccountSmtp {
-                smtp: smtp.clone(),
-                sealed_password: None,
-            },
-            refresh: Some(connection.refresh_sealed.clone()),
-            access: Some(connection.access_sealed.clone()),
-            expires: Some(connection.access_expires_at),
-        });
+        row.stored.sealed_password = None;
+        row.refresh = Some(connection.refresh_sealed.clone());
+        row.access = Some(connection.access_sealed.clone());
+        row.expires = Some(connection.access_expires_at);
+        let sender = row.sender(sender_id).sender;
         self.0
             .sessions
             .lock()
             .unwrap()
             .retain(|s| s.id != session_id);
-        Ok(smtp)
+        Ok(sender)
     }
 
-    async fn disconnect(&self, _account_id: i64) -> DomainResult<()> {
-        if let Some(row) = self.0.row.lock().unwrap().as_mut() {
+    async fn disconnect(&self, _account_id: i64, sender_id: i64) -> DomainResult<()> {
+        if let Some(row) = self.0.rows.lock().unwrap().get_mut(&sender_id) {
             row.stored.smtp.auth_method = SmtpAuthMethod::Password;
             row.stored.smtp.oauth_email = None;
             row.stored.smtp.oauth_status = None;
@@ -257,13 +344,29 @@ impl SmtpOAuthRepository for MemMail {
             row.access = None;
             row.expires = None;
         }
-        self.0.sessions.lock().unwrap().clear();
+        self.0
+            .sessions
+            .lock()
+            .unwrap()
+            .retain(|s| s.sender_id != sender_id);
         Ok(())
     }
 
-    async fn lock_tokens(&self, _account_id: i64) -> DomainResult<Option<Box<dyn OAuthTokenLock>>> {
-        let guard = self.0.row_lock.clone().lock_owned().await;
-        let row = self.0.row.lock().unwrap().clone();
+    async fn lock_tokens(
+        &self,
+        _account_id: i64,
+        sender_id: i64,
+    ) -> DomainResult<Option<Box<dyn OAuthTokenLock>>> {
+        let gate = self
+            .0
+            .row_locks
+            .lock()
+            .unwrap()
+            .entry(sender_id)
+            .or_default()
+            .clone();
+        let guard = gate.lock_owned().await;
+        let row = self.0.rows.lock().unwrap().get(&sender_id).cloned();
         let Some(row) = row.filter(|row| {
             row.stored.smtp.auth_method == SmtpAuthMethod::Microsoft && row.refresh.is_some()
         }) else {
@@ -272,6 +375,7 @@ impl SmtpOAuthRepository for MemMail {
         Ok(Some(Box::new(MemLock {
             _guard: guard,
             inner: self.0.clone(),
+            sender_id,
             tokens: StoredOAuth {
                 refresh_sealed: row.refresh.unwrap(),
                 access_sealed: row.access,
@@ -420,6 +524,8 @@ struct Setup {
     clock: Arc<FakeClock>,
     factory: Arc<Recording>,
     secrets: Arc<SecretCipher>,
+    /// The owner's default sender, an unconnected Microsoft one.
+    sender: i64,
 }
 
 fn setup(available: bool) -> Setup {
@@ -446,7 +552,23 @@ fn setup(available: bool) -> Setup {
     let owner = memory.add_user("owner", Role::User);
     let other = memory.add_user("other", Role::User);
     let stranger = memory.add_user("stranger", Role::User);
+    mail.0.rows.lock().unwrap().insert(
+        1,
+        Row {
+            account_id: owner.id,
+            name: "Outlook".into(),
+            is_default: true,
+            stored: StoredAccountSmtp {
+                smtp: AccountSmtp::microsoft_placeholder("Ana"),
+                sealed_password: None,
+            },
+            refresh: None,
+            access: None,
+            expires: None,
+        },
+    );
     Setup {
+        sender: 1,
         services,
         owner,
         other,
@@ -456,6 +578,14 @@ fn setup(available: bool) -> Setup {
         clock,
         factory,
         secrets,
+    }
+}
+
+fn sender_input(smtp: AccountSmtpInput) -> MailSenderInput {
+    MailSenderInput {
+        name: "Outlook".into(),
+        smtp,
+        microsoft: false,
     }
 }
 
@@ -474,7 +604,7 @@ impl Setup {
     async fn connect(&self) -> String {
         self.services
             .microsoft_smtp
-            .connect(&self.owner, self.owner.id)
+            .connect(&self.owner, self.owner.id, self.sender)
             .await
             .unwrap()
             .session_id
@@ -483,7 +613,7 @@ impl Setup {
     async fn poll(&self, session: &str) -> PollOutcome {
         self.services
             .microsoft_smtp
-            .poll(&self.owner, self.owner.id, session)
+            .poll(&self.owner, self.owner.id, self.sender, session)
             .await
             .unwrap()
     }
@@ -501,7 +631,14 @@ impl Setup {
     }
 
     fn row(&self) -> Row {
-        self.mail.0.row.lock().unwrap().clone().unwrap()
+        self.mail
+            .0
+            .rows
+            .lock()
+            .unwrap()
+            .get(&self.sender)
+            .cloned()
+            .unwrap()
     }
 
     fn polled(&self) -> usize {
@@ -515,7 +652,7 @@ async fn connect_stores_a_sealed_session_and_returns_the_code() {
     let session = s
         .services
         .microsoft_smtp
-        .connect(&s.owner, s.owner.id)
+        .connect(&s.owner, s.owner.id, s.sender)
         .await
         .unwrap();
     assert_eq!(session.user_code, "ABCD1234");
@@ -549,7 +686,7 @@ async fn connect_without_a_client_id_is_unavailable_and_only_the_owner_may_conne
     let failure = s
         .services
         .microsoft_smtp
-        .connect(&s.owner, s.owner.id)
+        .connect(&s.owner, s.owner.id, s.sender)
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::SmtpMicrosoftUnavailable);
@@ -559,7 +696,7 @@ async fn connect_without_a_client_id_is_unavailable_and_only_the_owner_may_conne
     assert!(
         s.services
             .microsoft_smtp
-            .connect(&s.stranger, s.owner.id)
+            .connect(&s.stranger, s.owner.id, s.sender)
             .await
             .is_err()
     );
@@ -575,7 +712,7 @@ async fn connect_is_rate_limited_per_account() {
     let failure = s
         .services
         .microsoft_smtp
-        .connect(&s.owner, s.owner.id)
+        .connect(&s.owner, s.owner.id, s.sender)
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::AuthRateLimited);
@@ -625,7 +762,7 @@ async fn declined_and_expired_end_the_session() {
     assert!(
         s.services
             .microsoft_smtp
-            .poll(&s.owner, s.owner.id, &session)
+            .poll(&s.owner, s.owner.id, s.sender, &session)
             .await
             .is_err(),
         "the session is gone"
@@ -647,30 +784,34 @@ async fn declined_and_expired_end_the_session() {
 async fn a_grant_upserts_the_fixed_outlook_settings_with_sealed_tokens() {
     let s = setup(true);
     // An existing password config keeps its sender name.
-    s.services
-        .smtp
-        .save(
-            &s.owner,
-            s.owner.id,
-            &AccountSmtpInput {
-                host: "smtp.example.com".into(),
-                port: 465,
-                tls: "tls".into(),
-                username: "ana".into(),
-                password: Some("old-password".into()),
-                from_email: "ana@example.com".into(),
-                from_name: "Ana Perez".into(),
-                enabled: false,
-            },
-        )
-        .await
-        .unwrap();
+    s.mail
+        .0
+        .rows
+        .lock()
+        .unwrap()
+        .get_mut(&s.sender)
+        .unwrap()
+        .stored = StoredAccountSmtp {
+        smtp: AccountSmtp {
+            host: "smtp.example.com".into(),
+            port: 465,
+            tls: SmtpTls::Implicit,
+            username: "ana".into(),
+            from_email: "ana@example.com".into(),
+            from_name: "Ana Perez".into(),
+            password_set: true,
+            ..AccountSmtp::default()
+        },
+        sealed_password: Some(b"sealed".to_vec()),
+    };
     let session = s.connect().await;
     s.ms.queue(granted());
     s.clock.advance(INTERVAL);
-    let PollOutcome::Connected(smtp) = s.poll(&session).await else {
+    let PollOutcome::Connected(sender) = s.poll(&session).await else {
         panic!("connected");
     };
+    assert_eq!((sender.id, sender.name.as_str()), (s.sender, "Outlook"));
+    let smtp = sender.smtp;
     assert_eq!(smtp.host, "smtp-mail.outlook.com");
     assert_eq!(smtp.port, 587);
     assert_eq!(smtp.tls, SmtpTls::StartTls);
@@ -704,15 +845,16 @@ async fn a_session_of_another_account_or_user_is_not_found() {
     let failure = s
         .services
         .microsoft_smtp
-        .poll(&s.other, s.other.id, &session)
+        .poll(&s.other, s.other.id, s.sender, &session)
         .await
         .unwrap_err();
-    assert_eq!(failure.code, ErrorCode::SmtpMicrosoftSessionNotFound);
+    // The owner's sender is not the other account's: not found, session or not.
+    assert_eq!(failure.code, ErrorCode::MailSenderNotFound);
     // The same user polling a different account path.
     let failure = s
         .services
         .microsoft_smtp
-        .poll(&s.other, s.owner.id, &session)
+        .poll(&s.other, s.owner.id, s.sender, &session)
         .await
         .unwrap_err();
     assert_ne!(failure.code, ErrorCode::SmtpMicrosoftSessionNotFound);
@@ -720,7 +862,7 @@ async fn a_session_of_another_account_or_user_is_not_found() {
     let failure = s
         .services
         .microsoft_smtp
-        .poll(&s.owner, s.owner.id, "nope")
+        .poll(&s.owner, s.owner.id, s.sender, "nope")
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::SmtpMicrosoftSessionNotFound);
@@ -732,7 +874,7 @@ async fn disconnect_clears_the_tokens_and_disables_the_account() {
     s.connected().await;
     s.services
         .microsoft_smtp
-        .disconnect(&s.owner, s.owner.id)
+        .disconnect(&s.owner, s.owner.id, s.sender)
         .await
         .unwrap();
     let row = s.row();
@@ -744,7 +886,7 @@ async fn disconnect_clears_the_tokens_and_disables_the_account() {
     assert!(
         s.services
             .microsoft_smtp
-            .disconnect(&s.stranger, s.owner.id)
+            .disconnect(&s.stranger, s.owner.id, s.sender)
             .await
             .is_err()
     );
@@ -771,7 +913,7 @@ async fn saving_a_microsoft_config_fixes_the_server_and_edits_name_and_enabled()
         let failure = s
             .services
             .smtp
-            .save(&s.owner, s.owner.id, &bad)
+            .update(&s.owner, s.owner.id, s.sender, &sender_input(bad))
             .await
             .unwrap_err();
         assert_eq!(failure.code, ErrorCode::SmtpMicrosoftFixed);
@@ -779,9 +921,15 @@ async fn saving_a_microsoft_config_fixes_the_server_and_edits_name_and_enabled()
     let saved = s
         .services
         .smtp
-        .save(&s.owner, s.owner.id, &input("smtp-mail.outlook.com", EMAIL))
+        .update(
+            &s.owner,
+            s.owner.id,
+            s.sender,
+            &sender_input(input("smtp-mail.outlook.com", EMAIL)),
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .smtp;
     assert_eq!(saved.from_name, "Nuevo Nombre");
     assert!(!saved.enabled);
     assert!(!saved.password_set, "the password is ignored");
@@ -796,7 +944,7 @@ async fn a_valid_token_is_used_as_is_and_the_mailer_gets_it_as_the_credential() 
     s.connected().await;
     s.services
         .smtp
-        .deliver(s.owner.id, message())
+        .deliver(s.owner.id, None, message())
         .await
         .unwrap();
     assert_eq!(s.ms.refresh_calls.load(Ordering::SeqCst), 0);
@@ -809,7 +957,7 @@ async fn a_valid_token_is_used_as_is_and_the_mailer_gets_it_as_the_credential() 
     s.clock.advance(3600 - 4 * 60);
     s.services
         .smtp
-        .deliver(s.owner.id, message())
+        .deliver(s.owner.id, None, message())
         .await
         .unwrap();
     assert_eq!(s.ms.refresh_calls.load(Ordering::SeqCst), 1);
@@ -825,7 +973,7 @@ async fn concurrent_sends_refresh_once_and_store_the_rotated_refresh_token() {
         let services = s.services.clone();
         let account = s.owner.id;
         sends.push(tokio::spawn(async move {
-            services.smtp.deliver(account, message()).await
+            services.smtp.deliver(account, None, message()).await
         }));
     }
     for send in sends {
@@ -856,7 +1004,7 @@ async fn concurrent_sends_refresh_once_and_store_the_rotated_refresh_token() {
     s.clock.advance(3600);
     s.services
         .smtp
-        .deliver(s.owner.id, message())
+        .deliver(s.owner.id, None, message())
         .await
         .unwrap();
     assert_eq!(
@@ -874,7 +1022,7 @@ async fn an_invalid_grant_requires_reconnecting_without_calling_microsoft_again(
     let failure = s
         .services
         .smtp
-        .deliver(s.owner.id, message())
+        .deliver(s.owner.id, None, message())
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::SmtpMicrosoftReconnectRequired);
@@ -886,7 +1034,7 @@ async fn an_invalid_grant_requires_reconnecting_without_calling_microsoft_again(
     let failure = s
         .services
         .smtp
-        .deliver(s.owner.id, message())
+        .deliver(s.owner.id, None, message())
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::SmtpMicrosoftReconnectRequired);
@@ -901,6 +1049,7 @@ async fn an_invalid_grant_requires_reconnecting_without_calling_microsoft_again(
         .send_test(
             &s.owner,
             s.owner.id,
+            s.sender,
             &TestEmailRequest {
                 to: Some("client@example.com"),
                 ..Default::default()
@@ -919,12 +1068,13 @@ async fn an_invalid_grant_requires_reconnecting_without_calling_microsoft_again(
 #[tokio::test]
 async fn password_configs_do_not_touch_microsoft() {
     let s = setup(true);
-    s.services
+    let password_sender = s
+        .services
         .smtp
-        .save(
+        .create(
             &s.owner,
             s.owner.id,
-            &AccountSmtpInput {
+            &sender_input(AccountSmtpInput {
                 host: "smtp.example.com".into(),
                 port: 587,
                 tls: "starttls".into(),
@@ -933,13 +1083,13 @@ async fn password_configs_do_not_touch_microsoft() {
                 from_email: "ana@example.com".into(),
                 from_name: String::new(),
                 enabled: true,
-            },
+            }),
         )
         .await
         .unwrap();
     s.services
         .smtp
-        .deliver(s.owner.id, message())
+        .deliver(s.owner.id, Some(password_sender.id), message())
         .await
         .unwrap();
     assert_eq!(
@@ -950,7 +1100,7 @@ async fn password_configs_do_not_touch_microsoft() {
     let _: Failure = s
         .services
         .microsoft_smtp
-        .access_token(s.owner.id)
+        .access_token(s.owner.id, password_sender.id)
         .await
         .unwrap_err();
 }
@@ -981,8 +1131,8 @@ async fn a_microsoft_token_never_reaches_a_mailer_for_another_host_port_or_tls()
         let s = setup(true);
         s.connected().await;
         {
-            let mut guard = s.mail.0.row.lock().unwrap();
-            let smtp = &mut guard.as_mut().unwrap().stored.smtp;
+            let mut guard = s.mail.0.rows.lock().unwrap();
+            let smtp = &mut guard.get_mut(&s.sender).unwrap().stored.smtp;
             smtp.host = host.into();
             smtp.port = port;
             smtp.tls = tls;
@@ -990,7 +1140,7 @@ async fn a_microsoft_token_never_reaches_a_mailer_for_another_host_port_or_tls()
         let error = s
             .services
             .smtp
-            .deliver(s.owner.id, message())
+            .deliver(s.owner.id, None, message())
             .await
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::SmtpMicrosoftReconnectRequired);
@@ -1000,6 +1150,7 @@ async fn a_microsoft_token_never_reaches_a_mailer_for_another_host_port_or_tls()
             .send_test(
                 &s.owner,
                 s.owner.id,
+                s.sender,
                 &TestEmailRequest {
                     to: Some("client@example.com"),
                     ..Default::default()
@@ -1011,4 +1162,83 @@ async fn a_microsoft_token_never_reaches_a_mailer_for_another_host_port_or_tls()
         assert!(s.factory.built.lock().unwrap().is_empty());
         assert_eq!(s.ms.refresh_calls.load(Ordering::SeqCst), 0);
     }
+}
+
+#[tokio::test]
+async fn token_refreshes_are_single_flight_per_sender_not_per_account() {
+    let s = setup(true);
+    s.connected().await;
+    // A second Outlook mailbox of the same account.
+    let second = s
+        .services
+        .smtp
+        .create(
+            &s.owner,
+            s.owner.id,
+            &MailSenderInput {
+                name: "Otro Outlook".into(),
+                smtp: AccountSmtpInput {
+                    host: String::new(),
+                    port: 0,
+                    tls: String::new(),
+                    username: String::new(),
+                    password: None,
+                    from_email: String::new(),
+                    from_name: "Otro".into(),
+                    enabled: false,
+                },
+                microsoft: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.smtp.auth_method, SmtpAuthMethod::Microsoft);
+    assert!(!second.is_default, "only the first sender is the default");
+    let session = s
+        .services
+        .microsoft_smtp
+        .connect(&s.owner, s.owner.id, second.id)
+        .await
+        .unwrap()
+        .session_id;
+    s.ms.queue(granted());
+    s.clock.advance(INTERVAL);
+    let outcome = s
+        .services
+        .microsoft_smtp
+        .poll(&s.owner, s.owner.id, second.id, &session)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, PollOutcome::Connected(_)));
+    // A session of one sender cannot be polled through another.
+    assert!(
+        s.services
+            .microsoft_smtp
+            .poll(&s.owner, s.owner.id, s.sender, &session)
+            .await
+            .is_err()
+    );
+
+    s.clock.advance(3600 - 60);
+    let mut sends = Vec::new();
+    for id in [s.sender, second.id] {
+        for _ in 0..4 {
+            let services = s.services.clone();
+            let account = s.owner.id;
+            sends.push(tokio::spawn(async move {
+                services.smtp.deliver(account, Some(id), message()).await
+            }));
+        }
+    }
+    for send in sends {
+        send.await.unwrap().unwrap();
+    }
+    assert_eq!(
+        s.ms.refresh_calls.load(Ordering::SeqCst),
+        2,
+        "one refresh per sender, not one per send nor one per account"
+    );
+    // Each sender stored its own rotated token.
+    let rows = s.mail.0.rows.lock().unwrap();
+    assert!(rows[&s.sender].refresh != rows[&second.id].refresh);
 }

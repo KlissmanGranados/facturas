@@ -19,11 +19,15 @@ pub const MY_GRANT: &str = "/me/grants/{reader_id}";
 pub const USERS: &str = "/users";
 pub const ACCOUNTS: &str = "/accounts";
 pub const SETTINGS: &str = "/accounts/{account_id}/settings";
-pub const SMTP: &str = "/accounts/{account_id}/smtp";
-pub const SMTP_TEST: &str = "/accounts/{account_id}/smtp/test";
-pub const SMTP_MICROSOFT: &str = "/accounts/{account_id}/smtp/microsoft";
-pub const SMTP_MICROSOFT_CONNECT: &str = "/accounts/{account_id}/smtp/microsoft/connect";
-pub const SMTP_MICROSOFT_POLL: &str = "/accounts/{account_id}/smtp/microsoft/poll";
+pub const MAIL_SENDERS: &str = "/accounts/{account_id}/mail-senders";
+pub const MAIL_SENDER: &str = "/accounts/{account_id}/mail-senders/{sender_id}";
+pub const MAIL_SENDER_DEFAULT: &str = "/accounts/{account_id}/mail-senders/{sender_id}/default";
+pub const MAIL_SENDER_TEST: &str = "/accounts/{account_id}/mail-senders/{sender_id}/test";
+pub const MAIL_SENDER_MICROSOFT: &str = "/accounts/{account_id}/mail-senders/{sender_id}/microsoft";
+pub const MAIL_SENDER_MICROSOFT_CONNECT: &str =
+    "/accounts/{account_id}/mail-senders/{sender_id}/microsoft/connect";
+pub const MAIL_SENDER_MICROSOFT_POLL: &str =
+    "/accounts/{account_id}/mail-senders/{sender_id}/microsoft/poll";
 pub const CLIENTS: &str = "/accounts/{account_id}/clients";
 pub const CLIENT: &str = "/accounts/{account_id}/clients/{id}";
 pub const TAXES: &str = "/accounts/{account_id}/taxes";

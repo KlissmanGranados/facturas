@@ -213,6 +213,62 @@ pub struct StoredAccountSmtp {
     pub sealed_password: Option<Vec<u8>>,
 }
 
+/// One of an account's outgoing mail senders: a name, whether it is the
+/// account's default, and the SMTP settings it sends through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailSender {
+    pub id: i64,
+    pub name: String,
+    pub is_default: bool,
+    pub smtp: AccountSmtp,
+}
+
+/// A sender as persisted: the sealed password travels with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredMailSender {
+    pub sender: MailSender,
+    pub sealed_password: Option<Vec<u8>>,
+}
+
+impl StoredMailSender {
+    /// The settings and sealed password, without the sender identity.
+    pub fn settings(&self) -> StoredAccountSmtp {
+        StoredAccountSmtp {
+            smtp: self.sender.smtp.clone(),
+            sealed_password: self.sealed_password.clone(),
+        }
+    }
+}
+
+impl AccountSmtp {
+    /// A Microsoft sender that has not been connected yet: the fixed Outlook
+    /// server, disabled, without a mailbox.
+    pub fn microsoft_placeholder(from_name: &str) -> Self {
+        Self {
+            host: MICROSOFT_HOST.to_string(),
+            port: MICROSOFT_PORT,
+            tls: SmtpTls::StartTls,
+            username: String::new(),
+            from_email: String::new(),
+            from_name: from_name.trim().to_string(),
+            enabled: false,
+            password_set: false,
+            auth_method: SmtpAuthMethod::Microsoft,
+            oauth_email: None,
+            oauth_status: None,
+        }
+    }
+}
+
+/// A sender's name, trimmed; it cannot be blank.
+pub fn sender_name(name: &str) -> DomainResult<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(ErrorCode::MailSenderNameRequired.into());
+    }
+    Ok(name.to_string())
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct AccountSmtpInput {
     pub host: String,
@@ -263,6 +319,16 @@ impl std::fmt::Debug for PreparedSmtp {
 
 impl AccountSmtpInput {
     pub fn prepare(&self) -> DomainResult<PreparedSmtp> {
+        self.prepare_with(true)
+    }
+
+    /// Like `prepare` for a Microsoft sender: its address is the connected
+    /// mailbox (or none yet), so the requested one is not checked.
+    pub fn prepare_microsoft(&self) -> DomainResult<PreparedSmtp> {
+        self.prepare_with(false)
+    }
+
+    fn prepare_with(&self, require_from: bool) -> DomainResult<PreparedSmtp> {
         let host = self.host.trim().to_string();
         if host.is_empty() {
             return Err(ErrorCode::SmtpHostRequired.into());
@@ -277,7 +343,7 @@ impl AccountSmtpInput {
             Failure::new(ErrorCode::SmtpTlsInvalid).with(ErrorParam::Name, &self.tls)
         })?;
         let from_email = self.from_email.trim().to_string();
-        if !is_plausible_email(&from_email) {
+        if require_from && !is_plausible_email(&from_email) {
             return Err(
                 Failure::new(ErrorCode::SmtpFromInvalid).with(ErrorParam::Email, &from_email)
             );

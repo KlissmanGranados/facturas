@@ -93,7 +93,7 @@ pub fn postgres_services(
         invoices: repositories.invoices,
         attachments: repositories.attachments,
         settings: repositories.settings,
-        account_smtp: repositories.account_smtp,
+        mail_senders: repositories.mail_senders,
         smtp_oauth: repositories.smtp_oauth,
         microsoft: security.microsoft,
         secrets: Arc::new(SecretCipher::new(security.mfa_key)),

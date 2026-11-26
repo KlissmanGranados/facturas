@@ -8,14 +8,14 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::Row;
 
-use facturas_backend::application::ports::AccountSmtpRepository;
+use facturas_backend::application::ports::MailSenderRepository;
 use facturas_backend::application::ports::{
     DeviceCode, DevicePoll, MicrosoftOAuth, OAuthTokens, RefreshOutcome, SmtpOAuthRepository,
 };
 use facturas_backend::domain::error::DomainResult;
 use facturas_backend::domain::error::ErrorCode;
 use facturas_backend::domain::smtp::{AccountSmtp, SmtpAuthMethod, SmtpTls, StoredAccountSmtp};
-use facturas_backend::infrastructure::postgres::account_smtp::PgAccountSmtpRepository;
+use facturas_backend::infrastructure::postgres::account_smtp::PgMailSenderRepository;
 use facturas_backend::infrastructure::postgres::smtp_oauth::PgSmtpOAuthRepository;
 
 use super::support::{AppOptions, TestApp, app, app_with_microsoft};
@@ -25,15 +25,15 @@ const ACCESS_0: &str = "access-token-zero-secret";
 const REFRESH_0: &str = "refresh-token-zero-secret";
 const DEVICE: &str = "device-code-secret-value";
 
-struct FakeMs {
-    polls: Mutex<VecDeque<DevicePoll>>,
-    poll_calls: AtomicUsize,
-    refresh_calls: AtomicUsize,
-    invalid_grant: Mutex<bool>,
+pub(super) struct FakeMs {
+    pub(super) polls: Mutex<VecDeque<DevicePoll>>,
+    pub(super) poll_calls: AtomicUsize,
+    pub(super) refresh_calls: AtomicUsize,
+    pub(super) invalid_grant: Mutex<bool>,
 }
 
 impl FakeMs {
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             polls: Mutex::new(VecDeque::new()),
             poll_calls: AtomicUsize::new(0),
@@ -85,7 +85,7 @@ impl MicrosoftOAuth for FakeMs {
     }
 }
 
-fn granted() -> DevicePoll {
+pub(super) fn granted() -> DevicePoll {
     DevicePoll::Granted(OAuthTokens {
         access: ACCESS_0.into(),
         refresh: REFRESH_0.into(),
@@ -94,27 +94,82 @@ fn granted() -> DevicePoll {
     })
 }
 
-async fn microsoft_app() -> Option<(TestApp, Arc<FakeMs>)> {
+pub(super) async fn microsoft_app() -> Option<(TestApp, Arc<FakeMs>)> {
     let ms = FakeMs::new();
     let app = app_with_microsoft(AppOptions::default(), ms.clone()).await?;
     Some((app, ms))
 }
 
-async fn owner(app: &TestApp, name: &str) -> (i64, String) {
+pub(super) async fn owner(app: &TestApp, name: &str) -> (i64, String) {
     let (_, admin_token) = app.admin().await;
     app.user(&admin_token, name).await
 }
 
-fn path(id: i64, tail: &str) -> String {
-    format!("/accounts/{id}/smtp{tail}")
+fn list_path(id: i64) -> String {
+    format!("/accounts/{id}/mail-senders")
 }
 
-async fn post(app: &TestApp, id: i64, token: &str, tail: &str, body: Option<Value>) -> Value {
+fn path(id: i64, sender: i64, tail: &str) -> String {
+    format!("/accounts/{id}/mail-senders/{sender}{tail}")
+}
+
+/// Creates a not yet connected Microsoft sender with the body the web sends.
+pub(super) async fn microsoft_sender(app: &TestApp, id: i64, token: &str, name: &str) -> i64 {
     let reply = app
-        .send(Method::POST, &path(id, tail), Some(token), Some("en"), body)
+        .send(
+            Method::POST,
+            &list_path(id),
+            Some(token),
+            Some("en"),
+            Some(json!({
+                "name": name, "host": "smtp-mail.outlook.com", "port": 587, "tls": "starttls",
+                "username": "", "from_email": "", "from_name": "Ana", "enabled": false,
+                "auth_method": "microsoft"
+            })),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let json = reply.json();
+    assert_eq!(json["auth_method"], "microsoft");
+    assert!(json["oauth_status"].is_null() && json["oauth_email"].is_null());
+    assert_eq!(json["enabled"], false);
+    json["id"].as_i64().unwrap()
+}
+
+async fn post(
+    app: &TestApp,
+    id: i64,
+    sender: i64,
+    token: &str,
+    tail: &str,
+    body: Option<Value>,
+) -> Value {
+    let reply = app
+        .send(
+            Method::POST,
+            &path(id, sender, tail),
+            Some(token),
+            Some("en"),
+            body,
+        )
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
     reply.json()
+}
+
+/// The sender as the list shows it.
+async fn listed(app: &TestApp, id: i64, token: &str, sender: i64) -> Value {
+    let list = app
+        .send(Method::GET, &list_path(id), Some(token), None, None)
+        .await
+        .json();
+    list["senders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == sender)
+        .cloned()
+        .expect("the sender is listed")
 }
 
 /// Makes the next poll allowed now (instead of sleeping the interval).
@@ -128,14 +183,21 @@ async fn make_poll_due(app: &TestApp, session: &str) {
     .unwrap();
 }
 
-async fn connect(app: &TestApp, ms: &FakeMs, id: i64, token: &str) -> Value {
-    let started = post(app, id, token, "/microsoft/connect", None).await;
+pub(super) async fn connect(
+    app: &TestApp,
+    ms: &FakeMs,
+    id: i64,
+    sender: i64,
+    token: &str,
+) -> Value {
+    let started = post(app, id, sender, token, "/microsoft/connect", None).await;
     let session = started["session_id"].as_str().unwrap().to_string();
     ms.polls.lock().unwrap().push_back(granted());
     make_poll_due(app, &session).await;
     let polled = post(
         app,
         id,
+        sender,
         token,
         "/microsoft/poll",
         Some(json!({ "session_id": session })),
@@ -145,30 +207,60 @@ async fn connect(app: &TestApp, ms: &FakeMs, id: i64, token: &str) -> Value {
     polled
 }
 
-async fn expire_access_token(app: &TestApp, id: i64) {
-    sqlx::query("UPDATE account_smtp SET oauth_access_expires_at = now() + interval '1 minute' WHERE account_id = $1")
-        .bind(id)
+pub(super) async fn expire_access_token(app: &TestApp, sender: i64) {
+    sqlx::query("UPDATE mail_senders SET oauth_access_expires_at = now() + interval '1 minute' WHERE id = $1")
+        .bind(sender)
         .execute(&app.pool)
         .await
         .unwrap();
 }
 
 #[tokio::test]
-async fn get_reports_the_auth_method_and_whether_microsoft_is_available() {
+async fn the_list_reports_whether_microsoft_is_available_and_connecting_without_it_is_503() {
     let Some(app) = app().await else { return };
     let (id, token) = owner(&app, "ana").await;
     let get = app
-        .send(Method::GET, &path(id, ""), Some(&token), None, None)
+        .send(Method::GET, &list_path(id), Some(&token), None, None)
         .await;
     assert_eq!(get.status, StatusCode::OK);
-    let json = get.json();
-    assert_eq!(json["auth_method"], "password");
-    assert!(json["oauth_email"].is_null() && json["oauth_status"].is_null());
-    assert_eq!(json["microsoft_available"], false);
+    assert_eq!(get.json()["microsoft_available"], false);
+    // A Microsoft sender cannot be created while the server cannot connect it.
+    let created = app
+        .send(
+            Method::POST,
+            &list_path(id),
+            Some(&token),
+            Some("en"),
+            Some(json!({"name": "Outlook", "auth_method": "microsoft"})),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(created.code(), "smtp.microsoft_unavailable");
+    let password = app
+        .send(
+            Method::POST,
+            &list_path(id),
+            Some(&token),
+            None,
+            Some(json!({
+                "name": "Gmail", "host": "smtp.gmail.com", "port": 587, "tls": "starttls",
+                "username": "ana@gmail.com", "password": "pw", "from_email": "ana@gmail.com",
+                "enabled": true
+            })),
+        )
+        .await;
+    assert_eq!(
+        password.status,
+        StatusCode::CREATED,
+        "{:?}",
+        password.json()
+    );
+    assert_eq!(password.json()["auth_method"], "password");
+    let sender = password.json()["id"].as_i64().unwrap();
     let connect = app
         .send(
             Method::POST,
-            &path(id, "/microsoft/connect"),
+            &path(id, sender, "/microsoft/connect"),
             Some(&token),
             Some("en"),
             None,
@@ -182,9 +274,56 @@ async fn get_reports_the_auth_method_and_whether_microsoft_is_available() {
     };
     let (id, token) = owner(&app, "bea").await;
     let get = app
-        .send(Method::GET, &path(id, ""), Some(&token), None, None)
+        .send(Method::GET, &list_path(id), Some(&token), None, None)
         .await;
     assert_eq!(get.json()["microsoft_available"], true);
+}
+
+#[tokio::test]
+async fn an_unconnected_microsoft_sender_accepts_the_web_body_and_is_listed_unconnected() {
+    let Some((app, _)) = microsoft_app().await else {
+        return;
+    };
+    let (id, token) = owner(&app, "ana").await;
+    let sender = microsoft_sender(&app, id, &token, "Outlook").await;
+    let item = listed(&app, id, &token, sender).await;
+    assert_eq!(item["name"], "Outlook");
+    assert_eq!(item["is_default"], true, "the first sender is the default");
+    assert_eq!(item["host"], "smtp-mail.outlook.com");
+    assert_eq!(item["port"], 587);
+    assert_eq!(item["tls"], "starttls");
+    assert_eq!(item["from_name"], "Ana");
+    assert_eq!(item["enabled"], false);
+    assert!(item["oauth_status"].is_null());
+    // Not connected: it cannot send, and the test email says to reconnect.
+    let test = app
+        .send(
+            Method::POST,
+            &path(id, sender, "/test"),
+            Some(&token),
+            Some("en"),
+            Some(json!({"to": "dest@example.com"})),
+        )
+        .await;
+    assert_eq!(test.code(), "smtp.microsoft_reconnect_required");
+    assert_eq!(app.account_mailer.count(), 0);
+    // A PUT of the placeholder (no mailbox yet) keeps working: name, name
+    // and enabled editable, the empty sender address is not validated.
+    let put = app
+        .send(
+            Method::PUT,
+            &path(id, sender, ""),
+            Some(&token),
+            None,
+            Some(json!({
+                "name": "Outlook 2", "host": "smtp-mail.outlook.com", "port": 587,
+                "tls": "starttls", "username": "", "from_email": "", "from_name": "Ana",
+                "enabled": false
+            })),
+        )
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{:?}", put.json());
+    assert_eq!(put.json()["name"], "Outlook 2");
 }
 
 #[tokio::test]
@@ -193,7 +332,8 @@ async fn the_device_flow_connects_a_mailbox_and_never_exposes_or_stores_tokens_i
         return;
     };
     let (id, token) = owner(&app, "ana").await;
-    let started = post(&app, id, &token, "/microsoft/connect", None).await;
+    let sender = microsoft_sender(&app, id, &token, "Outlook").await;
+    let started = post(&app, id, sender, &token, "/microsoft/connect", None).await;
     assert_eq!(started["user_code"], "ABCD1234");
     assert_eq!(
         started["verification_uri"],
@@ -216,13 +356,14 @@ async fn the_device_flow_connects_a_mailbox_and_never_exposes_or_stores_tokens_i
     let early = post(
         &app,
         id,
+        sender,
         &token,
         "/microsoft/poll",
         Some(json!({"session_id": session})),
     )
     .await;
     assert_eq!(early["status"], "pending");
-    assert!(early["smtp"].is_null());
+    assert!(early["sender"].is_null());
     assert_eq!(ms.poll_calls.load(Ordering::SeqCst), 0);
 
     ms.polls.lock().unwrap().push_back(granted());
@@ -230,13 +371,19 @@ async fn the_device_flow_connects_a_mailbox_and_never_exposes_or_stores_tokens_i
     let done = post(
         &app,
         id,
+        sender,
         &token,
         "/microsoft/poll",
         Some(json!({"session_id": session})),
     )
     .await;
     assert_eq!(done["status"], "connected");
-    let smtp = &done["smtp"];
+    let smtp = &done["sender"];
+    assert_eq!(
+        (smtp["id"].as_i64(), smtp["name"].as_str()),
+        (Some(sender), Some("Outlook"))
+    );
+    assert_eq!(smtp["is_default"], true);
     assert_eq!(smtp["host"], "smtp-mail.outlook.com");
     assert_eq!(smtp["port"], 587);
     assert_eq!(smtp["tls"], "starttls");
@@ -247,17 +394,16 @@ async fn the_device_flow_connects_a_mailbox_and_never_exposes_or_stores_tokens_i
     assert_eq!(smtp["auth_method"], "microsoft");
     assert_eq!(smtp["oauth_email"], "ana@outlook.com");
     assert_eq!(smtp["oauth_status"], "connected");
-    assert_eq!(smtp["microsoft_available"], true);
 
     let get = app
-        .send(Method::GET, &path(id, ""), Some(&token), None, None)
+        .send(Method::GET, &list_path(id), Some(&token), None, None)
         .await;
     let text = String::from_utf8_lossy(&get.bytes).to_string();
     for secret in [ACCESS_0, REFRESH_0, DEVICE] {
         assert!(!text.contains(secret), "{text}");
         assert!(!done.to_string().contains(secret));
     }
-    let object = get.json();
+    let object = get.json()["senders"][0].clone();
     for key in object.as_object().unwrap().keys() {
         assert!(
             !["access", "refresh", "device", "token"]
@@ -266,8 +412,8 @@ async fn the_device_flow_connects_a_mailbox_and_never_exposes_or_stores_tokens_i
             "{key}"
         );
     }
-    let row = sqlx::query("SELECT oauth_refresh_sealed, oauth_access_sealed, password_sealed FROM account_smtp WHERE account_id = $1")
-        .bind(id)
+    let row = sqlx::query("SELECT oauth_refresh_sealed, oauth_access_sealed, password_sealed FROM mail_senders WHERE id = $1")
+        .bind(sender)
         .fetch_one(&app.pool)
         .await
         .unwrap();
@@ -277,8 +423,8 @@ async fn the_device_flow_connects_a_mailbox_and_never_exposes_or_stores_tokens_i
     assert!(!String::from_utf8_lossy(&access).contains(ACCESS_0));
     assert!(row.get::<Option<Vec<u8>>, _>("password_sealed").is_none());
     let sessions: i64 =
-        sqlx::query("SELECT count(*) FROM smtp_oauth_sessions WHERE account_id = $1")
-            .bind(id)
+        sqlx::query("SELECT count(*) FROM smtp_oauth_sessions WHERE sender_id = $1")
+            .bind(sender)
             .fetch_one(&app.pool)
             .await
             .unwrap()
@@ -294,14 +440,46 @@ async fn sessions_and_endpoints_are_bound_to_the_owner() {
     let (_, admin_token) = app.admin().await;
     let (id, token) = app.user(&admin_token, "ana").await;
     let (other_id, other_token) = app.user(&admin_token, "bob").await;
-    let started = post(&app, id, &token, "/microsoft/connect", None).await;
+    let sender = microsoft_sender(&app, id, &token, "Outlook").await;
+    let other_sender = microsoft_sender(&app, other_id, &other_token, "Outlook").await;
+    let second = microsoft_sender(&app, id, &token, "Segundo").await;
+    let started = post(&app, id, sender, &token, "/microsoft/connect", None).await;
     let session = started["session_id"].as_str().unwrap();
     make_poll_due(&app, session).await;
+    // Another sender of the same account cannot poll this session.
+    let wrong = app
+        .send(
+            Method::POST,
+            &path(id, second, "/microsoft/poll"),
+            Some(&token),
+            Some("en"),
+            Some(json!({"session_id": session})),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::NOT_FOUND);
+    assert_eq!(wrong.code(), "smtp.microsoft_session_not_found");
+    // A sender of another account is not found, whoever asks.
+    for (method, tail) in [
+        (Method::POST, "/microsoft/connect"),
+        (Method::DELETE, "/microsoft"),
+    ] {
+        let reply = app
+            .send(
+                method,
+                &path(id, other_sender, tail),
+                Some(&token),
+                Some("en"),
+                None,
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{tail}");
+        assert_eq!(reply.code(), "mail_sender.not_found");
+    }
     // Another owner polling their own account with this session id.
     let reply = app
         .send(
             Method::POST,
-            &path(other_id, "/microsoft/poll"),
+            &path(other_id, other_sender, "/microsoft/poll"),
             Some(&other_token),
             Some("en"),
             Some(json!({"session_id": session})),
@@ -320,7 +498,13 @@ async fn sessions_and_endpoints_are_bound_to_the_owner() {
         (Method::DELETE, "/microsoft", None),
     ] {
         let reply = app
-            .send(method, &path(id, tail), Some(&other_token), None, body)
+            .send(
+                method,
+                &path(id, sender, tail),
+                Some(&other_token),
+                None,
+                body,
+            )
             .await;
         assert!(
             reply.status == StatusCode::FORBIDDEN || reply.status == StatusCode::NOT_FOUND,
@@ -337,26 +521,24 @@ async fn disconnecting_drops_the_tokens_and_disables_the_account_and_a_password_
         return;
     };
     let (id, token) = owner(&app, "ana").await;
-    connect(&app, &ms, id, &token).await;
+    let sender = microsoft_sender(&app, id, &token, "Outlook").await;
+    connect(&app, &ms, id, sender, &token).await;
     let del = app
         .send(
             Method::DELETE,
-            &path(id, "/microsoft"),
+            &path(id, sender, "/microsoft"),
             Some(&token),
             None,
             None,
         )
         .await;
     assert_eq!(del.status, StatusCode::NO_CONTENT);
-    let get = app
-        .send(Method::GET, &path(id, ""), Some(&token), None, None)
-        .await
-        .json();
+    let get = listed(&app, id, &token, sender).await;
     assert_eq!(get["auth_method"], "password");
     assert_eq!(get["enabled"], false);
     assert!(get["oauth_email"].is_null() && get["oauth_status"].is_null());
-    let row = sqlx::query("SELECT oauth_refresh_sealed, oauth_access_sealed, oauth_access_expires_at FROM account_smtp WHERE account_id = $1")
-        .bind(id)
+    let row = sqlx::query("SELECT oauth_refresh_sealed, oauth_access_sealed, oauth_access_expires_at FROM mail_senders WHERE id = $1")
+        .bind(sender)
         .fetch_one(&app.pool)
         .await
         .unwrap();
@@ -366,11 +548,11 @@ async fn disconnecting_drops_the_tokens_and_disables_the_account_and_a_password_
     let put = app
         .send(
             Method::PUT,
-            &path(id, ""),
+            &path(id, sender, ""),
             Some(&token),
             None,
             Some(json!({
-                "host": "smtp.example.com", "port": 587, "tls": "starttls",
+                "name": "Outlook", "host": "smtp.example.com", "port": 587, "tls": "starttls",
                 "username": "ana", "password": "pw", "from_email": "ana@example.com",
                 "from_name": "Ana", "enabled": true
             })),
@@ -386,10 +568,11 @@ async fn a_connected_config_fixes_host_port_tls_and_user_but_edits_name_and_enab
         return;
     };
     let (id, token) = owner(&app, "ana").await;
-    connect(&app, &ms, id, &token).await;
+    let sender = microsoft_sender(&app, id, &token, "Outlook").await;
+    connect(&app, &ms, id, sender, &token).await;
     let body = |host: &str| {
         json!({
-            "host": host, "port": 587, "tls": "starttls", "username": "ana@outlook.com",
+            "name": "Outlook", "host": host, "port": 587, "tls": "starttls", "username": "ana@outlook.com",
             "password": "typed", "from_email": "ana@outlook.com", "from_name": "Ana P",
             "enabled": false
         })
@@ -397,7 +580,7 @@ async fn a_connected_config_fixes_host_port_tls_and_user_but_edits_name_and_enab
     let bad = app
         .send(
             Method::PUT,
-            &path(id, ""),
+            &path(id, sender, ""),
             Some(&token),
             Some("en"),
             Some(body("smtp.example.com")),
@@ -408,7 +591,7 @@ async fn a_connected_config_fixes_host_port_tls_and_user_but_edits_name_and_enab
     let ok = app
         .send(
             Method::PUT,
-            &path(id, ""),
+            &path(id, sender, ""),
             Some(&token),
             None,
             Some(body("smtp-mail.outlook.com")),
@@ -429,16 +612,17 @@ async fn concurrent_sends_refresh_once_and_the_rotated_token_is_what_the_mailer_
         return;
     };
     let (id, token) = owner(&app, "ana").await;
-    connect(&app, &ms, id, &token).await;
-    expire_access_token(&app, id).await;
+    let sender = microsoft_sender(&app, id, &token, "Outlook").await;
+    connect(&app, &ms, id, sender, &token).await;
+    expire_access_token(&app, sender).await;
     let before: Vec<u8> =
-        sqlx::query("SELECT oauth_refresh_sealed FROM account_smtp WHERE account_id = $1")
-            .bind(id)
+        sqlx::query("SELECT oauth_refresh_sealed FROM mail_senders WHERE id = $1")
+            .bind(sender)
             .fetch_one(&app.pool)
             .await
             .unwrap()
             .get(0);
-    let test_path = path(id, "/test");
+    let test_path = path(id, sender, "/test");
     let mut sends = Vec::new();
     for _ in 0..4 {
         sends.push(app.send(
@@ -459,13 +643,12 @@ async fn concurrent_sends_refresh_once_and_the_rotated_token_is_what_the_mailer_
         smtp.auth_method == facturas_backend::domain::smtp::SmtpAuthMethod::Microsoft
             && secret.as_deref() == Some("access-token-1-secret")
     }));
-    let after: Vec<u8> =
-        sqlx::query("SELECT oauth_refresh_sealed FROM account_smtp WHERE account_id = $1")
-            .bind(id)
-            .fetch_one(&app.pool)
-            .await
-            .unwrap()
-            .get(0);
+    let after: Vec<u8> = sqlx::query("SELECT oauth_refresh_sealed FROM mail_senders WHERE id = $1")
+        .bind(sender)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+        .get(0);
     assert_ne!(before, after, "the rotated refresh token was stored");
     assert!(!String::from_utf8_lossy(&after).contains("refresh-token-1-secret"));
 }
@@ -500,8 +683,9 @@ async fn a_revoked_grant_fails_the_invoice_email_with_a_typed_error_and_keeps_th
         .await;
     assert_eq!(created.status, StatusCode::CREATED);
     let invoice_id = created.json()["id"].clone();
-    connect(&app, &ms, id, &token).await;
-    expire_access_token(&app, id).await;
+    let sender = microsoft_sender(&app, id, &token, "Outlook").await;
+    connect(&app, &ms, id, sender, &token).await;
+    expire_access_token(&app, sender).await;
     *ms.invalid_grant.lock().unwrap() = true;
 
     let send = app
@@ -529,20 +713,14 @@ async fn a_revoked_grant_fails_the_invoice_email_with_a_typed_error_and_keeps_th
     let json = invoice.json();
     assert!(json["emailed_at"].is_null());
     assert_eq!(json["email_error"], "smtp.microsoft_reconnect_required");
-    let smtp = app
-        .send(Method::GET, &path(id, ""), Some(&token), None, None)
-        .await
-        .json();
+    let smtp = listed(&app, id, &token, sender).await;
     assert_eq!(smtp["oauth_status"], "reconnect_required");
     assert_eq!(smtp["auth_method"], "microsoft");
     assert_eq!(app.account_mailer.count(), 0);
     // Reconnecting restores it.
     *ms.invalid_grant.lock().unwrap() = false;
-    connect(&app, &ms, id, &token).await;
-    let smtp = app
-        .send(Method::GET, &path(id, ""), Some(&token), None, None)
-        .await
-        .json();
+    connect(&app, &ms, id, sender, &token).await;
+    let smtp = listed(&app, id, &token, sender).await;
     assert_eq!(smtp["oauth_status"], "connected");
 }
 
@@ -552,12 +730,26 @@ async fn the_database_lock_makes_a_second_holder_wait() {
         return;
     };
     let (id, token) = owner(&app, "ana").await;
-    connect(&app, &ms, id, &token).await;
+    let sender = microsoft_sender(&app, id, &token, "Outlook").await;
+    let other = microsoft_sender(&app, id, &token, "Otro").await;
+    connect(&app, &ms, id, sender, &token).await;
+    connect(&app, &ms, id, other, &token).await;
     let repository = Arc::new(PgSmtpOAuthRepository::new(app.pool.clone()));
-    let first = repository.lock_tokens(id).await.unwrap().expect("tokens");
+    let first = repository
+        .lock_tokens(id, sender)
+        .await
+        .unwrap()
+        .expect("tokens");
+    // Another sender's tokens are not held by it.
+    let free = tokio::time::timeout(Duration::from_secs(2), repository.lock_tokens(id, other))
+        .await
+        .expect("a different sender does not wait")
+        .unwrap();
+    assert!(free.is_some());
+    drop(free);
     let waiting = {
         let repository = repository.clone();
-        tokio::spawn(async move { repository.lock_tokens(id).await.unwrap().is_some() })
+        tokio::spawn(async move { repository.lock_tokens(id, sender).await.unwrap().is_some() })
     };
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!waiting.is_finished(), "the row lock is held");
@@ -579,22 +771,21 @@ async fn password_configs_and_gmail_style_saves_are_unchanged() {
     let (id, token) = owner(&app, "ana").await;
     let put = app
         .send(
-            Method::PUT,
-            &path(id, ""),
+            Method::POST,
+            &list_path(id),
             Some(&token),
             None,
             Some(json!({
-                "host": "smtp.gmail.com", "port": 587, "tls": "starttls",
+                "name": "Gmail", "host": "smtp.gmail.com", "port": 587, "tls": "starttls",
                 "username": "ana@gmail.com", "password": "app-pass", "from_email": "ana@gmail.com",
                 "from_name": "", "enabled": true
             })),
         )
         .await;
-    assert_eq!(put.status, StatusCode::OK, "{:?}", put.json());
+    assert_eq!(put.status, StatusCode::CREATED, "{:?}", put.json());
     let json = put.json();
     assert_eq!(json["auth_method"], "password");
     assert_eq!(json["password_set"], true);
-    assert_eq!(json["microsoft_available"], false);
 }
 
 #[tokio::test]
@@ -603,7 +794,8 @@ async fn a_password_save_cannot_overwrite_a_connected_microsoft_row() {
         return;
     };
     let (id, token) = owner(&app, "ana").await;
-    connect(&app, &ms, id, &token).await;
+    let sender = microsoft_sender(&app, id, &token, "Outlook").await;
+    connect(&app, &ms, id, sender, &token).await;
     // What a PUT that read the row before the connect would write.
     let stale = StoredAccountSmtp {
         smtp: AccountSmtp {
@@ -621,15 +813,15 @@ async fn a_password_save_cannot_overwrite_a_connected_microsoft_row() {
         },
         sealed_password: Some(vec![1, 2, 3]),
     };
-    let error = PgAccountSmtpRepository::new(app.pool.clone())
-        .save(id, &stale)
+    let error = PgMailSenderRepository::new(app.pool.clone())
+        .update(id, sender, "Outlook", &stale)
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::SmtpMicrosoftFixed);
     let row = sqlx::query(
-        "SELECT host, port, auth_method, password_sealed FROM account_smtp WHERE account_id = $1",
+        "SELECT host, port, auth_method, password_sealed FROM mail_senders WHERE id = $1",
     )
-    .bind(id)
+    .bind(sender)
     .fetch_one(&app.pool)
     .await
     .unwrap();

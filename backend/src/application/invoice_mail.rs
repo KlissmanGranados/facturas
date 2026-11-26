@@ -60,14 +60,21 @@ impl InvoiceMailService {
     }
 
     /// Manual send: allowed once per invoice; a failed attempt may be retried.
+    /// `sender_id` picks the mail sender (it must be the account's); without
+    /// it the template's sender, else the account's default, else the
+    /// server's SMTP is used.
     pub async fn send(
         &self,
         actor: &User,
         account_id: i64,
         invoice_id: i64,
+        sender_id: Option<i64>,
     ) -> DomainResult<InvoiceView> {
         self.access.require_owner(actor, account_id).await?;
-        self.dispatch(account_id, invoice_id, EmailMode::Manual)
+        if let Some(sender_id) = sender_id {
+            self.smtp.ensure_sender(account_id, sender_id).await?;
+        }
+        self.dispatch(account_id, invoice_id, EmailMode::Manual, sender_id)
             .await
     }
 
@@ -78,7 +85,7 @@ impl InvoiceMailService {
         account_id: i64,
         invoice_id: i64,
     ) -> DomainResult<InvoiceView> {
-        self.dispatch(account_id, invoice_id, EmailMode::Automatic)
+        self.dispatch(account_id, invoice_id, EmailMode::Automatic, None)
             .await
     }
 
@@ -87,6 +94,7 @@ impl InvoiceMailService {
         account_id: i64,
         invoice_id: i64,
         mode: EmailMode,
+        explicit_sender: Option<i64>,
     ) -> DomainResult<InvoiceView> {
         let document = self.invoices.load_document(account_id, invoice_id).await?;
         let invoice = &document.view.invoice;
@@ -103,6 +111,9 @@ impl InvoiceMailService {
                 EmailMode::Automatic => Ok(document.view),
             };
         }
+        // Explicit choice, else the generating template's sender; `None`
+        // leaves the account's default (then the server's SMTP) to resolve.
+        let sender_id = explicit_sender.or(document.view.email_sender_id);
         let recipient = document
             .client
             .as_ref()
@@ -143,7 +154,7 @@ impl InvoiceMailService {
             };
         }
         let outcome = self
-            .send_claimed(account_id, invoice_id, mode, message)
+            .send_claimed(account_id, invoice_id, mode, sender_id, message)
             .await;
         if outcome.is_err() {
             // `record_email` frees the claim when it stores an outcome; this
@@ -161,11 +172,12 @@ impl InvoiceMailService {
         account_id: i64,
         invoice_id: i64,
         mode: EmailMode,
+        sender_id: Option<i64>,
         message: EmailMessage,
     ) -> DomainResult<InvoiceView> {
         let recipient = message.to.clone();
-        match self.smtp.deliver(account_id, message).await {
-            Ok(()) => {
+        match self.smtp.deliver(account_id, sender_id, message).await {
+            Ok(used_sender) => {
                 self.record(
                     account_id,
                     invoice_id,
@@ -174,6 +186,7 @@ impl InvoiceMailService {
                         emailed_to: Some(recipient),
                         mode: Some(mode),
                         error: None,
+                        sender_id: used_sender,
                     },
                 )
                 .await?;
@@ -189,6 +202,7 @@ impl InvoiceMailService {
                             emailed_to: None,
                             mode: None,
                             error: Some(describe(&failure)),
+                            sender_id: None,
                         },
                     )
                     .await?;

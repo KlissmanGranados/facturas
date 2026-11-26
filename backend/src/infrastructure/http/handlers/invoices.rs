@@ -1,4 +1,5 @@
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
@@ -6,10 +7,10 @@ use axum::http::header::{
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 
-use crate::domain::error::Failure;
+use crate::domain::error::{ErrorCode, Failure};
 use crate::infrastructure::http::dto::{
-    AccountPath, InvoiceDto, InvoiceQuery, InvoiceRequest, InvoiceStatusRequest, LastRateDto,
-    LastRateQuery, NextNumberDto, ResourcePath,
+    AccountPath, InvoiceDto, InvoiceEmailRequest, InvoiceQuery, InvoiceRequest,
+    InvoiceStatusRequest, LastRateDto, LastRateQuery, NextNumberDto, ResourcePath,
 };
 use crate::infrastructure::http::error::ApiError;
 use crate::infrastructure::http::extractors::{ApiJson, ApiPath, ApiQuery, CurrentUser};
@@ -107,16 +108,24 @@ pub async fn pdf(
         .into_response())
 }
 
-/// Emails the invoice PDF to the client's billing address (once).
+/// Emails the invoice PDF to the client's billing address (once). The body
+/// is optional: `{ "sender_id": n }` picks the mail sender.
 pub async fn send_email(
     State(state): State<AppState>,
     CurrentUser(actor): CurrentUser,
     ApiPath(path): ApiPath<ResourcePath>,
+    body: Bytes,
 ) -> Result<Json<InvoiceDto>, ApiError> {
+    let request = if body.iter().all(u8::is_ascii_whitespace) {
+        InvoiceEmailRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|_| ApiError::from(ErrorCode::RequestMalformedJson))?
+    };
     let invoice = state
         .services
         .invoice_mail
-        .send(&actor, path.account_id, path.id)
+        .send(&actor, path.account_id, path.id, request.sender_id)
         .await?;
     Ok(Json(invoice.into()))
 }

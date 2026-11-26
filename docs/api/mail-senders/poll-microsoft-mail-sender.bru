@@ -1,0 +1,35 @@
+meta {
+  name: Poll Microsoft
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-senders/{{senderId}}/microsoft/poll
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "session_id": "{{microsoftSessionId}}"
+  }
+}
+
+docs {
+  Checks whether the user authorized the device. Owner only. Microsoft is asked at most once per interval per session (earlier calls answer `pending`).
+
+  - `200` `{ "status": "pending" | "connected" | "expired" | "declined" | "failed", "sender": MailSenderDto | null, "message": string | null }`.
+  - `connected`: the sender is now host `smtp-mail.outlook.com`, 587, starttls, username and from_email = the mailbox, `auth_method: microsoft`, enabled, password cleared; its name, default flag and `from_name` are kept. `sender` carries it.
+  - `expired` and `declined` end the session; `failed` carries a localized `message`.
+  - `404 smtp.microsoft_session_not_found` when the session does not exist or belongs to another account, user or sender; `404 mail_sender.not_found`.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

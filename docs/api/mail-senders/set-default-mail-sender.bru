@@ -1,0 +1,26 @@
+meta {
+  name: Set default mail sender
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-senders/{{senderId}}/default
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Makes the sender the account's only default (atomic swap). Owner only. `200 MailSenderDto` with `is_default: true`; `404 mail_sender.not_found`.
+
+  The default is used when an invoice email names no sender and its template has none. Without any enabled default the server SMTP is used.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

@@ -15,7 +15,7 @@ use tower_http::trace::TraceLayer;
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
     accounts, attachments, auth, backups, banks, clients, exchange_rates, exports, health,
-    invoices, recurring, security, settings, smtp, taxes, users, withholdings,
+    invoices, mail_senders, recurring, security, settings, taxes, users, withholdings,
 };
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENT_SEND_BY_EMAIL, ATTACHMENTS, BACKUP,
@@ -23,12 +23,13 @@ use super::routes::{
     BANK_ACCOUNTS, BANK_MOVEMENT, BANK_MOVEMENTS, CLIENT, CLIENTS, EXCHANGE_RATE_SUGGESTION,
     EXPORT, EXPORT_DOWNLOAD, EXPORTS, HEALTH, INVOICE, INVOICE_BANK_LINK, INVOICE_BANK_LINKS,
     INVOICE_EMAIL, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS, INVOICES,
-    INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, ME, MY_EMAIL,
-    MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE,
-    MY_MFA_SETUP, RECURRING_INVOICE, RECURRING_INVOICE_ACTIVE, RECURRING_INVOICE_AUTO_SEND,
+    INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, MAIL_SENDER,
+    MAIL_SENDER_DEFAULT, MAIL_SENDER_MICROSOFT, MAIL_SENDER_MICROSOFT_CONNECT,
+    MAIL_SENDER_MICROSOFT_POLL, MAIL_SENDER_TEST, MAIL_SENDERS, ME, MY_EMAIL, MY_EMAIL_VERIFY,
+    MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP,
+    RECURRING_INVOICE, RECURRING_INVOICE_ACTIVE, RECURRING_INVOICE_AUTO_SEND,
     RECURRING_INVOICE_GENERATE, RECURRING_INVOICE_RUNS, RECURRING_INVOICES, REFRESH, SETTINGS,
-    SMTP, SMTP_MICROSOFT, SMTP_MICROSOFT_CONNECT, SMTP_MICROSOFT_POLL, SMTP_TEST, STATEMENT, TAX,
-    TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
+    STATEMENT, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -96,11 +97,28 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
         .route(EXCHANGE_RATE_SUGGESTION, get(exchange_rates::suggestion))
         .route(ACCOUNTS, get(accounts::list))
         .route(SETTINGS, get(settings::get).put(settings::save))
-        .route(SMTP, get(smtp::get).put(smtp::save).delete(smtp::delete))
-        .route(SMTP_TEST, post(smtp::test))
-        .route(SMTP_MICROSOFT, delete(smtp::microsoft_disconnect))
-        .route(SMTP_MICROSOFT_CONNECT, post(smtp::microsoft_connect))
-        .route(SMTP_MICROSOFT_POLL, post(smtp::microsoft_poll))
+        .route(
+            MAIL_SENDERS,
+            get(mail_senders::list).post(mail_senders::create),
+        )
+        .route(
+            MAIL_SENDER,
+            put(mail_senders::update).delete(mail_senders::delete),
+        )
+        .route(MAIL_SENDER_DEFAULT, put(mail_senders::set_default))
+        .route(MAIL_SENDER_TEST, post(mail_senders::test))
+        .route(
+            MAIL_SENDER_MICROSOFT,
+            delete(mail_senders::microsoft_disconnect),
+        )
+        .route(
+            MAIL_SENDER_MICROSOFT_CONNECT,
+            post(mail_senders::microsoft_connect),
+        )
+        .route(
+            MAIL_SENDER_MICROSOFT_POLL,
+            post(mail_senders::microsoft_poll),
+        )
         .route(CLIENTS, get(clients::list).post(clients::create))
         .route(CLIENT, put(clients::update).delete(clients::delete))
         .route(TAXES, get(taxes::list).post(taxes::create))

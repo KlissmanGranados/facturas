@@ -1,0 +1,24 @@
+meta {
+  name: Disconnect Microsoft
+  type: http
+  seq: 9
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-senders/{{senderId}}/microsoft
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Drops the sender's tokens and disables it (password authentication again, so a regular server can be saved). Owner only. `204`; `404 mail_sender.not_found`.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

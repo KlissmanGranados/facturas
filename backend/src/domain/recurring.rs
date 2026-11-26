@@ -309,6 +309,9 @@ pub struct RecurringInvoice {
     pub cc: Vec<String>,
     /// Blind copied in on every invoice email this template generates.
     pub bcc: Vec<String>,
+    /// The mail sender its invoices are emailed through; `None` is the
+    /// account's default.
+    pub sender_id: Option<i64>,
     pub next_run_at: Option<DateTime<Utc>>,
     pub last_run_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -326,6 +329,7 @@ pub struct RecurringDraft {
     pub auto_send: bool,
     pub cc: Vec<String>,
     pub bcc: Vec<String>,
+    pub sender_id: Option<i64>,
 }
 
 /// Raw template as submitted.
@@ -352,6 +356,8 @@ pub struct RecurringInput {
     pub auto_send: bool,
     pub cc: Vec<String>,
     pub bcc: Vec<String>,
+    /// The account's mail sender to email through; `None` is its default.
+    pub sender_id: Option<i64>,
 }
 
 impl RecurringInput {
@@ -390,6 +396,7 @@ impl RecurringInput {
             // excluded at save time; sending drops the one it goes To.
             cc: normalize_recipients(&self.cc, &[])?,
             bcc: normalize_recipients(&self.bcc, &[])?,
+            sender_id: self.sender_id,
         })
     }
 
@@ -537,6 +544,7 @@ mod tests {
             auto_send: false,
             cc: Vec::new(),
             bcc: Vec::new(),
+            sender_id: None,
         }
     }
 
@@ -552,6 +560,7 @@ mod tests {
             auto_send: false,
             cc: Vec::new(),
             bcc: Vec::new(),
+            sender_id: None,
             next_run_at: next,
             last_run_at: None,
             created_at: utc(2026, 1, 1, 0, 0),
