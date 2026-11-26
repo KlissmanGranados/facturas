@@ -10,6 +10,7 @@ pub mod invoice;
 pub mod mfa;
 pub mod money;
 pub mod reconciliation;
+pub mod recipients;
 pub mod recurring;
 pub mod schedule;
 pub mod settings;

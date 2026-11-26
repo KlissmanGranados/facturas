@@ -146,6 +146,8 @@ pub async fn test(
                 to: request.to.as_deref(),
                 subject: request.subject.as_deref(),
                 body: request.body.as_deref(),
+                cc: &request.cc,
+                bcc: &request.bcc,
             },
         )
         .await?;

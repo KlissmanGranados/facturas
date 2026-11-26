@@ -303,6 +303,8 @@ async fn fixture(now: DateTime<Utc>) -> Fixture {
         schedule: draft.schedule,
         active: true,
         auto_send: false,
+        cc: draft.cc,
+        bcc: draft.bcc,
         next_run_at: Some(utc(2026, 12, 7, 8)),
         last_run_at: None,
         created_at: utc(2026, 12, 1, 0),

@@ -52,6 +52,11 @@ pub struct InvoiceView {
     pub email: InvoiceEmail,
     /// The recurring template that generated the invoice, if any.
     pub recurring_invoice_id: Option<i64>,
+    /// CC of the template that generated the invoice, as stored; empty when
+    /// the invoice is not from a (still existing) template.
+    pub email_cc: Vec<String>,
+    /// BCC of that template, as stored.
+    pub email_bcc: Vec<String>,
 }
 
 /// One invoice of an export job, with the attachments to copy from storage.
@@ -525,6 +530,10 @@ pub trait EmailCodeRepository: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailMessage {
     pub to: String,
+    /// Copied in: listed in the message headers, every one can see them.
+    pub cc: Vec<String>,
+    /// Blind copied in: receive the message but are not in its headers.
+    pub bcc: Vec<String>,
     pub subject: String,
     pub body: String,
     /// Files sent along with the message, in order.

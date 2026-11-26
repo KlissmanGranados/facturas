@@ -494,3 +494,74 @@ async fn the_test_email_answers_429_after_five_attempts_in_the_window() {
     assert_eq!(limited.code(), "auth.rate_limited");
     assert_eq!(app.account_mailer.count(), 5);
 }
+
+#[tokio::test]
+async fn the_test_email_accepts_cc_and_bcc_validated_and_counts_one_attempt() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    let test_path = format!("{}/test", path(id));
+    app.send(
+        Method::PUT,
+        &path(id),
+        Some(&token),
+        None,
+        Some(body(Some(PASSWORD_PLAIN))),
+    )
+    .await;
+    let sent = app
+        .send(
+            Method::POST,
+            &test_path,
+            Some(&token),
+            None,
+            Some(json!({
+                "to": "dest@example.com",
+                "cc": ["Boss@example.com", "DEST@example.com", " "],
+                "bcc": ["audit@example.com", "boss@example.com"]
+            })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::NO_CONTENT, "{:?}", sent.json());
+    let mail = app.account_mailer.last();
+    assert_eq!(mail.to, "dest@example.com");
+    assert_eq!(mail.cc, ["Boss@example.com"]);
+    assert_eq!(mail.bcc, ["audit@example.com", "boss@example.com"]);
+
+    let invalid = app
+        .send(
+            Method::POST,
+            &test_path,
+            Some(&token),
+            Some("en"),
+            Some(json!({ "to": "dest@example.com", "bcc": ["nope"] })),
+        )
+        .await;
+    assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(invalid.code(), "email.recipient_invalid");
+    let many: Vec<String> = (0..11).map(|n| format!("u{n}@example.com")).collect();
+    let too_many = app
+        .send(
+            Method::POST,
+            &test_path,
+            Some(&token),
+            Some("en"),
+            Some(json!({ "to": "dest@example.com", "cc": many })),
+        )
+        .await;
+    assert_eq!(too_many.code(), "email.too_many_recipients");
+    assert_eq!(app.account_mailer.count(), 1, "rejected before sending");
+
+    // Omitting both keeps the previous behavior.
+    let plain = app
+        .send(
+            Method::POST,
+            &test_path,
+            Some(&token),
+            None,
+            Some(json!({ "to": "dest@example.com" })),
+        )
+        .await;
+    assert_eq!(plain.status, StatusCode::NO_CONTENT);
+    let mail = app.account_mailer.last();
+    assert!(mail.cc.is_empty() && mail.bcc.is_empty());
+}

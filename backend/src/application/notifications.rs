@@ -21,6 +21,8 @@ pub fn compose(to: &str, language: Language, notice: &Notice<'_>) -> EmailMessag
         subject,
         body,
         attachments: Vec::new(),
+        cc: Vec::new(),
+        bcc: Vec::new(),
     }
 }
 

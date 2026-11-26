@@ -636,3 +636,58 @@ async fn oversized_email_attachments_fail_fast_and_nothing_is_marked_or_sent() {
         .unwrap();
     assert_eq!(w.memory.mails()[0].attachments.len(), 1);
 }
+
+#[tokio::test]
+async fn the_template_cc_and_bcc_go_with_the_manual_and_the_automatic_send() {
+    let w = shared_world().await;
+    let manual = issued_invoice(&w, "billing@acme.test").await;
+    // The billing address among the CC is the To: not repeated.
+    w.memory.set_template_recipients(
+        w.owner.id,
+        manual,
+        &["Boss@acme.test", "BILLING@acme.test"],
+        &["audit@acme.test"],
+    );
+    w.services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, manual)
+        .await
+        .unwrap();
+    let mail = w.memory.mails().last().cloned().unwrap();
+    assert_eq!(mail.to, "billing@acme.test");
+    assert_eq!(mail.cc, ["Boss@acme.test"]);
+    assert_eq!(mail.bcc, ["audit@acme.test"]);
+
+    let client = w.services.clients.list(&w.owner, w.owner.id).await.unwrap()[0].id;
+    let automatic = w
+        .services
+        .invoices
+        .create(&w.owner, w.owner.id, invoice_input("000002", client))
+        .await
+        .unwrap()
+        .invoice
+        .id;
+    w.memory
+        .set_template_recipients(w.owner.id, automatic, &["boss@acme.test"], &[]);
+    w.services
+        .invoice_mail
+        .send_automatic(w.owner.id, automatic)
+        .await
+        .unwrap();
+    let mail = w.memory.mails().last().cloned().unwrap();
+    assert_eq!(mail.cc, ["boss@acme.test"]);
+    assert!(mail.bcc.is_empty());
+}
+
+#[tokio::test]
+async fn an_invoice_without_a_template_is_sent_without_cc_or_bcc() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    w.services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id)
+        .await
+        .unwrap();
+    let mail = w.memory.mails().last().cloned().unwrap();
+    assert!(mail.cc.is_empty() && mail.bcc.is_empty());
+}

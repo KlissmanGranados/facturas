@@ -772,3 +772,256 @@ async fn generate_now_without_a_rate_is_a_422_and_creates_nothing() {
     assert!(invoices_of(&app, &s).await.is_empty());
     assert!(runs_of(&app, &s, id).await.is_empty());
 }
+
+fn with_recipients(mut payload: Value, cc: &[&str], bcc: &[&str]) -> Value {
+    payload["cc"] = json!(cc);
+    payload["bcc"] = json!(bcc);
+    payload
+}
+
+#[tokio::test]
+async fn cc_and_bcc_default_to_empty_round_trip_and_are_validated() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    let plain = create(&app, &s, body(s.client_id)).await;
+    assert_eq!(plain["cc"], json!([]));
+    assert_eq!(plain["bcc"], json!([]));
+
+    let created = create(
+        &app,
+        &s,
+        with_recipients(body(s.client_id), &[" A@x.co ", "a@X.co", ""], &["b@y.co"]),
+    )
+    .await;
+    assert_eq!(created["cc"], json!(["A@x.co"]));
+    assert_eq!(created["bcc"], json!(["b@y.co"]));
+    let id = created["id"].as_i64().unwrap();
+    let path = format!("{}/{id}", base(&s));
+    let got = app
+        .send(Method::GET, &path, Some(&s.token), None, None)
+        .await
+        .json();
+    assert_eq!(got["cc"], json!(["A@x.co"]));
+    assert_eq!(got["bcc"], json!(["b@y.co"]));
+    let listed = app
+        .send(Method::GET, &base(&s), Some(&s.token), None, None)
+        .await
+        .json();
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == id && t["bcc"] == json!(["b@y.co"]))
+    );
+
+    let updated = app
+        .send(
+            Method::PUT,
+            &path,
+            Some(&s.token),
+            None,
+            Some(with_recipients(body(s.client_id), &[], &["c@z.co"])),
+        )
+        .await;
+    assert_eq!(updated.status, StatusCode::OK, "{:?}", updated.json());
+    assert_eq!(updated.json()["cc"], json!([]));
+    assert_eq!(updated.json()["bcc"], json!(["c@z.co"]));
+    // Other updates (the flags) keep the recipients.
+    let flag = app
+        .send(
+            Method::PUT,
+            &format!("{path}/active"),
+            Some(&s.token),
+            None,
+            Some(json!({ "active": false })),
+        )
+        .await;
+    assert_eq!(flag.json()["bcc"], json!(["c@z.co"]));
+
+    let invalid = app
+        .send(
+            Method::POST,
+            &base(&s),
+            Some(&s.token),
+            Some("en"),
+            Some(with_recipients(body(s.client_id), &["nope"], &[])),
+        )
+        .await;
+    assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(invalid.code(), "email.recipient_invalid");
+    assert!(invalid.message().contains("nope"), "{}", invalid.message());
+    let many: Vec<String> = (0..11).map(|n| format!("u{n}@x.co")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let too_many = app
+        .send(
+            Method::PUT,
+            &path,
+            Some(&s.token),
+            Some("en"),
+            Some(with_recipients(body(s.client_id), &[], &many)),
+        )
+        .await;
+    assert_eq!(too_many.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(too_many.code(), "email.too_many_recipients");
+    assert!(too_many.message().contains("10"), "{}", too_many.message());
+}
+
+async fn invoice_view(app: &TestApp, s: &Setup, id: i64) -> Value {
+    app.send(
+        Method::GET,
+        &format!("/accounts/{}/invoices/{id}", s.id),
+        Some(&s.token),
+        None,
+        None,
+    )
+    .await
+    .json()
+}
+
+#[tokio::test]
+async fn the_manual_send_of_a_generated_invoice_carries_the_template_cc_and_bcc() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    set_billing(&app, &s, "billing@acme.test").await;
+    app.bcv.answer(Ok(46.0));
+    // The billing address among the CC is the To, so it is not repeated.
+    let payload = with_recipients(
+        generated_body(s.client_id, "QQE"),
+        &["Boss@acme.test", "billing@ACME.test"],
+        &["audit@acme.test"],
+    );
+    let created = create(&app, &s, payload).await;
+    let id = created["id"].as_i64().unwrap();
+    let generated = app
+        .send(
+            Method::POST,
+            &format!("{}/{id}/generate", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await
+        .json();
+    let invoice_id = generated["invoice"]["id"].as_i64().unwrap();
+    // The invoice view announces who its next email goes to.
+    assert_eq!(
+        generated["invoice"]["email_cc"],
+        json!(["Boss@acme.test", "billing@ACME.test"])
+    );
+    assert_eq!(
+        generated["invoice"]["email_bcc"],
+        json!(["audit@acme.test"])
+    );
+    let sent = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{}/invoices/{invoice_id}/email", s.id),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::OK, "{:?}", sent.json());
+    let mail = app.mailer.last();
+    assert_eq!(mail.to, "billing@acme.test");
+    assert_eq!(mail.cc, ["Boss@acme.test"]);
+    assert_eq!(mail.bcc, ["audit@acme.test"]);
+
+    // A deleted template leaves the invoice without recipients to add.
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("{}/{id}", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert!(deleted.status.is_success());
+    let view = invoice_view(&app, &s, invoice_id).await;
+    assert_eq!(view["email_cc"], json!([]));
+    assert_eq!(view["email_bcc"], json!([]));
+}
+
+#[tokio::test]
+async fn a_deleted_template_or_a_hand_made_invoice_is_emailed_without_cc_or_bcc() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    set_billing(&app, &s, "billing@acme.test").await;
+    app.bcv.answer(Ok(47.0));
+    let created = create(
+        &app,
+        &s,
+        with_recipients(
+            generated_body(s.client_id, "QQF"),
+            &["boss@acme.test"],
+            &["audit@acme.test"],
+        ),
+    )
+    .await;
+    let id = created["id"].as_i64().unwrap();
+    let generated = app
+        .send(
+            Method::POST,
+            &format!("{}/{id}/generate", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await
+        .json();
+    let invoice_id = generated["invoice"]["id"].as_i64().unwrap();
+    app.send(
+        Method::DELETE,
+        &format!("{}/{id}", base(&s)),
+        Some(&s.token),
+        None,
+        None,
+    )
+    .await;
+    let sent = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{}/invoices/{invoice_id}/email", s.id),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::OK, "{:?}", sent.json());
+    let mail = app.mailer.last();
+    assert!(mail.cc.is_empty() && mail.bcc.is_empty(), "{mail:?}");
+}
+
+#[tokio::test]
+async fn auto_send_carries_the_template_cc_and_bcc() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    set_billing(&app, &s, "billing@acme.test").await;
+    app.bcv.answer(Ok(48.0));
+    let mut payload = with_recipients(
+        generated_body(s.client_id, "QQG"),
+        &["boss@acme.test"],
+        &["audit@acme.test"],
+    );
+    payload["auto_send"] = json!(true);
+    let created = create(&app, &s, payload).await;
+    let id = created["id"].as_i64().unwrap();
+    make_due(&app, id).await;
+    drain(&app).await;
+    let sent: Vec<_> = app
+        .mailer
+        .messages()
+        .into_iter()
+        .filter(|m| m.to == "billing@acme.test" && m.bcc == ["audit@acme.test"])
+        .collect();
+    assert_eq!(sent.len(), 1, "{:?}", app.mailer.messages());
+    assert_eq!(sent[0].cc, ["boss@acme.test"]);
+    // The invoice list carries them too (no per-row lookups).
+    let listed = invoices_of(&app, &s).await;
+    assert_eq!(listed[0]["email_cc"], json!(["boss@acme.test"]));
+}

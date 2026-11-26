@@ -144,6 +144,8 @@ pub enum ErrorCode {
     MfaUnavailable,
     EmailSendFailed,
     EmailInvalid,
+    RecipientInvalid,
+    TooManyRecipients,
     SmtpHostRequired,
     SmtpPortInvalid,
     SmtpTlsInvalid,
@@ -312,6 +314,8 @@ impl ErrorCode {
             Self::MfaUnavailable => "mfa.unavailable",
             Self::EmailSendFailed => "email.send_failed",
             Self::EmailInvalid => "email.invalid",
+            Self::RecipientInvalid => "email.recipient_invalid",
+            Self::TooManyRecipients => "email.too_many_recipients",
             Self::SmtpHostRequired => "smtp.host_required",
             Self::SmtpPortInvalid => "smtp.port_invalid",
             Self::SmtpTlsInvalid => "smtp.tls_invalid",
@@ -475,6 +479,8 @@ impl ErrorCode {
             | Self::MfaEmailUnverified
             | Self::MfaEmailLocked
             | Self::EmailInvalid
+            | Self::RecipientInvalid
+            | Self::TooManyRecipients
             | Self::SmtpHostRequired
             | Self::SmtpPortInvalid
             | Self::SmtpTlsInvalid

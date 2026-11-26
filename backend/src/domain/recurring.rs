@@ -14,6 +14,7 @@ use super::invoice::{
     DATE_FORMAT, InvoiceDirection, InvoiceDraft, InvoiceInput, InvoiceItemInput, InvoiceTaxInput,
     InvoiceWithholdingInput, parse_date,
 };
+use super::recipients::normalize_recipients;
 use super::schedule::{Frequency, Schedule};
 
 pub const MAX_DAY_OF_MONTH: u32 = 31;
@@ -304,6 +305,10 @@ pub struct RecurringInvoice {
     pub active: bool,
     /// Email each generated invoice to the client's billing address.
     pub auto_send: bool,
+    /// Copied in on every invoice email this template generates.
+    pub cc: Vec<String>,
+    /// Blind copied in on every invoice email this template generates.
+    pub bcc: Vec<String>,
     pub next_run_at: Option<DateTime<Utc>>,
     pub last_run_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -319,6 +324,8 @@ pub struct RecurringDraft {
     pub schedule: RecurringSchedule,
     pub active: bool,
     pub auto_send: bool,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
 }
 
 /// Raw template as submitted.
@@ -343,6 +350,8 @@ pub struct RecurringInput {
     pub end_date: Option<String>,
     pub active: bool,
     pub auto_send: bool,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
 }
 
 impl RecurringInput {
@@ -377,6 +386,10 @@ impl RecurringInput {
             schedule,
             active: self.active,
             auto_send: self.auto_send,
+            // The client's billing address may change later, so nothing is
+            // excluded at save time; sending drops the one it goes To.
+            cc: normalize_recipients(&self.cc, &[])?,
+            bcc: normalize_recipients(&self.bcc, &[])?,
         })
     }
 
@@ -522,6 +535,8 @@ mod tests {
             end_date: None,
             active: true,
             auto_send: false,
+            cc: Vec::new(),
+            bcc: Vec::new(),
         }
     }
 
@@ -535,11 +550,35 @@ mod tests {
             schedule,
             active: true,
             auto_send: false,
+            cc: Vec::new(),
+            bcc: Vec::new(),
             next_run_at: next,
             last_run_at: None,
             created_at: utc(2026, 1, 1, 0, 0),
             updated_at: utc(2026, 1, 1, 0, 0),
         }
+    }
+
+    #[test]
+    fn the_template_keeps_its_cleaned_cc_and_bcc_and_refuses_bad_ones() {
+        let mut with = input();
+        with.cc = vec![" Boss@x.co ".into(), "boss@X.co".into()];
+        with.bcc = vec!["audit@x.co".into()];
+        let draft = with.prepare(true).unwrap();
+        assert_eq!(draft.cc, ["Boss@x.co"]);
+        assert_eq!(draft.bcc, ["audit@x.co"]);
+        let mut bad = input();
+        bad.bcc = vec!["nope".into()];
+        assert_eq!(
+            bad.prepare(true).unwrap_err().code,
+            ErrorCode::RecipientInvalid
+        );
+        let mut many = input();
+        many.cc = (0..11).map(|n| format!("u{n}@x.co")).collect();
+        assert_eq!(
+            many.prepare(true).unwrap_err().code,
+            ErrorCode::TooManyRecipients
+        );
     }
 
     #[test]

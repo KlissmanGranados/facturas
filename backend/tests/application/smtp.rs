@@ -233,6 +233,8 @@ async fn a_host_that_turns_internal_is_refused_when_connecting() {
         subject: "s".into(),
         body: "b".into(),
         attachments: Vec::new(),
+        cc: Vec::new(),
+        bcc: Vec::new(),
     };
     assert_eq!(
         code(s.services.smtp.deliver(s.owner.id, message).await),
@@ -254,6 +256,8 @@ async fn the_server_smtp_is_not_subject_to_the_host_check() {
         subject: "s".into(),
         body: "b".into(),
         attachments: Vec::new(),
+        cc: Vec::new(),
+        bcc: Vec::new(),
     };
     s.services.smtp.deliver(s.owner.id, message).await.unwrap();
     assert_eq!(s.memory.mails().len(), 1);
@@ -340,6 +344,7 @@ async fn the_test_email_carries_the_chosen_recipient_subject_and_body() {
         to: Some("dest@example.com"),
         subject: Some("Asunto de prueba"),
         body: Some("Hola,\nesto es una prueba."),
+        ..TestEmailRequest::default()
     };
     s.services
         .smtp

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::mfa::normalize_email;
+use crate::domain::recipients::normalize_recipients;
 use crate::domain::smtp::{
     AccountSmtp, AccountSmtpInput, MICROSOFT_HOST, MICROSOFT_PORT, SmtpAuthMethod, SmtpTls,
     StoredAccountSmtp, ip_literal, is_restricted_ip, test_email_content,
@@ -23,6 +24,10 @@ pub struct TestEmailRequest<'a> {
     pub to: Option<&'a str>,
     pub subject: Option<&'a str>,
     pub body: Option<&'a str>,
+    /// Copied in; validated like invoice recipients, the To address dropped.
+    pub cc: &'a [String],
+    /// Blind copied in; same rules as `cc`.
+    pub bcc: &'a [String],
 }
 
 /// Per-account outgoing mail. Only the account owner manages it.
@@ -191,11 +196,15 @@ impl SmtpService {
                 .ok_or_else(|| Failure::new(ErrorCode::EmailInvalid).with(ErrorParam::Email, ""))?,
         };
         let target = normalize_email(&target)?;
+        let cc = normalize_recipients(request.cc, &[&target])?;
+        let bcc = normalize_recipients(request.bcc, &[&target])?;
         let password = self.credential(account_id, &stored).await?;
         let mailer = self.factory.build(&stored.smtp, password.as_deref())?;
         mailer
             .send(EmailMessage {
                 to: target,
+                cc,
+                bcc,
                 subject,
                 body,
                 attachments: Vec::new(),

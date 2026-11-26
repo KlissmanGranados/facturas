@@ -361,3 +361,25 @@ async fn only_one_of_two_simultaneous_claims_wins() {
         .count();
     assert_eq!(won, 1);
 }
+
+#[tokio::test]
+async fn a_hand_made_invoice_is_emailed_without_cc_or_bcc() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    assert_eq!(invoice["email_cc"], json!([]));
+    assert_eq!(invoice["email_bcc"], json!([]));
+    let sent = app
+        .send(
+            Method::POST,
+            &email_path(&s, &invoice),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::OK, "{:?}", sent.json());
+    let mail = app.mailer.last();
+    assert!(mail.cc.is_empty() && mail.bcc.is_empty(), "{mail:?}");
+}

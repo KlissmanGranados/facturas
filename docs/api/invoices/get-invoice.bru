@@ -19,7 +19,7 @@ auth:bearer {
 }
 
 docs {
-  One invoice with items, taxes and computed totals (every line rounded to cents before summing). The response includes `direction` (`issued` or `received`) and `recurring_invoice_id`: the id of the recurring template that generated it (shown as "Automática"), `null` for invoices created by hand.
+  One invoice with items, taxes and computed totals (every line rounded to cents before summing). The response includes `direction` (`issued` or `received`) and `recurring_invoice_id`: the id of the recurring template that generated it (shown as "Automática"), `null` for invoices created by hand. It also includes the read-only `email_cc` and `email_bcc`: the CC and BCC lists its next email would carry, taken from that template (`[]` for hand-made invoices or when the template was deleted). They are filled the same way on invoice lists.
 
   - `200 Invoice`; `404 invoice.not_found`.
 

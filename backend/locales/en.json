@@ -91,6 +91,8 @@
   "mfa.unavailable": "Two-step verification is not configured on this server",
   "email.send_failed": "The email could not be sent. Try again later",
   "email.invalid": "\"{email}\" is not a valid email address",
+  "email.recipient_invalid": "\"{email}\" is not a valid recipient email address",
+  "email.too_many_recipients": "No more than {max} recipients are allowed per field",
   "smtp.host_required": "The SMTP host is required",
   "smtp.port_invalid": "The SMTP port must be between 1 and {max}",
   "smtp.tls_invalid": "The encryption mode \"{name}\" is not valid",

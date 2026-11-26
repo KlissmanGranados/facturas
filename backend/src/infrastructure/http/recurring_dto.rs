@@ -40,6 +40,10 @@ pub struct RecurringRequest {
     /// Emails each generated invoice to the client's billing address
     /// (default false).
     pub auto_send: bool,
+    /// Copied in on every invoice email of the template (default none).
+    pub cc: Vec<String>,
+    /// Blind copied in on every invoice email of the template (default none).
+    pub bcc: Vec<String>,
 }
 
 impl Default for RecurringRequest {
@@ -64,6 +68,8 @@ impl Default for RecurringRequest {
             end_date: None,
             active: true,
             auto_send: false,
+            cc: Vec::new(),
+            bcc: Vec::new(),
         }
     }
 }
@@ -90,6 +96,8 @@ impl From<RecurringRequest> for RecurringInput {
             end_date: request.end_date,
             active: request.active,
             auto_send: request.auto_send,
+            cc: request.cc,
+            bcc: request.bcc,
         }
     }
 }
@@ -134,6 +142,8 @@ pub struct RecurringDto {
     pub end_date: Option<String>,
     pub active: bool,
     pub auto_send: bool,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
     /// Empty while paused or past the end date.
     pub next_run_at: Option<String>,
     pub last_run_at: Option<String>,
@@ -168,6 +178,8 @@ impl From<RecurringInvoice> for RecurringDto {
                 .map(|end| end.format(DATE_FORMAT).to_string()),
             active: recurring.active,
             auto_send: recurring.auto_send,
+            cc: recurring.cc,
+            bcc: recurring.bcc,
             next_run_at: recurring.next_run_at.map(timestamp),
             last_run_at: recurring.last_run_at.map(timestamp),
             created_at: timestamp(recurring.created_at),

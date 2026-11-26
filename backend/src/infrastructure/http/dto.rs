@@ -547,6 +547,11 @@ pub struct InvoiceDto {
     pub email_error: Option<String>,
     /// The recurring template that generated the invoice ("Automática").
     pub recurring_invoice_id: Option<i64>,
+    /// CC its next email goes with: the generating template's (empty for a
+    /// hand-made invoice or a deleted template). Read-only.
+    pub email_cc: Vec<String>,
+    /// BCC its next email goes with, as `email_cc`.
+    pub email_bcc: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -683,6 +688,8 @@ impl From<InvoiceView> for InvoiceDto {
             email_mode: view.email.mode.map(EmailMode::as_str),
             email_error: view.email.error,
             recurring_invoice_id: view.recurring_invoice_id,
+            email_cc: view.email_cc,
+            email_bcc: view.email_bcc,
         }
     }
 }
@@ -1001,6 +1008,9 @@ pub struct SmtpTestDto {
     pub subject: Option<String>,
     /// Blank or omitted: the default test body.
     pub body: Option<String>,
+    /// Optional extra recipients (max 10 each).
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
 }
 
 /// Body of `PUT /admin/backups/settings`.

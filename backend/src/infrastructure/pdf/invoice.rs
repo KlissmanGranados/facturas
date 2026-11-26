@@ -954,6 +954,8 @@ mod tests {
                 client_document_number: "J-123".into(),
                 attachment_count: 0,
                 recurring_invoice_id: None,
+                email_cc: Vec::new(),
+                email_bcc: Vec::new(),
                 email: Default::default(),
             },
             client: Some(Client {

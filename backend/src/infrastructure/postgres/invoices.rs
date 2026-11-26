@@ -25,6 +25,10 @@ macro_rules! view_query {
              i.status, c.name AS client_name, c.document_type AS client_document_type, \
              c.document_number AS client_document_number, \
              i.emailed_at, i.emailed_to, i.email_mode, i.email_error, i.recurring_invoice_id, \
+             COALESCE((SELECT t.cc FROM recurring_invoices t WHERE t.id = i.recurring_invoice_id \
+             AND t.owner_id = i.owner_id), '{}'::text[]) AS email_cc, \
+             COALESCE((SELECT t.bcc FROM recurring_invoices t WHERE t.id = i.recurring_invoice_id \
+             AND t.owner_id = i.owner_id), '{}'::text[]) AS email_bcc, \
              (SELECT count(*) FROM invoice_attachments a WHERE a.owner_id = i.owner_id AND a.invoice_id = i.id) \
              AS attachment_count \
              FROM invoices i JOIN clients c ON c.id = i.client_id AND c.owner_id = i.owner_id ",
@@ -189,6 +193,8 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
         client_document_number: row.try_get("client_document_number").map_err(failure)?,
         attachment_count: row.try_get("attachment_count").map_err(failure)?,
         recurring_invoice_id: row.try_get("recurring_invoice_id").map_err(failure)?,
+        email_cc: row.try_get("email_cc").map_err(failure)?,
+        email_bcc: row.try_get("email_bcc").map_err(failure)?,
         email: InvoiceEmail {
             emailed_at: row.try_get("emailed_at").map_err(failure)?,
             emailed_to: row.try_get("emailed_to").map_err(failure)?,

@@ -465,6 +465,8 @@ fn message() -> EmailMessage {
         subject: "s".into(),
         body: "b".into(),
         attachments: Vec::new(),
+        cc: Vec::new(),
+        bcc: Vec::new(),
     }
 }
 

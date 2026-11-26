@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use lettre::message::header::ContentType;
-use lettre::message::{Attachment, MultiPart, SinglePart};
+use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
@@ -47,7 +47,7 @@ pub enum MailerError {
 
 pub struct SmtpMailer {
     transport: AsyncSmtpTransport<Tokio1Executor>,
-    from: lettre::message::Mailbox,
+    from: Mailbox,
 }
 
 impl SmtpMailer {
@@ -95,35 +95,53 @@ impl Mailer for SmtpMailer {
     }
 
     async fn send(&self, message: EmailMessage) -> DomainResult<()> {
-        let to = message
-            .to
-            .parse()
-            .map_err(|_| Failure::new(ErrorCode::EmailInvalid))?;
-        let builder = Message::builder()
-            .from(self.from.clone())
-            .to(to)
-            .subject(message.subject);
-        let email = if message.attachments.is_empty() {
-            builder
-                .header(ContentType::TEXT_PLAIN)
-                .body(message.body)
-                .map_err(Failure::internal)?
-        } else {
-            let mut parts = MultiPart::mixed().singlepart(SinglePart::plain(message.body));
-            for file in message.attachments {
-                let content_type =
-                    ContentType::parse(&file.content_type).map_err(Failure::internal)?;
-                parts = parts
-                    .singlepart(Attachment::new(file.file_name).body(file.bytes, content_type));
-            }
-            builder.multipart(parts).map_err(Failure::internal)?
-        };
+        let email = build_message(&self.from, message)?;
         self.transport.send(email).await.map_err(|error| {
             tracing::warn!(%error, "email delivery failed");
             Failure::new(ErrorCode::EmailSendFailed).with(ErrorParam::Reason, error)
         })?;
         Ok(())
     }
+}
+
+/// The message to send: `To` and `Cc` are headers; `Bcc` addresses only
+/// join the envelope (lettre keeps them out of the headers), so they receive
+/// the message without anyone seeing them.
+fn build_message(from: &Mailbox, message: EmailMessage) -> DomainResult<Message> {
+    let to: Mailbox = message
+        .to
+        .parse()
+        .map_err(|_| Failure::new(ErrorCode::EmailInvalid))?;
+    let mut builder = Message::builder()
+        .from(from.clone())
+        .to(to)
+        .subject(message.subject);
+    for address in &message.cc {
+        builder = builder.cc(parse_recipient(address)?);
+    }
+    for address in &message.bcc {
+        builder = builder.bcc(parse_recipient(address)?);
+    }
+    if message.attachments.is_empty() {
+        builder
+            .header(ContentType::TEXT_PLAIN)
+            .body(message.body)
+            .map_err(Failure::internal)
+    } else {
+        let mut parts = MultiPart::mixed().singlepart(SinglePart::plain(message.body));
+        for file in message.attachments {
+            let content_type = ContentType::parse(&file.content_type).map_err(Failure::internal)?;
+            parts =
+                parts.singlepart(Attachment::new(file.file_name).body(file.bytes, content_type));
+        }
+        builder.multipart(parts).map_err(Failure::internal)
+    }
+}
+
+fn parse_recipient(address: &str) -> DomainResult<Mailbox> {
+    address
+        .parse()
+        .map_err(|_| Failure::new(ErrorCode::RecipientInvalid).with(ErrorParam::Email, address))
 }
 
 pub struct UnavailableMailer;
@@ -190,5 +208,87 @@ impl MailerFactory for SmtpMailerFactory {
             MailerError::Transport(_) => Failure::new(ErrorCode::SmtpHostRequired),
         })?;
         Ok(Arc::new(mailer))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::ports::EmailAttachment;
+
+    fn from() -> Mailbox {
+        "Facturas <noreply@example.com>".parse().unwrap()
+    }
+
+    fn message(with_file: bool) -> EmailMessage {
+        EmailMessage {
+            to: "to@example.com".into(),
+            cc: vec!["cc1@example.com".into(), "cc2@example.com".into()],
+            bcc: vec!["hidden@example.com".into()],
+            subject: "Hello".into(),
+            body: "Body".into(),
+            attachments: if with_file {
+                vec![EmailAttachment {
+                    file_name: "a.pdf".into(),
+                    content_type: "application/pdf".into(),
+                    bytes: b"%PDF".to_vec(),
+                }]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    fn envelope(built: &Message) -> Vec<String> {
+        built
+            .envelope()
+            .to()
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn cc_is_a_header_and_every_recipient_is_in_the_envelope() {
+        for with_file in [false, true] {
+            let built = build_message(&from(), message(with_file)).unwrap();
+            let text = String::from_utf8_lossy(&built.formatted()).to_string();
+            assert!(text.contains("To: to@example.com"), "{text}");
+            assert!(
+                text.contains("cc1@example.com") && text.contains("cc2@example.com"),
+                "{text}"
+            );
+            assert_eq!(
+                envelope(&built),
+                [
+                    "to@example.com",
+                    "cc1@example.com",
+                    "cc2@example.com",
+                    "hidden@example.com"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn bcc_receives_the_message_but_is_never_in_the_headers() {
+        for with_file in [false, true] {
+            let built = build_message(&from(), message(with_file)).unwrap();
+            let text = String::from_utf8_lossy(&built.formatted()).to_string();
+            assert!(!text.to_lowercase().contains("bcc"), "{text}");
+            assert!(!text.contains("hidden@example.com"), "{text}");
+            assert!(envelope(&built).contains(&"hidden@example.com".to_string()));
+        }
+    }
+
+    #[test]
+    fn a_message_without_cc_or_bcc_only_goes_to_the_recipient() {
+        let mut plain = message(false);
+        plain.cc.clear();
+        plain.bcc.clear();
+        let built = build_message(&from(), plain).unwrap();
+        assert_eq!(envelope(&built), ["to@example.com"]);
+        let text = String::from_utf8_lossy(&built.formatted()).to_string();
+        assert!(!text.contains("Cc:"), "{text}");
     }
 }

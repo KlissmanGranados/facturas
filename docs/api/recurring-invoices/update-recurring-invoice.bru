@@ -37,7 +37,9 @@ body:json {
     "start_date": "2026-12-01",
     "end_date": null,
     "active": true,
-    "auto_send": false
+    "auto_send": false,
+    "cc": ["manager@example.com"],
+    "bcc": ["archive@example.com"]
   }
 }
 
@@ -45,6 +47,8 @@ docs {
   Replaces the template. Owner only. The next run is kept when only non-timing fields change (notes, items, flags, name, end date still within reach); changing the frequency, day, time, timezone or start date recomputes it from now.
 
   Template fields: `client_id`, `name`, the invoice content (`notes`, `currency_code`, `currency_symbol`, `rate_currency_code`, `rate_currency_symbol`, `items`, `taxes`, `withholdings`, validated by the same rules as an invoice; the exchange rate is not stored, it is taken when each invoice is generated) and the schedule: `frequency` (`weekly` with `weekday` `monday`..`sunday`, `biweekly` every 14 days counted from `start_date`, or `monthly` with `day_of_month` 1..31, a shorter month runs on its last day), `time` (`HH:MM`, local), `timezone` (IANA name), `start_date` (`YYYY-MM-DD`) and an optional `end_date`. `active` (default `true`) and `auto_send` (default `false`) are flags.
+
+  `cc` and `bcc` (optional, default `[]`; always present in the response) are extra recipients of every invoice email this template generates, automatic and manual: each address is trimmed, validated, de-duplicated ignoring case and capped at 10 per list. At send time an address equal to the client's billing email (the `To`) is dropped. `bcc` addresses receive the email but never appear in its headers. Invalid address => 422 `email.recipient_invalid` (`email`); more than 10 => 422 `email.too_many_recipients` (`max`).
 
   - `200` template.
   - `403 access.read_only` for readers.

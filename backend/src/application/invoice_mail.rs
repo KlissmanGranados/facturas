@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::invoice::{EmailMode, InvoiceDirection, InvoiceEmail, InvoiceStatus};
+use crate::domain::recipients::normalize_recipients;
 use crate::domain::settings::Language;
 use crate::domain::user::User;
 
@@ -252,6 +253,8 @@ impl InvoiceMailService {
         let body = format!("{greeting} {number}.\n\n{closing}\n");
         Ok(EmailMessage {
             to: to.to_string(),
+            cc: normalize_recipients(&document.view.email_cc, &[to])?,
+            bcc: normalize_recipients(&document.view.email_bcc, &[to])?,
             subject,
             body,
             attachments,

@@ -91,6 +91,8 @@
   "mfa.unavailable": "La verificación en dos pasos no está configurada en este servidor",
   "email.send_failed": "No se pudo enviar el correo. Inténtalo de nuevo más tarde",
   "email.invalid": "\"{email}\" no es una dirección de correo válida",
+  "email.recipient_invalid": "\"{email}\" no es una dirección de correo válida para destinatarios",
+  "email.too_many_recipients": "No se permiten más de {max} destinatarios por campo",
   "smtp.host_required": "El servidor SMTP es obligatorio",
   "smtp.port_invalid": "El puerto SMTP debe estar entre 1 y {max}",
   "smtp.tls_invalid": "El modo de cifrado \"{name}\" no es válido",
