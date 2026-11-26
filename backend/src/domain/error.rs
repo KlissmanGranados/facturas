@@ -442,6 +442,9 @@ pub enum ErrorParam {
     Check,
     Expected,
     Actual,
+    Amount,
+    From,
+    To,
 }
 
 impl ErrorParam {
@@ -462,6 +465,9 @@ impl ErrorParam {
             Self::Check => "check",
             Self::Expected => "expected",
             Self::Actual => "actual",
+            Self::Amount => "amount",
+            Self::From => "from",
+            Self::To => "to",
         }
     }
 }

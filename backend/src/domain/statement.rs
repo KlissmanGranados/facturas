@@ -149,8 +149,37 @@ pub struct ParsedStatement {
     pub rows: Vec<ParsedRow>,
 }
 
-fn validation_failure(line: usize) -> Failure {
-    Failure::new(ErrorCode::StatementValidationFailed).with(ErrorParam::Line, line)
+/// Cents as bank statements print them in Venezuela: "." for thousands, "," for decimals.
+pub fn format_ves_cents(cents: i64) -> String {
+    let abs = cents.unsigned_abs();
+    let units = (abs / CENTS as u64).to_string();
+    let mut grouped = String::new();
+    for (index, digit) in units.chars().enumerate() {
+        if index > 0 && (units.len() - index).is_multiple_of(3) {
+            grouped.push('.');
+        }
+        grouped.push(digit);
+    }
+    let sign = if cents < 0 { "-" } else { "" };
+    format!("{sign}{grouped},{:02}", abs % CENTS as u64)
+}
+
+fn display_date(date: NaiveDate) -> String {
+    date.format("%d/%m/%Y").to_string()
+}
+
+/// The chain broke at `row`: the bank's own balance moved by `missing_cents` more than the row explains,
+/// so a movement (credit when positive, debit when negative) is absent from the file. It is placed after
+/// the previous row's date, or after the statement period start (else the row's own date) for the first row.
+fn validation_failure(row: &ParsedRow, missing_cents: i64, since: Option<NaiveDate>) -> Failure {
+    Failure::new(ErrorCode::StatementValidationFailed)
+        .with(ErrorParam::Line, row.line_no)
+        .with(ErrorParam::Amount, format_ves_cents(missing_cents))
+        .with(
+            ErrorParam::From,
+            display_date(since.unwrap_or(row.booked_on)),
+        )
+        .with(ErrorParam::To, display_date(row.booked_on))
 }
 
 fn totals_failure(check: &str) -> Failure {
@@ -179,13 +208,18 @@ impl ParsedStatement {
     /// nothing from it may be stored.
     pub fn validate(&self) -> DomainResult<()> {
         let mut previous = self.opening_balance_cents;
+        let mut since = self.period_from;
         for row in &self.rows {
             if let (Some(before), Some(after)) = (previous, row.balance_cents)
                 && before.checked_add(row.amount_cents) != Some(after)
             {
-                return Err(validation_failure(row.line_no));
+                let missing = after
+                    .saturating_sub(before)
+                    .saturating_sub(row.amount_cents);
+                return Err(validation_failure(row, missing, since));
             }
             previous = row.balance_cents;
+            since = Some(row.booked_on);
         }
         if let Some(declared) = &self.declared {
             if self.total_credits_cents() != declared.credits_cents {
@@ -602,6 +636,58 @@ mod tests {
         let failure = ok.validate().unwrap_err();
         assert_eq!(failure.code, ErrorCode::StatementValidationFailed);
         assert_eq!(failure.param(ErrorParam::Line), Some("6"));
+    }
+
+    fn dated(mut row: ParsedRow, day: u32, month: u32) -> ParsedRow {
+        row.booked_on = NaiveDate::from_ymd_opt(2026, month, day).unwrap();
+        row
+    }
+
+    #[test]
+    fn a_chain_break_states_the_missing_credit_and_the_dates() {
+        let mut broken = statement(vec![
+            dated(row(126, "1", 100, Some(49_914)), 29, 5),
+            dated(row(127, "2", -695_400, Some(453_714)), 2, 6),
+        ]);
+        broken.opening_balance_cents = Some(49_814);
+        let failure = broken.validate().unwrap_err();
+        assert_eq!(failure.param(ErrorParam::Line), Some("127"));
+        assert_eq!(failure.param(ErrorParam::Amount), Some("10.992,00"));
+        assert_eq!(failure.param(ErrorParam::From), Some("29/05/2026"));
+        assert_eq!(failure.param(ErrorParam::To), Some("02/06/2026"));
+    }
+
+    #[test]
+    fn a_chain_break_states_a_missing_debit_with_its_sign() {
+        let mut broken = statement(vec![
+            dated(row(1, "1", 0, Some(1_000_000)), 1, 3),
+            dated(row(2, "2", 50, Some(1_000_050 - 123_456)), 5, 3),
+        ]);
+        broken.opening_balance_cents = Some(1_000_000);
+        let failure = broken.validate().unwrap_err();
+        assert_eq!(failure.param(ErrorParam::Amount), Some("-1.234,56"));
+        assert_eq!(failure.param(ErrorParam::From), Some("01/03/2026"));
+    }
+
+    #[test]
+    fn a_first_row_break_starts_at_the_period_or_the_row_itself() {
+        let mut broken = statement(vec![dated(row(3, "1", 100, Some(1_500)), 2, 6)]);
+        broken.opening_balance_cents = Some(1_000);
+        broken.period_from = NaiveDate::from_ymd_opt(2026, 5, 1);
+        let failure = broken.validate().unwrap_err();
+        assert_eq!(failure.param(ErrorParam::Amount), Some("4,00"));
+        assert_eq!(failure.param(ErrorParam::From), Some("01/05/2026"));
+        assert_eq!(failure.param(ErrorParam::To), Some("02/06/2026"));
+        broken.period_from = None;
+        let failure = broken.validate().unwrap_err();
+        assert_eq!(failure.param(ErrorParam::From), Some("02/06/2026"));
+    }
+
+    #[test]
+    fn ves_amounts_group_thousands_with_dots() {
+        assert_eq!(format_ves_cents(1_099_200), "10.992,00");
+        assert_eq!(format_ves_cents(-5), "-0,05");
+        assert_eq!(format_ves_cents(123_456_789), "1.234.567,89");
     }
 
     #[test]

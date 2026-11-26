@@ -174,6 +174,25 @@ mod tests {
     }
 
     #[test]
+    fn chain_break_message_states_the_missing_amount() {
+        let catalog = Catalog::load(Language::Es).unwrap();
+        let params = vec![
+            (ErrorParam::Line, "127".to_string()),
+            (ErrorParam::Amount, "10.992,00".to_string()),
+            (ErrorParam::From, "29/05/2026".to_string()),
+            (ErrorParam::To, "02/06/2026".to_string()),
+        ];
+        assert_eq!(
+            catalog.message(Language::Es, ErrorCode::StatementValidationFailed, &params),
+            "El saldo del estado de cuenta no cuadra en la línea 127: falta un movimiento de 10.992,00 Bs entre el 29/05/2026 y el 02/06/2026"
+        );
+        assert_eq!(
+            catalog.message(Language::En, ErrorCode::StatementValidationFailed, &params),
+            "The statement balance does not add up at line 127: a transaction of 10.992,00 Bs is missing between 29/05/2026 and 02/06/2026"
+        );
+    }
+
+    #[test]
     fn accept_language_resolution() {
         assert_eq!(resolve_language(None, Language::Es), Language::Es);
         assert_eq!(resolve_language(Some("en"), Language::Es), Language::En);

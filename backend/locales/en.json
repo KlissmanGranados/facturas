@@ -117,7 +117,7 @@
   "statement.unsupported_format": "The statement format is not recognized",
   "statement.unreadable": "The file content could not be read",
   "statement.parse_failed": "The statement could not be parsed (line {line})",
-  "statement.validation_failed": "The statement balance does not add up at line {line}",
+  "statement.validation_failed": "The statement balance does not add up at line {line}: a transaction of {amount} Bs is missing between {from} and {to}",
   "statement.totals_mismatch": "The statement totals do not match ({check})",
   "reconciliation.invoice_annulled": "The invoice is annulled and cannot be linked to a bank movement",
   "reconciliation.direction_mismatch": "A credit pays an issued invoice and a debit pays a received invoice",

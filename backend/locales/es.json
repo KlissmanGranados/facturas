@@ -117,7 +117,7 @@
   "statement.unsupported_format": "No se reconoce el formato del estado de cuenta",
   "statement.unreadable": "No se pudo leer el contenido del archivo",
   "statement.parse_failed": "No se pudo interpretar el estado de cuenta (línea {line})",
-  "statement.validation_failed": "El saldo del estado de cuenta no cuadra en la línea {line}",
+  "statement.validation_failed": "El saldo del estado de cuenta no cuadra en la línea {line}: falta un movimiento de {amount} Bs entre el {from} y el {to}",
   "statement.totals_mismatch": "Los totales del estado de cuenta no coinciden ({check})",
   "reconciliation.invoice_annulled": "La factura está anulada y no se puede vincular a un movimiento bancario",
   "reconciliation.direction_mismatch": "Un crédito paga una factura emitida y un débito paga una factura recibida",
