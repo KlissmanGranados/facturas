@@ -63,6 +63,8 @@ export interface Invoice {
 	taxes: InvoiceTax[];
 	withholdings: InvoiceWithholding[];
 	status: InvoiceStatus;
+	/** The recurring template that generated this invoice; null for hand-made ones. */
+	recurringInvoiceId: number | null;
 	/** Outcome of emailing the invoice to the client's billing address (server-owned). */
 	email: InvoiceEmail;
 }
@@ -117,6 +119,7 @@ export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTI
 		taxes: [],
 		withholdings: [],
 		status: DEFAULT_INVOICE_STATUS,
+		recurringInvoiceId: null,
 		email: noEmail()
 	};
 }

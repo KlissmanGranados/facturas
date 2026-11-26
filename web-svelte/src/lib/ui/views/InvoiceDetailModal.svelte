@@ -29,6 +29,9 @@
 	<Modal title={t('editor.title_edit', { number: invoice.invoiceNumber })} width={820} onclose={close}>
 		{#snippet header()}
 			<InvoiceStatusBadge status={invoice.status} direction={invoice.direction} />
+			{#if invoice.recurringInvoiceId !== null}
+				<span class="badge" title={t('recurring.badge_title')} data-testid="invoice-recurring-badge">{t('recurring.badge')}</span>
+			{/if}
 			{#if rowStatus(invoice, store.editor) === 'unsaved'}
 				<EditorStatusBadge status="unsaved" />
 			{/if}

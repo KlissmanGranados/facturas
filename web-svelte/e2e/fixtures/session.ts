@@ -36,6 +36,8 @@ function resolve(path: string, params: URLSearchParams): unknown {
 			return data.WITHHOLDINGS;
 		case 'exports':
 			return data.EXPORTS;
+		case 'recurring-invoices':
+			return id && sub === 'runs' ? data.RECURRING_RUNS : data.RECURRING;
 		case 'bank-accounts':
 			return id && sub === 'statements' ? data.STATEMENTS : data.BANK_ACCOUNTS;
 		case 'bank-movements': {

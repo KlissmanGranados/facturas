@@ -5,6 +5,9 @@ import type {
 	Backup,
 	BackupSettings,
 	SmtpSettings,
+	RecurringInvoice,
+	RecurringRun,
+	GenerateResult,
 	BankAccount,
 	BankLinks,
 	BankMovement,
@@ -30,6 +33,7 @@ import { AppError } from '#lib/application/errors';
 import type { Api, LoginResult, MfaChallenge, MfaEmailSent, MfaLoginResult, MfaSetup, SessionGrant } from '#lib/application/ports';
 import * as bank from './bank-dto';
 import * as dto from './dto';
+import * as recurring from './recurring-dto';
 import * as routes from './routes';
 
 const REQUEST_TIMEOUT_MS = 120_000;
@@ -493,6 +497,45 @@ export class HttpApi implements Api {
 	async sendSmtpTest(accountId: number, to?: string): Promise<void> {
 		const body = to && to.trim() !== '' ? { to: to.trim() } : {};
 		await this.send('POST', routes.account(accountId, routes.SMTP_TEST), { body });
+	}
+
+	async listRecurring(accountId: number, clientId?: number): Promise<RecurringInvoice[]> {
+		const query = clientId === undefined ? undefined : { client_id: String(clientId) };
+		const list = await this.get<recurring.RecurringDto[]>(routes.account(accountId, routes.RECURRING_INVOICES), query);
+		return list.map(recurring.toRecurring);
+	}
+
+	async createRecurring(accountId: number, item: RecurringInvoice): Promise<RecurringInvoice> {
+		const path = routes.account(accountId, routes.RECURRING_INVOICES);
+		return recurring.toRecurring(await this.write<recurring.RecurringDto>('POST', path, recurring.fromRecurring(item)));
+	}
+
+	async updateRecurring(accountId: number, item: RecurringInvoice): Promise<RecurringInvoice> {
+		if (item.id === null) throw new AppError({ kind: 'unexpected_response', status: 0 });
+		const path = routes.recurringItem(accountId, item.id);
+		return recurring.toRecurring(await this.write<recurring.RecurringDto>('PUT', path, recurring.fromRecurring(item)));
+	}
+
+	deleteRecurring(accountId: number, id: number): Promise<void> {
+		return this.remove(routes.recurringItem(accountId, id));
+	}
+
+	async setRecurringActive(accountId: number, id: number, active: boolean): Promise<RecurringInvoice> {
+		return recurring.toRecurring(await this.write<recurring.RecurringDto>('PUT', routes.recurringActive(accountId, id), { active }));
+	}
+
+	async setRecurringAutoSend(accountId: number, id: number, autoSend: boolean): Promise<RecurringInvoice> {
+		const path = routes.recurringAutoSend(accountId, id);
+		return recurring.toRecurring(await this.write<recurring.RecurringDto>('PUT', path, { auto_send: autoSend }));
+	}
+
+	async listRecurringRuns(accountId: number, id: number): Promise<RecurringRun[]> {
+		return (await this.get<recurring.RecurringRunDto[]>(routes.recurringRuns(accountId, id))).map(recurring.toRun);
+	}
+
+	async generateRecurring(accountId: number, id: number): Promise<GenerateResult> {
+		const response = await this.send('POST', routes.recurringGenerate(accountId, id));
+		return recurring.toGenerateResult(await this.json<recurring.GenerateDto>(response));
 	}
 
 	async getBackupSettings(): Promise<BackupSettings> {

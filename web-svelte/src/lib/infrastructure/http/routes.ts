@@ -63,3 +63,10 @@ export const invoiceBankLinks = (accountId: number, invoiceId: number) =>
 	`${accountItem(accountId, INVOICES, invoiceId)}/bank-links`;
 export const invoiceBankLink = (accountId: number, invoiceId: number, movementId: number) =>
 	`${invoiceBankLinks(accountId, invoiceId)}/${movementId}`;
+
+export const RECURRING_INVOICES = '/recurring-invoices';
+export const recurringItem = (accountId: number, id: number) => accountItem(accountId, RECURRING_INVOICES, id);
+export const recurringActive = (accountId: number, id: number) => `${recurringItem(accountId, id)}/active`;
+export const recurringAutoSend = (accountId: number, id: number) => `${recurringItem(accountId, id)}/auto-send`;
+export const recurringRuns = (accountId: number, id: number) => `${recurringItem(accountId, id)}/runs`;
+export const recurringGenerate = (accountId: number, id: number) => `${recurringItem(accountId, id)}/generate`;

@@ -69,6 +69,7 @@
 		{#if store.canWrite}
 			<button type="button" class="btn btn-icon" title={t('clients.edit')} aria-label={t('clients.edit')} onclick={() => store.openClientForm(client)}>{icons.edit}</button>
 		{/if}
+		<button type="button" class="btn btn-icon" title={t('recurring.open')} aria-label={t('recurring.open')} data-testid="client-recurring" onclick={() => store.openRecurring(client)}>{icons.calendar}</button>
 		<button type="button" class="btn btn-icon" title={t('clients.see_invoices')} aria-label={t('clients.see_invoices')} onclick={() => seeInvoices(client)}>{icons.document}</button>
 		{#if store.canWrite}
 			{@const blocked = invoices > 0}

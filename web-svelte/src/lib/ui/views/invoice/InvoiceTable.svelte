@@ -52,6 +52,9 @@
 	<button type="button" class="btn-link is-underlined is-bold" title={t('action.view_detail')} onclick={() => store.openDetail(invoice.id ?? 0)}>
 		{invoice.invoiceNumber}
 	</button>
+	{#if invoice.recurringInvoiceId !== null}
+		<span class="badge" title={t('recurring.badge_title')} data-testid="invoice-recurring-badge">{t('recurring.badge')}</span>
+	{/if}
 {/snippet}
 
 {#snippet clientCell(invoice: Invoice)}

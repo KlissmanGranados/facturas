@@ -141,3 +141,37 @@ export const USERS = [
 ];
 
 export const GRANTS = [{ reader: { id: 2, username: USERS[1].username, display_name: USERS[1].display_name }, created_at: '2025-03-01T00:00:00Z' }];
+
+/** A monthly template (day 31) of the first client, which has no billing email. */
+export const RECURRING = [
+	{
+		id: 1,
+		client_id: 1,
+		name: 'Mensualidad de soporte con un nombre bastante largo para probar el ajuste',
+		notes: '',
+		currency_code: 'USD',
+		currency_symbol: '$',
+		rate_currency_code: 'USD',
+		rate_currency_symbol: '$',
+		items: [{ description: 'Soporte', quantity: 1, unit_price: 100 }],
+		taxes: [],
+		withholdings: [],
+		frequency: 'monthly',
+		weekday: null,
+		day_of_month: 31,
+		time: '09:00',
+		timezone: 'America/Caracas',
+		start_date: '2026-12-01',
+		end_date: null,
+		active: true,
+		auto_send: false,
+		next_run_at: '2026-12-31T13:00:00Z',
+		last_run_at: null,
+		created_at: '2026-11-01T00:00:00Z',
+		updated_at: '2026-11-01T00:00:00Z'
+	}
+];
+
+export const RECURRING_RUNS = [
+	{ id: 1, period_key: '2026-11', scheduled_for: '2026-11-30T13:00:00Z', status: 'failed', invoice_id: null, error: 'recurring.rate_unavailable', email_status: null, created_at: '2026-11-30T13:00:01Z' }
+];

@@ -12,6 +12,8 @@
 	import Shell from '#lib/ui/components/Shell.svelte';
 	import Toasts from '#lib/ui/components/Toasts.svelte';
 	import ClientFormModal from '#lib/ui/views/ClientFormModal.svelte';
+	import RecurringFormModal from '#lib/ui/views/RecurringFormModal.svelte';
+	import RecurringPanel from '#lib/ui/views/RecurringPanel.svelte';
 	import InvoiceDetailModal from '#lib/ui/views/InvoiceDetailModal.svelte';
 	import TaxFormModal from '#lib/ui/views/TaxFormModal.svelte';
 	import WithholdingFormModal from '#lib/ui/views/WithholdingFormModal.svelte';
@@ -66,8 +68,12 @@
 			<TaxFormModal />
 		{:else if store.withholdingForm}
 			<WithholdingFormModal />
+		{:else if store.recurringForm}
+			<RecurringFormModal />
 		{:else if store.detail}
 			<InvoiceDetailModal />
+		{:else if store.recurringPanel}
+			<RecurringPanel />
 		{/if}
 	{/if}
 {/if}

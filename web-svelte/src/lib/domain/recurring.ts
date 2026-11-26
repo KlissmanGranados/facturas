@@ -1,0 +1,125 @@
+import { DEFAULT_BACKUP_TIMEZONE, type Weekday } from './backup';
+import { billableItems, newInvoice, type Invoice } from './invoice';
+import { parseDate } from './format';
+
+export const RECURRING_FREQUENCIES = ['weekly', 'biweekly', 'monthly'] as const;
+export type RecurringFrequency = (typeof RECURRING_FREQUENCIES)[number];
+
+export const RECURRING_RUN_STATUSES = ['created', 'failed', 'skipped'] as const;
+/** `failed` also stands for any status this client does not know. */
+export type RecurringRunStatus = (typeof RECURRING_RUN_STATUSES)[number];
+
+export const MIN_RECURRING_DAY = 1;
+export const MAX_RECURRING_DAY = 31;
+/** Days after this one run on the last day of shorter months. */
+export const LAST_SAFE_DAY = 28;
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export interface RecurringSchedule {
+	frequency: RecurringFrequency;
+	/** Weekly only. */
+	weekday: Weekday | null;
+	/** Monthly only, 1..31. */
+	dayOfMonth: number | null;
+	/** Local `HH:MM` in `timezone`. */
+	time: string;
+	timezone: string;
+	/** `YYYY-MM-DD`. */
+	startDate: string;
+	endDate: string | null;
+}
+
+/**
+ * A per-client template that the server turns into a pending invoice on a
+ * schedule. `template` holds the invoice content (items, taxes, withholdings,
+ * currencies, notes); its number, date, rate and status are not part of it.
+ */
+export interface RecurringInvoice {
+	id: number | null;
+	clientId: number;
+	name: string;
+	template: Invoice;
+	schedule: RecurringSchedule;
+	/** Generates invoices while true. */
+	active: boolean;
+	/** Emails each generated invoice to the client's billing address. */
+	autoSend: boolean;
+	/** Empty while paused or past the end date. */
+	nextRunAt: string | null;
+	lastRunAt: string | null;
+}
+
+export interface RecurringRun {
+	id: number;
+	periodKey: string;
+	scheduledFor: string;
+	status: RecurringRunStatus;
+	invoiceId: number | null;
+	error: string | null;
+	emailStatus: string | null;
+	createdAt: string;
+}
+
+/** Answer of "Generate now": the run and the created invoice (null when none was made). */
+export interface GenerateResult {
+	run: RecurringRun;
+	invoice: Invoice | null;
+}
+
+export function parseFrequency(value: string | null | undefined): RecurringFrequency {
+	const lower = (value ?? '').trim().toLowerCase();
+	return RECURRING_FREQUENCIES.find((frequency) => frequency === lower) ?? 'monthly';
+}
+
+export function parseRunStatus(value: string | null | undefined): RecurringRunStatus {
+	const lower = (value ?? '').trim().toLowerCase();
+	return RECURRING_RUN_STATUSES.find((status) => status === lower) ?? 'failed';
+}
+
+export function newRecurring(clientId: number): RecurringInvoice {
+	const template = newInvoice('issued');
+	return {
+		id: null,
+		clientId,
+		name: '',
+		template,
+		schedule: {
+			frequency: 'monthly',
+			weekday: null,
+			dayOfMonth: 1,
+			time: '09:00',
+			timezone: DEFAULT_BACKUP_TIMEZONE,
+			startDate: template.date,
+			endDate: null
+		},
+		active: true,
+		autoSend: false,
+		nextRunAt: null,
+		lastRunAt: null
+	};
+}
+
+/** Days 29-31 run on the last day of months that are shorter. */
+export const clampsToMonthEnd = (day: number | null): boolean => day !== null && day > LAST_SAFE_DAY;
+
+/** Automatic emailing needs the client's billing address. */
+export const autoSendBlocked = (billingEmail: string): boolean => billingEmail.trim() === '';
+
+/** i18n key of the first problem the server would reject, or null. */
+export function validateRecurring(recurring: RecurringInvoice): string | null {
+	const { schedule } = recurring;
+	if (recurring.name.trim() === '') return 'recurring.err_name';
+	if (billableItems(recurring.template.items).length === 0) return 'recurring.err_items';
+	if (schedule.frequency === 'weekly' && schedule.weekday === null) return 'recurring.err_weekday';
+	if (schedule.frequency === 'monthly') {
+		const day = schedule.dayOfMonth;
+		if (day === null || !Number.isInteger(day) || day < MIN_RECURRING_DAY || day > MAX_RECURRING_DAY) return 'recurring.err_day';
+	}
+	if (!TIME_PATTERN.test(schedule.time)) return 'recurring.err_time';
+	if (schedule.timezone.trim() === '') return 'recurring.err_timezone';
+	if (parseDate(schedule.startDate) === null) return 'recurring.err_start';
+	if (schedule.endDate !== null && schedule.endDate.trim() !== '') {
+		if (parseDate(schedule.endDate) === null || schedule.endDate < schedule.startDate) return 'recurring.err_end';
+	}
+	return null;
+}

@@ -11,6 +11,7 @@ import {
 	type MovementFilter,
 	money,
 	newClient,
+	newRecurring,
 	newTax,
 	newWithholding,
 	newUser,
@@ -28,6 +29,9 @@ import {
 	type Grant,
 	type Invoice,
 	type InvoiceEmail,
+	type RecurringInvoice,
+	type RecurringRun,
+	type RecurringRunStatus,
 	type InvoiceDirection,
 	type InvoiceStatus,
 	type Locale,
@@ -51,6 +55,7 @@ import {
 	UserService
 } from '#lib/application/services';
 import { BankService } from '#lib/application/banks';
+import { RecurringService } from '#lib/application/recurring';
 import { AuthService, Session, type Granted } from '#lib/application/session';
 import { LOGIN_START, afterError, backToCode, challenged, emailSent, lostFactor, type LoginState } from '#lib/application/login-flow';
 import { ExpiryWatcher } from '#lib/application/expiry';
@@ -66,6 +71,7 @@ import { invoiceStatusLabel } from './labels';
 import { editorPath, listPath, paths } from './paths';
 import { Selection } from './selection.svelte';
 import { draftInvoice } from './views/invoice/rules';
+import { applyTemplateEditor, templateEditor } from './views/parts/recurring';
 
 export const PAGE_SIZE = 25;
 const MAX_TOASTS = 4;
@@ -102,6 +108,26 @@ export interface WithholdingFormState {
 
 export interface TaxFormState {
 	tax: Tax;
+	error: string | null;
+}
+
+/** The recurring templates of one client, shown in a dialog; the form and the invoice detail open over it. */
+export interface RecurringPanelState {
+	client: Client;
+	templates: RecurringInvoice[];
+	loading: boolean;
+	/** Template whose run history is open. */
+	historyFor: number | null;
+	runs: RecurringRun[];
+	runsLoading: boolean;
+	/** Outcome of the last "Generate now". */
+	generated: { templateId: number; invoiceId: number | null; number: string; status: RecurringRunStatus; error: string | null } | null;
+}
+
+export interface RecurringFormState {
+	recurring: RecurringInvoice;
+	/** Edits the template content with the invoice editor parts. */
+	editor: EditorState;
 	error: string | null;
 }
 
@@ -155,6 +181,7 @@ export class AppStore {
 	readonly exportService: ExportService;
 	readonly backupService: BackupService;
 	readonly bankService: BankService;
+	readonly recurringService: RecurringService;
 	readonly settingsService: SettingsService;
 	readonly taxService: TaxService;
 	readonly withholdingService: WithholdingService;
@@ -211,6 +238,8 @@ export class AppStore {
 	clientForm = $state<ClientFormState | null>(null);
 	taxForm = $state<TaxFormState | null>(null);
 	withholdingForm = $state<WithholdingFormState | null>(null);
+	recurringPanel = $state<RecurringPanelState | null>(null);
+	recurringForm = $state<RecurringFormState | null>(null);
 	detail = $state<DetailState | null>(null);
 	confirmRequest = $state<ConfirmRequest | null>(null);
 	/** Remaining milliseconds while the expiry warning is open, otherwise null. */
@@ -255,6 +284,7 @@ export class AppStore {
 		this.exportService = new ExportService(api, documents);
 		this.backupService = new BackupService(api, documents);
 		this.bankService = new BankService(api);
+		this.recurringService = new RecurringService(api);
 		this.settingsService = new SettingsService(api);
 		this.taxService = new TaxService(api);
 		this.withholdingService = new WithholdingService(api);
@@ -595,6 +625,8 @@ export class AppStore {
 		this.clientForm = null;
 		this.taxForm = null;
 		this.withholdingForm = null;
+		this.recurringPanel = null;
+		this.recurringForm = null;
 		this.detail = null;
 		this.exports = { list: [], loadedAt: null };
 	}
@@ -813,6 +845,163 @@ export class AppStore {
 			withholding: structuredClone(withholding ? $state.snapshot(withholding) : newWithholding()),
 			error: null
 		};
+	}
+
+	/* Recurring invoices */
+
+	/** Opens the "Automatic invoicing" dialog of a client and loads its templates. */
+	async openRecurring(client: Client): Promise<void> {
+		if (client.id === null) return;
+		this.recurringPanel = {
+			client: structuredClone($state.snapshot(client)),
+			templates: [],
+			loading: true,
+			historyFor: null,
+			runs: [],
+			runsLoading: false,
+			generated: null
+		};
+		await this.loadRecurring();
+	}
+
+	closeRecurring(): void {
+		this.recurringPanel = null;
+		this.recurringForm = null;
+	}
+
+	/** Reloads the templates (and the open history) of the client in the dialog. */
+	async loadRecurring(): Promise<void> {
+		const panel = this.recurringPanel;
+		const account = this.account;
+		if (!panel || !account || panel.client.id === null) return;
+		const list = await this.take(this.recurringService.forClient(account, panel.client.id));
+		if (this.recurringPanel !== panel) return;
+		panel.loading = false;
+		if (list) panel.templates = list;
+		if (panel.historyFor !== null) await this.loadRuns(panel.historyFor);
+	}
+
+	private async loadRuns(id: number): Promise<void> {
+		const panel = this.recurringPanel;
+		const account = this.account;
+		if (!panel || !account) return;
+		panel.runsLoading = true;
+		const runs = await this.take(this.recurringService.runs(account, id));
+		if (this.recurringPanel !== panel || panel.historyFor !== id) return;
+		panel.runsLoading = false;
+		if (runs) panel.runs = runs;
+	}
+
+	/** Shows or hides the run history of a template. */
+	async toggleRecurringHistory(id: number): Promise<void> {
+		const panel = this.recurringPanel;
+		if (!panel) return;
+		if (panel.historyFor === id) {
+			panel.historyFor = null;
+			return;
+		}
+		panel.historyFor = id;
+		panel.runs = [];
+		await this.loadRuns(id);
+	}
+
+	openRecurringForm(template: RecurringInvoice | null): void {
+		const panel = this.recurringPanel;
+		if (!this.canWrite || !panel || panel.client.id === null) return;
+		const base = template
+			? structuredClone($state.snapshot(template))
+			: {
+					...newRecurring(panel.client.id),
+					template: draftInvoice('issued', this.settings, this.taxes, '', this.withholdings)
+				};
+		this.recurringForm = { recurring: base, editor: templateEditor(base.template), error: null };
+	}
+
+	/** The template as edited: the form fields plus the invoice editor content. */
+	async saveRecurring(): Promise<RecurringInvoice | null> {
+		const account = this.account;
+		const form = this.recurringForm;
+		if (!account || !form) return null;
+		const draft = applyTemplateEditor($state.snapshot(form.recurring), $state.snapshot(form.editor.invoice), $state.snapshot(form.editor.items));
+		const saved = await this.recurringService.save(account, draft);
+		this.recurringForm = null;
+		await this.loadRecurring();
+		this.toastOk(t('toast.recurring_saved', { name: saved.name }));
+		return saved;
+	}
+
+	private replaceRecurring(updated: RecurringInvoice): void {
+		const panel = this.recurringPanel;
+		if (panel) panel.templates = panel.templates.map((item) => (item.id === updated.id ? updated : item));
+	}
+
+	async setRecurringActive(template: RecurringInvoice, active: boolean): Promise<void> {
+		const account = this.account;
+		if (!account || template.id === null) return;
+		const updated = await this.take(this.recurringService.setActive(account, template.id, active));
+		if (!updated) return;
+		this.replaceRecurring(updated);
+		this.toastOk(t(active ? 'toast.recurring_active_on' : 'toast.recurring_active_off', { name: updated.name }));
+	}
+
+	async setRecurringAutoSend(template: RecurringInvoice, autoSend: boolean): Promise<void> {
+		const account = this.account;
+		if (!account || template.id === null) return;
+		const updated = await this.take(this.recurringService.setAutoSend(account, template.id, autoSend));
+		if (!updated) return;
+		this.replaceRecurring(updated);
+		this.toastOk(t(autoSend ? 'toast.recurring_auto_send_on' : 'toast.recurring_auto_send_off', { name: updated.name }));
+	}
+
+	askDeleteRecurring(template: RecurringInvoice): void {
+		const id = template.id;
+		if (id === null) return;
+		this.confirm({
+			title: t('recurring.confirm_delete_title'),
+			message: t('recurring.confirm_delete_message', { name: template.name }),
+			confirmLabel: t('recurring.confirm_delete_title'),
+			onConfirm: async () => {
+				const account = this.account;
+				if (!account) return;
+				const done = await this.take(this.recurringService.delete(account, id).then(() => true));
+				if (!done) return;
+				const panel = this.recurringPanel;
+				if (panel?.historyFor === id) panel.historyFor = null;
+				this.toastOk(t('toast.recurring_deleted'));
+				await this.loadRecurring();
+			}
+		});
+	}
+
+	askGenerateRecurring(template: RecurringInvoice): void {
+		const id = template.id;
+		if (id === null) return;
+		this.confirm({
+			title: t('recurring.confirm_generate_title'),
+			message: t('recurring.confirm_generate_message', { name: template.name }),
+			confirmLabel: t('recurring.generate'),
+			onConfirm: () => this.generateRecurring(id)
+		});
+	}
+
+	/** Issues the invoice now; the result (invoice number and link, or the run outcome) stays in the dialog. */
+	private async generateRecurring(id: number): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		const result = await this.take(this.recurringService.generateNow(account, id));
+		if (!result) return;
+		const panel = this.recurringPanel;
+		if (panel) {
+			panel.generated = {
+				templateId: id,
+				invoiceId: result.invoice?.id ?? null,
+				number: result.invoice?.invoiceNumber ?? '',
+				status: result.run.status,
+				error: result.run.error
+			};
+		}
+		await this.loadRecurring();
+		if (result.invoice) await this.reload();
 	}
 
 	/* Editor */

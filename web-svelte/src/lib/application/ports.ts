@@ -24,7 +24,10 @@ import type {
 	Withholding,
 	User,
 	RateSuggestion,
-	SmtpSettings
+	SmtpSettings,
+	RecurringInvoice,
+	RecurringRun,
+	GenerateResult
 } from '#lib/domain';
 
 export interface LoginResult {
@@ -220,6 +223,18 @@ export interface SmtpPort {
 	sendSmtpTest(accountId: number, to?: string): Promise<void>;
 }
 
+/** Per-client recurring invoice templates, their run history and the manual "generate now". */
+export interface RecurringPort {
+	listRecurring(accountId: number, clientId?: number): Promise<RecurringInvoice[]>;
+	createRecurring(accountId: number, recurring: RecurringInvoice): Promise<RecurringInvoice>;
+	updateRecurring(accountId: number, recurring: RecurringInvoice): Promise<RecurringInvoice>;
+	deleteRecurring(accountId: number, id: number): Promise<void>;
+	setRecurringActive(accountId: number, id: number, active: boolean): Promise<RecurringInvoice>;
+	setRecurringAutoSend(accountId: number, id: number, autoSend: boolean): Promise<RecurringInvoice>;
+	listRecurringRuns(accountId: number, id: number): Promise<RecurringRun[]>;
+	generateRecurring(accountId: number, id: number): Promise<GenerateResult>;
+}
+
 /** Hands files to the user (browser downloads, new tabs). */
 export interface DocumentPort {
 	saveFile(fileName: string, data: Blob): void;
@@ -241,4 +256,5 @@ export type Api = ConnectionPort &
 	BankPort &
 	AttachmentPort &
 	SettingsPort &
-	SmtpPort;
+	SmtpPort &
+	RecurringPort;

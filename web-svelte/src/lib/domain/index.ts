@@ -11,6 +11,7 @@ export * from './format';
 export * from './invoice';
 export * from './locale';
 export * from './money';
+export * from './recurring';
 export * from './settings';
 export * from './smtp';
 export * from './tax';

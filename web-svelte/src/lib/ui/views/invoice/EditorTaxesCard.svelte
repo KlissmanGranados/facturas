@@ -2,11 +2,15 @@
 	import { money, percent, subtotal, taxAmount, toInvoiceTax, type Tax } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
+	import type { EditorState } from '#lib/ui/editor.svelte';
 	import { paths } from '#lib/ui/paths';
 	import { editorDocument, taxChoices, toggleTax } from './rules';
 
+	/** The editor to bind to; the invoice editor when omitted (the recurring template form passes its own). */
+	let { editor: given }: { editor?: EditorState } = $props();
+
 	const store = app();
-	const editor = $derived(store.editor);
+	const editor = $derived(given ?? store.editor);
 	const symbol = $derived(editor.invoice.currencySymbol);
 	const base = $derived(subtotal(editorDocument(editor.invoice, editor.items)));
 	const choices = $derived(taxChoices(store.taxes, editor.invoice.taxes));

@@ -2,11 +2,15 @@
 	import { money, percent, subtotal, taxesTotal, toInvoiceWithholding, hasSubtrahend, subtrahendConvertible, withholdingAmount, type Withholding } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
+	import type { EditorState } from '#lib/ui/editor.svelte';
 	import { paths } from '#lib/ui/paths';
 	import { editorDocument, toggleWithholding, withholdingChoices } from './rules';
 
+	/** The editor to bind to; the invoice editor when omitted (the recurring template form passes its own). */
+	let { editor: given }: { editor?: EditorState } = $props();
+
 	const store = app();
-	const editor = $derived(store.editor);
+	const editor = $derived(given ?? store.editor);
 	const symbol = $derived(editor.invoice.currencySymbol);
 	const draft = $derived(editorDocument(editor.invoice, editor.items));
 	const base = $derived(subtotal(draft));
