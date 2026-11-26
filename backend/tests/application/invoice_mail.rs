@@ -353,3 +353,119 @@ async fn the_smtp_password_never_reaches_the_stored_error_or_the_returned_failur
     assert!(!stored.contains(PASSWORD), "{stored}");
     assert!(stored.contains("535"));
 }
+
+/// A mailer that takes a while (it yields while "talking" to the server), so
+/// two sends of one invoice overlap.
+struct SlowFactory {
+    sent: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+struct SlowMailer {
+    sent: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait]
+impl Mailer for SlowMailer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    async fn send(&self, _message: EmailMessage) -> DomainResult<()> {
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+impl MailerFactory for SlowFactory {
+    fn build(&self, _smtp: &AccountSmtp, _password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
+        Ok(Arc::new(SlowMailer {
+            sent: self.sent.clone(),
+        }))
+    }
+}
+
+async fn slow_world() -> (
+    facturas_backend::application::Services,
+    facturas_backend::domain::user::User,
+    i64,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let memory = Memory::default();
+    let cipher = SecretCipher::new(Some([9; 32]));
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let services = memory.services_with(
+        Arc::new(OwnSmtp {
+            sealed: cipher.seal(PASSWORD.as_bytes()).unwrap(),
+        }),
+        Arc::new(cipher),
+        Arc::new(SlowFactory { sent: sent.clone() }),
+    );
+    let owner = memory.add_user("owner", facturas_backend::domain::user::Role::User);
+    let mut input = client_input("Acme", "J-1");
+    input.billing_email = "billing@acme.test".into();
+    let client = services
+        .clients
+        .create(&owner, owner.id, &input)
+        .await
+        .unwrap();
+    let id = services
+        .invoices
+        .create(&owner, owner.id, invoice_input("000001", client.id))
+        .await
+        .unwrap()
+        .invoice
+        .id;
+    (services, owner, id, sent)
+}
+
+#[tokio::test]
+async fn two_concurrent_sends_of_one_invoice_send_it_only_once() {
+    let (services, owner, id, sent) = slow_world().await;
+    let (first, second) = tokio::join!(
+        services.invoice_mail.send(&owner, owner.id, id),
+        services.invoice_mail.send(&owner, owner.id, id),
+    );
+    let mut results = [first, second];
+    results.sort_by_key(|result| result.is_err());
+    assert!(results[0].is_ok(), "{:?}", results[0]);
+    assert_eq!(
+        results[1].as_ref().unwrap_err().code,
+        ErrorCode::InvoiceEmailInProgress
+    );
+    assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_manual_and_an_automatic_send_do_not_overlap_either() {
+    let (services, owner, id, sent) = slow_world().await;
+    let (manual, automatic) = tokio::join!(
+        services.invoice_mail.send(&owner, owner.id, id),
+        services.invoice_mail.send_automatic(owner.id, id),
+    );
+    assert_eq!(
+        [manual.is_ok(), automatic.is_ok()]
+            .iter()
+            .filter(|ok| **ok)
+            .count(),
+        1
+    );
+    assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_send_that_fails_before_recording_releases_its_claim() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    w.memory.turn_mailer_off();
+    for _ in 0..2 {
+        // Unavailable mail records nothing; the claim must not linger and
+        // turn the retry into "in progress".
+        assert_eq!(
+            code(w.services.invoice_mail.send(&w.owner, w.owner.id, id).await),
+            ErrorCode::SmtpNotConfigured
+        );
+    }
+}

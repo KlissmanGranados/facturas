@@ -92,12 +92,12 @@ async fn an_empty_or_omitted_password_keeps_the_stored_one() {
     let before = stored_password(&app, id).await;
     for password in [None, Some("")] {
         let mut change = body(password);
-        change["host"] = json!("smtp.other.com");
+        change["from_name"] = json!("Ana Maria");
         let put = app
             .send(Method::PUT, &path(id), Some(&token), None, Some(change))
             .await;
         assert_eq!(put.status, StatusCode::OK, "{:?}", put.json());
-        assert_eq!(put.json()["host"], "smtp.other.com");
+        assert_eq!(put.json()["from_name"], "Ana Maria");
         assert_eq!(put.json()["password_set"], true);
         assert_eq!(stored_password(&app, id).await, before);
     }
@@ -350,4 +350,147 @@ async fn system_mail_keeps_using_the_server_smtp() {
         "the verification code uses the env SMTP"
     );
     assert_eq!(app.account_mailer.count(), 0);
+}
+
+#[tokio::test]
+async fn changing_the_host_or_username_without_a_password_is_422_and_saves_nothing() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    app.send(
+        Method::PUT,
+        &path(id),
+        Some(&token),
+        None,
+        Some(body(Some(PASSWORD_PLAIN))),
+    )
+    .await;
+    let before = stored_password(&app, id).await;
+    for (field, value) in [("host", "smtp.other.com"), ("username", "bob@example.com")] {
+        for password in [None, Some("")] {
+            let mut change = body(password);
+            change[field] = json!(value);
+            let put = app
+                .send(Method::PUT, &path(id), Some(&token), None, Some(change))
+                .await;
+            assert_eq!(put.status, StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+            assert_eq!(put.code(), "smtp.password_required");
+        }
+    }
+    let get = app
+        .send(Method::GET, &path(id), Some(&token), None, None)
+        .await;
+    assert_eq!(get.json()["host"], "smtp.example.com");
+    assert_eq!(stored_password(&app, id).await, before);
+    let mut moved = body(Some("another-password"));
+    moved["host"] = json!("smtp.other.com");
+    let put = app
+        .send(Method::PUT, &path(id), Some(&token), None, Some(moved))
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{:?}", put.json());
+}
+
+#[tokio::test]
+async fn internal_hosts_are_422_unless_the_flag_allows_them() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    app.resolver.set("smtp.internal.test", &["10.1.2.3"]);
+    for host in ["127.0.0.1", "10.0.0.5", "::1", "smtp.internal.test"] {
+        let mut bad = body(Some(PASSWORD_PLAIN));
+        bad["host"] = json!(host);
+        let reply = app
+            .send(Method::PUT, &path(id), Some(&token), None, Some(bad))
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{host}");
+        assert_eq!(reply.code(), "smtp.host_not_allowed");
+        assert!(reply.message().contains(host), "{}", reply.message());
+    }
+    let mut public = body(Some(PASSWORD_PLAIN));
+    public["host"] = json!("8.8.8.8");
+    let ok = app
+        .send(Method::PUT, &path(id), Some(&token), None, Some(public))
+        .await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
+
+    let Some(open) = app_with(AppOptions {
+        allow_private_smtp_hosts: true,
+        ..AppOptions::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let (id, token) = owner(&open).await;
+    let mut private = body(Some(PASSWORD_PLAIN));
+    private["host"] = json!("127.0.0.1");
+    let ok = open
+        .send(Method::PUT, &path(id), Some(&token), None, Some(private))
+        .await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
+}
+
+#[tokio::test]
+async fn a_host_that_turns_internal_is_refused_when_testing() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    app.resolver.set("smtp.example.com", &["93.184.216.34"]);
+    app.send(
+        Method::PUT,
+        &path(id),
+        Some(&token),
+        None,
+        Some(body(Some(PASSWORD_PLAIN))),
+    )
+    .await;
+    app.resolver.set("smtp.example.com", &["127.0.0.1"]);
+    let reply = app
+        .send(
+            Method::POST,
+            &format!("{}/test", path(id)),
+            Some(&token),
+            None,
+            Some(json!({ "to": "x@example.com" })),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reply.code(), "smtp.host_not_allowed");
+    assert_eq!(app.account_mailer.count(), 0);
+}
+
+#[tokio::test]
+async fn the_test_email_answers_429_after_five_attempts_in_the_window() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    app.send(
+        Method::PUT,
+        &path(id),
+        Some(&token),
+        None,
+        Some(body(Some(PASSWORD_PLAIN))),
+    )
+    .await;
+    let test_path = format!("{}/test", path(id));
+    for _ in 0..5 {
+        let reply = app
+            .send(
+                Method::POST,
+                &test_path,
+                Some(&token),
+                None,
+                Some(json!({ "to": "x@example.com" })),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.json());
+    }
+    let limited = app
+        .send(
+            Method::POST,
+            &test_path,
+            Some(&token),
+            None,
+            Some(json!({ "to": "x@example.com" })),
+        )
+        .await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(limited.code(), "auth.rate_limited");
+    assert_eq!(app.account_mailer.count(), 5);
 }

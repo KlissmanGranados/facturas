@@ -6,7 +6,7 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
 use std::sync::Arc;
 
-use crate::application::ports::{EmailMessage, Mailer, MailerFactory};
+use crate::application::ports::{EmailMessage, HostResolver, Mailer, MailerFactory};
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::smtp::AccountSmtp;
 
@@ -126,6 +126,21 @@ impl Mailer for UnavailableMailer {
 
     async fn send(&self, _message: EmailMessage) -> DomainResult<()> {
         Err(ErrorCode::MfaEmailUnavailable.into())
+    }
+}
+
+const RESOLVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Resolves names with the system resolver (the one the SMTP client uses).
+pub struct SystemHostResolver;
+
+#[async_trait]
+impl HostResolver for SystemHostResolver {
+    async fn resolve(&self, host: &str) -> Vec<std::net::IpAddr> {
+        match tokio::time::timeout(RESOLVE_TIMEOUT, tokio::net::lookup_host((host, 0))).await {
+            Ok(Ok(addresses)) => addresses.map(|address| address.ip()).collect(),
+            _ => Vec::new(),
+        }
     }
 }
 

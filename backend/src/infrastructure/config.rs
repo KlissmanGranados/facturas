@@ -43,6 +43,7 @@ pub const ENV_SMTP_USERNAME: &str = "SMTP_USERNAME";
 pub const ENV_SMTP_PASSWORD: &str = "SMTP_PASSWORD";
 pub const ENV_SMTP_FROM: &str = "SMTP_FROM";
 pub const ENV_SMTP_TLS: &str = "SMTP_TLS";
+pub const ENV_SMTP_ALLOW_PRIVATE_HOSTS: &str = "SMTP_ALLOW_PRIVATE_HOSTS";
 pub const ENV_ADMIN_USERNAME: &str = "ADMIN_USERNAME";
 pub const ENV_ADMIN_PASSWORD: &str = "ADMIN_PASSWORD";
 pub const ENV_ADMIN_DISPLAY_NAME: &str = "ADMIN_DISPLAY_NAME";
@@ -106,6 +107,8 @@ pub struct Config {
     pub admin: Option<AdminBootstrap>,
     pub mfa_encryption_key: Option<[u8; KEY_BYTES]>,
     pub smtp: Option<SmtpConfig>,
+    /// Accounts may point their own SMTP at private/loopback addresses.
+    pub smtp_allow_private_hosts: bool,
 }
 
 impl std::fmt::Debug for Config {
@@ -141,6 +144,7 @@ impl std::fmt::Debug for Config {
                 &self.mfa_encryption_key.map(|_| REDACTED),
             )
             .field("smtp", &self.smtp)
+            .field("smtp_allow_private_hosts", &self.smtp_allow_private_hosts)
             .finish()
     }
 }
@@ -194,6 +198,7 @@ impl Config {
         };
         let refresh_cookie_secure = flag(ENV_REFRESH_COOKIE_SECURE, true)?;
         let trust_proxy_headers = flag(ENV_TRUST_PROXY_HEADERS, false)?;
+        let smtp_allow_private_hosts = flag(ENV_SMTP_ALLOW_PRIVATE_HOSTS, false)?;
         let backup_timeout_minutes = match get(ENV_BACKUP_TIMEOUT_MINUTES) {
             Some(value) => value
                 .parse::<u64>()
@@ -333,6 +338,7 @@ impl Config {
             admin,
             mfa_encryption_key,
             smtp,
+            smtp_allow_private_hosts,
         })
     }
 }
@@ -537,6 +543,22 @@ mod tests {
         assert_eq!(
             with((ENV_TRUST_PROXY_HEADERS, "maybe")).unwrap_err(),
             ConfigError::Invalid(ENV_TRUST_PROXY_HEADERS)
+        );
+    }
+
+    #[test]
+    fn private_smtp_hosts_are_refused_unless_the_flag_allows_them() {
+        let base = [(ENV_DATABASE_URL, "x"), (ENV_JWT_SECRET, SECRET)];
+        let with = |extra: &[(&str, &str)]| Config::from_map(&vars(&[&base[..], extra].concat()));
+        assert!(!with(&[]).unwrap().smtp_allow_private_hosts);
+        assert!(
+            with(&[(ENV_SMTP_ALLOW_PRIVATE_HOSTS, "true")])
+                .unwrap()
+                .smtp_allow_private_hosts
+        );
+        assert_eq!(
+            with(&[(ENV_SMTP_ALLOW_PRIVATE_HOSTS, "maybe")]).unwrap_err(),
+            ConfigError::Invalid(ENV_SMTP_ALLOW_PRIVATE_HOSTS)
         );
     }
 

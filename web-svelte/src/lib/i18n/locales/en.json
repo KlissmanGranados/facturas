@@ -337,6 +337,7 @@
   "smtp.tls_starttls": "STARTTLS (587)",
   "smtp.tls_tls": "SSL/TLS (465)",
   "smtp.tls_none": "None (25)",
+  "smtp.tls_none_warning": "Without encryption the password and the invoices travel unencrypted over the network and can be read by third parties. Use STARTTLS or SSL/TLS unless the server is on a trusted network.",
   "smtp.username": "Username",
   "smtp.password": "Password",
   "smtp.password_saved": "••••• (saved)",

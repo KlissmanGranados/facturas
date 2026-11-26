@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { applySmtpPreset, detectSmtpProvider, emptySmtp, isSmtpValid, sameSmtp } from './smtp';
+import {
+	applySmtpPreset,
+	detectSmtpProvider,
+	emptySmtp,
+	isSmtpValid,
+	sameSmtp,
+	sendsPasswordUnencrypted
+} from './smtp';
 
 const valid = { ...emptySmtp(), host: 'smtp.example.com', fromEmail: 'ana@example.com' };
 
@@ -38,5 +45,13 @@ describe('smtp validation', () => {
 	it('compares settings ignoring password_set', () => {
 		expect(sameSmtp(valid, { ...valid, passwordSet: true })).toBe(true);
 		expect(sameSmtp(valid, { ...valid, enabled: true })).toBe(false);
+	});
+});
+
+describe('unencrypted passwords', () => {
+	it('warns only when the encryption mode is none', () => {
+		expect(sendsPasswordUnencrypted({ ...valid, tls: 'none' })).toBe(true);
+		expect(sendsPasswordUnencrypted({ ...valid, tls: 'starttls' })).toBe(false);
+		expect(sendsPasswordUnencrypted({ ...valid, tls: 'tls' })).toBe(false);
 	});
 });

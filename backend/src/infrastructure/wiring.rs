@@ -4,13 +4,13 @@ use sqlx::PgPool;
 
 use crate::application::backups::BackupWorker;
 use crate::application::ports::{
-    BackupArchiver, BackupFiles, BackupQueue, ExportArchiver, ExportQueue, FileStorage, Mailer,
-    MailerFactory, PdfTextExtractor, RateProvider,
+    BackupArchiver, BackupFiles, BackupQueue, ExportArchiver, ExportQueue, FileStorage,
+    HostResolver, Mailer, MailerFactory, PdfTextExtractor, RateProvider,
 };
 use crate::application::{Ports, Services};
 
 use super::exchange_rates::SystemClock;
-use super::mail::SmtpMailerFactory;
+use super::mail::{SmtpMailerFactory, SystemHostResolver};
 use super::pdf::PdfInvoiceRenderer;
 use super::postgres::PostgresRepositories;
 use super::security::argon::Argon2Hasher;
@@ -24,6 +24,10 @@ pub struct SecurityOptions {
     pub mfa_key: Option<[u8; KEY_BYTES]>,
     /// Builds the per-account mailers; the server one in production.
     pub mailer_factory: Arc<dyn MailerFactory>,
+    /// Resolves account SMTP hosts to check where they point.
+    pub host_resolver: Arc<dyn HostResolver>,
+    /// `SMTP_ALLOW_PRIVATE_HOSTS`: account SMTP hosts may be internal.
+    pub allow_private_smtp_hosts: bool,
 }
 
 impl SecurityOptions {
@@ -32,6 +36,8 @@ impl SecurityOptions {
             mailer,
             mfa_key,
             mailer_factory: Arc::new(SmtpMailerFactory),
+            host_resolver: Arc::new(SystemHostResolver),
+            allow_private_smtp_hosts: false,
         }
     }
 }
@@ -85,6 +91,8 @@ pub fn postgres_services(
         account_smtp: repositories.account_smtp,
         secrets: Arc::new(SecretCipher::new(security.mfa_key)),
         mailer_factory: security.mailer_factory,
+        host_resolver: security.host_resolver,
+        allow_private_smtp_hosts: security.allow_private_smtp_hosts,
         invoice_renderer: Arc::new(PdfInvoiceRenderer),
         storage,
         exports: repositories.exports,

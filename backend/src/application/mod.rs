@@ -41,10 +41,10 @@ use ports::{
     AccountSmtpRepository, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
     BackupRepository, BankAccountRepository, ClientRepository, Clock, EmailCodeRepository,
     ExchangeRateRepository, ExportArchiver, ExportQueue, ExportRepository, FileStorage,
-    GrantRepository, InvoiceRenderer, InvoiceRepository, Mailer, MailerFactory, PasswordHasher,
-    PdfTextExtractor, RateLimiter, RateProvider, ReconciliationRepository, SecretSealer,
-    SecurityRepository, SessionRepository, SettingsRepository, StatementRepository, TaxRepository,
-    TokenService, TotpEngine, UserRepository, WithholdingRepository,
+    GrantRepository, HostResolver, InvoiceRenderer, InvoiceRepository, Mailer, MailerFactory,
+    PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider, ReconciliationRepository,
+    SecretSealer, SecurityRepository, SessionRepository, SettingsRepository, StatementRepository,
+    TaxRepository, TokenService, TotpEngine, UserRepository, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
 use settings::SettingsService;
@@ -68,6 +68,9 @@ pub struct Ports {
     pub account_smtp: Arc<dyn AccountSmtpRepository>,
     pub secrets: Arc<dyn SecretSealer>,
     pub mailer_factory: Arc<dyn MailerFactory>,
+    pub host_resolver: Arc<dyn HostResolver>,
+    /// Lets account SMTP hosts resolve to private or loopback addresses.
+    pub allow_private_smtp_hosts: bool,
     pub invoice_renderer: Arc<dyn InvoiceRenderer>,
     pub storage: Arc<dyn FileStorage>,
     pub exports: Arc<dyn ExportRepository>,
@@ -151,6 +154,9 @@ impl Services {
             ports.secrets.clone(),
             ports.mailer_factory.clone(),
             ports.mailer.clone(),
+            ports.host_resolver.clone(),
+            ports.allow_private_smtp_hosts,
+            ports.rate_limiter.clone(),
         ));
         Self {
             invoice_mail: InvoiceMailService::new(

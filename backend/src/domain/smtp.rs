@@ -1,3 +1,5 @@
+use std::net::IpAddr;
+
 use super::client::is_plausible_email;
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 
@@ -42,6 +44,43 @@ impl SmtpTls {
             Self::None => PORT_PLAIN,
         }
     }
+}
+
+/// Whether an address must not be reached with an account's SMTP settings:
+/// loopback, private (RFC 1918, shared 100.64/10, unique-local fc00::/7),
+/// link-local, unspecified, broadcast and multicast ranges.
+pub fn is_restricted_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [first, second, ..] = ip.octets();
+            ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_broadcast()
+                || ip.is_multicast()
+                || (first == 100 && (64..=127).contains(&second))
+        }
+        IpAddr::V6(ip) => {
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return is_restricted_ip(IpAddr::V4(mapped));
+            }
+            let first = ip.segments()[0];
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || first & 0xfe00 == 0xfc00
+                || first & 0xffc0 == 0xfe80
+        }
+    }
+}
+
+/// The IP a host spells out, if it is a literal (`[::1]` included).
+pub fn ip_literal(host: &str) -> Option<IpAddr> {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse()
+        .ok()
 }
 
 /// An account's outgoing mail settings as the API shows them: the password
@@ -224,6 +263,48 @@ mod tests {
             code(|v| v.from_email = "nope".into()),
             ErrorCode::SmtpFromInvalid
         );
+    }
+
+    #[test]
+    fn internal_addresses_are_restricted_and_public_ones_are_not() {
+        for ip in [
+            "127.0.0.1",
+            "10.0.0.5",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "255.255.255.255",
+            "224.0.0.1",
+            "100.64.0.1",
+            "::1",
+            "::",
+            "fc00::1",
+            "fd12::1",
+            "fe80::1",
+            "ff02::1",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(is_restricted_ip(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "8.8.8.8",
+            "93.184.216.34",
+            "172.32.0.1",
+            "100.128.0.1",
+            "2001:4860:4860::8888",
+            "::ffff:8.8.8.8",
+        ] {
+            assert!(!is_restricted_ip(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[test]
+    fn literals_are_recognised_with_or_without_brackets() {
+        assert_eq!(ip_literal("[::1]"), Some("::1".parse().unwrap()));
+        assert_eq!(ip_literal("10.0.0.5"), Some("10.0.0.5".parse().unwrap()));
+        assert_eq!(ip_literal("smtp.example.com"), None);
     }
 
     #[test]

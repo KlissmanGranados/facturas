@@ -245,3 +245,119 @@ async fn a_reader_cannot_send() {
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert_eq!(app.mailer.count(), 0);
 }
+
+async fn claim_column(app: &TestApp, invoice: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    sqlx::query("SELECT email_sending_until FROM invoices WHERE id = $1")
+        .bind(invoice["id"].as_i64().unwrap())
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+        .get("email_sending_until")
+}
+
+#[tokio::test]
+async fn a_live_claim_blocks_the_send_with_409_and_a_lapsed_one_does_not() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    let id = invoice["id"].as_i64().unwrap();
+    sqlx::query(
+        "UPDATE invoices SET email_sending_until = now() + interval '2 minutes' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let blocked = app
+        .send(
+            Method::POST,
+            &email_path(&s, &invoice),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(blocked.status, StatusCode::CONFLICT, "{:?}", blocked.json());
+    assert_eq!(blocked.code(), "invoice.email_in_progress");
+    assert_eq!(app.mailer.count(), 0);
+
+    sqlx::query(
+        "UPDATE invoices SET email_sending_until = now() - interval '1 minute' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let sent = app
+        .send(
+            Method::POST,
+            &email_path(&s, &invoice),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::OK, "{:?}", sent.json());
+    assert_eq!(app.mailer.count(), 1);
+    assert_eq!(
+        claim_column(&app, &invoice).await,
+        None,
+        "the claim is released"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_send_releases_the_claim_so_a_retry_works() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    app.mailer.fail_with("550 mailbox unavailable");
+    let failed = app
+        .send(
+            Method::POST,
+            &email_path(&s, &invoice),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(failed.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(claim_column(&app, &invoice).await, None);
+    app.mailer.recover();
+    let retry = app
+        .send(
+            Method::POST,
+            &email_path(&s, &invoice),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(retry.status, StatusCode::OK, "{:?}", retry.json());
+}
+
+#[tokio::test]
+async fn only_one_of_two_simultaneous_claims_wins() {
+    use facturas_backend::application::ports::InvoiceRepository;
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    let id = invoice["id"].as_i64().unwrap();
+    let repository = facturas_backend::infrastructure::postgres::invoices::PgInvoiceRepository::new(
+        app.pool.clone(),
+    );
+    let now = chrono::Utc::now();
+    let until = now + chrono::Duration::minutes(2);
+    let attempts = futures_util::future::join_all(
+        (0..8).map(|_| repository.claim_email(s.id, id, now, until)),
+    )
+    .await;
+    let won = attempts
+        .into_iter()
+        .filter(|claim| *claim.as_ref().unwrap())
+        .count();
+    assert_eq!(won, 1);
+}

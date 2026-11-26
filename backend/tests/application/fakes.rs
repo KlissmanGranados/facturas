@@ -9,12 +9,12 @@ use facturas_backend::application::ports::{
     AccountSmtpRepository, ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles,
     BackupQueue, BackupRepository, BankAccountRepository, ClientRepository, EmailCodeRepository,
     EmailMessage, ExchangeRateRepository, ExportArchiver, ExportBundle, ExportQueue,
-    ExportRepository, FileStorage, GrantRepository, InvoiceRepository, InvoiceView, IssuedToken,
-    LinkCheck, Mailer, MailerFactory, MfaTokenClaims, NewEmailCode, NewSession, NewUserRecord,
-    PasswordHasher, PdfTextExtractor, RateProvider, ReconciliationRepository, SecretSealer,
-    SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository, StatementRepository,
-    StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService, UploadSource,
-    UserCredentials, UserRepository, WithholdingRepository,
+    ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRepository, InvoiceView,
+    IssuedToken, LinkCheck, Mailer, MailerFactory, MfaTokenClaims, NewEmailCode, NewSession,
+    NewUserRecord, PasswordHasher, PdfTextExtractor, RateProvider, ReconciliationRepository,
+    SecretSealer, SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository,
+    StatementRepository, StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService,
+    UploadSource, UserCredentials, UserRepository, WithholdingRepository,
 };
 use facturas_backend::application::{Ports, Services};
 use facturas_backend::domain::access::Grant;
@@ -48,6 +48,34 @@ use facturas_backend::infrastructure::pdf::PdfInvoiceRenderer;
 use facturas_backend::infrastructure::security::cipher::SecretCipher;
 use facturas_backend::infrastructure::security::rate_limit::InMemoryRateLimiter;
 use facturas_backend::infrastructure::security::totp::Aes256GcmTotp;
+
+/// Resolves only the names it was told about; any other name is unresolvable.
+#[derive(Default)]
+pub struct FakeResolver {
+    hosts: Mutex<HashMap<String, Vec<std::net::IpAddr>>>,
+}
+
+impl FakeResolver {
+    /// Changes what `host` resolves to (DNS can change between two calls).
+    pub fn set(&self, host: &str, ips: &[&str]) {
+        self.hosts.lock().unwrap().insert(
+            host.to_string(),
+            ips.iter().map(|ip| ip.parse().unwrap()).collect(),
+        );
+    }
+}
+
+#[async_trait]
+impl HostResolver for FakeResolver {
+    async fn resolve(&self, host: &str) -> Vec<std::net::IpAddr> {
+        self.hosts
+            .lock()
+            .unwrap()
+            .get(host)
+            .cloned()
+            .unwrap_or_default()
+    }
+}
 
 /// A rate source that never answers: these tests do not use exchange rates.
 pub struct NoRates;
@@ -272,6 +300,8 @@ struct State {
     /// Failures for the next mail sends.
     mail_failures: Vec<Failure>,
     emails: HashMap<(i64, i64), InvoiceEmail>,
+    /// Invoice => when its email claim lapses.
+    claims: HashMap<(i64, i64), DateTime<Utc>>,
     grants: Vec<(i64, i64, DateTime<Utc>)>,
     clients: Vec<(i64, Client)>,
     taxes: Vec<(i64, Tax)>,
@@ -315,6 +345,23 @@ impl Memory {
         secrets: Arc<dyn SecretSealer>,
         mailer_factory: Arc<dyn MailerFactory>,
     ) -> Services {
+        self.services_with_hosts(
+            account_smtp,
+            secrets,
+            mailer_factory,
+            Arc::new(FakeResolver::default()),
+            false,
+        )
+    }
+
+    pub fn services_with_hosts(
+        &self,
+        account_smtp: Arc<dyn AccountSmtpRepository>,
+        secrets: Arc<dyn SecretSealer>,
+        mailer_factory: Arc<dyn MailerFactory>,
+        host_resolver: Arc<dyn HostResolver>,
+        allow_private_smtp_hosts: bool,
+    ) -> Services {
         let shared = Arc::new(self.clone());
         let backups = FakeBackups::default();
         Services::new(Ports {
@@ -329,6 +376,8 @@ impl Memory {
             account_smtp,
             secrets,
             mailer_factory,
+            host_resolver,
+            allow_private_smtp_hosts,
             invoice_renderer: Arc::new(PdfInvoiceRenderer),
             storage: shared.clone(),
             exports: shared.clone(),
@@ -1146,7 +1195,40 @@ impl InvoiceRepository for Memory {
             return Ok(false);
         }
         state.emails.insert((owner_id, id), email.clone());
+        state.claims.remove(&(owner_id, id));
         Ok(true)
+    }
+
+    async fn claim_email(
+        &self,
+        owner_id: i64,
+        id: i64,
+        now: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        if !state
+            .invoices
+            .iter()
+            .any(|(o, i)| *o == owner_id && i.id == id)
+            || state
+                .emails
+                .get(&(owner_id, id))
+                .is_some_and(|stored| stored.emailed_at.is_some())
+            || state
+                .claims
+                .get(&(owner_id, id))
+                .is_some_and(|lapses| *lapses >= now)
+        {
+            return Ok(false);
+        }
+        state.claims.insert((owner_id, id), until);
+        Ok(true)
+    }
+
+    async fn release_email_claim(&self, owner_id: i64, id: i64) -> DomainResult<()> {
+        self.state.lock().unwrap().claims.remove(&(owner_id, id));
+        Ok(())
     }
 
     async fn list(&self, owner_id: i64, filter: &InvoiceFilter) -> DomainResult<Vec<InvoiceView>> {

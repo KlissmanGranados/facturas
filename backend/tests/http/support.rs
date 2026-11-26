@@ -15,8 +15,8 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use facturas_backend::application::Services;
 use facturas_backend::application::ports::{
-    ArchiveSummary, BackupArchiver, EmailMessage, Mailer, MailerFactory, NewUserRecord,
-    PasswordHasher, PdfTextExtractor, RateProvider, UserRepository,
+    ArchiveSummary, BackupArchiver, EmailMessage, HostResolver, Mailer, MailerFactory,
+    NewUserRecord, PasswordHasher, PdfTextExtractor, RateProvider, UserRepository,
 };
 use facturas_backend::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use facturas_backend::domain::exchange_rate::{RateError, RateQuote};
@@ -90,6 +90,34 @@ pub struct FakeMailer {
     failure: Mutex<Option<String>>,
 }
 
+/// Resolves only the names it was told about; any other name is unresolvable.
+#[derive(Default)]
+pub struct FakeResolver {
+    hosts: Mutex<std::collections::HashMap<String, Vec<std::net::IpAddr>>>,
+}
+
+impl FakeResolver {
+    /// Changes what `host` resolves to (DNS can change between two calls).
+    pub fn set(&self, host: &str, ips: &[&str]) {
+        self.hosts.lock().unwrap().insert(
+            host.to_string(),
+            ips.iter().map(|ip| ip.parse().unwrap()).collect(),
+        );
+    }
+}
+
+#[async_trait]
+impl HostResolver for FakeResolver {
+    async fn resolve(&self, host: &str) -> Vec<std::net::IpAddr> {
+        self.hosts
+            .lock()
+            .unwrap()
+            .get(host)
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
 /// Builds the per-account mailers: every one is the same `FakeMailer`, and
 /// each build is recorded with the password it was given.
 pub struct FakeFactory {
@@ -119,6 +147,11 @@ impl FakeMailer {
     /// Makes every later send fail the way an SMTP server refusal does.
     pub fn fail_with(&self, reason: &str) {
         *self.failure.lock().unwrap() = Some(reason.to_string());
+    }
+
+    /// Stops failing: later sends succeed again.
+    pub fn recover(&self) {
+        *self.failure.lock().unwrap() = None;
     }
 
     pub fn messages(&self) -> Vec<EmailMessage> {
@@ -173,6 +206,8 @@ pub struct AppOptions {
     pub trust_proxy_headers: bool,
     pub mailer: bool,
     pub mfa_key: bool,
+    /// `SMTP_ALLOW_PRIVATE_HOSTS`.
+    pub allow_private_smtp_hosts: bool,
 }
 
 impl Default for AppOptions {
@@ -181,6 +216,7 @@ impl Default for AppOptions {
             trust_proxy_headers: false,
             mailer: true,
             mfa_key: true,
+            allow_private_smtp_hosts: false,
         }
     }
 }
@@ -248,6 +284,8 @@ pub struct TestApp {
     /// What the per-account mailers send (and the builds they were given).
     pub account_mailer: Arc<FakeMailer>,
     pub factory: Arc<FakeFactory>,
+    /// What account SMTP hosts resolve to (unlisted names do not resolve).
+    pub resolver: Arc<FakeResolver>,
     pub router: Router,
     pub pool: PgPool,
     /// No background worker runs in tests: they drive it with `run_once`.
@@ -304,6 +342,7 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
     let trust_proxy_headers = options.trust_proxy_headers;
     let mailer = Arc::new(FakeMailer::new(options.mailer));
     let account_mailer = Arc::new(FakeMailer::new(true));
+    let resolver = Arc::new(FakeResolver::default());
     let factory = Arc::new(FakeFactory {
         mailer: account_mailer.clone(),
         built: Mutex::new(Vec::new()),
@@ -358,6 +397,8 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
                 mailer: mailer.clone(),
                 mfa_key: options.mfa_key.then_some(MFA_KEY),
                 mailer_factory: factory.clone(),
+                host_resolver: resolver.clone(),
+                allow_private_smtp_hosts: options.allow_private_smtp_hosts,
             },
         )
         .expect("services"),
@@ -377,6 +418,7 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
         mailer,
         account_mailer,
         factory,
+        resolver,
         router: router(state, &["http://localhost:8081".to_string()]),
         pool,
         services,

@@ -2,11 +2,17 @@ use std::sync::Arc;
 
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::mfa::normalize_email;
-use crate::domain::smtp::{AccountSmtp, AccountSmtpInput, StoredAccountSmtp};
+use crate::domain::smtp::{
+    AccountSmtp, AccountSmtpInput, StoredAccountSmtp, ip_literal, is_restricted_ip,
+};
 use crate::domain::user::User;
 
 use super::access::AccessService;
-use super::ports::{AccountSmtpRepository, EmailMessage, Mailer, MailerFactory, SecretSealer};
+use super::auth::rate_limited;
+use super::ports::{
+    AccountSmtpRepository, EmailMessage, HostResolver, Mailer, MailerFactory, RateLimiter,
+    RateScope, SecretSealer,
+};
 
 const TEST_SUBJECT: &str = "Facturador: SMTP test / prueba de correo";
 const TEST_BODY: &str = "This account can send email through this SMTP server.\n\
@@ -20,15 +26,22 @@ pub struct SmtpService {
     factory: Arc<dyn MailerFactory>,
     /// The server's own SMTP (environment): system mail and the fallback.
     server_mailer: Arc<dyn Mailer>,
+    resolver: Arc<dyn HostResolver>,
+    allow_private_hosts: bool,
+    limiter: Arc<dyn RateLimiter>,
 }
 
 impl SmtpService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         access: Arc<AccessService>,
         repository: Arc<dyn AccountSmtpRepository>,
         secrets: Arc<dyn SecretSealer>,
         factory: Arc<dyn MailerFactory>,
         server_mailer: Arc<dyn Mailer>,
+        resolver: Arc<dyn HostResolver>,
+        allow_private_hosts: bool,
+        limiter: Arc<dyn RateLimiter>,
     ) -> Self {
         Self {
             access,
@@ -36,6 +49,9 @@ impl SmtpService {
             secrets,
             factory,
             server_mailer,
+            resolver,
+            allow_private_hosts,
+            limiter,
         }
     }
 
@@ -57,7 +73,18 @@ impl SmtpService {
     ) -> DomainResult<AccountSmtp> {
         self.access.require_owner(actor, account_id).await?;
         let mut prepared = input.prepare()?;
+        self.ensure_host_allowed(&prepared.smtp.host).await?;
         let current = self.repository.find(account_id).await?;
+        if prepared.new_password.is_none()
+            && let Some(stored) = &current
+            && stored.sealed_password.is_some()
+            && (!stored.smtp.host.eq_ignore_ascii_case(&prepared.smtp.host)
+                || stored.smtp.username != prepared.smtp.username)
+        {
+            // The stored password was given to another server or user: it
+            // must not travel to the new one without being typed again.
+            return Err(ErrorCode::SmtpPasswordRequired.into());
+        }
         let sealed_password = match &prepared.new_password {
             Some(password) => {
                 if !self.secrets.available() {
@@ -90,11 +117,19 @@ impl SmtpService {
         to: Option<&str>,
     ) -> DomainResult<()> {
         self.access.require_owner(actor, account_id).await?;
+        let key = account_id.to_string();
+        self.limiter
+            .check(RateScope::SmtpTest, &key)
+            .map_err(rate_limited)?;
+        // Every attempt counts, whatever its outcome: a test email is an
+        // outbound connection the account owner chooses the target of.
+        self.limiter.record_failure(RateScope::SmtpTest, &key);
         let stored = self
             .repository
             .find(account_id)
             .await?
             .ok_or_else(|| Failure::new(ErrorCode::SmtpNotConfigured))?;
+        self.ensure_host_allowed(&stored.smtp.host).await?;
         let target = match to.map(str::trim).filter(|value| !value.is_empty()) {
             Some(value) => value.to_string(),
             None => actor
@@ -154,11 +189,31 @@ impl SmtpService {
         if let Some(stored) = self.repository.find(account_id).await?
             && stored.smtp.enabled
         {
+            self.ensure_host_allowed(&stored.smtp.host).await?;
             let password = self.open_password(&stored)?;
             let mailer = self.factory.build(&stored.smtp, password.as_deref())?;
             return Ok((mailer, password));
         }
         Ok((self.server_mailer.clone(), None))
+    }
+
+    /// Refuses an account SMTP host that is, or resolves to, an internal
+    /// address (loopback, private, link-local, unspecified, multicast), so an
+    /// account cannot use the server to reach its own network. Used when
+    /// saving and again before every connection, as DNS can change. A name
+    /// that does not resolve is let through: it cannot be connected to.
+    async fn ensure_host_allowed(&self, host: &str) -> DomainResult<()> {
+        if self.allow_private_hosts {
+            return Ok(());
+        }
+        let addresses = match ip_literal(host) {
+            Some(ip) => vec![ip],
+            None => self.resolver.resolve(host).await,
+        };
+        if addresses.into_iter().any(is_restricted_ip) {
+            return Err(Failure::new(ErrorCode::SmtpHostNotAllowed).with(ErrorParam::Name, host));
+        }
+        Ok(())
     }
 
     fn open_password(&self, stored: &StoredAccountSmtp) -> DomainResult<Option<String>> {

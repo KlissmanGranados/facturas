@@ -7,6 +7,7 @@
 		isSmtpValid,
 		parseSmtpTls,
 		sameSmtp,
+		sendsPasswordUnencrypted,
 		SMTP_TLS_MODES,
 		type SmtpProvider,
 		type SmtpSettings
@@ -120,6 +121,9 @@
 					</div>
 				</div>
 			</div>
+			{#if sendsPasswordUnencrypted(draft)}
+				<p class="alert warning" role="alert">{icons.error} {t('smtp.tls_none_warning')}</p>
+			{/if}
 			<div class="grid-2">
 				<TextField label={t('smtp.username')} bind:value={draft.username} autocomplete="off" />
 				<div class="field">

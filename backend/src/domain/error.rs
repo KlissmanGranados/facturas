@@ -151,10 +151,13 @@ pub enum ErrorCode {
     SmtpNotConfigured,
     SmtpSecretKeyMissing,
     SmtpTestFailed,
+    SmtpHostNotAllowed,
+    SmtpPasswordRequired,
     InvoiceBillingEmailMissing,
     InvoiceEmailNotIssued,
     InvoiceEmailVoided,
     InvoiceAlreadyEmailed,
+    InvoiceEmailInProgress,
     EmailCodeInvalid,
     MfaCodeInvalid,
     MfaPasswordInvalid,
@@ -298,10 +301,13 @@ impl ErrorCode {
             Self::SmtpNotConfigured => "smtp.not_configured",
             Self::SmtpSecretKeyMissing => "smtp.secret_key_missing",
             Self::SmtpTestFailed => "smtp.test_failed",
+            Self::SmtpHostNotAllowed => "smtp.host_not_allowed",
+            Self::SmtpPasswordRequired => "smtp.password_required",
             Self::InvoiceBillingEmailMissing => "invoice.billing_email_missing",
             Self::InvoiceEmailNotIssued => "invoice.email_not_issued",
             Self::InvoiceEmailVoided => "invoice.email_voided",
             Self::InvoiceAlreadyEmailed => "invoice.already_emailed",
+            Self::InvoiceEmailInProgress => "invoice.email_in_progress",
             Self::EmailCodeInvalid => "email.code_invalid",
             Self::MfaCodeInvalid => "mfa.code_invalid",
             Self::MfaPasswordInvalid => "mfa.password_invalid",
@@ -350,6 +356,7 @@ impl ErrorCode {
             | Self::WithholdingNameDuplicated
             | Self::InvoiceNumberDuplicated
             | Self::InvoiceAlreadyEmailed
+            | Self::InvoiceEmailInProgress
             | Self::ExportNotReady
             | Self::ExportFailed
             | Self::BackupAlreadyRunning
@@ -432,6 +439,8 @@ impl ErrorCode {
             | Self::SmtpPortInvalid
             | Self::SmtpTlsInvalid
             | Self::SmtpFromInvalid
+            | Self::SmtpHostNotAllowed
+            | Self::SmtpPasswordRequired
             | Self::InvoiceBillingEmailMissing
             | Self::InvoiceEmailNotIssued
             | Self::InvoiceEmailVoided

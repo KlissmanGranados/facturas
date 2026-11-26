@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
@@ -273,7 +274,8 @@ impl InvoiceRepository for PgInvoiceRepository {
         email: &InvoiceEmail,
     ) -> DomainResult<bool> {
         let updated = sqlx::query(
-            "UPDATE invoices SET emailed_at = $3, emailed_to = $4, email_mode = $5, email_error = $6 \
+            "UPDATE invoices SET emailed_at = $3, emailed_to = $4, email_mode = $5, email_error = $6, \
+             email_sending_until = NULL \
              WHERE owner_id = $1 AND id = $2 AND emailed_at IS NULL",
         )
         .bind(owner_id)
@@ -286,6 +288,41 @@ impl InvoiceRepository for PgInvoiceRepository {
         .await
         .map_err(failure)?;
         Ok(updated.rows_affected() > 0)
+    }
+
+    async fn claim_email(
+        &self,
+        owner_id: i64,
+        id: i64,
+        now: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        let claimed = sqlx::query(
+            "UPDATE invoices SET email_sending_until = $4 \
+             WHERE owner_id = $1 AND id = $2 AND emailed_at IS NULL \
+             AND (email_sending_until IS NULL OR email_sending_until < $3) \
+             RETURNING id",
+        )
+        .bind(owner_id)
+        .bind(id)
+        .bind(now)
+        .bind(until)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failure)?;
+        Ok(claimed.is_some())
+    }
+
+    async fn release_email_claim(&self, owner_id: i64, id: i64) -> DomainResult<()> {
+        sqlx::query(
+            "UPDATE invoices SET email_sending_until = NULL WHERE owner_id = $1 AND id = $2",
+        )
+        .bind(owner_id)
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(failure)?;
+        Ok(())
     }
 
     async fn list(&self, owner_id: i64, filter: &InvoiceFilter) -> DomainResult<Vec<InvoiceView>> {

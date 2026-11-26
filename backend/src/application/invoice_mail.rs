@@ -13,6 +13,8 @@ use super::ports::{
 use super::smtp::SmtpService;
 
 const MAX_ERROR_LEN: usize = 500;
+/// How long a send holds its claim on the invoice before another may take it.
+const CLAIM_LEASE: chrono::Duration = chrono::Duration::minutes(2);
 const DATE_FORMAT: &str = "%Y-%m-%d";
 
 /// Emails an issued invoice, as a PDF, to the client's billing address
@@ -98,7 +100,54 @@ impl InvoiceMailService {
                 Failure::new(ErrorCode::InvoiceBillingEmailMissing)
                     .with(ErrorParam::Name, &document.view.client_name)
             })?;
-        let message = self.compose(&document, &recipient);
+        let now = self.clock.now();
+        let claimed = self
+            .repository
+            .claim_email(account_id, invoice_id, now, now + CLAIM_LEASE)
+            .await?;
+        if !claimed {
+            // Either someone finished in between, or a send is under way.
+            let at = self
+                .invoices
+                .load_document(account_id, invoice_id)
+                .await?
+                .view
+                .email
+                .emailed_at;
+            return match (at, mode) {
+                (Some(at), EmailMode::Manual) => {
+                    Err(Failure::new(ErrorCode::InvoiceAlreadyEmailed)
+                        .with(ErrorParam::Date, at.format(DATE_FORMAT)))
+                }
+                (Some(_), EmailMode::Automatic) => {
+                    self.invoices.get_unchecked(account_id, invoice_id).await
+                }
+                (None, _) => Err(ErrorCode::InvoiceEmailInProgress.into()),
+            };
+        }
+        let outcome = self
+            .send_claimed(account_id, invoice_id, mode, &document, recipient)
+            .await;
+        if outcome.is_err() {
+            // `record_email` frees the claim when it stores an outcome; this
+            // covers every path that did not get that far.
+            let _ = self
+                .repository
+                .release_email_claim(account_id, invoice_id)
+                .await;
+        }
+        outcome
+    }
+
+    async fn send_claimed(
+        &self,
+        account_id: i64,
+        invoice_id: i64,
+        mode: EmailMode,
+        document: &InvoiceDocument,
+        recipient: String,
+    ) -> DomainResult<InvoiceView> {
+        let message = self.compose(document, &recipient);
         match self.smtp.deliver(account_id, message).await {
             Ok(()) => {
                 self.record(

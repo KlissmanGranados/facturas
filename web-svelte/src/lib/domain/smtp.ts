@@ -75,6 +75,11 @@ export function isSmtpValid(smtp: SmtpSettings): boolean {
 	);
 }
 
+/** With no encryption the SMTP password (and the invoices) travel in clear text. */
+export function sendsPasswordUnencrypted(smtp: Pick<SmtpSettings, 'tls'>): boolean {
+	return smtp.tls === 'none';
+}
+
 export function sameSmtp(a: SmtpSettings, b: SmtpSettings): boolean {
 	return (
 		a.host === b.host &&

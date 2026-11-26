@@ -1,6 +1,7 @@
 mod backups;
 mod fakes;
 mod invoice_mail;
+mod smtp;
 
 use facturas_backend::application::Services;
 use facturas_backend::application::auth::{AuthService, ClientContext, LoginOutcome, Session};

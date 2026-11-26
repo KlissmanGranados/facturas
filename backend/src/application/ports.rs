@@ -195,6 +195,17 @@ pub trait InvoiceRepository: Send + Sync {
         id: i64,
         email: &InvoiceEmail,
     ) -> DomainResult<bool>;
+    /// Atomically claims the right to email the invoice until `until`; false
+    /// when it was already emailed or another send holds a claim still valid
+    /// at `now`. `record_email` and `release_email_claim` free the claim.
+    async fn claim_email(
+        &self,
+        owner_id: i64,
+        id: i64,
+        now: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> DomainResult<bool>;
+    async fn release_email_claim(&self, owner_id: i64, id: i64) -> DomainResult<()>;
 }
 
 #[async_trait]
@@ -380,6 +391,7 @@ pub enum RateScope {
     MfaUser,
     EmailSend,
     EmailVerify,
+    SmtpTest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -389,9 +401,10 @@ pub struct RatePolicy {
 }
 
 const RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+const SMTP_TEST_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 impl RateScope {
-    pub const ALL: [RateScope; 8] = [
+    pub const ALL: [RateScope; 9] = [
         Self::Login,
         Self::LoginUser,
         Self::Refresh,
@@ -400,6 +413,7 @@ impl RateScope {
         Self::MfaUser,
         Self::EmailSend,
         Self::EmailVerify,
+        Self::SmtpTest,
     ];
 
     pub fn default_policy(self) -> RatePolicy {
@@ -408,10 +422,15 @@ impl RateScope {
             Self::LoginUser | Self::MfaUser => 20,
             Self::EmailSend => 3,
             Self::EmailVerify => 10,
+            Self::SmtpTest => 5,
+        };
+        let window = match self {
+            Self::SmtpTest => SMTP_TEST_WINDOW,
+            _ => RATE_WINDOW,
         };
         RatePolicy {
             max_failures,
-            window: RATE_WINDOW,
+            window,
         }
     }
 }
@@ -543,6 +562,12 @@ pub trait AccountSmtpRepository: Send + Sync {
         stored: &StoredAccountSmtp,
     ) -> DomainResult<StoredAccountSmtp>;
     async fn delete(&self, account_id: i64) -> DomainResult<()>;
+}
+
+/// Resolves a host name to its IP addresses; empty when it cannot.
+#[async_trait]
+pub trait HostResolver: Send + Sync {
+    async fn resolve(&self, host: &str) -> Vec<std::net::IpAddr>;
 }
 
 /// Builds a mailer that sends through one account's SMTP server.

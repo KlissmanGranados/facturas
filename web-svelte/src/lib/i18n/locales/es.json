@@ -339,6 +339,7 @@
   "smtp.tls_starttls": "STARTTLS (587)",
   "smtp.tls_tls": "SSL/TLS (465)",
   "smtp.tls_none": "Ninguno (25)",
+  "smtp.tls_none_warning": "Sin cifrado, la contraseña y las facturas viajan sin proteger por la red y terceros pueden leerlas. Use STARTTLS o SSL/TLS salvo que el servidor esté en una red de confianza.",
   "smtp.username": "Usuario",
   "smtp.password": "Contraseña",
   "smtp.password_saved": "••••• (guardada)",
