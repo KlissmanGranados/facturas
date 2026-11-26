@@ -590,6 +590,20 @@ async fn the_worker_generates_a_pending_invoice_with_the_rate_and_advances() {
     assert_eq!(invoice["status"], "PENDIENTE");
     assert_eq!(invoice["recurring_invoice_id"], id);
     assert_eq!(invoice["exchange_rate"], 42.0);
+    // The rate is "invoice-currency units per 1 rate-currency unit": the
+    // source is asked for VES -> QQA, never the inverse. (A reused database
+    // may already hold the pair, in which case no source is asked.)
+    if app.bcv.calls() > 0 {
+        assert!(
+            app.bcv
+                .pairs
+                .lock()
+                .unwrap()
+                .contains(&("VES".to_string(), "QQA".to_string())),
+            "{:?}",
+            app.bcv.pairs.lock().unwrap()
+        );
+    }
     assert_eq!(invoice["direction"], "issued");
     assert_eq!(invoice["invoice_number"], "000001");
 
@@ -768,7 +782,7 @@ async fn generate_now_without_a_rate_is_a_422_and_creates_nothing() {
         .await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(reply.code(), "recurring.rate_unavailable");
-    assert!(reply.message().contains("QQY/VES"), "{}", reply.message());
+    assert!(reply.message().contains("VES/QQY"), "{}", reply.message());
     assert!(invoices_of(&app, &s).await.is_empty());
     assert!(runs_of(&app, &s, id).await.is_empty());
 }

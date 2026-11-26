@@ -288,7 +288,7 @@ impl RecurringGenerator {
         }
         let (pair, outcome) = self
             .rates
-            .suggest(&content.currency_code, &content.rate_currency_code)
+            .suggest(&content.rate_currency_code, &content.currency_code)
             .await?;
         match outcome {
             Ok(quote)

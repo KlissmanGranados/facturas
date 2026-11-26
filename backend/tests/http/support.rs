@@ -226,6 +226,8 @@ impl Default for AppOptions {
 pub struct FakeRates {
     pub outcome: Mutex<Result<f64, RateError>>,
     pub calls: std::sync::atomic::AtomicUsize,
+    /// Every (from, to) pair asked for, in order.
+    pub pairs: Mutex<Vec<(String, String)>>,
 }
 
 impl FakeRates {
@@ -233,6 +235,7 @@ impl FakeRates {
         Arc::new(Self {
             outcome: Mutex::new(Err(RateError::SourceUnavailable)),
             calls: std::sync::atomic::AtomicUsize::new(0),
+            pairs: Mutex::new(Vec::new()),
         })
     }
 
@@ -249,6 +252,10 @@ impl FakeRates {
 impl RateProvider for FakeRates {
     async fn fetch(&self, from: &str, to: &str) -> Result<RateQuote, RateError> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.pairs
+            .lock()
+            .unwrap()
+            .push((from.to_string(), to.to_string()));
         let rate = (*self.outcome.lock().unwrap())?;
         Ok(RateQuote {
             from: from.to_string(),

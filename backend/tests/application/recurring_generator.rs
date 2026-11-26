@@ -36,19 +36,28 @@ impl Clock for FakeClock {
     }
 }
 
-/// The newest stored quote, or none.
-struct FixedRates(Mutex<Option<RateQuote>>);
+/// The newest stored quote per (from, to) pair; an unknown pair has none.
+struct FixedRates(Mutex<HashMap<(String, String), RateQuote>>);
+
+impl FixedRates {
+    /// The one pair the fixtures use: units of invoice currency per 1 unit of
+    /// rate currency (VES per 1 USD).
+    fn key() -> (String, String) {
+        ("USD".into(), "VES".into())
+    }
+}
 
 #[async_trait]
 impl ExchangeRateRepository for FixedRates {
     async fn insert(&self, _: RateSource, _: &RateQuote) -> DomainResult<()> {
         Ok(())
     }
-    async fn latest(&self, _: &CurrencyPair) -> DomainResult<Option<RateQuote>> {
-        Ok(self.0.lock().unwrap().clone())
+    async fn latest(&self, pair: &CurrencyPair) -> DomainResult<Option<RateQuote>> {
+        let key = (pair.from().to_string(), pair.to().to_string());
+        Ok(self.0.lock().unwrap().get(&key).cloned())
     }
     async fn is_empty(&self) -> DomainResult<bool> {
-        Ok(self.0.lock().unwrap().is_none())
+        Ok(self.0.lock().unwrap().is_empty())
     }
     async fn history(
         &self,
@@ -279,10 +288,10 @@ async fn fixture(now: DateTime<Utc>) -> Fixture {
     let input = RecurringInput {
         client_id: client.id,
         name: "Retainer".into(),
-        currency_code: "USD".into(),
-        currency_symbol: "$".into(),
-        rate_currency_code: "VES".into(),
-        rate_currency_symbol: "Bs".into(),
+        currency_code: "VES".into(),
+        currency_symbol: "Bs".into(),
+        rate_currency_code: "USD".into(),
+        rate_currency_symbol: "$".into(),
         items: vec![facturas_backend::domain::invoice::InvoiceItemInput {
             description: "Service".into(),
             quantity: 2.0,
@@ -323,14 +332,17 @@ async fn fixture(now: DateTime<Utc>) -> Fixture {
         }),
     });
     let clock = Arc::new(FakeClock(Mutex::new(now)));
-    let rates = Arc::new(FixedRates(Mutex::new(Some(RateQuote {
-        from: "USD".into(),
-        to: "VES".into(),
-        rate: 41.5,
-        source: "BCV".into(),
-        source_url: "https://bcv.test".into(),
-        fetched_at: now - Duration::hours(1),
-    }))));
+    let rates = Arc::new(FixedRates(Mutex::new(HashMap::from([(
+        FixedRates::key(),
+        RateQuote {
+            from: "USD".into(),
+            to: "VES".into(),
+            rate: 41.5,
+            source: "BCV".into(),
+            source_url: "https://bcv.test".into(),
+            fetched_at: now - Duration::hours(1),
+        },
+    )]))));
     let generator = RecurringGenerator::new(
         w.services.access.clone(),
         recurring.clone(),
@@ -369,8 +381,8 @@ impl Fixture {
 
     /// Makes the stored quote that old relative to `now`.
     fn age_rate(&self, age: Duration) {
-        let mut rate = self.rates.0.lock().unwrap();
-        let quote = rate.as_mut().unwrap();
+        let mut rates = self.rates.0.lock().unwrap();
+        let quote = rates.get_mut(&FixedRates::key()).unwrap();
         quote.fetched_at = self.now - age;
     }
 
@@ -390,7 +402,13 @@ impl Fixture {
             unit_price,
         }];
         drop(store);
-        self.rates.0.lock().unwrap().as_mut().unwrap().rate = rate;
+        self.rates
+            .0
+            .lock()
+            .unwrap()
+            .get_mut(&FixedRates::key())
+            .unwrap()
+            .rate = rate;
     }
 
     fn set_auto_send(&self, on: bool) {
@@ -468,7 +486,7 @@ async fn three_missed_periods_generate_one_invoice_and_the_next_run_is_in_the_fu
 #[tokio::test]
 async fn a_missing_rate_records_a_failed_run_without_an_invoice_and_moves_on() {
     let f = fixture(utc(2026, 12, 7, 9)).await;
-    *f.rates.0.lock().unwrap() = None;
+    f.rates.0.lock().unwrap().clear();
     assert!(f.generator.run_once(f.now).await.unwrap());
     assert!(f.invoices().await.is_empty());
     let runs = f.recurring.runs();
@@ -604,7 +622,7 @@ async fn generating_now_adds_a_manual_run_without_moving_the_schedule() {
 #[tokio::test]
 async fn generating_now_needs_a_rate_and_an_owner() {
     let f = fixture(utc(2026, 12, 3, 9)).await;
-    *f.rates.0.lock().unwrap() = None;
+    f.rates.0.lock().unwrap().clear();
     let failure = f
         .generator
         .generate_now(&f.w.owner, f.w.owner.id, f.template_id)
@@ -768,6 +786,8 @@ async fn base_amounts_are_converted_to_the_final_currency_with_the_rate() {
     assert_eq!(invoice.items[0].description, "Servicio mensual");
     assert_eq!(invoice.items[0].unit_price, 48000.0);
     assert_eq!(invoice.totals().subtotal, 48000.0);
+    // 48000 VES at 40 VES per USD is the 1200 USD the template stands for.
+    assert_eq!(invoice.totals().subtotal / invoice.exchange_rate, 1200.0);
     let runs = f.recurring.runs();
     assert_eq!(runs[0].status, RunStatus::Created);
     assert_eq!(runs[0].rate, Some(40.0));
@@ -804,7 +824,7 @@ async fn base_amounts_without_a_fresh_rate_fail_the_run_and_create_no_invoice() 
 
     let f = fixture(utc(2026, 12, 7, 9)).await;
     f.make_base(1200.0, 1.0, 40.0);
-    *f.rates.0.lock().unwrap() = None;
+    f.rates.0.lock().unwrap().clear();
     f.generator.run_once(f.now).await.unwrap();
     assert!(f.invoices().await.is_empty());
     assert_eq!(f.recurring.runs()[0].status, RunStatus::Failed);
@@ -831,8 +851,8 @@ async fn invoice_amounts_are_not_converted_and_the_run_records_the_rate() {
     f.generator.run_once(f.now).await.unwrap();
     let invoices = f.invoices().await;
     let invoice = &invoices[0].invoice;
-    assert_eq!(invoice.currency_code, "USD");
-    assert_eq!(invoice.rate_currency_code, "VES");
+    assert_eq!(invoice.currency_code, "VES");
+    assert_eq!(invoice.rate_currency_code, "USD");
     assert_eq!(invoice.items[0].unit_price, 50.0);
     assert_eq!(invoice.items[0].quantity, 2.0);
     assert_eq!(invoice.exchange_rate, 41.5);
@@ -845,7 +865,7 @@ async fn a_single_currency_template_records_no_rate() {
     let f = fixture(utc(2026, 12, 7, 9)).await;
     {
         let mut store = f.recurring.store.lock().unwrap();
-        store.templates[0].template.rate_currency_code = "USD".into();
+        store.templates[0].template.rate_currency_code = "VES".into();
     }
     f.generator.run_once(f.now).await.unwrap();
     assert_eq!(f.invoices().await[0].invoice.exchange_rate, 1.0);
