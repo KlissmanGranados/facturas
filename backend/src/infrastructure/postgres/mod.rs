@@ -9,6 +9,7 @@ pub mod exchange_rates;
 pub mod exports;
 pub mod grants;
 pub mod invoices;
+pub mod mail_templates;
 pub mod reconciliation;
 pub mod recurring;
 pub mod security;
@@ -54,6 +55,7 @@ pub struct PostgresRepositories {
     pub attachments: Arc<attachments::PgAttachmentRepository>,
     pub settings: Arc<settings::PgSettingsRepository>,
     pub mail_senders: Arc<account_smtp::PgMailSenderRepository>,
+    pub mail_templates: Arc<mail_templates::PgMailTemplateRepository>,
     pub smtp_oauth: Arc<smtp_oauth::PgSmtpOAuthRepository>,
     pub exports: Arc<exports::PgExportRepository>,
     pub backups: Arc<backups::PgBackupRepository>,
@@ -79,6 +81,9 @@ impl PostgresRepositories {
             attachments: Arc::new(attachments::PgAttachmentRepository::new(pool.clone())),
             settings: Arc::new(settings::PgSettingsRepository::new(pool.clone())),
             mail_senders: Arc::new(account_smtp::PgMailSenderRepository::new(pool.clone())),
+            mail_templates: Arc::new(mail_templates::PgMailTemplateRepository::new(
+                pool.clone(),
+            )),
             smtp_oauth: Arc::new(smtp_oauth::PgSmtpOAuthRepository::new(pool.clone())),
             exports: Arc::new(exports::PgExportRepository::new(pool.clone())),
             backups: Arc::new(backups::PgBackupRepository::new(pool.clone())),

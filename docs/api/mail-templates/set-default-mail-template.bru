@@ -1,0 +1,26 @@
+meta {
+  name: Set default mail template
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-templates/{{templateId}}/default
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Makes the template the account's only default (atomic swap). Owner only. `200 MailTemplateDto` with `is_default: true`; `404 mail_template.not_found`.
+
+  Selection order when an invoice is emailed (manual or automatic): the `mail_template_id` of the send > the recurring template's `mail_template_id` > the account's default template > the built-in generic subject and body.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

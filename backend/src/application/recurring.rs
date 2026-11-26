@@ -10,8 +10,8 @@ use crate::domain::user::User;
 
 use super::access::AccessService;
 use super::ports::{
-    ClientRepository, Clock, MailSenderRepository, RecurringInvoiceRepository, TaxRepository,
-    WithholdingRepository,
+    ClientRepository, Clock, MailSenderRepository, MailTemplateRepository,
+    RecurringInvoiceRepository, TaxRepository, WithholdingRepository,
 };
 
 /// How many runs of a template the history returns.
@@ -22,17 +22,20 @@ pub struct RecurringInvoiceService {
     recurring: Arc<dyn RecurringInvoiceRepository>,
     clients: Arc<dyn ClientRepository>,
     senders: Arc<dyn MailSenderRepository>,
+    templates: Arc<dyn MailTemplateRepository>,
     taxes: Arc<dyn TaxRepository>,
     withholdings: Arc<dyn WithholdingRepository>,
     clock: Arc<dyn Clock>,
 }
 
 impl RecurringInvoiceService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         access: Arc<AccessService>,
         recurring: Arc<dyn RecurringInvoiceRepository>,
         clients: Arc<dyn ClientRepository>,
         senders: Arc<dyn MailSenderRepository>,
+        templates: Arc<dyn MailTemplateRepository>,
         taxes: Arc<dyn TaxRepository>,
         withholdings: Arc<dyn WithholdingRepository>,
         clock: Arc<dyn Clock>,
@@ -42,6 +45,7 @@ impl RecurringInvoiceService {
             recurring,
             clients,
             senders,
+            templates,
             taxes,
             withholdings,
             clock,
@@ -193,6 +197,15 @@ impl RecurringInvoiceService {
             && self.senders.find(account_id, sender_id).await?.is_none()
         {
             return Err(ErrorCode::MailSenderNotFound.into());
+        }
+        if let Some(template_id) = draft.mail_template_id
+            && self
+                .templates
+                .find(account_id, template_id)
+                .await?
+                .is_none()
+        {
+            return Err(ErrorCode::MailTemplateNotFound.into());
         }
         if let Some(client) = &client {
             ensure_can_auto_send(draft.auto_send, client)?;

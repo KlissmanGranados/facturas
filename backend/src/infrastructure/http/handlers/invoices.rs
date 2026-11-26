@@ -7,6 +7,7 @@ use axum::http::header::{
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 
+use crate::application::invoice_mail::SendChoice;
 use crate::domain::error::{ErrorCode, Failure};
 use crate::infrastructure::http::dto::{
     AccountPath, InvoiceDto, InvoiceEmailRequest, InvoiceQuery, InvoiceRequest,
@@ -109,7 +110,8 @@ pub async fn pdf(
 }
 
 /// Emails the invoice PDF to the client's billing address (once). The body
-/// is optional: `{ "sender_id": n }` picks the mail sender.
+/// is optional: `{ "sender_id": n, "mail_template_id": n }` picks the mail
+/// sender and the email template.
 pub async fn send_email(
     State(state): State<AppState>,
     CurrentUser(actor): CurrentUser,
@@ -125,7 +127,15 @@ pub async fn send_email(
     let invoice = state
         .services
         .invoice_mail
-        .send(&actor, path.account_id, path.id, request.sender_id)
+        .send(
+            &actor,
+            path.account_id,
+            path.id,
+            SendChoice {
+                sender_id: request.sender_id,
+                mail_template_id: request.mail_template_id,
+            },
+        )
         .await?;
     Ok(Json(invoice.into()))
 }

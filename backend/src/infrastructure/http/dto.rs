@@ -17,6 +17,7 @@ use crate::domain::invoice::{
     DATE_FORMAT, EmailMode, InvoiceDirection, InvoiceFilterInput, InvoiceInput, InvoiceItemInput,
     InvoiceTaxInput, InvoiceWithholdingInput,
 };
+use crate::domain::mail_template::{MailTemplate, MailTemplateInput};
 use crate::domain::settings::{Settings, SettingsInput};
 use crate::domain::smtp::{AccountSmtpInput, MailSender, SmtpAuthMethod};
 use crate::domain::tax::{Tax, TaxInput};
@@ -559,6 +560,12 @@ pub struct InvoiceDto {
     /// Name of the sender that emailed it; null when not sent, sent by the
     /// server's own SMTP, or the sender was deleted.
     pub emailed_via: Option<String>,
+    /// The mail template its next email defaults to: the generating
+    /// template's; null means the account's default. Read-only.
+    pub email_template_id: Option<i64>,
+    /// Name of the template it was emailed with; null when not sent, sent
+    /// with the generic text, or the template was deleted.
+    pub emailed_template: Option<String>,
 }
 
 /// Optional body of `POST .../invoices/{id}/email`.
@@ -567,6 +574,9 @@ pub struct InvoiceDto {
 pub struct InvoiceEmailRequest {
     /// The mail sender to use; omitted: the template's, else the default.
     pub sender_id: Option<i64>,
+    /// The mail template to use; omitted: the generating recurring
+    /// template's, else the account's default, else the generic text.
+    pub mail_template_id: Option<i64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -707,6 +717,8 @@ impl From<InvoiceView> for InvoiceDto {
             email_bcc: view.email_bcc,
             email_sender_id: view.email_sender_id,
             emailed_via: view.emailed_via,
+            email_template_id: view.email_template_id,
+            emailed_template: view.emailed_template,
         }
     }
 }
@@ -1209,4 +1221,74 @@ impl RateSuggestionDto {
             disclaimer: RATE_DISCLAIMER,
         }
     }
+}
+
+/// An email template, as sent and received.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct MailTemplateDto {
+    /// Ignored on save.
+    pub id: i64,
+    pub name: String,
+    pub subject: String,
+    pub body: String,
+    /// Ignored on save: use `PUT .../{id}/default`.
+    pub is_default: bool,
+}
+
+impl From<MailTemplate> for MailTemplateDto {
+    fn from(template: MailTemplate) -> Self {
+        Self {
+            id: template.id,
+            name: template.name,
+            subject: template.subject,
+            body: template.body,
+            is_default: template.is_default,
+        }
+    }
+}
+
+impl From<MailTemplateDto> for MailTemplateInput {
+    fn from(dto: MailTemplateDto) -> Self {
+        Self {
+            name: dto.name,
+            subject: dto.subject,
+            body: dto.body,
+        }
+    }
+}
+
+/// Response of `GET /accounts/{account_id}/mail-templates`.
+#[derive(Serialize)]
+pub struct MailTemplatesDto {
+    pub templates: Vec<MailTemplateDto>,
+}
+
+#[derive(Serialize)]
+pub struct MailVariableDto {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub example: &'static str,
+}
+
+/// Response of `GET /accounts/{account_id}/mail-templates/variables`.
+#[derive(Serialize)]
+pub struct MailVariablesDto {
+    pub variables: Vec<MailVariableDto>,
+}
+
+/// Body of `POST .../mail-templates/preview`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct MailPreviewRequest {
+    pub subject: String,
+    pub body: String,
+    /// Render with this invoice's data; omitted: with example values.
+    pub invoice_id: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct MailPreviewDto {
+    pub subject: String,
+    pub body: String,
 }

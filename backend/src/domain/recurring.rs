@@ -371,6 +371,9 @@ pub struct RecurringInvoice {
     /// The mail sender its invoices are emailed through; `None` is the
     /// account's default.
     pub sender_id: Option<i64>,
+    /// The mail template its invoices are emailed with; `None` falls back to
+    /// the account's default template, then the generic text.
+    pub mail_template_id: Option<i64>,
     pub next_run_at: Option<DateTime<Utc>>,
     pub last_run_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -390,6 +393,7 @@ pub struct RecurringDraft {
     pub cc: Vec<String>,
     pub bcc: Vec<String>,
     pub sender_id: Option<i64>,
+    pub mail_template_id: Option<i64>,
 }
 
 /// Raw template as submitted.
@@ -420,6 +424,8 @@ pub struct RecurringInput {
     pub bcc: Vec<String>,
     /// The account's mail sender to email through; `None` is its default.
     pub sender_id: Option<i64>,
+    /// The account's mail template to email with; `None` uses its default.
+    pub mail_template_id: Option<i64>,
 }
 
 impl RecurringInput {
@@ -467,6 +473,7 @@ impl RecurringInput {
             cc: normalize_recipients(&self.cc, &[])?,
             bcc: normalize_recipients(&self.bcc, &[])?,
             sender_id: self.sender_id,
+            mail_template_id: self.mail_template_id,
         })
     }
 
@@ -628,6 +635,7 @@ mod tests {
             cc: Vec::new(),
             bcc: Vec::new(),
             sender_id: None,
+            mail_template_id: None,
         }
     }
 
@@ -645,6 +653,7 @@ mod tests {
             cc: Vec::new(),
             bcc: Vec::new(),
             sender_id: None,
+            mail_template_id: None,
             next_run_at: next,
             last_run_at: None,
             created_at: utc(2026, 1, 1, 0, 0),

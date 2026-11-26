@@ -10,6 +10,7 @@ pub mod exports;
 pub mod grants;
 pub mod invoice_mail;
 pub mod invoices;
+pub mod mail_templates;
 pub mod mfa;
 pub mod notifications;
 pub mod ports;
@@ -39,12 +40,13 @@ use exports::{ExportService, ExportWorker};
 use grants::GrantService;
 use invoice_mail::InvoiceMailService;
 use invoices::InvoiceService;
+use mail_templates::MailTemplateService;
 use mfa::MfaService;
 use ports::{
     AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue, BackupRepository,
     BankAccountRepository, ClientRepository, Clock, EmailCodeRepository, ExchangeRateRepository,
     ExportArchiver, ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver,
-    InvoiceRenderer, InvoiceRepository, MailSenderRepository, Mailer, MailerFactory,
+    InvoiceRenderer, InvoiceRepository, MailSenderRepository, MailTemplateRepository, Mailer, MailerFactory,
     MicrosoftOAuth, PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider,
     ReconciliationRepository, RecurringInvoiceRepository, SecretSealer, SecurityRepository,
     SessionRepository, SettingsRepository, SmtpOAuthRepository, StatementRepository, TaxRepository,
@@ -73,6 +75,7 @@ pub struct Ports {
     pub attachments: Arc<dyn AttachmentRepository>,
     pub settings: Arc<dyn SettingsRepository>,
     pub mail_senders: Arc<dyn MailSenderRepository>,
+    pub mail_templates: Arc<dyn MailTemplateRepository>,
     pub smtp_oauth: Arc<dyn SmtpOAuthRepository>,
     pub microsoft: Arc<dyn MicrosoftOAuth>,
     pub secrets: Arc<dyn SecretSealer>,
@@ -123,6 +126,7 @@ pub struct Services {
     pub attachments: AttachmentService,
     pub settings: SettingsService,
     pub smtp: Arc<SmtpService>,
+    pub mail_templates: MailTemplateService,
     pub microsoft_smtp: Arc<MicrosoftSmtp>,
     pub exports: ExportService,
     pub export_worker: Arc<ExportWorker>,
@@ -186,6 +190,7 @@ impl Services {
             invoices.clone(),
             ports.invoices.clone(),
             smtp.clone(),
+            ports.mail_templates.clone(),
             ports.invoice_renderer.clone(),
             ports.attachments.clone(),
             ports.storage.clone(),
@@ -206,6 +211,13 @@ impl Services {
             ports.clock.clone(),
         ));
         Self {
+            mail_templates: MailTemplateService::new(
+                access.clone(),
+                ports.mail_templates.clone(),
+                invoices.clone(),
+                smtp.clone(),
+                ports.settings.clone(),
+            ),
             invoice_mail,
             recurring_generator,
             invoices,
@@ -280,6 +292,7 @@ impl Services {
                 ports.recurring.clone(),
                 ports.clients.clone(),
                 ports.mail_senders.clone(),
+                ports.mail_templates.clone(),
                 ports.taxes.clone(),
                 ports.withholdings.clone(),
                 ports.clock.clone(),

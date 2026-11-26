@@ -24,7 +24,7 @@ macro_rules! columns {
     () => {
         "id, owner_id, client_id, name, template::text AS template, amounts_in, frequency, weekday, \
          day_of_month, run_time, timezone, start_date, end_date, active, auto_send, cc, \
-         bcc, sender_id, next_run_at, last_run_at, created_at, updated_at"
+         bcc, sender_id, mail_template_id, next_run_at, last_run_at, created_at, updated_at"
     };
 }
 
@@ -78,6 +78,7 @@ fn map_row(row: &PgRow) -> DomainResult<RecurringInvoice> {
         cc: row.try_get("cc").map_err(failure)?,
         bcc: row.try_get("bcc").map_err(failure)?,
         sender_id: row.try_get("sender_id").map_err(failure)?,
+        mail_template_id: row.try_get("mail_template_id").map_err(failure)?,
         next_run_at: row.try_get("next_run_at").map_err(failure)?,
         last_run_at: row.try_get("last_run_at").map_err(failure)?,
         created_at: row.try_get("created_at").map_err(failure)?,
@@ -151,9 +152,9 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         let row = sqlx::query(concat!(
             "INSERT INTO recurring_invoices (owner_id, client_id, name, template, frequency, \
              weekday, day_of_month, run_time, timezone, start_date, end_date, active, auto_send, \
-             next_run_at, cc, bcc, sender_id, amounts_in) \
+             next_run_at, cc, bcc, sender_id, amounts_in, mail_template_id) \
              VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-             $17, $18) \
+             $17, $18, $19) \
              RETURNING ",
             columns!()
         ))
@@ -175,6 +176,7 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         .bind(&draft.bcc)
         .bind(draft.sender_id)
         .bind(draft.amounts_in.as_str())
+        .bind(draft.mail_template_id)
         .fetch_one(&self.pool)
         .await
         .map_err(failure)?;
@@ -193,7 +195,8 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
             "UPDATE recurring_invoices SET client_id = $3, name = $4, template = $5::jsonb, \
              frequency = $6, weekday = $7, day_of_month = $8, run_time = $9, timezone = $10, \
              start_date = $11, end_date = $12, active = $13, auto_send = $14, next_run_at = $15, \
-             cc = $16, bcc = $17, sender_id = $18, amounts_in = $19, updated_at = now() \
+             cc = $16, bcc = $17, sender_id = $18, amounts_in = $19, mail_template_id = $20, \
+             updated_at = now() \
              WHERE owner_id = $1 AND id = $2 RETURNING ",
             columns!()
         ))
@@ -216,6 +219,7 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         .bind(&draft.bcc)
         .bind(draft.sender_id)
         .bind(draft.amounts_in.as_str())
+        .bind(draft.mail_template_id)
         .fetch_optional(&self.pool)
         .await
         .map_err(failure)?;

@@ -1,0 +1,35 @@
+meta {
+  name: Update mail template
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-templates/{{templateId}}
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "name": "Mensual",
+    "subject": "{{client_name}} Factura {{invoice_number}} : {{invoice_date}}",
+    "body": "Hola, aquí le estoy dejando la factura de {{invoice_month}}"
+  }
+}
+
+docs {
+  Replaces a template's name, subject and body (not its default flag). Owner only. Same validation as create.
+
+  - `200 MailTemplateDto`.
+  - `404 mail_template.not_found`, `422` as create.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

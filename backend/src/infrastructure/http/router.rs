@@ -15,7 +15,8 @@ use tower_http::trace::TraceLayer;
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
     accounts, attachments, auth, backups, banks, clients, exchange_rates, exports, health,
-    invoices, mail_senders, recurring, security, settings, taxes, users, withholdings,
+    invoices, mail_senders, mail_templates, recurring, security, settings, taxes, users,
+    withholdings,
 };
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENT_SEND_BY_EMAIL, ATTACHMENTS, BACKUP,
@@ -25,11 +26,12 @@ use super::routes::{
     INVOICE_EMAIL, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS, INVOICES,
     INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, MAIL_SENDER,
     MAIL_SENDER_DEFAULT, MAIL_SENDER_MICROSOFT, MAIL_SENDER_MICROSOFT_CONNECT,
-    MAIL_SENDER_MICROSOFT_POLL, MAIL_SENDER_TEST, MAIL_SENDERS, ME, MY_EMAIL, MY_EMAIL_VERIFY,
-    MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP,
-    RECURRING_INVOICE, RECURRING_INVOICE_ACTIVE, RECURRING_INVOICE_AUTO_SEND,
-    RECURRING_INVOICE_GENERATE, RECURRING_INVOICE_RUNS, RECURRING_INVOICES, REFRESH, SETTINGS,
-    STATEMENT, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
+    MAIL_SENDER_MICROSOFT_POLL, MAIL_SENDER_TEST, MAIL_SENDERS, MAIL_TEMPLATE,
+    MAIL_TEMPLATE_DEFAULT, MAIL_TEMPLATE_PREVIEW, MAIL_TEMPLATE_VARIABLES, MAIL_TEMPLATES, ME,
+    MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL,
+    MY_MFA_ENABLE, MY_MFA_SETUP, RECURRING_INVOICE, RECURRING_INVOICE_ACTIVE,
+    RECURRING_INVOICE_AUTO_SEND, RECURRING_INVOICE_GENERATE, RECURRING_INVOICE_RUNS,
+    RECURRING_INVOICES, REFRESH, SETTINGS, STATEMENT, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -119,6 +121,17 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
             MAIL_SENDER_MICROSOFT_POLL,
             post(mail_senders::microsoft_poll),
         )
+        .route(
+            MAIL_TEMPLATES,
+            get(mail_templates::list).post(mail_templates::create),
+        )
+        .route(MAIL_TEMPLATE_VARIABLES, get(mail_templates::variables))
+        .route(MAIL_TEMPLATE_PREVIEW, post(mail_templates::preview))
+        .route(
+            MAIL_TEMPLATE,
+            put(mail_templates::update).delete(mail_templates::delete),
+        )
+        .route(MAIL_TEMPLATE_DEFAULT, put(mail_templates::set_default))
         .route(CLIENTS, get(clients::list).post(clients::create))
         .route(CLIENT, put(clients::update).delete(clients::delete))
         .route(TAXES, get(taxes::list).post(taxes::create))

@@ -164,6 +164,11 @@ pub enum ErrorCode {
     MailSenderNameRequired,
     MailSenderNotFound,
     MailSenderInUse,
+    MailTemplateNameRequired,
+    MailTemplateSubjectRequired,
+    MailTemplateUnknownVariable,
+    MailTemplateNotFound,
+    MailTemplateInUse,
     InvoiceBillingEmailMissing,
     InvoiceEmailNotIssued,
     InvoiceEmailVoided,
@@ -339,6 +344,11 @@ impl ErrorCode {
             Self::MailSenderNameRequired => "mail_sender.name_required",
             Self::MailSenderNotFound => "mail_sender.not_found",
             Self::MailSenderInUse => "mail_sender.in_use",
+            Self::MailTemplateNameRequired => "mail_template.name_required",
+            Self::MailTemplateSubjectRequired => "mail_template.subject_required",
+            Self::MailTemplateUnknownVariable => "mail_template.unknown_variable",
+            Self::MailTemplateNotFound => "mail_template.not_found",
+            Self::MailTemplateInUse => "mail_template.in_use",
             Self::InvoiceBillingEmailMissing => "invoice.billing_email_missing",
             Self::InvoiceEmailNotIssued => "invoice.email_not_issued",
             Self::InvoiceEmailVoided => "invoice.email_voided",
@@ -400,7 +410,8 @@ impl ErrorCode {
             | Self::BankMovementNotFound
             | Self::ReconciliationLinkNotFound
             | Self::SmtpMicrosoftSessionNotFound
-            | Self::MailSenderNotFound => ErrorCategory::NotFound,
+            | Self::MailSenderNotFound
+            | Self::MailTemplateNotFound => ErrorCategory::NotFound,
             Self::UserUsernameTaken
             | Self::GrantDuplicated
             | Self::ClientDocumentDuplicated
@@ -426,7 +437,8 @@ impl ErrorCode {
             | Self::ReconciliationMovementNotAvailable
             | Self::ReconciliationMovementAlreadyLinked
             | Self::ReconciliationInvoiceHasLinks
-            | Self::MailSenderInUse => ErrorCategory::Conflict,
+            | Self::MailSenderInUse
+            | Self::MailTemplateInUse => ErrorCategory::Conflict,
             Self::MfaEmailUnavailable
             | Self::MfaUnavailable
             | Self::EmailSendFailed
@@ -494,6 +506,9 @@ impl ErrorCode {
             | Self::RecipientInvalid
             | Self::TooManyRecipients
             | Self::MailSenderNameRequired
+            | Self::MailTemplateNameRequired
+            | Self::MailTemplateSubjectRequired
+            | Self::MailTemplateUnknownVariable
             | Self::SmtpHostRequired
             | Self::SmtpPortInvalid
             | Self::SmtpTlsInvalid

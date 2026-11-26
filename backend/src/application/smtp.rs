@@ -261,6 +261,32 @@ impl SmtpService {
         self.require(account_id, sender_id).await.map(|_| ())
     }
 
+    /// The name the sender an email goes out through shows as (its from name,
+    /// else its name): the requested sender, else the account's enabled
+    /// default; empty when the server's own SMTP would be used.
+    pub async fn sender_display_name(
+        &self,
+        account_id: i64,
+        sender_id: Option<i64>,
+    ) -> DomainResult<String> {
+        let stored = match sender_id {
+            Some(id) => self.repository.find(account_id, id).await?,
+            None => self
+                .repository
+                .find_default(account_id)
+                .await?
+                .filter(|stored| stored.sender.smtp.enabled),
+        };
+        Ok(stored.map_or_else(String::new, |stored| {
+            let from_name = stored.sender.smtp.from_name.trim();
+            if from_name.is_empty() {
+                stored.sender.name.trim().to_string()
+            } else {
+                from_name.to_string()
+            }
+        }))
+    }
+
     /// Sends a test email through the sender's stored settings (enabled or
     /// not), to `request.to` or, when omitted, to the actor's own email, with
     /// the chosen subject and body or the defaults.

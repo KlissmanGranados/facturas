@@ -51,6 +51,9 @@ pub struct RecurringRequest {
     /// The account's mail sender its invoices are emailed through; null
     /// (default) uses the account's default sender.
     pub sender_id: Option<i64>,
+    /// The account's mail template its invoices are emailed with; null
+    /// (default) uses the account's default template.
+    pub mail_template_id: Option<i64>,
 }
 
 impl Default for RecurringRequest {
@@ -79,6 +82,7 @@ impl Default for RecurringRequest {
             cc: Vec::new(),
             bcc: Vec::new(),
             sender_id: None,
+            mail_template_id: None,
         }
     }
 }
@@ -109,6 +113,7 @@ impl From<RecurringRequest> for RecurringInput {
             cc: request.cc,
             bcc: request.bcc,
             sender_id: request.sender_id,
+            mail_template_id: request.mail_template_id,
         }
     }
 }
@@ -159,6 +164,8 @@ pub struct RecurringDto {
     pub bcc: Vec<String>,
     /// The mail sender its invoices go out through; null is the default.
     pub sender_id: Option<i64>,
+    /// The mail template its invoices go out with; null is the default.
+    pub mail_template_id: Option<i64>,
     /// Empty while paused or past the end date.
     pub next_run_at: Option<String>,
     pub last_run_at: Option<String>,
@@ -197,6 +204,7 @@ impl From<RecurringInvoice> for RecurringDto {
             cc: recurring.cc,
             bcc: recurring.bcc,
             sender_id: recurring.sender_id,
+            mail_template_id: recurring.mail_template_id,
             next_run_at: recurring.next_run_at.map(timestamp),
             last_run_at: recurring.last_run_at.map(timestamp),
             created_at: timestamp(recurring.created_at),

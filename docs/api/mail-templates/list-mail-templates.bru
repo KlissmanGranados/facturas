@@ -1,0 +1,27 @@
+meta {
+  name: List mail templates
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-templates
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Lists the account's email templates, the default first, then by name. Owner and readers of the account.
+
+  - `200` `{ "templates": MailTemplateDto[] }`. `MailTemplateDto` = `{ id, name, subject, body, is_default }`.
+  - `403` without access to the account.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

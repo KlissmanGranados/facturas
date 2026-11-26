@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
+use facturas_backend::application::invoice_mail::SendChoice;
 use facturas_backend::application::ports::{EmailMessage, Mailer, MailerFactory};
 use facturas_backend::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use facturas_backend::domain::invoice::{EmailMode, InvoiceDirection};
@@ -834,4 +835,241 @@ async fn the_sender_is_the_explicit_one_else_the_default_else_the_server_and_is_
     );
     assert_eq!(factory.hosts.lock().unwrap().len(), 2);
     assert!(memory.invoice_email(owner.id, fourth).emailed_at.is_none());
+}
+
+const TEMPLATE_SUBJECT: &str = "{{client_name}} Factura {{invoice_number}} : {{invoice_date}}";
+const TEMPLATE_BODY: &str = "Hola, aquí le estoy dejando la factura de {{invoice_month}}";
+
+/// An issued invoice (number `number`) of a client that can be emailed.
+async fn another_invoice(w: &World, number: &str) -> i64 {
+    let clients = w.services.clients.list(&w.owner, w.owner.id).await.unwrap();
+    let client = match clients.first() {
+        Some(client) => client.id,
+        None => {
+            let mut input = client_input("Acme C.A.", "J-1");
+            input.billing_email = "billing@acme.test".into();
+            w.services
+                .clients
+                .create(&w.owner, w.owner.id, &input)
+                .await
+                .unwrap()
+                .id
+        }
+    };
+    w.services
+        .invoices
+        .create(&w.owner, w.owner.id, invoice_input(number, client))
+        .await
+        .unwrap()
+        .invoice
+        .id
+}
+
+#[tokio::test]
+async fn without_templates_the_generic_text_is_unchanged() {
+    let w = shared_world().await;
+    let id = another_invoice(&w, "000123").await;
+    let view = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap();
+    let mail = &w.memory.mails()[0];
+    assert_eq!(mail.subject, "Factura 000123");
+    assert_eq!(mail.body, "Adjuntamos la factura 000123.\n\nGracias.\n");
+    assert_eq!(view.emailed_template, None);
+    assert_eq!(w.memory.invoice_email(w.owner.id, id).template_id, None);
+}
+
+#[tokio::test]
+async fn the_requested_example_is_sent_through_the_default_template() {
+    let w = shared_world().await;
+    let template = w
+        .memory
+        .add_template(w.owner.id, "Mensual", TEMPLATE_SUBJECT, TEMPLATE_BODY);
+    let id = another_invoice(&w, "000123").await;
+    let view = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap();
+    let mail = &w.memory.mails()[0];
+    assert_eq!(mail.subject, "Acme C.A. Factura 000123 : 20/11/2026");
+    assert_eq!(
+        mail.body,
+        "Hola, aquí le estoy dejando la factura de noviembre 2026"
+    );
+    assert_eq!(
+        w.memory.invoice_email(w.owner.id, id).template_id,
+        Some(template)
+    );
+    assert_eq!(view.emailed_template.as_deref(), Some("Mensual"));
+}
+
+#[tokio::test]
+async fn the_template_is_chosen_explicit_then_recurring_then_default() {
+    let w = shared_world().await;
+    let default = w
+        .memory
+        .add_template(w.owner.id, "Default", "D {{invoice_number}}", "");
+    let recurring = w
+        .memory
+        .add_template(w.owner.id, "Recurring", "R {{invoice_number}}", "");
+    let explicit = w
+        .memory
+        .add_template(w.owner.id, "Explicit", "E {{invoice_number}}", "");
+    let (a, b, c, d) = (
+        another_invoice(&w, "1").await,
+        another_invoice(&w, "2").await,
+        another_invoice(&w, "3").await,
+        another_invoice(&w, "4").await,
+    );
+    w.memory.link_template(w.owner.id, b, recurring);
+    w.memory.link_template(w.owner.id, c, recurring);
+    let send = |id, choice| {
+        let w = &w;
+        async move {
+            w.services
+                .invoice_mail
+                .send(&w.owner, w.owner.id, id, choice)
+                .await
+                .unwrap();
+            w.memory.invoice_email(w.owner.id, id).template_id
+        }
+    };
+    let none = SendChoice::default();
+    assert_eq!(send(a, none).await, Some(default));
+    assert_eq!(send(b, none).await, Some(recurring));
+    let pick = SendChoice {
+        mail_template_id: Some(explicit),
+        ..none
+    };
+    assert_eq!(send(c, pick).await, Some(explicit));
+    // Automatic sends use the recurring template, else the default.
+    w.memory.link_template(w.owner.id, d, recurring);
+    w.services
+        .invoice_mail
+        .send_automatic(w.owner.id, d)
+        .await
+        .unwrap();
+    let subjects: Vec<_> = w.memory.mails().into_iter().map(|m| m.subject).collect();
+    assert_eq!(subjects, ["D 1", "R 2", "E 3", "R 4"]);
+    let automatic = another_invoice(&w, "5").await;
+    w.services
+        .invoice_mail
+        .send_automatic(w.owner.id, automatic)
+        .await
+        .unwrap();
+    assert_eq!(w.memory.mails().last().unwrap().subject, "D 5");
+}
+
+#[tokio::test]
+async fn a_template_of_another_account_is_not_found_and_nothing_is_sent() {
+    let w = shared_world().await;
+    let foreign = w.memory.add_template(w.reader.id, "Ajena", "X", "");
+    let id = another_invoice(&w, "1").await;
+    let failure = w
+        .services
+        .invoice_mail
+        .send(
+            &w.owner,
+            w.owner.id,
+            id,
+            SendChoice {
+                mail_template_id: Some(foreign),
+                sender_id: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::MailTemplateNotFound);
+    assert!(w.memory.mails().is_empty());
+    assert!(w.memory.invoice_email(w.owner.id, id).emailed_at.is_none());
+}
+
+#[tokio::test]
+async fn the_sender_name_variable_is_the_senders_from_name_else_its_name_else_empty() {
+    let memory = Memory::default();
+    let senders = Arc::new(MemSenders::default());
+    let factory = Arc::new(CaptureFactory::default());
+    let services = memory.services_with(
+        senders.clone(),
+        Arc::new(SecretCipher::new(None)),
+        factory.clone(),
+    );
+    let owner = memory.add_user("owner", facturas_backend::domain::user::Role::User);
+    let mut input = client_input("Acme", "J-1");
+    input.billing_email = "billing@acme.test".into();
+    let client = services
+        .clients
+        .create(&owner, owner.id, &input)
+        .await
+        .unwrap();
+    memory.add_template(owner.id, "T", "[{{sender_name}}]", "");
+    let invoice = |number: &'static str| {
+        let input = invoice_input(number, client.id);
+        let (services, owner) = (&services, &owner);
+        async move {
+            services
+                .invoices
+                .create(owner, owner.id, input)
+                .await
+                .unwrap()
+                .invoice
+                .id
+        }
+    };
+    let (first, second, third) = (invoice("1").await, invoice("2").await, invoice("3").await);
+    let send = |id| services.invoice_mail.send(&owner, owner.id, id, None);
+    // Server SMTP: empty.
+    send(first).await.unwrap();
+    let mut named = sender_settings("a.test", true);
+    named.smtp.from_name = "Facturación".into();
+    senders.add(owner.id, "Principal", named);
+    send(second).await.unwrap();
+    let mut unnamed = sender_settings("b.test", true);
+    unnamed.smtp.from_name = String::new();
+    let other = senders.add(owner.id, "Secundario", unnamed);
+    services
+        .invoice_mail
+        .send(&owner, owner.id, third, Some(other))
+        .await
+        .unwrap();
+    let mut subjects: Vec<_> = memory.mails().into_iter().map(|m| m.subject).collect();
+    subjects.extend(
+        factory
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|m| m.subject.clone()),
+    );
+    assert_eq!(subjects, ["[]", "[Facturación]", "[Secundario]"]);
+}
+
+#[derive(Default)]
+struct CaptureFactory {
+    sent: Arc<std::sync::Mutex<Vec<EmailMessage>>>,
+}
+
+struct CaptureMailer(Arc<std::sync::Mutex<Vec<EmailMessage>>>);
+
+#[async_trait]
+impl Mailer for CaptureMailer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    async fn send(&self, message: EmailMessage) -> DomainResult<()> {
+        self.0.lock().unwrap().push(message);
+        Ok(())
+    }
+}
+
+impl MailerFactory for CaptureFactory {
+    fn build(&self, _smtp: &AccountSmtp, _password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
+        Ok(Arc::new(CaptureMailer(self.sent.clone())))
+    }
 }

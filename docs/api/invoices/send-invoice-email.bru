@@ -20,12 +20,13 @@ auth:bearer {
 
 body:json {
   {
-    "sender_id": 1
+    "sender_id": 1,
+    "mail_template_id": 1
   }
 }
 
 docs {
-  Emails the invoice as a PDF attachment, followed by every attachment of the invoice flagged `send_by_email: true` (in upload order, with their original file name and content type), to the client's `billing_email`, through a mail sender of the account (or the server's SMTP when the account has none). The body is optional: `{ "sender_id": number }` picks the sender; a sender of another account answers `404 mail_sender.not_found` and nothing is sent. Resolution: `sender_id` > the sender of the template that generated the invoice > the account's default sender > the server SMTP > `503 smtp.not_configured`. A chosen or template sender that is disabled answers `503 smtp.not_configured` (it is not silently replaced). The sender used is recorded: `emailed_via` is its name. Manual send: allowed ONCE per invoice. Owner only.
+  Emails the invoice as a PDF attachment, followed by every attachment of the invoice flagged `send_by_email: true` (in upload order, with their original file name and content type), to the client's `billing_email`, through a mail sender of the account (or the server's SMTP when the account has none). The body is optional: `{ "sender_id": number, "mail_template_id": number }` picks the sender and the email template (both optional); a sender of another account answers `404 mail_sender.not_found` and nothing is sent. Resolution: `sender_id` > the sender of the template that generated the invoice > the account's default sender > the server SMTP > `503 smtp.not_configured`. A chosen or template sender that is disabled answers `503 smtp.not_configured` (it is not silently replaced). Template resolution: `mail_template_id` (a template of another account answers `404 mail_template.not_found` and nothing is sent) > the `mail_template_id` of the recurring template that generated the invoice > the account's default mail template > the built-in generic subject and body (unchanged). The template's `{{variables}}` are filled with the invoice's data. The sender used is recorded: `emailed_via` is its name. Manual send: allowed ONCE per invoice. Owner only.
 
   - `200 Invoice` with `emailed_at`, `emailed_to`, `email_mode` (`manual`) set and `email_error` cleared.
   - `403 access.read_only` for readers.
@@ -37,6 +38,8 @@ docs {
   - `503 email.send_failed` when the SMTP server refuses: `emailed_at` stays empty, the (password-free) reason is stored in `email_error` and the send may be retried.
 
   Every invoice response also carries `email_sender_id` (the sender its next email defaults to: the template's, or null for the account default) and `emailed_via` (name of the sender that sent it; null when not sent, sent by the server's SMTP or the sender was deleted).
+
+  Every invoice response also carries `email_template_id` (the template its next email defaults to: its recurring template's, or null for the account default) and `emailed_template` (name of the template it was emailed with; null when not sent, sent with the generic text or the template was deleted).
 
   Every invoice response carries `emailed_at`, `emailed_to`, `email_mode` (`manual` | `automatic`) and `email_error`, all `null` until an attempt is made.
 

@@ -28,6 +28,11 @@ pub const MAIL_SENDER_MICROSOFT_CONNECT: &str =
     "/accounts/{account_id}/mail-senders/{sender_id}/microsoft/connect";
 pub const MAIL_SENDER_MICROSOFT_POLL: &str =
     "/accounts/{account_id}/mail-senders/{sender_id}/microsoft/poll";
+pub const MAIL_TEMPLATES: &str = "/accounts/{account_id}/mail-templates";
+pub const MAIL_TEMPLATE: &str = "/accounts/{account_id}/mail-templates/{id}";
+pub const MAIL_TEMPLATE_DEFAULT: &str = "/accounts/{account_id}/mail-templates/{id}/default";
+pub const MAIL_TEMPLATE_VARIABLES: &str = "/accounts/{account_id}/mail-templates/variables";
+pub const MAIL_TEMPLATE_PREVIEW: &str = "/accounts/{account_id}/mail-templates/preview";
 pub const CLIENTS: &str = "/accounts/{account_id}/clients";
 pub const CLIENT: &str = "/accounts/{account_id}/clients/{id}";
 pub const TAXES: &str = "/accounts/{account_id}/taxes";

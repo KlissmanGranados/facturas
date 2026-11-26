@@ -1,0 +1,36 @@
+meta {
+  name: Preview mail template
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-templates/preview
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "subject": "{{client_name}} Factura {{invoice_number}} : {{invoice_date}}",
+    "body": "Hola, aquí le estoy dejando la factura de {{invoice_month}}",
+    "invoice_id": 1
+  }
+}
+
+docs {
+  Renders a subject and body without saving anything. Owner and readers of the account. With `invoice_id` it uses that invoice's real data (the sender is the one of its recurring template, else the account's enabled default); without it, the example values of the variables list.
+
+  - `200` `{ "subject", "body" }`; the subject is collapsed to one line.
+  - `422 mail_template.unknown_variable` (same rule as saving).
+  - `404 invoice.not_found` when the invoice is not the account's.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

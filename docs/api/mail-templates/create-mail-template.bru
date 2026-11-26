@@ -1,0 +1,37 @@
+meta {
+  name: Create mail template
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-templates
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "name": "Mensual",
+    "subject": "{{client_name}} Factura {{invoice_number}} : {{invoice_date}}",
+    "body": "Hola, aquí le estoy dejando la factura de {{invoice_month}}"
+  }
+}
+
+docs {
+  Adds an email template. Owner only. The account's first template becomes its default. `subject` and `body` may use the variables of `GET .../mail-templates/variables`, written `{{name}}` (inner spaces allowed: `{{ name }}`). Anything else (single braces, a name with other characters) stays literal text. `body` is plain text and may be empty.
+
+  - `201 MailTemplateDto`.
+  - `422 mail_template.name_required`, `422 mail_template.subject_required`.
+  - `422 mail_template.unknown_variable` when subject or body uses a variable outside the catalog; the message names it (param `name`).
+  - `403` for anyone but the owner.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

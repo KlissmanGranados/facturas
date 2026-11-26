@@ -958,6 +958,8 @@ mod tests {
                 email_bcc: Vec::new(),
                 email_sender_id: None,
                 emailed_via: None,
+                email_template_id: None,
+                emailed_template: None,
                 email: Default::default(),
             },
             client: Some(Client {

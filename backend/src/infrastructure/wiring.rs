@@ -94,6 +94,7 @@ pub fn postgres_services(
         attachments: repositories.attachments,
         settings: repositories.settings,
         mail_senders: repositories.mail_senders,
+        mail_templates: repositories.mail_templates,
         smtp_oauth: repositories.smtp_oauth,
         microsoft: security.microsoft,
         secrets: Arc::new(SecretCipher::new(security.mfa_key)),

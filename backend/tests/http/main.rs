@@ -3,6 +3,7 @@ mod banks;
 mod exchange_rates;
 mod invoice_email;
 mod mail_senders;
+mod mail_templates;
 mod mfa;
 mod reconciliation;
 mod recurring;

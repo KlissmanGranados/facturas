@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::invoice::{EmailMode, InvoiceDirection, InvoiceEmail, InvoiceStatus};
+use crate::domain::mail_template::{InvoiceFacts, MailTemplate, MailValues, render_mail};
 use crate::domain::recipients::normalize_recipients;
 use crate::domain::settings::Language;
 use crate::domain::user::User;
@@ -10,7 +11,7 @@ use super::access::AccessService;
 use super::invoices::{InvoiceDocument, InvoiceService};
 use super::ports::{
     AttachmentRepository, Clock, EmailAttachment, EmailMessage, FileStorage, InvoiceRenderer,
-    InvoiceRepository, InvoiceView,
+    InvoiceRepository, InvoiceView, MailTemplateRepository,
 };
 use super::smtp::SmtpService;
 
@@ -22,6 +23,24 @@ pub const MAX_EMAIL_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
 const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
 const DATE_FORMAT: &str = "%Y-%m-%d";
 
+/// What a manual send picks; each omitted choice falls back to the recurring
+/// template's, then the account's default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SendChoice {
+    pub sender_id: Option<i64>,
+    pub mail_template_id: Option<i64>,
+}
+
+/// A bare sender id is a choice of sender only.
+impl From<Option<i64>> for SendChoice {
+    fn from(sender_id: Option<i64>) -> Self {
+        Self {
+            sender_id,
+            mail_template_id: None,
+        }
+    }
+}
+
 /// Emails an issued invoice, as a PDF, to the client's billing address
 /// through the account's mailer.
 pub struct InvoiceMailService {
@@ -29,6 +48,7 @@ pub struct InvoiceMailService {
     invoices: Arc<InvoiceService>,
     repository: Arc<dyn InvoiceRepository>,
     smtp: Arc<SmtpService>,
+    templates: Arc<dyn MailTemplateRepository>,
     renderer: Arc<dyn InvoiceRenderer>,
     attachments: Arc<dyn AttachmentRepository>,
     storage: Arc<dyn FileStorage>,
@@ -42,6 +62,7 @@ impl InvoiceMailService {
         invoices: Arc<InvoiceService>,
         repository: Arc<dyn InvoiceRepository>,
         smtp: Arc<SmtpService>,
+        templates: Arc<dyn MailTemplateRepository>,
         renderer: Arc<dyn InvoiceRenderer>,
         attachments: Arc<dyn AttachmentRepository>,
         storage: Arc<dyn FileStorage>,
@@ -52,6 +73,7 @@ impl InvoiceMailService {
             invoices,
             repository,
             smtp,
+            templates,
             renderer,
             attachments,
             storage,
@@ -60,21 +82,34 @@ impl InvoiceMailService {
     }
 
     /// Manual send: allowed once per invoice; a failed attempt may be retried.
-    /// `sender_id` picks the mail sender (it must be the account's); without
-    /// it the template's sender, else the account's default, else the
-    /// server's SMTP is used.
+    /// `choice.sender_id` picks the mail sender (it must be the account's);
+    /// without it the recurring template's sender, else the account's
+    /// default, else the server's SMTP is used. `choice.mail_template_id`
+    /// picks the email template (it must be the account's); without it the
+    /// recurring template's, else the account's default, else the built-in
+    /// generic text.
     pub async fn send(
         &self,
         actor: &User,
         account_id: i64,
         invoice_id: i64,
-        sender_id: Option<i64>,
+        choice: impl Into<SendChoice>,
     ) -> DomainResult<InvoiceView> {
+        let choice = choice.into();
         self.access.require_owner(actor, account_id).await?;
-        if let Some(sender_id) = sender_id {
+        if let Some(sender_id) = choice.sender_id {
             self.smtp.ensure_sender(account_id, sender_id).await?;
         }
-        self.dispatch(account_id, invoice_id, EmailMode::Manual, sender_id)
+        if let Some(template_id) = choice.mail_template_id
+            && self
+                .templates
+                .find(account_id, template_id)
+                .await?
+                .is_none()
+        {
+            return Err(ErrorCode::MailTemplateNotFound.into());
+        }
+        self.dispatch(account_id, invoice_id, EmailMode::Manual, choice)
             .await
     }
 
@@ -85,8 +120,13 @@ impl InvoiceMailService {
         account_id: i64,
         invoice_id: i64,
     ) -> DomainResult<InvoiceView> {
-        self.dispatch(account_id, invoice_id, EmailMode::Automatic, None)
-            .await
+        self.dispatch(
+            account_id,
+            invoice_id,
+            EmailMode::Automatic,
+            SendChoice::default(),
+        )
+        .await
     }
 
     async fn dispatch(
@@ -94,7 +134,7 @@ impl InvoiceMailService {
         account_id: i64,
         invoice_id: i64,
         mode: EmailMode,
-        explicit_sender: Option<i64>,
+        choice: SendChoice,
     ) -> DomainResult<InvoiceView> {
         let document = self.invoices.load_document(account_id, invoice_id).await?;
         let invoice = &document.view.invoice;
@@ -113,7 +153,10 @@ impl InvoiceMailService {
         }
         // Explicit choice, else the generating template's sender; `None`
         // leaves the account's default (then the server's SMTP) to resolve.
-        let sender_id = explicit_sender.or(document.view.email_sender_id);
+        let sender_id = choice.sender_id.or(document.view.email_sender_id);
+        let template = self
+            .select_template(account_id, &document, choice.mail_template_id)
+            .await?;
         let recipient = document
             .client
             .as_ref()
@@ -126,7 +169,14 @@ impl InvoiceMailService {
         // Built before claiming: an oversized or unreadable set fails fast
         // and leaves the invoice untouched.
         let message = self
-            .compose(account_id, invoice_id, &document, &recipient)
+            .compose(
+                account_id,
+                invoice_id,
+                &document,
+                &recipient,
+                template.as_ref(),
+                sender_id,
+            )
             .await?;
         let now = self.clock.now();
         let claimed = self
@@ -154,7 +204,14 @@ impl InvoiceMailService {
             };
         }
         let outcome = self
-            .send_claimed(account_id, invoice_id, mode, sender_id, message)
+            .send_claimed(
+                account_id,
+                invoice_id,
+                mode,
+                sender_id,
+                template.as_ref().map(|template| template.id),
+                message,
+            )
             .await;
         if outcome.is_err() {
             // `record_email` frees the claim when it stores an outcome; this
@@ -173,6 +230,7 @@ impl InvoiceMailService {
         invoice_id: i64,
         mode: EmailMode,
         sender_id: Option<i64>,
+        template_id: Option<i64>,
         message: EmailMessage,
     ) -> DomainResult<InvoiceView> {
         let recipient = message.to.clone();
@@ -187,6 +245,7 @@ impl InvoiceMailService {
                         mode: Some(mode),
                         error: None,
                         sender_id: used_sender,
+                        template_id,
                     },
                 )
                 .await?;
@@ -203,6 +262,7 @@ impl InvoiceMailService {
                             mode: None,
                             error: Some(describe(&failure)),
                             sender_id: None,
+                            template_id: None,
                         },
                     )
                     .await?;
@@ -217,12 +277,31 @@ impl InvoiceMailService {
         Ok(())
     }
 
+    /// The template an email goes out with: the explicit one, else the
+    /// recurring template's, else the account's default; `None` is the
+    /// built-in generic text.
+    async fn select_template(
+        &self,
+        account_id: i64,
+        document: &InvoiceDocument,
+        explicit: Option<i64>,
+    ) -> DomainResult<Option<MailTemplate>> {
+        if let Some(id) = explicit.or(document.view.email_template_id)
+            && let Some(template) = self.templates.find(account_id, id).await?
+        {
+            return Ok(Some(template));
+        }
+        self.templates.find_default(account_id).await
+    }
+
     async fn compose(
         &self,
         account_id: i64,
         invoice_id: i64,
         document: &InvoiceDocument,
         to: &str,
+        template: Option<&MailTemplate>,
+        sender_id: Option<i64>,
     ) -> DomainResult<EmailMessage> {
         let rendered = self.renderer.render(document);
         let flagged: Vec<_> = self
@@ -253,18 +332,24 @@ impl InvoiceMailService {
                 bytes: self.storage.read(&stored.stored_name).await?,
             });
         }
-        let number = document.view.invoice.invoice_number.trim();
-        let issuer = document.settings.issuer_name.trim();
-        let (word, greeting, closing) = match document.settings.locale {
-            Language::Es => ("Factura", "Adjuntamos la factura", "Gracias."),
-            Language::En => ("Invoice", "Please find attached invoice", "Thank you."),
+        let (subject, body) = match template {
+            Some(template) => {
+                let sender_name = self.smtp.sender_display_name(account_id, sender_id).await?;
+                let view = &document.view;
+                let values = MailValues::of_invoice(&InvoiceFacts {
+                    invoice: &view.invoice,
+                    client_name: &view.client_name,
+                    client_document_type: &view.client_document_type,
+                    client_document_number: &view.client_document_number,
+                    issuer_name: &document.settings.issuer_name,
+                    sender_name: &sender_name,
+                    language: document.settings.locale,
+                });
+                let mail = render_mail(&template.subject, &template.body, &values);
+                (mail.subject, mail.body)
+            }
+            None => generic_text(document),
         };
-        let subject = if issuer.is_empty() {
-            format!("{word} {number}")
-        } else {
-            format!("{word} {number} — {issuer}")
-        };
-        let body = format!("{greeting} {number}.\n\n{closing}\n");
         Ok(EmailMessage {
             to: to.to_string(),
             cc: normalize_recipients(&document.view.email_cc, &[to])?,
@@ -274,6 +359,23 @@ impl InvoiceMailService {
             attachments,
         })
     }
+}
+
+/// The built-in subject and body, used when the account has no template.
+fn generic_text(document: &InvoiceDocument) -> (String, String) {
+    let number = document.view.invoice.invoice_number.trim();
+    let issuer = document.settings.issuer_name.trim();
+    let (word, greeting, closing) = match document.settings.locale {
+        Language::Es => ("Factura", "Adjuntamos la factura", "Gracias."),
+        Language::En => ("Invoice", "Please find attached invoice", "Thank you."),
+    };
+    let subject = if issuer.is_empty() {
+        format!("{word} {number}")
+    } else {
+        format!("{word} {number} — {issuer}")
+    };
+    let body = format!("{greeting} {number}.\n\n{closing}\n");
+    (subject, body)
 }
 
 /// Human-readable size, e.g. `20.0 MB`.

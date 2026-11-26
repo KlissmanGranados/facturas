@@ -41,7 +41,8 @@ body:json {
     "auto_send": false,
     "cc": ["manager@example.com"],
     "bcc": ["archive@example.com"],
-    "sender_id": null
+    "sender_id": null,
+    "mail_template_id": null
   }
 }
 
@@ -49,6 +50,8 @@ docs {
   Creates a template issued as `PENDIENTE` invoices on a schedule. Owner only. `next_run_at` is the first run at or after `start_date` at `time` (never in the past).
 
   `sender_id` (optional, default `null` = the account's default mail sender) is the mail sender its invoice emails go out through; it must belong to the account (`404 mail_sender.not_found`). A sender used by a template cannot be deleted (`409 mail_sender.in_use`). The response always carries `sender_id`.
+
+  `mail_template_id` (optional, default `null` = the account's default mail template, else the generic text) is the email template its invoice emails use; it must belong to the account (`404 mail_template.not_found`). A template used by a recurring template cannot be deleted (`409 mail_template.in_use`). The response always carries `mail_template_id`.
 
   Template fields: `client_id`, `name`, the invoice content (`notes`, `currency_code`, `currency_symbol`, `rate_currency_code`, `rate_currency_symbol`, `items`, `taxes`, `withholdings`, validated by the same rules as an invoice; the exchange rate is not stored, it is taken when each invoice is generated) and the schedule: `frequency` (`weekly` with `weekday` `monday`..`sunday`, `biweekly` every 14 days counted from `start_date`, or `monthly` with `day_of_month` 1..31, a shorter month runs on its last day), `time` (`HH:MM`, local), `timezone` (IANA name), `start_date` (`YYYY-MM-DD`) and an optional `end_date`. `active` (default `true`) and `auto_send` (default `false`) are flags.
 

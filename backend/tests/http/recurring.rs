@@ -61,7 +61,7 @@ pub(super) async fn set_billing(app: &TestApp, s: &Setup, email: &str) {
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
 }
 
-async fn reader(app: &TestApp, s: &Setup) -> String {
+pub(super) async fn reader(app: &TestApp, s: &Setup) -> String {
     let (_, token) = app.user(&s.admin_token, "reader").await;
     let grant = app
         .send(
@@ -881,7 +881,7 @@ async fn cc_and_bcc_default_to_empty_round_trip_and_are_validated() {
     assert!(too_many.message().contains("10"), "{}", too_many.message());
 }
 
-async fn invoice_view(app: &TestApp, s: &Setup, id: i64) -> Value {
+pub(super) async fn invoice_view(app: &TestApp, s: &Setup, id: i64) -> Value {
     app.send(
         Method::GET,
         &format!("/accounts/{}/invoices/{id}", s.id),

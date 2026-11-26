@@ -3,16 +3,14 @@
 
 use chrono::NaiveDate;
 
+use crate::domain::format::Separators;
 use crate::domain::invoice::InvoiceDirection;
 use crate::domain::settings::Language;
 
-const MONEY_DECIMALS: usize = 2;
 const RATE_MIN_DECIMALS: usize = 2;
 const RATE_MAX_DECIMALS: usize = 4;
 const QUANTITY_MAX_DECIMALS: usize = 4;
 const PERCENT_MAX_DECIMALS: usize = 2;
-const DIGIT_GROUP: usize = 3;
-const MINUS: char = '-';
 
 #[derive(Clone, Copy)]
 pub struct DirectionTexts {
@@ -55,8 +53,7 @@ pub struct Labels {
     pub footer_unnumbered: &'static str,
     pub file_name: &'static str,
     received: DirectionTexts,
-    decimal: char,
-    group: char,
+    separators: Separators,
     percent_suffix: &'static str,
     day_first: bool,
 }
@@ -99,8 +96,7 @@ const SPANISH: Labels = Labels {
         footer: "Factura recibida {number} · Generado con Facturador",
         file_name: "factura-recibida-{number}.pdf",
     },
-    decimal: ',',
-    group: '.',
+    separators: Separators::ES,
     percent_suffix: "\u{a0}%",
     day_first: true,
 };
@@ -143,8 +139,7 @@ const ENGLISH: Labels = Labels {
         footer: "Received invoice {number} · Generated with Facturador",
         file_name: "received-invoice-{number}.pdf",
     },
-    decimal: '.',
-    group: ',',
+    separators: Separators::EN,
     percent_suffix: "%",
     day_first: false,
 };
@@ -181,44 +176,16 @@ impl Labels {
 
     /// Formats `value` with between `min` and `max` decimals and digit grouping.
     fn decimal_number(&self, value: f64, min: usize, max: usize) -> String {
-        let fixed = format!("{:.max$}", value.abs());
-        let (integer, fraction) = fixed.split_once('.').unwrap_or((&fixed, ""));
-        let mut fraction = fraction.trim_end_matches('0').to_string();
-        while fraction.len() < min {
-            fraction.push('0');
-        }
-        let digits: Vec<char> = integer.chars().collect();
-        let mut grouped = String::new();
-        for (index, digit) in digits.iter().enumerate() {
-            if index > 0 && (digits.len() - index).is_multiple_of(DIGIT_GROUP) {
-                grouped.push(self.group);
-            }
-            grouped.push(*digit);
-        }
-        let negative = value < 0.0
-            && (grouped.chars().any(|c| c != '0' && c != self.group)
-                || fraction.chars().any(|c| c != '0'));
-        let mut text = String::new();
-        if negative {
-            text.push(MINUS);
-        }
-        text.push_str(&grouped);
-        if !fraction.is_empty() {
-            text.push(self.decimal);
-            text.push_str(&fraction);
-        }
-        text
+        self.separators.decimal_number(value, min, max)
     }
 
     pub fn amount(&self, value: f64) -> String {
-        self.decimal_number(value, MONEY_DECIMALS, MONEY_DECIMALS)
+        self.separators.amount(value)
     }
 
     /// Symbol plus amount; multi-character symbols ("Bs", "USD") get a space.
     pub fn money(&self, value: f64, symbol: &str) -> String {
-        let symbol = symbol.trim();
-        let separator = if symbol.chars().count() > 1 { " " } else { "" };
-        format!("{symbol}{separator}{}", self.amount(value))
+        self.separators.money(value, symbol)
     }
 
     pub fn rate(&self, value: f64) -> String {

@@ -1,0 +1,27 @@
+meta {
+  name: List mail template variables
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-templates/variables
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  The closed set of variables a template may use, localized by Accept-Language. Owner and readers of the account.
+
+  - `200` `{ "variables": [{ "name", "description", "example" }] }`, in display order: `client_name`, `client_document` (`{type} {number}`), `invoice_number`, `invoice_date` (dd/mm/yyyy), `invoice_month` (`noviembre 2026` / `November 2026` by the account language), `invoice_year`, `invoice_total` (amount due, net of withholdings, with the currency symbol, formatted like the PDF), `invoice_currency` (code), `issuer_name`, `sender_name` (the mail sender's from name, else its name; empty when the server's own SMTP is used).
+  - A variable without a value renders empty.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

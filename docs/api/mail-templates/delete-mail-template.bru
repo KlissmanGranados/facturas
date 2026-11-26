@@ -1,0 +1,29 @@
+meta {
+  name: Delete mail template
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/mail-templates/{{templateId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes a template. Owner only.
+
+  - `204`. Deleting the default promotes the oldest remaining template to default (same transaction). Exactly one default exists per account while it has templates.
+  - `409 mail_template.in_use` while recurring templates use it; the message lists their names (param `names`, comma separated).
+  - `404 mail_template.not_found`.
+  - Invoices already sent with it keep their date; `emailed_template` becomes null.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

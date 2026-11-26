@@ -16,6 +16,7 @@ use crate::domain::export::{Export, NewExport};
 use crate::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceStatus,
 };
+use crate::domain::mail_template::{MailTemplate, MailTemplateDraft};
 use crate::domain::mfa::EmailPurpose;
 use crate::domain::reconciliation::{InvoiceBankLink, LinkContext};
 use crate::domain::recurring::{NewRun, RecurringDraft, RecurringInvoice, RecurringRun};
@@ -65,6 +66,13 @@ pub struct InvoiceView {
     /// Name of the sender the invoice was emailed through; `None` when not
     /// sent, sent by the server, or the sender was deleted.
     pub emailed_via: Option<String>,
+    /// The mail template of the generating recurring template, if it has
+    /// one: the one the invoice's next email defaults to (`None`: the
+    /// account's default template, else the generic text).
+    pub email_template_id: Option<i64>,
+    /// Name of the template the invoice was emailed with; `None` when not
+    /// sent, sent with the generic text, or the template was deleted.
+    pub emailed_template: Option<String>,
 }
 
 /// One invoice of an export job, with the attachments to copy from storage.
@@ -673,6 +681,45 @@ pub trait RecurringInvoiceRepository: Send + Sync {
         next_run_at: Option<DateTime<Utc>>,
         last_run_at: Option<DateTime<Utc>>,
     ) -> DomainResult<()>;
+}
+
+/// What deleting a mail template came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TemplateDeletion {
+    Deleted,
+    NotFound,
+    /// Recurring templates (by name) still use it: nothing was deleted.
+    InUse(Vec<String>),
+}
+
+/// An account's email templates. Every method is keyed by the account, so a
+/// template of another account is never reached.
+#[async_trait]
+pub trait MailTemplateRepository: Send + Sync {
+    /// Default first, then by name.
+    async fn list(&self, account_id: i64) -> DomainResult<Vec<MailTemplate>>;
+    async fn find(&self, account_id: i64, id: i64) -> DomainResult<Option<MailTemplate>>;
+    async fn find_default(&self, account_id: i64) -> DomainResult<Option<MailTemplate>>;
+    /// Adds a template; the account's first one becomes its default.
+    async fn create(
+        &self,
+        account_id: i64,
+        draft: &MailTemplateDraft,
+    ) -> DomainResult<MailTemplate>;
+    /// Replaces a template's content (never its default flag); `None` when
+    /// it does not exist.
+    async fn update(
+        &self,
+        account_id: i64,
+        id: i64,
+        draft: &MailTemplateDraft,
+    ) -> DomainResult<Option<MailTemplate>>;
+    /// Deletes a template nobody uses; deleting the default promotes the
+    /// oldest remaining one, in the same transaction.
+    async fn delete(&self, account_id: i64, id: i64) -> DomainResult<TemplateDeletion>;
+    /// Makes `id` the account's only default, atomically. `None` when the
+    /// template does not exist.
+    async fn set_default(&self, account_id: i64, id: i64) -> DomainResult<Option<MailTemplate>>;
 }
 
 /// What deleting a sender came to.

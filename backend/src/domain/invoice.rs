@@ -262,6 +262,9 @@ pub struct InvoiceEmail {
     /// The mail sender it went out through; `None` for the server's own
     /// SMTP (or when that sender was deleted since).
     pub sender_id: Option<i64>,
+    /// The mail template it was sent with; `None` for the generic text (or
+    /// when that template was deleted since).
+    pub template_id: Option<i64>,
 }
 
 /// Which side of the business an invoice belongs to: `issued` invoices are
