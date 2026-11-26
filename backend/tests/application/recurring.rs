@@ -7,10 +7,12 @@ use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use facturas_backend::application::ports::{InvoiceRepository, RecurringInvoiceRepository};
 use facturas_backend::domain::error::DomainResult;
 use facturas_backend::domain::invoice::{InvoiceInput, InvoiceItemInput};
-use facturas_backend::domain::recurring::{NewRun, RecurringInput, RecurringInvoice, RunStatus};
+use facturas_backend::domain::recurring::{
+    AmountsIn, NewRun, RecurringInput, RecurringInvoice, RunStatus,
+};
 use facturas_backend::infrastructure::postgres::invoices::PgInvoiceRepository;
 use facturas_backend::infrastructure::postgres::recurring::PgRecurringInvoiceRepository;
-use facturas_backend::infrastructure::postgres::{connect, migrate};
+use facturas_backend::infrastructure::postgres::{MIGRATOR, connect, migrate};
 use sqlx::PgPool;
 
 const TEST_DATABASE_URL: &str = "TEST_DATABASE_URL";
@@ -114,6 +116,7 @@ fn run(recurring_id: i64, period: &str) -> NewRun {
         invoice_id: None,
         error: Some("rate missing".into()),
         email_status: None,
+        rate: None,
     }
 }
 
@@ -414,5 +417,122 @@ async fn a_failed_invoice_leaves_no_run_behind() {
     );
     let runs = repo.list_runs(owner, template.id, 10).await.unwrap();
     assert_eq!(runs.len(), 1);
+    drop_database(admin, pool, &name).await;
+}
+
+#[tokio::test]
+async fn the_amounts_currency_and_the_run_rate_round_trip_through_storage() {
+    let Some((admin, pool, name)) = fresh_database().await else {
+        return;
+    };
+    let (owner, client) = user_with_client(&pool, "boss").await;
+    let repo = PgRecurringInvoiceRepository::new(pool.clone());
+    let default = create(&repo, owner, client, true, Some(at(1, 8))).await;
+    assert_eq!(default.amounts_in, AmountsIn::Invoice);
+
+    let mut value = input(client);
+    value.currency_code = "VES".into();
+    value.rate_currency_code = "USD".into();
+    value.amounts_in = "base".into();
+    let draft = value.prepare(true).unwrap();
+    let stored = repo.create(owner, &draft, Some(at(1, 8))).await.unwrap();
+    assert_eq!(stored.amounts_in, AmountsIn::Base);
+    assert_eq!(
+        repo.find(owner, stored.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .amounts_in,
+        AmountsIn::Base
+    );
+    let mut back = input(client);
+    back.currency_code = "VES".into();
+    back.rate_currency_code = "USD".into();
+    let draft = back.prepare(true).unwrap();
+    let updated = repo
+        .update(owner, stored.id, &draft, Some(at(1, 8)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(updated.amounts_in, AmountsIn::Invoice);
+
+    let mut with_rate = run(stored.id, "2026-12-01");
+    with_rate.rate = Some(40.5);
+    let recorded = repo.record_run(&with_rate).await.unwrap().unwrap();
+    assert_eq!(recorded.rate, Some(40.5));
+    let none = repo
+        .record_run(&run(stored.id, "2026-12-02"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(none.rate, None);
+    let listed = repo.list_runs(owner, stored.id, 10).await.unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().any(|r| r.rate == Some(40.5)));
+    // Only the two known values are storable.
+    let bad = sqlx::query("UPDATE recurring_invoices SET amounts_in = 'other' WHERE id = $1")
+        .bind(stored.id)
+        .execute(&pool)
+        .await;
+    assert!(bad.is_err());
+    drop_database(admin, pool, &name).await;
+}
+
+#[tokio::test]
+async fn existing_templates_migrate_as_invoice_amounts_and_runs_without_a_rate() {
+    let Ok(url) = std::env::var(TEST_DATABASE_URL) else {
+        eprintln!("skipping Postgres migration test: {TEST_DATABASE_URL} is not set");
+        return;
+    };
+    let admin = connect(&url, 2).await.expect("test database");
+    let name = format!("recurring_{}", uuid::Uuid::new_v4().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+        .execute(&admin)
+        .await
+        .expect("create database");
+    let (base, _) = url.rsplit_once('/').expect("database url");
+    let pool = connect(&format!("{base}/{name}"), 4)
+        .await
+        .expect("fresh database");
+    MIGRATOR
+        .run_to(25, &pool)
+        .await
+        .expect("migrations up to 0025");
+    let (owner, client) = user_with_client(&pool, "legacy").await;
+    let template_id: i64 = sqlx::query_scalar(
+        "INSERT INTO recurring_invoices (owner_id, client_id, name, template, frequency, \
+         weekday, run_time, timezone, start_date) \
+         VALUES ($1, $2, 'Old', '{}'::jsonb, 'weekly', 'monday', '08:00', 'UTC', '2026-01-01') \
+         RETURNING id",
+    )
+    .bind(owner)
+    .bind(client)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO recurring_invoice_runs (recurring_id, period_key, scheduled_for, status) \
+         VALUES ($1, '2026-01-05', '2026-01-05T08:00:00Z', 'created')",
+    )
+    .bind(template_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    migrate(&pool).await.expect("migrations 0026+");
+    let amounts_in: String =
+        sqlx::query_scalar("SELECT amounts_in FROM recurring_invoices WHERE id = $1")
+            .bind(template_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(amounts_in, "invoice");
+    let rate: Option<f64> =
+        sqlx::query_scalar("SELECT rate FROM recurring_invoice_runs WHERE recurring_id = $1")
+            .bind(template_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rate, None);
     drop_database(admin, pool, &name).await;
 }

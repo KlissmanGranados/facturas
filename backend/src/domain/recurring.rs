@@ -12,8 +12,9 @@ use super::client::Client;
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use super::invoice::{
     DATE_FORMAT, InvoiceDirection, InvoiceDraft, InvoiceInput, InvoiceItemInput, InvoiceTaxInput,
-    InvoiceWithholdingInput, parse_date,
+    InvoiceWithholdingInput, needs_exchange_rate, parse_date,
 };
+use super::money::round_money;
 use super::recipients::normalize_recipients;
 use super::schedule::{Frequency, Schedule};
 
@@ -23,6 +24,35 @@ const MAX_CATCH_UP_STEPS: usize = 5_000;
 /// and the exchange rate only exist once an invoice is generated.
 const TEMPLATE_NUMBER: &str = "TEMPLATE";
 const TEMPLATE_RATE: f64 = 1.0;
+
+/// The currency the item prices of a template are written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AmountsIn {
+    /// The invoice currency (`currency_code`); the rate currency is only a
+    /// reference.
+    #[default]
+    Invoice,
+    /// The base currency (`rate_currency_code`): every unit price is
+    /// converted to the invoice currency with the rate of the generation day.
+    Base,
+}
+
+impl AmountsIn {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Invoice => "invoice",
+            Self::Base => "base",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_lowercase().as_str() {
+            "invoice" => Some(Self::Invoice),
+            "base" => Some(Self::Base),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecurrenceFrequency {
@@ -267,7 +297,8 @@ impl InvoiceTemplate {
         }
     }
 
-    /// The input of the invoice this template issues on `date`.
+    /// The input of the invoice this template issues on `date`, its item
+    /// prices taken as written (`AmountsIn::Invoice`).
     pub fn to_input(
         &self,
         invoice_number: String,
@@ -275,6 +306,32 @@ impl InvoiceTemplate {
         client_id: i64,
         exchange_rate: f64,
     ) -> InvoiceInput {
+        self.to_input_in(
+            AmountsIn::Invoice,
+            invoice_number,
+            date,
+            client_id,
+            exchange_rate,
+        )
+    }
+
+    /// Like `to_input`, but with `AmountsIn::Base` each unit price (written
+    /// in the rate currency) becomes `round_money(price * exchange_rate)` in
+    /// the invoice currency; the rate itself is kept on the invoice.
+    pub fn to_input_in(
+        &self,
+        amounts_in: AmountsIn,
+        invoice_number: String,
+        date: NaiveDate,
+        client_id: i64,
+        exchange_rate: f64,
+    ) -> InvoiceInput {
+        let mut items = self.items.clone();
+        if amounts_in == AmountsIn::Base {
+            for item in &mut items {
+                item.unit_price = round_money(item.unit_price * exchange_rate);
+            }
+        }
         InvoiceInput {
             direction: InvoiceDirection::Issued,
             invoice_number,
@@ -286,7 +343,7 @@ impl InvoiceTemplate {
             exchange_rate,
             rate_currency_code: self.rate_currency_code.clone(),
             rate_currency_symbol: self.rate_currency_symbol.clone(),
-            items: self.items.clone(),
+            items,
             taxes: self.taxes.clone(),
             withholdings: self.withholdings.clone(),
         }
@@ -300,6 +357,8 @@ pub struct RecurringInvoice {
     pub client_id: i64,
     pub name: String,
     pub template: InvoiceTemplate,
+    /// What the template's item prices are written in.
+    pub amounts_in: AmountsIn,
     pub schedule: RecurringSchedule,
     /// When false no further invoices are generated.
     pub active: bool,
@@ -324,6 +383,7 @@ pub struct RecurringDraft {
     pub client_id: i64,
     pub name: String,
     pub template: InvoiceTemplate,
+    pub amounts_in: AmountsIn,
     pub schedule: RecurringSchedule,
     pub active: bool,
     pub auto_send: bool,
@@ -342,6 +402,8 @@ pub struct RecurringInput {
     pub currency_symbol: String,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
+    /// `invoice` (default) or `base`; see `AmountsIn`.
+    pub amounts_in: String,
     pub items: Vec<InvoiceItemInput>,
     pub taxes: Vec<InvoiceTaxInput>,
     pub withholdings: Vec<InvoiceWithholdingInput>,
@@ -369,6 +431,7 @@ impl RecurringInput {
             return Err(ErrorCode::RecurringNameRequired.into());
         }
         let schedule = self.schedule()?;
+        let amounts_in = self.amounts_in()?;
         let content = InvoiceInput {
             direction: InvoiceDirection::Issued,
             invoice_number: TEMPLATE_NUMBER.to_string(),
@@ -385,10 +448,17 @@ impl RecurringInput {
             withholdings: self.withholdings,
         }
         .prepare(client_belongs_to_account)?;
+        // Checked on the prepared (trimmed, upper-cased) codes.
+        if amounts_in == AmountsIn::Base
+            && !needs_exchange_rate(&content.currency_code, &content.rate_currency_code)
+        {
+            return Err(ErrorCode::RecurringBaseCurrencySame.into());
+        }
         Ok(RecurringDraft {
             client_id: content.client_id,
             name,
             template: InvoiceTemplate::from_draft(&content),
+            amounts_in,
             schedule,
             active: self.active,
             auto_send: self.auto_send,
@@ -398,6 +468,14 @@ impl RecurringInput {
             bcc: normalize_recipients(&self.bcc, &[])?,
             sender_id: self.sender_id,
         })
+    }
+
+    /// An empty value is the default (`invoice`).
+    fn amounts_in(&self) -> DomainResult<AmountsIn> {
+        match self.amounts_in.trim() {
+            "" => Ok(AmountsIn::Invoice),
+            value => AmountsIn::parse(value).ok_or(ErrorCode::RecurringAmountsInInvalid.into()),
+        }
     }
 
     fn schedule(&self) -> DomainResult<RecurringSchedule> {
@@ -476,6 +554,9 @@ pub struct RecurringRun {
     pub invoice_id: Option<i64>,
     pub error: Option<String>,
     pub email_status: Option<String>,
+    /// The exchange rate the invoice was generated with; `None` when no rate
+    /// was needed (single-currency template) or the run failed.
+    pub rate: Option<f64>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -489,6 +570,7 @@ pub struct NewRun {
     pub invoice_id: Option<i64>,
     pub error: Option<String>,
     pub email_status: Option<String>,
+    pub rate: Option<f64>,
 }
 
 #[cfg(test)]
@@ -522,6 +604,7 @@ mod tests {
             currency_symbol: "$".into(),
             rate_currency_code: "ves".into(),
             rate_currency_symbol: "Bs".into(),
+            amounts_in: String::new(),
             items: vec![InvoiceItemInput {
                 description: " Service ".into(),
                 quantity: 2.0,
@@ -555,6 +638,7 @@ mod tests {
             client_id: 3,
             name: "T".into(),
             template: InvoiceTemplate::default(),
+            amounts_in: AmountsIn::Invoice,
             schedule,
             active: true,
             auto_send: false,
@@ -874,5 +958,54 @@ mod tests {
         assert_eq!(invoice.exchange_rate, 40.5);
         assert_eq!(invoice.direction, InvoiceDirection::Issued);
         assert!(invoice.clone().prepare(true).is_ok());
+    }
+
+    #[test]
+    fn amounts_in_defaults_to_invoice_and_rejects_unknown_values() {
+        let draft = input().prepare(true).unwrap();
+        assert_eq!(draft.amounts_in, AmountsIn::Invoice);
+        let mut unknown = input();
+        unknown.amounts_in = "other".into();
+        assert_eq!(
+            unknown.prepare(true).unwrap_err().code,
+            ErrorCode::RecurringAmountsInInvalid
+        );
+    }
+
+    #[test]
+    fn base_amounts_need_two_different_currencies_ignoring_case() {
+        let mut base = input();
+        base.amounts_in = "base".into();
+        assert_eq!(
+            base.clone().prepare(true).unwrap().amounts_in,
+            AmountsIn::Base
+        );
+        base.currency_code = "ves".into();
+        base.rate_currency_code = "VES".into();
+        assert_eq!(
+            base.clone().prepare(true).unwrap_err().code,
+            ErrorCode::RecurringBaseCurrencySame
+        );
+        // Invoice mode keeps accepting the same currency on both sides.
+        base.amounts_in = "invoice".into();
+        assert!(base.prepare(true).is_ok());
+    }
+
+    #[test]
+    fn base_amounts_convert_each_unit_price_with_cent_rounding() {
+        let template = InvoiceTemplate {
+            items: vec![InvoiceItemInput {
+                description: "Servicio mensual".into(),
+                quantity: 3.0,
+                unit_price: 33.333,
+            }],
+            ..InvoiceTemplate::default()
+        };
+        let base = template.to_input_in(AmountsIn::Base, "1".into(), date(2026, 12, 7), 1, 36.5);
+        assert_eq!(base.items[0].unit_price, 1216.65);
+        assert_eq!(base.items[0].quantity, 3.0);
+        assert_eq!(base.exchange_rate, 36.5);
+        let plain = template.to_input(String::from("1"), date(2026, 12, 7), 1, 36.5);
+        assert_eq!(plain.items[0].unit_price, 33.333);
     }
 }

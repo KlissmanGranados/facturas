@@ -21,7 +21,7 @@ auth:bearer {
 docs {
   Generates the template's invoice right now, as an extra manual run: the run's `period_key` is `manual-<UTC timestamp>` and `next_run_at` does not change. Allowed while the template is paused. Owner only.
 
-  The invoice is created Pending (`PENDIENTE`), numbered with the next issued number, dated today in the template timezone and linked with `recurring_invoice_id`. When the currencies differ the exchange rate is the latest stored BCV (or live) quote, which must be at most 24 hours old. When `auto_send` is on, the invoice is also emailed to the client's billing address and the run's `email_status` is `sent` or `failed` (with the reason in `error`); a failed email never removes the invoice.
+  The invoice is created Pending (`PENDIENTE`), numbered with the next issued number, dated today in the template timezone and linked with `recurring_invoice_id`. When the currencies differ the exchange rate is the latest stored BCV (or live) quote, which must be at most 24 hours old; with `amounts_in: "base"` the item prices are converted with it. The response `run` carries `rate` (null when no rate was needed). When `auto_send` is on, the invoice is also emailed to the client's billing address and the run's `email_status` is `sent` or `failed` (with the reason in `error`); a failed email never removes the invoice.
 
   - `201` `{ "run": <run as in the history>, "invoice": <invoice> }`.
   - `403 access.read_only` for readers.

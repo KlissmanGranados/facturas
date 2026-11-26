@@ -181,6 +181,8 @@ pub enum ErrorCode {
     RecurringEndDateInvalid,
     RecurringBillingEmailMissing,
     RecurringRateUnavailable,
+    RecurringBaseCurrencySame,
+    RecurringAmountsInInvalid,
     EmailCodeInvalid,
     MfaCodeInvalid,
     MfaPasswordInvalid,
@@ -354,6 +356,8 @@ impl ErrorCode {
             Self::RecurringEndDateInvalid => "recurring.end_date_invalid",
             Self::RecurringBillingEmailMissing => "recurring.billing_email_missing",
             Self::RecurringRateUnavailable => "recurring.rate_unavailable",
+            Self::RecurringBaseCurrencySame => "recurring.base_currency_same",
+            Self::RecurringAmountsInInvalid => "recurring.amounts_in_invalid",
             Self::EmailCodeInvalid => "email.code_invalid",
             Self::MfaCodeInvalid => "mfa.code_invalid",
             Self::MfaPasswordInvalid => "mfa.password_invalid",
@@ -511,6 +515,8 @@ impl ErrorCode {
             | Self::RecurringEndDateInvalid
             | Self::RecurringBillingEmailMissing
             | Self::RecurringRateUnavailable
+            | Self::RecurringBaseCurrencySame
+            | Self::RecurringAmountsInInvalid
             | Self::InvoiceEmailNotIssued
             | Self::InvoiceEmailVoided
             | Self::EmailCodeInvalid

@@ -203,6 +203,7 @@ impl RecurringGenerator {
                 invoice_id: None,
                 error: Some(failure.code.as_str().to_string()),
                 email_status: None,
+                rate: None,
             })
             .await?;
         Ok(())
@@ -219,6 +220,13 @@ impl RecurringGenerator {
         now: DateTime<Utc>,
     ) -> DomainResult<Option<RecurringRun>> {
         let rate = self.rate_for(template, now).await?;
+        // The rate is recorded whenever one was used; a single-currency
+        // template needs none and records `None`.
+        let used_rate = needs_exchange_rate(
+            &template.template.currency_code,
+            &template.template.rate_currency_code,
+        )
+        .then_some(rate);
         let new_run = NewRun {
             recurring_id: template.id,
             period_key,
@@ -227,6 +235,7 @@ impl RecurringGenerator {
             invoice_id: None,
             error: None,
             email_status: None,
+            rate: used_rate,
         };
         let mut attempt = 1;
         loop {
@@ -254,9 +263,13 @@ impl RecurringGenerator {
             .invoices
             .next_issued_number(template.account_id)
             .await?;
-        let input = template
-            .template
-            .to_input(number, date, template.client_id, rate);
+        let input = template.template.to_input_in(
+            template.amounts_in,
+            number,
+            date,
+            template.client_id,
+            rate,
+        );
         let draft = self
             .invoices
             .generated_draft(template.account_id, input, template.id)

@@ -21,6 +21,10 @@ pub struct RecurringRequest {
     pub currency_symbol: String,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
+    /// `invoice` (default): item prices are in `currency_code`. `base`:
+    /// they are in `rate_currency_code` and converted to `currency_code`
+    /// with the rate of the generation day.
+    pub amounts_in: String,
     pub items: Vec<InvoiceItemInput>,
     pub taxes: Vec<InvoiceTaxInput>,
     pub withholdings: Vec<InvoiceWithholdingInput>,
@@ -59,6 +63,7 @@ impl Default for RecurringRequest {
             currency_symbol: String::new(),
             rate_currency_code: String::new(),
             rate_currency_symbol: String::new(),
+            amounts_in: String::new(),
             items: Vec::new(),
             taxes: Vec::new(),
             withholdings: Vec::new(),
@@ -88,6 +93,7 @@ impl From<RecurringRequest> for RecurringInput {
             currency_symbol: request.currency_symbol,
             rate_currency_code: request.rate_currency_code,
             rate_currency_symbol: request.rate_currency_symbol,
+            amounts_in: request.amounts_in,
             items: request.items,
             taxes: request.taxes,
             withholdings: request.withholdings,
@@ -135,6 +141,8 @@ pub struct RecurringDto {
     pub currency_symbol: String,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
+    /// `invoice` or `base`.
+    pub amounts_in: &'static str,
     pub items: Vec<InvoiceItemInput>,
     pub taxes: Vec<InvoiceTaxInput>,
     pub withholdings: Vec<InvoiceWithholdingInput>,
@@ -171,6 +179,7 @@ impl From<RecurringInvoice> for RecurringDto {
             currency_symbol: template.currency_symbol,
             rate_currency_code: template.rate_currency_code,
             rate_currency_symbol: template.rate_currency_symbol,
+            amounts_in: recurring.amounts_in.as_str(),
             items: template.items,
             taxes: template.taxes,
             withholdings: template.withholdings,
@@ -206,6 +215,9 @@ pub struct RecurringRunDto {
     pub invoice_id: Option<i64>,
     pub error: Option<String>,
     pub email_status: Option<String>,
+    /// The exchange rate the invoice was generated with; null when none was
+    /// needed or the run failed.
+    pub rate: Option<f64>,
     pub created_at: String,
 }
 
@@ -219,6 +231,7 @@ impl From<RecurringRun> for RecurringRunDto {
             invoice_id: run.invoice_id,
             error: run.error,
             email_status: run.email_status,
+            rate: run.rate,
             created_at: timestamp(run.created_at),
         }
     }

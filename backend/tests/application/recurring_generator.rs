@@ -14,9 +14,11 @@ use facturas_backend::application::recurring_generator::{
 };
 use facturas_backend::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use facturas_backend::domain::exchange_rate::{CurrencyPair, RateQuote, RateSource};
-use facturas_backend::domain::invoice::{EmailMode, InvoiceDirection, InvoiceDraft, InvoiceStatus};
+use facturas_backend::domain::invoice::{
+    EmailMode, InvoiceDirection, InvoiceDraft, InvoiceItemInput, InvoiceStatus,
+};
 use facturas_backend::domain::recurring::{
-    NewRun, RecurringDraft, RecurringInput, RecurringInvoice, RecurringRun, RunStatus,
+    AmountsIn, NewRun, RecurringDraft, RecurringInput, RecurringInvoice, RecurringRun, RunStatus,
 };
 
 use crate::fakes::{Memory, NoRates};
@@ -244,6 +246,7 @@ impl FakeRecurring {
             invoice_id: invoice_id.or(run.invoice_id),
             error: run.error.clone(),
             email_status: run.email_status.clone(),
+            rate: run.rate,
             created_at: run.scheduled_for,
         };
         store.runs.push(stored.clone());
@@ -301,6 +304,7 @@ async fn fixture(now: DateTime<Utc>) -> Fixture {
         client_id: client.id,
         name: draft.name,
         template: draft.template,
+        amounts_in: draft.amounts_in,
         schedule: draft.schedule,
         active: true,
         auto_send: false,
@@ -368,6 +372,25 @@ impl Fixture {
         let mut rate = self.rates.0.lock().unwrap();
         let quote = rate.as_mut().unwrap();
         quote.fetched_at = self.now - age;
+    }
+
+    /// Turns the template into "1200 USD per item, issued in VES": base
+    /// amounts, final currency VES, base currency USD.
+    fn make_base(&self, unit_price: f64, quantity: f64, rate: f64) {
+        let mut store = self.recurring.store.lock().unwrap();
+        let template = &mut store.templates[0];
+        template.amounts_in = AmountsIn::Base;
+        template.template.currency_code = "VES".into();
+        template.template.currency_symbol = "Bs".into();
+        template.template.rate_currency_code = "USD".into();
+        template.template.rate_currency_symbol = "$".into();
+        template.template.items = vec![InvoiceItemInput {
+            description: "Servicio mensual".into(),
+            quantity,
+            unit_price,
+        }];
+        drop(store);
+        self.rates.0.lock().unwrap().as_mut().unwrap().rate = rate;
     }
 
     fn set_auto_send(&self, on: bool) {
@@ -728,4 +751,103 @@ async fn generating_now_reports_a_persistent_number_conflict_as_a_retryable_erro
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvoiceNumberDuplicated);
     assert!(f.recurring.runs().is_empty());
+}
+
+#[tokio::test]
+async fn base_amounts_are_converted_to_the_final_currency_with_the_rate() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.make_base(1200.0, 1.0, 40.0);
+    assert!(f.generator.run_once(f.now).await.unwrap());
+    let invoices = f.invoices().await;
+    assert_eq!(invoices.len(), 1);
+    let invoice = &invoices[0].invoice;
+    assert_eq!(invoice.currency_code, "VES");
+    assert_eq!(invoice.rate_currency_code, "USD");
+    assert_eq!(invoice.exchange_rate, 40.0);
+    assert_eq!(invoice.items.len(), 1);
+    assert_eq!(invoice.items[0].description, "Servicio mensual");
+    assert_eq!(invoice.items[0].unit_price, 48000.0);
+    assert_eq!(invoice.totals().subtotal, 48000.0);
+    let runs = f.recurring.runs();
+    assert_eq!(runs[0].status, RunStatus::Created);
+    assert_eq!(runs[0].rate, Some(40.0));
+}
+
+#[tokio::test]
+async fn base_amounts_are_rounded_to_cents_per_unit_before_the_quantity() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.make_base(33.333, 3.0, 36.5);
+    f.generator.run_once(f.now).await.unwrap();
+    let invoices = f.invoices().await;
+    let invoice = &invoices[0].invoice;
+    // 33.333 * 36.5 = 1216.6545 -> 1216.65 per unit; the line is 3 x that.
+    assert_eq!(invoice.items[0].unit_price, 1216.65);
+    assert_eq!(invoice.totals().subtotal, round2(3.0 * 1216.65));
+    assert_eq!(invoice.exchange_rate, 36.5);
+}
+
+fn round2(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
+
+#[tokio::test]
+async fn base_amounts_without_a_fresh_rate_fail_the_run_and_create_no_invoice() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.make_base(1200.0, 1.0, 40.0);
+    f.age_rate(Duration::days(3));
+    f.generator.run_once(f.now).await.unwrap();
+    assert!(f.invoices().await.is_empty());
+    let runs = f.recurring.runs();
+    assert_eq!(runs[0].status, RunStatus::Failed);
+    assert_eq!(runs[0].error.as_deref(), Some("recurring.rate_unavailable"));
+    assert_eq!(runs[0].rate, None);
+
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.make_base(1200.0, 1.0, 40.0);
+    *f.rates.0.lock().unwrap() = None;
+    f.generator.run_once(f.now).await.unwrap();
+    assert!(f.invoices().await.is_empty());
+    assert_eq!(f.recurring.runs()[0].status, RunStatus::Failed);
+}
+
+#[tokio::test]
+async fn generating_now_converts_base_amounts_too() {
+    let f = fixture(utc(2026, 12, 3, 9)).await;
+    f.make_base(1200.0, 1.0, 40.0);
+    let generated = f
+        .generator
+        .generate_now(&f.w.owner, f.w.owner.id, f.template_id)
+        .await
+        .unwrap();
+    let invoice = generated.invoice.expect("the invoice").invoice;
+    assert_eq!(invoice.items[0].unit_price, 48000.0);
+    assert_eq!(invoice.exchange_rate, 40.0);
+    assert_eq!(generated.run.rate, Some(40.0));
+}
+
+#[tokio::test]
+async fn invoice_amounts_are_not_converted_and_the_run_records_the_rate() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.generator.run_once(f.now).await.unwrap();
+    let invoices = f.invoices().await;
+    let invoice = &invoices[0].invoice;
+    assert_eq!(invoice.currency_code, "USD");
+    assert_eq!(invoice.rate_currency_code, "VES");
+    assert_eq!(invoice.items[0].unit_price, 50.0);
+    assert_eq!(invoice.items[0].quantity, 2.0);
+    assert_eq!(invoice.exchange_rate, 41.5);
+    assert_eq!(invoice.totals().subtotal, 100.0);
+    assert_eq!(f.recurring.runs()[0].rate, Some(41.5));
+}
+
+#[tokio::test]
+async fn a_single_currency_template_records_no_rate() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        store.templates[0].template.rate_currency_code = "USD".into();
+    }
+    f.generator.run_once(f.now).await.unwrap();
+    assert_eq!(f.invoices().await[0].invoice.exchange_rate, 1.0);
+    assert_eq!(f.recurring.runs()[0].rate, None);
 }

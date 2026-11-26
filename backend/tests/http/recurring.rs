@@ -1025,3 +1025,164 @@ async fn auto_send_carries_the_template_cc_and_bcc() {
     let listed = invoices_of(&app, &s).await;
     assert_eq!(listed[0]["email_cc"], json!(["boss@acme.test"]));
 }
+
+#[tokio::test]
+async fn amounts_in_defaults_to_invoice_round_trips_and_base_needs_two_currencies() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    let created = create(&app, &s, body(s.client_id)).await;
+    assert_eq!(created["amounts_in"], "invoice");
+
+    let mut base_body = body(s.client_id);
+    base_body["currency_code"] = json!("VES");
+    base_body["currency_symbol"] = json!("Bs");
+    base_body["rate_currency_code"] = json!("USD");
+    base_body["rate_currency_symbol"] = json!("$");
+    base_body["amounts_in"] = json!("base");
+    let base_created = create(&app, &s, base_body.clone()).await;
+    assert_eq!(base_created["amounts_in"], "base");
+    let id = base_created["id"].as_i64().unwrap();
+    let got = app
+        .send(
+            Method::GET,
+            &format!("{}/{id}", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await
+        .json();
+    assert_eq!(got["amounts_in"], "base");
+
+    // The same currency on both sides is rejected in base mode (any case),
+    // on create and on update, in both languages.
+    let mut same = base_body.clone();
+    same["rate_currency_code"] = json!("ves");
+    for (lang, text) in [("en", "base currency"), ("es", "divisa base")] {
+        let reply = app
+            .send(
+                Method::POST,
+                &base(&s),
+                Some(&s.token),
+                Some(lang),
+                Some(same.clone()),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(reply.code(), "recurring.base_currency_same");
+        assert!(reply.message().contains(text), "{}", reply.message());
+    }
+    let update = app
+        .send(
+            Method::PUT,
+            &format!("{}/{id}", base(&s)),
+            Some(&s.token),
+            None,
+            Some(same),
+        )
+        .await;
+    assert_eq!(update.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(update.code(), "recurring.base_currency_same");
+
+    // An unknown value is rejected.
+    let mut unknown = base_body;
+    unknown["amounts_in"] = json!("other");
+    let reply = app
+        .send(Method::POST, &base(&s), Some(&s.token), None, Some(unknown))
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reply.code(), "recurring.amounts_in_invalid");
+}
+
+fn base_generated_body(client_id: i64, code: &str) -> Value {
+    let mut payload = generated_body(client_id, code);
+    payload["rate_currency_code"] = json!("USD");
+    payload["rate_currency_symbol"] = json!("$");
+    payload["amounts_in"] = json!("base");
+    payload["taxes"] = json!([]);
+    payload["items"] =
+        json!([ { "description": "Servicio mensual", "quantity": 1.0, "unit_price": 1200.0 } ]);
+    payload
+}
+
+#[tokio::test]
+async fn the_worker_converts_base_amounts_and_the_run_exposes_the_rate() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    app.frankfurter.answer(Ok(40.0));
+    let created = create(&app, &s, base_generated_body(s.client_id, "QQB")).await;
+    let id = created["id"].as_i64().unwrap();
+    make_due(&app, id).await;
+    drain(&app).await;
+
+    let runs = runs_of(&app, &s, id).await;
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0]["status"], "created");
+    assert_eq!(runs[0]["rate"], 40.0);
+    let invoices = invoices_of(&app, &s).await;
+    assert_eq!(invoices.len(), 1);
+    let invoice = &invoices[0];
+    assert_eq!(invoice["currency_code"], "QQB");
+    assert_eq!(invoice["rate_currency_code"], "USD");
+    assert_eq!(invoice["exchange_rate"], 40.0);
+    assert_eq!(invoice["items"][0]["unit_price"], 48000.0);
+}
+
+#[tokio::test]
+async fn generate_now_converts_base_amounts_and_a_missing_rate_creates_nothing() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    app.frankfurter.answer(Ok(40.0));
+    let created = create(&app, &s, base_generated_body(s.client_id, "QQC")).await;
+    let id = created["id"].as_i64().unwrap();
+    let reply = app
+        .send(
+            Method::POST,
+            &format!("{}/{id}/generate", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let json = reply.json();
+    assert_eq!(json["run"]["rate"], 40.0);
+    assert_eq!(json["invoice"]["items"][0]["unit_price"], 48000.0);
+    assert_eq!(json["invoice"]["exchange_rate"], 40.0);
+
+    app.frankfurter.answer(Err(RateError::SourceUnavailable));
+    let other = create(&app, &s, base_generated_body(s.client_id, "QQE")).await;
+    let other_id = other["id"].as_i64().unwrap();
+    let failed = app
+        .send(
+            Method::POST,
+            &format!("{}/{other_id}/generate", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(failed.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(failed.code(), "recurring.rate_unavailable");
+    assert_eq!(invoices_of(&app, &s).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_run_without_a_rate_serializes_null() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    let created = create(&app, &s, body(s.client_id)).await;
+    let id = created["id"].as_i64().unwrap();
+    sqlx::query(
+        "INSERT INTO recurring_invoice_runs (recurring_id, period_key, scheduled_for, status, error) \
+         VALUES ($1, '2026-12-01', '2026-12-01T12:00:00Z', 'failed', 'no rate')",
+    )
+    .bind(id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let runs = runs_of(&app, &s, id).await;
+    assert_eq!(runs[0]["rate"], Value::Null);
+}

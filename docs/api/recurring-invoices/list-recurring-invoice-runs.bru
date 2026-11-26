@@ -19,7 +19,7 @@ auth:bearer {
 }
 
 docs {
-  Run history of a template, newest first (at most 100). Each run has `period_key` (the scheduled local date), `scheduled_for`, `status` (`created`, `failed` or `skipped`), `invoice_id` (null when none was created), `error`, `email_status` (null when no email was attempted) and `created_at`. Readable by readers.
+  Run history of a template, newest first (at most 100). Each run has `period_key` (the scheduled local date), `scheduled_for`, `status` (`created`, `failed` or `skipped`), `invoice_id` (null when none was created), `error`, `email_status` (null when no email was attempted), `rate` (the exchange rate the invoice was generated with, null when none was needed or the run failed) and `created_at`. Readable by readers.
 
   - `200` array of runs.
   - `404 recurring.not_found`.

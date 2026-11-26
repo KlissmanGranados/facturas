@@ -8,8 +8,8 @@ use crate::domain::backup::format_time;
 use crate::domain::error::{DomainResult, Failure};
 use crate::domain::invoice::InvoiceDraft;
 use crate::domain::recurring::{
-    InvoiceTemplate, NewRun, RecurrenceFrequency, RecurringDraft, RecurringInvoice, RecurringRun,
-    RecurringSchedule, RunStatus,
+    AmountsIn, InvoiceTemplate, NewRun, RecurrenceFrequency, RecurringDraft, RecurringInvoice,
+    RecurringRun, RecurringSchedule, RunStatus,
 };
 
 use super::errors::failure;
@@ -22,7 +22,7 @@ const TIME_FORMAT: &str = "%H:%M";
 /// enabled), so it is cast on the way in and out.
 macro_rules! columns {
     () => {
-        "id, owner_id, client_id, name, template::text AS template, frequency, weekday, \
+        "id, owner_id, client_id, name, template::text AS template, amounts_in, frequency, weekday, \
          day_of_month, run_time, timezone, start_date, end_date, active, auto_send, cc, \
          bcc, sender_id, next_run_at, last_run_at, created_at, updated_at"
     };
@@ -31,7 +31,7 @@ macro_rules! columns {
 macro_rules! run_columns {
     () => {
         "id, recurring_id, period_key, scheduled_for, status, invoice_id, error, email_status, \
-         created_at"
+         rate, created_at"
     };
 }
 
@@ -47,6 +47,7 @@ impl PgRecurringInvoiceRepository {
 
 fn map_row(row: &PgRow) -> DomainResult<RecurringInvoice> {
     let template: String = row.try_get("template").map_err(failure)?;
+    let amounts_in: String = row.try_get("amounts_in").map_err(failure)?;
     let frequency: String = row.try_get("frequency").map_err(failure)?;
     let weekday: Option<String> = row.try_get("weekday").map_err(failure)?;
     let day_of_month: Option<i32> = row.try_get("day_of_month").map_err(failure)?;
@@ -59,6 +60,8 @@ fn map_row(row: &PgRow) -> DomainResult<RecurringInvoice> {
         name: row.try_get("name").map_err(failure)?,
         template: serde_json::from_str::<InvoiceTemplate>(&template)
             .map_err(|_| Failure::internal("unreadable recurring invoice template in storage"))?,
+        amounts_in: AmountsIn::parse(&amounts_in)
+            .ok_or_else(|| Failure::internal("unknown amounts currency in storage"))?,
         schedule: RecurringSchedule {
             frequency: RecurrenceFrequency::parse(&frequency, weekday.as_deref(), day_of_month)
                 .map_err(|_| Failure::internal("unknown recurrence in storage"))?,
@@ -94,6 +97,7 @@ fn map_run(row: &PgRow) -> DomainResult<RecurringRun> {
         invoice_id: row.try_get("invoice_id").map_err(failure)?,
         error: row.try_get("error").map_err(failure)?,
         email_status: row.try_get("email_status").map_err(failure)?,
+        rate: row.try_get("rate").map_err(failure)?,
         created_at: row.try_get("created_at").map_err(failure)?,
     })
 }
@@ -147,9 +151,9 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         let row = sqlx::query(concat!(
             "INSERT INTO recurring_invoices (owner_id, client_id, name, template, frequency, \
              weekday, day_of_month, run_time, timezone, start_date, end_date, active, auto_send, \
-             next_run_at, cc, bcc, sender_id) \
+             next_run_at, cc, bcc, sender_id, amounts_in) \
              VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-             $17) \
+             $17, $18) \
              RETURNING ",
             columns!()
         ))
@@ -170,6 +174,7 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         .bind(&draft.cc)
         .bind(&draft.bcc)
         .bind(draft.sender_id)
+        .bind(draft.amounts_in.as_str())
         .fetch_one(&self.pool)
         .await
         .map_err(failure)?;
@@ -188,7 +193,7 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
             "UPDATE recurring_invoices SET client_id = $3, name = $4, template = $5::jsonb, \
              frequency = $6, weekday = $7, day_of_month = $8, run_time = $9, timezone = $10, \
              start_date = $11, end_date = $12, active = $13, auto_send = $14, next_run_at = $15, \
-             cc = $16, bcc = $17, sender_id = $18, updated_at = now() \
+             cc = $16, bcc = $17, sender_id = $18, amounts_in = $19, updated_at = now() \
              WHERE owner_id = $1 AND id = $2 RETURNING ",
             columns!()
         ))
@@ -210,6 +215,7 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         .bind(&draft.cc)
         .bind(&draft.bcc)
         .bind(draft.sender_id)
+        .bind(draft.amounts_in.as_str())
         .fetch_optional(&self.pool)
         .await
         .map_err(failure)?;
@@ -317,7 +323,7 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
     async fn record_run(&self, run: &NewRun) -> DomainResult<Option<RecurringRun>> {
         let row = sqlx::query(concat!(
             "INSERT INTO recurring_invoice_runs (recurring_id, period_key, scheduled_for, status, \
-             invoice_id, error, email_status) VALUES ($1, $2, $3, $4, $5, $6, $7) \
+             invoice_id, error, email_status, rate) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
              ON CONFLICT (recurring_id, period_key) DO NOTHING RETURNING ",
             run_columns!()
         ))
@@ -328,6 +334,7 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         .bind(run.invoice_id)
         .bind(run.error.as_deref())
         .bind(run.email_status.as_deref())
+        .bind(run.rate)
         .fetch_optional(&self.pool)
         .await
         .map_err(failure)?;
@@ -363,7 +370,7 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         // on the unique key until this transaction ends, then inserts nothing.
         let inserted = sqlx::query(concat!(
             "INSERT INTO recurring_invoice_runs (recurring_id, period_key, scheduled_for, status, \
-             error, email_status) VALUES ($1, $2, $3, $4, $5, $6) \
+             error, email_status, rate) VALUES ($1, $2, $3, $4, $5, $6, $7) \
              ON CONFLICT (recurring_id, period_key) DO NOTHING RETURNING ",
             run_columns!()
         ))
@@ -373,6 +380,7 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         .bind(run.status.as_str())
         .bind(run.error.as_deref())
         .bind(run.email_status.as_deref())
+        .bind(run.rate)
         .fetch_optional(&mut *transaction)
         .await
         .map_err(failure)?;

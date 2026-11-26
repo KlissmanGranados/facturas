@@ -164,5 +164,7 @@
   "recurring.start_date_invalid": "La fecha de inicio debe tener el formato AAAA-MM-DD",
   "recurring.end_date_invalid": "La fecha de fin debe tener el formato AAAA-MM-DD y no ser anterior a la de inicio",
   "recurring.billing_email_missing": "El cliente \"{name}\" no tiene correo de facturación, por lo que no se pueden enviar facturas automáticamente",
-  "recurring.rate_unavailable": "No hay tasa de cambio disponible para {from}/{to}, por lo que la factura no se generó"
+  "recurring.rate_unavailable": "No hay tasa de cambio disponible para {from}/{to}, por lo que la factura no se generó",
+  "recurring.base_currency_same": "Una factura recurrente con montos en la divisa base requiere una divisa definitiva distinta de ella",
+  "recurring.amounts_in_invalid": "La divisa de los montos debe ser \"invoice\" o \"base\""
 }
