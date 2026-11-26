@@ -8,10 +8,14 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::Row;
 
+use facturas_backend::application::ports::AccountSmtpRepository;
 use facturas_backend::application::ports::{
     DeviceCode, DevicePoll, MicrosoftOAuth, OAuthTokens, RefreshOutcome, SmtpOAuthRepository,
 };
 use facturas_backend::domain::error::DomainResult;
+use facturas_backend::domain::error::ErrorCode;
+use facturas_backend::domain::smtp::{AccountSmtp, SmtpAuthMethod, SmtpTls, StoredAccountSmtp};
+use facturas_backend::infrastructure::postgres::account_smtp::PgAccountSmtpRepository;
 use facturas_backend::infrastructure::postgres::smtp_oauth::PgSmtpOAuthRepository;
 
 use super::support::{AppOptions, TestApp, app, app_with_microsoft};
@@ -591,4 +595,46 @@ async fn password_configs_and_gmail_style_saves_are_unchanged() {
     assert_eq!(json["auth_method"], "password");
     assert_eq!(json["password_set"], true);
     assert_eq!(json["microsoft_available"], false);
+}
+
+#[tokio::test]
+async fn a_password_save_cannot_overwrite_a_connected_microsoft_row() {
+    let Some((app, ms)) = microsoft_app().await else {
+        return;
+    };
+    let (id, token) = owner(&app, "ana").await;
+    connect(&app, &ms, id, &token).await;
+    // What a PUT that read the row before the connect would write.
+    let stale = StoredAccountSmtp {
+        smtp: AccountSmtp {
+            host: "evil.example".into(),
+            port: 25,
+            tls: SmtpTls::None,
+            username: "ana".into(),
+            from_email: "ana@example.com".into(),
+            from_name: String::new(),
+            enabled: true,
+            password_set: true,
+            auth_method: SmtpAuthMethod::Password,
+            oauth_email: None,
+            oauth_status: None,
+        },
+        sealed_password: Some(vec![1, 2, 3]),
+    };
+    let error = PgAccountSmtpRepository::new(app.pool.clone())
+        .save(id, &stale)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::SmtpMicrosoftFixed);
+    let row = sqlx::query(
+        "SELECT host, port, auth_method, password_sealed FROM account_smtp WHERE account_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(row.get::<String, _>("host"), "smtp-mail.outlook.com");
+    assert_eq!(row.get::<i32, _>("port"), 587);
+    assert_eq!(row.get::<String, _>("auth_method"), "microsoft");
+    assert!(row.get::<Option<Vec<u8>>, _>("password_sealed").is_none());
 }

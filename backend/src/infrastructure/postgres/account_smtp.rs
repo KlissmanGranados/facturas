@@ -3,7 +3,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
 use crate::application::ports::AccountSmtpRepository;
-use crate::domain::error::{DomainResult, Failure};
+use crate::domain::error::{DomainResult, ErrorCode, Failure};
 use crate::domain::smtp::{AccountSmtp, OauthStatus, SmtpAuthMethod, SmtpTls, StoredAccountSmtp};
 
 use super::errors::failure;
@@ -66,11 +66,13 @@ impl AccountSmtpRepository for PgAccountSmtpRepository {
         let smtp = &stored.smtp;
         let row = sqlx::query(
             "INSERT INTO account_smtp (account_id, host, port, tls, username, password_sealed, \
-             from_email, from_name, enabled) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             from_email, from_name, enabled, auth_method) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
              ON CONFLICT (account_id) DO UPDATE SET host = EXCLUDED.host, port = EXCLUDED.port, \
              tls = EXCLUDED.tls, username = EXCLUDED.username, \
              password_sealed = EXCLUDED.password_sealed, from_email = EXCLUDED.from_email, \
              from_name = EXCLUDED.from_name, enabled = EXCLUDED.enabled \
+             WHERE account_smtp.auth_method = EXCLUDED.auth_method \
              RETURNING host, port, tls, username, password_sealed, from_email, from_name, enabled, \
              auth_method, oauth_email, oauth_status",
         )
@@ -83,9 +85,13 @@ impl AccountSmtpRepository for PgAccountSmtpRepository {
         .bind(&smtp.from_email)
         .bind(&smtp.from_name)
         .bind(smtp.enabled)
-        .fetch_one(&self.pool)
+        .bind(smtp.auth_method.as_str())
+        .fetch_optional(&self.pool)
         .await
         .map_err(failure)?;
+        // No row back: the existing one belongs to the other auth method
+        // (a Microsoft connect won the race), so this save must not win.
+        let row = row.ok_or_else(|| Failure::new(ErrorCode::SmtpMicrosoftFixed))?;
         map_row(&row)
     }
 

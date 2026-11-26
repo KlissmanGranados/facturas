@@ -3,8 +3,8 @@ use std::sync::Arc;
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::mfa::normalize_email;
 use crate::domain::smtp::{
-    AccountSmtp, AccountSmtpInput, SmtpAuthMethod, StoredAccountSmtp, ip_literal, is_restricted_ip,
-    test_email_content,
+    AccountSmtp, AccountSmtpInput, MICROSOFT_HOST, MICROSOFT_PORT, SmtpAuthMethod, SmtpTls,
+    StoredAccountSmtp, ip_literal, is_restricted_ip, test_email_content,
 };
 use crate::domain::user::User;
 
@@ -278,7 +278,19 @@ impl SmtpService {
     ) -> DomainResult<Option<String>> {
         match stored.smtp.auth_method {
             SmtpAuthMethod::Password => self.open_password(stored),
-            SmtpAuthMethod::Microsoft => self.microsoft.access_token(account_id).await.map(Some),
+            SmtpAuthMethod::Microsoft => {
+                // Defense in depth: every send path passes here, so a token
+                // never goes to a config other than the fixed Outlook server
+                // (a row edited outside the API, or a stale one).
+                let smtp = &stored.smtp;
+                if !smtp.host.eq_ignore_ascii_case(MICROSOFT_HOST)
+                    || smtp.port != MICROSOFT_PORT
+                    || smtp.tls != SmtpTls::StartTls
+                {
+                    return Err(ErrorCode::SmtpMicrosoftReconnectRequired.into());
+                }
+                self.microsoft.access_token(account_id).await.map(Some)
+            }
         }
     }
 

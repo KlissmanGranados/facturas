@@ -11,6 +11,7 @@ use facturas_backend::application::ports::{
     MicrosoftConnection, MicrosoftOAuth, OAuthSession, OAuthTokenLock, OAuthTokens, RefreshOutcome,
     SmtpOAuthRepository, StoredOAuth,
 };
+use facturas_backend::application::smtp::TestEmailRequest;
 use facturas_backend::application::smtp_microsoft::PollOutcome;
 use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
 use facturas_backend::domain::smtp::{
@@ -293,6 +294,8 @@ struct FakeMs {
     refresh_calls: AtomicUsize,
     refresh_tokens_seen: Mutex<Vec<String>>,
     invalid_grant: Mutex<bool>,
+    /// Polls that fail with a transient error before the queue is read.
+    transient_polls: AtomicUsize,
 }
 
 impl FakeMs {
@@ -304,6 +307,7 @@ impl FakeMs {
             refresh_calls: AtomicUsize::new(0),
             refresh_tokens_seen: Mutex::new(Vec::new()),
             invalid_grant: Mutex::new(false),
+            transient_polls: AtomicUsize::new(0),
         })
     }
 
@@ -340,6 +344,13 @@ impl MicrosoftOAuth for FakeMs {
     async fn poll(&self, device_code: &str) -> DomainResult<DevicePoll> {
         assert_eq!(device_code, DEVICE_CODE, "the sealed code is opened again");
         self.poll_calls.fetch_add(1, Ordering::SeqCst);
+        if self
+            .transient_polls
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            return Err(Failure::new(ErrorCode::SmtpMicrosoftFailed));
+        }
         Ok(self
             .polls
             .lock()
@@ -885,7 +896,14 @@ async fn an_invalid_grant_requires_reconnecting_without_calling_microsoft_again(
     let test = s
         .services
         .smtp
-        .send_test(&s.owner, s.owner.id, &Default::default())
+        .send_test(
+            &s.owner,
+            s.owner.id,
+            &TestEmailRequest {
+                to: Some("client@example.com"),
+                ..Default::default()
+            },
+        )
         .await;
     assert!(test.is_err());
     // Connecting again restores sending.
@@ -933,4 +951,62 @@ async fn password_configs_do_not_touch_microsoft() {
         .access_token(s.owner.id)
         .await
         .unwrap_err();
+}
+
+#[tokio::test]
+async fn a_transient_poll_error_keeps_the_session_pending_and_a_later_poll_connects() {
+    let s = setup(true);
+    let session = s.connect().await;
+    s.ms.transient_polls.store(1, Ordering::SeqCst);
+    s.ms.queue(granted());
+    s.clock.advance(INTERVAL);
+    assert_eq!(s.poll(&session).await, PollOutcome::Pending);
+    assert_eq!(s.polled(), 1);
+    // The session survives and the next attempt waits one interval.
+    assert_eq!(s.poll(&session).await, PollOutcome::Pending);
+    assert_eq!(s.polled(), 1);
+    s.clock.advance(INTERVAL);
+    assert!(matches!(s.poll(&session).await, PollOutcome::Connected(_)));
+}
+
+#[tokio::test]
+async fn a_microsoft_token_never_reaches_a_mailer_for_another_host_port_or_tls() {
+    for (host, port, tls) in [
+        ("evil.example", 587, SmtpTls::StartTls),
+        ("smtp-mail.outlook.com", 25, SmtpTls::StartTls),
+        ("smtp-mail.outlook.com", 587, SmtpTls::None),
+    ] {
+        let s = setup(true);
+        s.connected().await;
+        {
+            let mut guard = s.mail.0.row.lock().unwrap();
+            let smtp = &mut guard.as_mut().unwrap().stored.smtp;
+            smtp.host = host.into();
+            smtp.port = port;
+            smtp.tls = tls;
+        }
+        let error = s
+            .services
+            .smtp
+            .deliver(s.owner.id, message())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::SmtpMicrosoftReconnectRequired);
+        let error = s
+            .services
+            .smtp
+            .send_test(
+                &s.owner,
+                s.owner.id,
+                &TestEmailRequest {
+                    to: Some("client@example.com"),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::SmtpMicrosoftReconnectRequired);
+        assert!(s.factory.built.lock().unwrap().is_empty());
+        assert_eq!(s.ms.refresh_calls.load(Ordering::SeqCst), 0);
+    }
 }

@@ -152,9 +152,18 @@ impl MicrosoftSmtp {
             .map_err(Failure::internal)?;
         let result = match self.oauth.poll(&device_code).await {
             Ok(result) => result,
-            // Transient: the session stays, and the claim above already
-            // spaces the next attempt.
-            Err(failure) => return Ok(PollOutcome::Failed(failure.code)),
+            // Transient (network, timeout, 5xx, unexpected reply): the
+            // session stays valid and the claim above already spaces the
+            // next attempt one interval ahead, so the pairing goes on.
+            // Definitive failures arrive as `DevicePoll` values below.
+            Err(failure) => {
+                tracing::warn!(
+                    code = ?failure.code,
+                    account_id,
+                    "microsoft device poll failed transiently; session kept"
+                );
+                return Ok(PollOutcome::Pending);
+            }
         };
         match result {
             DevicePoll::Pending => Ok(PollOutcome::Pending),
