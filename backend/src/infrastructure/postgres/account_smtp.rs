@@ -4,7 +4,7 @@ use sqlx::{PgPool, Row};
 
 use crate::application::ports::AccountSmtpRepository;
 use crate::domain::error::{DomainResult, Failure};
-use crate::domain::smtp::{AccountSmtp, SmtpTls, StoredAccountSmtp};
+use crate::domain::smtp::{AccountSmtp, OauthStatus, SmtpAuthMethod, SmtpTls, StoredAccountSmtp};
 
 use super::errors::failure;
 
@@ -18,10 +18,12 @@ impl PgAccountSmtpRepository {
     }
 }
 
-fn map_row(row: &PgRow) -> DomainResult<StoredAccountSmtp> {
+pub(super) fn map_row(row: &PgRow) -> DomainResult<StoredAccountSmtp> {
     let tls: String = row.try_get("tls").map_err(failure)?;
     let port: i32 = row.try_get("port").map_err(failure)?;
     let sealed_password: Option<Vec<u8>> = row.try_get("password_sealed").map_err(failure)?;
+    let auth_method: String = row.try_get("auth_method").map_err(failure)?;
+    let oauth_status: Option<String> = row.try_get("oauth_status").map_err(failure)?;
     Ok(StoredAccountSmtp {
         smtp: AccountSmtp {
             host: row.try_get("host").map_err(failure)?,
@@ -33,6 +35,10 @@ fn map_row(row: &PgRow) -> DomainResult<StoredAccountSmtp> {
             from_name: row.try_get("from_name").map_err(failure)?,
             enabled: row.try_get("enabled").map_err(failure)?,
             password_set: sealed_password.is_some(),
+            auth_method: SmtpAuthMethod::parse(&auth_method)
+                .ok_or_else(|| Failure::internal(format!("unknown smtp auth {auth_method}")))?,
+            oauth_email: row.try_get("oauth_email").map_err(failure)?,
+            oauth_status: oauth_status.as_deref().and_then(OauthStatus::parse),
         },
         sealed_password,
     })
@@ -42,8 +48,8 @@ fn map_row(row: &PgRow) -> DomainResult<StoredAccountSmtp> {
 impl AccountSmtpRepository for PgAccountSmtpRepository {
     async fn find(&self, account_id: i64) -> DomainResult<Option<StoredAccountSmtp>> {
         let row = sqlx::query(
-            "SELECT host, port, tls, username, password_sealed, from_email, from_name, enabled \
-             FROM account_smtp WHERE account_id = $1",
+            "SELECT host, port, tls, username, password_sealed, from_email, from_name, enabled, \
+             auth_method, oauth_email, oauth_status FROM account_smtp WHERE account_id = $1",
         )
         .bind(account_id)
         .fetch_optional(&self.pool)
@@ -65,7 +71,8 @@ impl AccountSmtpRepository for PgAccountSmtpRepository {
              tls = EXCLUDED.tls, username = EXCLUDED.username, \
              password_sealed = EXCLUDED.password_sealed, from_email = EXCLUDED.from_email, \
              from_name = EXCLUDED.from_name, enabled = EXCLUDED.enabled \
-             RETURNING host, port, tls, username, password_sealed, from_email, from_name, enabled",
+             RETURNING host, port, tls, username, password_sealed, from_email, from_name, enabled, \
+             auth_method, oauth_email, oauth_status",
         )
         .bind(account_id)
         .bind(&smtp.host)

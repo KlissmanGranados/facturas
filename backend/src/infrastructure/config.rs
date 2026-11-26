@@ -11,6 +11,7 @@ use crate::infrastructure::exchange_rates::{
     DEFAULT_BCV_URL, DEFAULT_FRANKFURTER_URL, DEFAULT_TIMEOUT_SECONDS,
 };
 use crate::infrastructure::mail::{SmtpConfig, SmtpTls};
+use crate::infrastructure::microsoft::DEFAULT_AUTHORITY;
 use crate::infrastructure::security::totp::KEY_BYTES;
 
 pub const ENV_DATABASE_URL: &str = "DATABASE_URL";
@@ -44,6 +45,8 @@ pub const ENV_SMTP_PASSWORD: &str = "SMTP_PASSWORD";
 pub const ENV_SMTP_FROM: &str = "SMTP_FROM";
 pub const ENV_SMTP_TLS: &str = "SMTP_TLS";
 pub const ENV_SMTP_ALLOW_PRIVATE_HOSTS: &str = "SMTP_ALLOW_PRIVATE_HOSTS";
+pub const ENV_MS_OAUTH_CLIENT_ID: &str = "MS_OAUTH_CLIENT_ID";
+pub const ENV_MS_OAUTH_AUTHORITY: &str = "MS_OAUTH_AUTHORITY";
 pub const ENV_ADMIN_USERNAME: &str = "ADMIN_USERNAME";
 pub const ENV_ADMIN_PASSWORD: &str = "ADMIN_PASSWORD";
 pub const ENV_ADMIN_DISPLAY_NAME: &str = "ADMIN_DISPLAY_NAME";
@@ -109,6 +112,10 @@ pub struct Config {
     pub smtp: Option<SmtpConfig>,
     /// Accounts may point their own SMTP at private/loopback addresses.
     pub smtp_allow_private_hosts: bool,
+    /// Public client id of the Microsoft app that connects personal Outlook
+    /// mailboxes (device code flow). Without it that option is unavailable.
+    pub ms_oauth_client_id: Option<String>,
+    pub ms_oauth_authority: String,
 }
 
 impl std::fmt::Debug for Config {
@@ -145,6 +152,8 @@ impl std::fmt::Debug for Config {
             )
             .field("smtp", &self.smtp)
             .field("smtp_allow_private_hosts", &self.smtp_allow_private_hosts)
+            .field("ms_oauth_client_id", &self.ms_oauth_client_id)
+            .field("ms_oauth_authority", &self.ms_oauth_authority)
             .finish()
     }
 }
@@ -339,6 +348,11 @@ impl Config {
             mfa_encryption_key,
             smtp,
             smtp_allow_private_hosts,
+            ms_oauth_client_id: get(ENV_MS_OAUTH_CLIENT_ID).map(str::to_string),
+            ms_oauth_authority: get(ENV_MS_OAUTH_AUTHORITY)
+                .unwrap_or(DEFAULT_AUTHORITY)
+                .trim_end_matches('/')
+                .to_string(),
         })
     }
 }
@@ -560,6 +574,22 @@ mod tests {
             with(&[(ENV_SMTP_ALLOW_PRIVATE_HOSTS, "maybe")]).unwrap_err(),
             ConfigError::Invalid(ENV_SMTP_ALLOW_PRIVATE_HOSTS)
         );
+    }
+
+    #[test]
+    fn microsoft_oauth_is_optional_with_a_default_authority() {
+        let base = [(ENV_DATABASE_URL, "x"), (ENV_JWT_SECRET, SECRET)];
+        let with = |extra: &[(&str, &str)]| Config::from_map(&vars(&[&base[..], extra].concat()));
+        let config = with(&[]).unwrap();
+        assert_eq!(config.ms_oauth_client_id, None);
+        assert_eq!(config.ms_oauth_authority, DEFAULT_AUTHORITY);
+        let config = with(&[
+            (ENV_MS_OAUTH_CLIENT_ID, " abc "),
+            (ENV_MS_OAUTH_AUTHORITY, "http://127.0.0.1:9/oauth2/v2.0/"),
+        ])
+        .unwrap();
+        assert_eq!(config.ms_oauth_client_id.as_deref(), Some("abc"));
+        assert_eq!(config.ms_oauth_authority, "http://127.0.0.1:9/oauth2/v2.0");
     }
 
     #[test]

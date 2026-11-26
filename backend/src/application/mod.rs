@@ -18,6 +18,7 @@ pub mod recurring;
 pub mod recurring_generator;
 pub mod settings;
 pub mod smtp;
+pub mod smtp_microsoft;
 pub mod statement_imports;
 pub mod statements;
 pub mod taxes;
@@ -44,16 +45,17 @@ use ports::{
     BackupRepository, BankAccountRepository, ClientRepository, Clock, EmailCodeRepository,
     ExchangeRateRepository, ExportArchiver, ExportQueue, ExportRepository, FileStorage,
     GrantRepository, HostResolver, InvoiceRenderer, InvoiceRepository, Mailer, MailerFactory,
-    PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider, ReconciliationRepository,
-    RecurringInvoiceRepository, SecretSealer, SecurityRepository, SessionRepository,
-    SettingsRepository, StatementRepository, TaxRepository, TokenService, TotpEngine,
-    UserRepository, WithholdingRepository,
+    MicrosoftOAuth, PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider,
+    ReconciliationRepository, RecurringInvoiceRepository, SecretSealer, SecurityRepository,
+    SessionRepository, SettingsRepository, SmtpOAuthRepository, StatementRepository, TaxRepository,
+    TokenService, TotpEngine, UserRepository, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
 use recurring::RecurringInvoiceService;
 use recurring_generator::RecurringGenerator;
 use settings::SettingsService;
 use smtp::SmtpService;
+use smtp_microsoft::MicrosoftSmtp;
 use statement_imports::StatementImportService;
 use statements::ParserRegistry;
 use taxes::TaxService;
@@ -71,6 +73,8 @@ pub struct Ports {
     pub attachments: Arc<dyn AttachmentRepository>,
     pub settings: Arc<dyn SettingsRepository>,
     pub account_smtp: Arc<dyn AccountSmtpRepository>,
+    pub smtp_oauth: Arc<dyn SmtpOAuthRepository>,
+    pub microsoft: Arc<dyn MicrosoftOAuth>,
     pub secrets: Arc<dyn SecretSealer>,
     pub mailer_factory: Arc<dyn MailerFactory>,
     pub host_resolver: Arc<dyn HostResolver>,
@@ -119,6 +123,7 @@ pub struct Services {
     pub attachments: AttachmentService,
     pub settings: SettingsService,
     pub smtp: Arc<SmtpService>,
+    pub microsoft_smtp: Arc<MicrosoftSmtp>,
     pub exports: ExportService,
     pub export_worker: Arc<ExportWorker>,
     pub backups: BackupService,
@@ -156,6 +161,15 @@ impl Services {
             ports.settings.clone(),
             ports.storage.clone(),
         ));
+        let microsoft_smtp = Arc::new(MicrosoftSmtp::new(
+            access.clone(),
+            ports.smtp_oauth.clone(),
+            ports.account_smtp.clone(),
+            ports.microsoft.clone(),
+            ports.secrets.clone(),
+            ports.rate_limiter.clone(),
+            ports.clock.clone(),
+        ));
         let smtp = Arc::new(SmtpService::new(
             access.clone(),
             ports.account_smtp.clone(),
@@ -165,6 +179,7 @@ impl Services {
             ports.host_resolver.clone(),
             ports.allow_private_smtp_hosts,
             ports.rate_limiter.clone(),
+            microsoft_smtp.clone(),
         ));
         let invoice_mail = Arc::new(InvoiceMailService::new(
             access.clone(),
@@ -195,6 +210,7 @@ impl Services {
             recurring_generator,
             invoices,
             smtp,
+            microsoft_smtp,
             auth: AuthService::new(
                 ports.users.clone(),
                 ports.hasher.clone(),

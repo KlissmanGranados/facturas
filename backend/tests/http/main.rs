@@ -6,6 +6,7 @@ mod mfa;
 mod reconciliation;
 mod recurring;
 mod smtp;
+mod smtp_microsoft;
 mod support;
 
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};

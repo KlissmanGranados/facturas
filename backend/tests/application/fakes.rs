@@ -7,15 +7,16 @@ use chrono::{DateTime, Utc};
 use facturas_backend::application::ports::DeletedImport;
 use facturas_backend::application::ports::{
     AccountSmtpRepository, ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles,
-    BackupQueue, BackupRepository, BankAccountRepository, ClientRepository, EmailCodeRepository,
-    EmailMessage, ExchangeRateRepository, ExportArchiver, ExportBundle, ExportQueue,
-    ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRepository, InvoiceView,
-    IssuedToken, LinkCheck, Mailer, MailerFactory, MfaTokenClaims, NewEmailCode, NewSession,
-    NewUserRecord, PasswordHasher, PdfTextExtractor, RateProvider, ReconciliationRepository,
+    BackupQueue, BackupRepository, BankAccountRepository, ClientRepository, Clock,
+    EmailCodeRepository, EmailMessage, ExchangeRateRepository, ExportArchiver, ExportBundle,
+    ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRepository,
+    InvoiceView, IssuedToken, LinkCheck, Mailer, MailerFactory, MfaTokenClaims,
+    MicrosoftConnection, MicrosoftOAuth, NewEmailCode, NewSession, NewUserRecord, OAuthSession,
+    OAuthTokenLock, PasswordHasher, PdfTextExtractor, RateProvider, ReconciliationRepository,
     RecurringInvoiceRepository, SecretSealer, SecurityRecord, SecurityRepository,
-    SessionRepository, SettingsRepository, StatementRepository, StoredEmailCode, StoredSession,
-    TaxRepository, TokenClaims, TokenService, UploadSource, UserCredentials, UserRepository,
-    WithholdingRepository,
+    SessionRepository, SettingsRepository, SmtpOAuthRepository, StatementRepository,
+    StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService, UploadSource,
+    UserCredentials, UserRepository, WithholdingRepository,
 };
 use facturas_backend::application::{Ports, Services};
 use facturas_backend::domain::access::Grant;
@@ -37,7 +38,7 @@ use facturas_backend::domain::mfa::EmailPurpose;
 use facturas_backend::domain::reconciliation::InvoiceBankLink;
 use facturas_backend::domain::recurring::{NewRun, RecurringDraft, RecurringInvoice, RecurringRun};
 use facturas_backend::domain::settings::Settings;
-use facturas_backend::domain::smtp::StoredAccountSmtp;
+use facturas_backend::domain::smtp::{AccountSmtp, StoredAccountSmtp};
 use facturas_backend::domain::statement::{
     BankMovement, MovementFilter, NewImport, NewMovement, ReconciliationStatus, StatementImport,
 };
@@ -46,6 +47,7 @@ use facturas_backend::domain::user::{Role, User, UserSummary};
 use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
 use facturas_backend::infrastructure::exchange_rates::SystemClock;
 use facturas_backend::infrastructure::mail::SmtpMailerFactory;
+use facturas_backend::infrastructure::microsoft::UnavailableMicrosoft;
 use facturas_backend::infrastructure::pdf::PdfInvoiceRenderer;
 use facturas_backend::infrastructure::security::cipher::SecretCipher;
 use facturas_backend::infrastructure::security::rate_limit::InMemoryRateLimiter;
@@ -113,6 +115,51 @@ impl ExchangeRateRepository for NoRateHistory {
         _to: DateTime<Utc>,
     ) -> DomainResult<Vec<RateQuote>> {
         Ok(Vec::new())
+    }
+}
+
+/// The Microsoft OAuth side of a test's services.
+pub struct MicrosoftParts {
+    pub repository: Arc<dyn SmtpOAuthRepository>,
+    pub oauth: Arc<dyn MicrosoftOAuth>,
+    pub clock: Arc<dyn Clock>,
+}
+
+/// No Microsoft connections.
+pub struct NoOAuth;
+
+#[async_trait]
+impl SmtpOAuthRepository for NoOAuth {
+    async fn create_session(&self, _: &OAuthSession, _: DateTime<Utc>) -> DomainResult<()> {
+        Ok(())
+    }
+
+    async fn find_session(&self, _: &str) -> DomainResult<Option<OAuthSession>> {
+        Ok(None)
+    }
+
+    async fn claim_poll(&self, _: &str, _: DateTime<Utc>, _: DateTime<Utc>) -> DomainResult<bool> {
+        Ok(false)
+    }
+
+    async fn reschedule_session(&self, _: &str, _: i64, _: DateTime<Utc>) -> DomainResult<()> {
+        Ok(())
+    }
+
+    async fn delete_session(&self, _: &str) -> DomainResult<()> {
+        Ok(())
+    }
+
+    async fn connect(&self, _: i64, _: &str, _: &MicrosoftConnection) -> DomainResult<AccountSmtp> {
+        Ok(AccountSmtp::default())
+    }
+
+    async fn disconnect(&self, _: i64) -> DomainResult<()> {
+        Ok(())
+    }
+
+    async fn lock_tokens(&self, _: i64) -> DomainResult<Option<Box<dyn OAuthTokenLock>>> {
+        Ok(None)
     }
 }
 
@@ -463,6 +510,29 @@ impl Memory {
         host_resolver: Arc<dyn HostResolver>,
         allow_private_smtp_hosts: bool,
     ) -> Services {
+        self.services_with_microsoft(
+            account_smtp,
+            secrets,
+            mailer_factory,
+            host_resolver,
+            allow_private_smtp_hosts,
+            MicrosoftParts {
+                repository: Arc::new(NoOAuth),
+                oauth: Arc::new(UnavailableMicrosoft),
+                clock: Arc::new(SystemClock),
+            },
+        )
+    }
+
+    pub fn services_with_microsoft(
+        &self,
+        account_smtp: Arc<dyn AccountSmtpRepository>,
+        secrets: Arc<dyn SecretSealer>,
+        mailer_factory: Arc<dyn MailerFactory>,
+        host_resolver: Arc<dyn HostResolver>,
+        allow_private_smtp_hosts: bool,
+        microsoft: MicrosoftParts,
+    ) -> Services {
         let shared = Arc::new(self.clone());
         let backups = FakeBackups::default();
         Services::new(Ports {
@@ -475,6 +545,8 @@ impl Memory {
             attachments: shared.clone(),
             settings: shared.clone(),
             account_smtp,
+            smtp_oauth: microsoft.repository,
+            microsoft: microsoft.oauth,
             secrets,
             mailer_factory,
             host_resolver,
@@ -496,7 +568,7 @@ impl Memory {
             pdf_text: Arc::new(NoBank),
             bcv_rates: Arc::new(NoRates),
             frankfurter_rates: Arc::new(NoRates),
-            clock: Arc::new(SystemClock),
+            clock: microsoft.clock,
             hasher: shared.clone(),
             tokens: shared.clone(),
             sessions: shared.clone(),

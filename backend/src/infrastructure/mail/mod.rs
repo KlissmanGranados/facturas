@@ -1,14 +1,14 @@
 use async_trait::async_trait;
 use lettre::message::header::ContentType;
 use lettre::message::{Attachment, MultiPart, SinglePart};
-use lettre::transport::smtp::authentication::Credentials;
+use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
 use std::sync::Arc;
 
 use crate::application::ports::{EmailMessage, HostResolver, Mailer, MailerFactory};
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
-use crate::domain::smtp::AccountSmtp;
+use crate::domain::smtp::{AccountSmtp, SmtpAuthMethod};
 
 const REDACTED: &str = "<redacted>";
 
@@ -52,6 +52,16 @@ pub struct SmtpMailer {
 
 impl SmtpMailer {
     pub fn new(config: &SmtpConfig) -> Result<Self, MailerError> {
+        Self::build(config, None)
+    }
+
+    /// Authenticates with XOAUTH2: `config.password` is the OAuth access
+    /// token and `config.username` the mailbox.
+    pub fn new_xoauth2(config: &SmtpConfig) -> Result<Self, MailerError> {
+        Self::build(config, Some(vec![Mechanism::Xoauth2]))
+    }
+
+    fn build(config: &SmtpConfig, mechanisms: Option<Vec<Mechanism>>) -> Result<Self, MailerError> {
         let builder = match config.tls {
             SmtpTls::StartTls => {
                 AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&config.host)?
@@ -65,6 +75,10 @@ impl SmtpMailer {
                 builder.credentials(Credentials::new(username.clone(), password.clone()))
             }
             _ => builder,
+        };
+        let builder = match mechanisms {
+            Some(mechanisms) => builder.authentication(mechanisms),
+            None => builder,
         };
         let from = config.from.parse().map_err(|_| MailerError::InvalidFrom)?;
         Ok(Self {
@@ -165,7 +179,11 @@ impl MailerFactory for SmtpMailerFactory {
             from,
             tls: smtp.tls,
         };
-        let mailer = SmtpMailer::new(&config).map_err(|error| match error {
+        let mailer = match smtp.auth_method {
+            SmtpAuthMethod::Password => SmtpMailer::new(&config),
+            SmtpAuthMethod::Microsoft => SmtpMailer::new_xoauth2(&config),
+        }
+        .map_err(|error| match error {
             MailerError::InvalidFrom => {
                 Failure::new(ErrorCode::SmtpFromInvalid).with(ErrorParam::Email, &smtp.from_email)
             }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::mfa::normalize_email;
 use crate::domain::smtp::{
-    AccountSmtp, AccountSmtpInput, StoredAccountSmtp, ip_literal, is_restricted_ip,
+    AccountSmtp, AccountSmtpInput, SmtpAuthMethod, StoredAccountSmtp, ip_literal, is_restricted_ip,
     test_email_content,
 };
 use crate::domain::user::User;
@@ -14,6 +14,7 @@ use super::ports::{
     AccountSmtpRepository, EmailMessage, HostResolver, Mailer, MailerFactory, RateLimiter,
     RateScope, SecretSealer,
 };
+use super::smtp_microsoft::MicrosoftSmtp;
 
 /// What the owner chose for a test email; `None` or blank means the default.
 #[derive(Debug, Clone, Copy, Default)]
@@ -35,6 +36,7 @@ pub struct SmtpService {
     resolver: Arc<dyn HostResolver>,
     allow_private_hosts: bool,
     limiter: Arc<dyn RateLimiter>,
+    microsoft: Arc<MicrosoftSmtp>,
 }
 
 impl SmtpService {
@@ -48,6 +50,7 @@ impl SmtpService {
         resolver: Arc<dyn HostResolver>,
         allow_private_hosts: bool,
         limiter: Arc<dyn RateLimiter>,
+        microsoft: Arc<MicrosoftSmtp>,
     ) -> Self {
         Self {
             access,
@@ -58,7 +61,13 @@ impl SmtpService {
             resolver,
             allow_private_hosts,
             limiter,
+            microsoft,
         }
+    }
+
+    /// Whether the server can connect Microsoft (Outlook.com) mailboxes.
+    pub fn microsoft_available(&self) -> bool {
+        self.microsoft.available()
     }
 
     pub async fn get(&self, actor: &User, account_id: i64) -> DomainResult<AccountSmtp> {
@@ -79,8 +88,15 @@ impl SmtpService {
     ) -> DomainResult<AccountSmtp> {
         self.access.require_owner(actor, account_id).await?;
         let mut prepared = input.prepare()?;
-        self.ensure_host_allowed(&prepared.smtp.host).await?;
         let current = self.repository.find(account_id).await?;
+        if let Some(stored) = &current
+            && stored.smtp.auth_method == SmtpAuthMethod::Microsoft
+        {
+            return self
+                .save_microsoft(account_id, stored, &prepared.smtp)
+                .await;
+        }
+        self.ensure_host_allowed(&prepared.smtp.host).await?;
         if prepared.new_password.is_none()
             && let Some(stored) = &current
             && stored.sealed_password.is_some()
@@ -106,6 +122,35 @@ impl SmtpService {
             sealed_password,
         };
         Ok(self.repository.save(account_id, &stored).await?.smtp)
+    }
+
+    /// A connected Microsoft mailbox: server, port, encryption and user are
+    /// fixed (disconnect to change them); the sender name and the enabled
+    /// flag are editable. The sender address stays the mailbox and no
+    /// password is stored.
+    async fn save_microsoft(
+        &self,
+        account_id: i64,
+        stored: &StoredAccountSmtp,
+        requested: &AccountSmtp,
+    ) -> DomainResult<AccountSmtp> {
+        let current = &stored.smtp;
+        if !current.host.eq_ignore_ascii_case(&requested.host)
+            || current.port != requested.port
+            || current.tls != requested.tls
+            || current.username != requested.username
+        {
+            return Err(ErrorCode::SmtpMicrosoftFixed.into());
+        }
+        let updated = StoredAccountSmtp {
+            smtp: AccountSmtp {
+                from_name: requested.from_name.clone(),
+                enabled: requested.enabled,
+                ..current.clone()
+            },
+            sealed_password: None,
+        };
+        Ok(self.repository.save(account_id, &updated).await?.smtp)
     }
 
     /// Removes the account's SMTP settings, password included.
@@ -146,7 +191,7 @@ impl SmtpService {
                 .ok_or_else(|| Failure::new(ErrorCode::EmailInvalid).with(ErrorParam::Email, ""))?,
         };
         let target = normalize_email(&target)?;
-        let password = self.open_password(&stored)?;
+        let password = self.credential(account_id, &stored).await?;
         let mailer = self.factory.build(&stored.smtp, password.as_deref())?;
         mailer
             .send(EmailMessage {
@@ -198,7 +243,7 @@ impl SmtpService {
             && stored.smtp.enabled
         {
             self.ensure_host_allowed(&stored.smtp.host).await?;
-            let password = self.open_password(&stored)?;
+            let password = self.credential(account_id, &stored).await?;
             let mailer = self.factory.build(&stored.smtp, password.as_deref())?;
             return Ok((mailer, password));
         }
@@ -222,6 +267,19 @@ impl SmtpService {
             return Err(Failure::new(ErrorCode::SmtpHostNotAllowed).with(ErrorParam::Name, host));
         }
         Ok(())
+    }
+
+    /// The secret the mailer authenticates with: the stored password, or for
+    /// a Microsoft mailbox a valid OAuth access token (refreshed if needed).
+    async fn credential(
+        &self,
+        account_id: i64,
+        stored: &StoredAccountSmtp,
+    ) -> DomainResult<Option<String>> {
+        match stored.smtp.auth_method {
+            SmtpAuthMethod::Password => self.open_password(stored),
+            SmtpAuthMethod::Microsoft => self.microsoft.access_token(account_id).await.map(Some),
+        }
     }
 
     fn open_password(&self, stored: &StoredAccountSmtp) -> DomainResult<Option<String>> {

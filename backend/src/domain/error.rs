@@ -154,6 +154,11 @@ pub enum ErrorCode {
     SmtpHostNotAllowed,
     SmtpPasswordRequired,
     SmtpTestContentTooLong,
+    SmtpMicrosoftUnavailable,
+    SmtpMicrosoftFixed,
+    SmtpMicrosoftReconnectRequired,
+    SmtpMicrosoftFailed,
+    SmtpMicrosoftSessionNotFound,
     InvoiceBillingEmailMissing,
     InvoiceEmailNotIssued,
     InvoiceEmailVoided,
@@ -317,6 +322,11 @@ impl ErrorCode {
             Self::SmtpHostNotAllowed => "smtp.host_not_allowed",
             Self::SmtpPasswordRequired => "smtp.password_required",
             Self::SmtpTestContentTooLong => "smtp.test_content_too_long",
+            Self::SmtpMicrosoftUnavailable => "smtp.microsoft_unavailable",
+            Self::SmtpMicrosoftFixed => "smtp.microsoft_fixed",
+            Self::SmtpMicrosoftReconnectRequired => "smtp.microsoft_reconnect_required",
+            Self::SmtpMicrosoftFailed => "smtp.microsoft_failed",
+            Self::SmtpMicrosoftSessionNotFound => "smtp.microsoft_session_not_found",
             Self::InvoiceBillingEmailMissing => "invoice.billing_email_missing",
             Self::InvoiceEmailNotIssued => "invoice.email_not_issued",
             Self::InvoiceEmailVoided => "invoice.email_voided",
@@ -374,7 +384,8 @@ impl ErrorCode {
             | Self::BankAccountNotFound
             | Self::StatementNotFound
             | Self::BankMovementNotFound
-            | Self::ReconciliationLinkNotFound => ErrorCategory::NotFound,
+            | Self::ReconciliationLinkNotFound
+            | Self::SmtpMicrosoftSessionNotFound => ErrorCategory::NotFound,
             Self::UserUsernameTaken
             | Self::GrantDuplicated
             | Self::ClientDocumentDuplicated
@@ -405,7 +416,9 @@ impl ErrorCode {
             | Self::EmailSendFailed
             | Self::SmtpNotConfigured
             | Self::SmtpSecretKeyMissing
-            | Self::SmtpTestFailed => ErrorCategory::ServiceUnavailable,
+            | Self::SmtpTestFailed
+            | Self::SmtpMicrosoftUnavailable
+            | Self::SmtpMicrosoftFailed => ErrorCategory::ServiceUnavailable,
             Self::ExportExpired => ErrorCategory::Gone,
             Self::InternalUnexpected
             | Self::ExportArchiveTooLarge
@@ -469,6 +482,8 @@ impl ErrorCode {
             | Self::SmtpHostNotAllowed
             | Self::SmtpPasswordRequired
             | Self::SmtpTestContentTooLong
+            | Self::SmtpMicrosoftFixed
+            | Self::SmtpMicrosoftReconnectRequired
             | Self::InvoiceBillingEmailMissing
             | Self::InvoiceEmailAttachmentsTooLarge
             | Self::RecurringNameRequired

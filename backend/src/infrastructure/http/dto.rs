@@ -910,6 +910,24 @@ pub struct SmtpDto {
     pub enabled: bool,
     #[serde(skip_deserializing)]
     pub password_set: bool,
+    /// `password` or `microsoft`. Response only: a PUT never changes it
+    /// (connecting and disconnecting a Microsoft mailbox have their own routes).
+    #[serde(skip_deserializing)]
+    pub auth_method: String,
+    #[serde(skip_deserializing)]
+    pub oauth_email: Option<String>,
+    #[serde(skip_deserializing)]
+    pub oauth_status: Option<String>,
+    /// Whether the server can connect Microsoft mailboxes.
+    #[serde(skip_deserializing)]
+    pub microsoft_available: bool,
+}
+
+impl SmtpDto {
+    pub fn with_microsoft_available(mut self, available: bool) -> Self {
+        self.microsoft_available = available;
+        self
+    }
 }
 
 impl From<AccountSmtp> for SmtpDto {
@@ -924,6 +942,10 @@ impl From<AccountSmtp> for SmtpDto {
             from_name: smtp.from_name,
             enabled: smtp.enabled,
             password_set: smtp.password_set,
+            auth_method: smtp.auth_method.as_str().to_string(),
+            oauth_email: smtp.oauth_email,
+            oauth_status: smtp.oauth_status.map(|status| status.as_str().to_string()),
+            microsoft_available: false,
         }
     }
 }
@@ -941,6 +963,32 @@ impl From<SmtpDto> for AccountSmtpInput {
             enabled: dto.enabled,
         }
     }
+}
+
+/// Response of `POST /accounts/{account_id}/smtp/microsoft/connect`.
+#[derive(Serialize)]
+pub struct MicrosoftConnectDto {
+    pub session_id: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    /// RFC 3339.
+    pub expires_at: String,
+    pub interval: i64,
+}
+
+/// Body of `POST /accounts/{account_id}/smtp/microsoft/poll`.
+#[derive(Deserialize)]
+pub struct MicrosoftPollDto {
+    pub session_id: String,
+}
+
+/// Response of `POST /accounts/{account_id}/smtp/microsoft/poll`.
+#[derive(Serialize)]
+pub struct MicrosoftPollResponseDto {
+    /// `pending`, `connected`, `expired`, `declined` or `failed`.
+    pub status: &'static str,
+    pub smtp: Option<SmtpDto>,
+    pub message: Option<String>,
 }
 
 /// Body of `POST /accounts/{account_id}/smtp/test`.

@@ -5,6 +5,7 @@ pub mod export;
 pub mod http;
 pub mod i18n;
 pub mod mail;
+pub mod microsoft;
 pub mod pdf;
 pub mod postgres;
 pub mod recurring;

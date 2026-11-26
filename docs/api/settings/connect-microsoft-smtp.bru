@@ -1,0 +1,28 @@
+meta {
+  name: Connect Microsoft SMTP
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/smtp/microsoft/connect
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Starts the Microsoft OAuth2 device code flow to send from a personal Outlook.com / Hotmail mailbox. Owner only.
+
+  - `200` `{ "session_id", "user_code", "verification_uri", "expires_at" (RFC 3339), "interval" (seconds) }`. Show the user the code and the URI (https://microsoft.com/devicelogin), then poll.
+  - `503 smtp.microsoft_unavailable` when the server has no `MS_OAUTH_CLIENT_ID`. `503 smtp.secret_key_missing` without `MFA_ENCRYPTION_KEY`. `503 smtp.microsoft_failed` when Microsoft does not answer.
+  - Rate limited per account (5 per 10 minutes): `429 auth.rate_limited`.
+  - A new connect replaces the account's earlier pending session. The device code is stored sealed and never returned.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use facturas_backend::application::Services;
-use facturas_backend::application::ports::Mailer;
+use facturas_backend::application::ports::{Mailer, MicrosoftOAuth};
 use facturas_backend::domain::exchange_rate::CurrencyPair;
 use facturas_backend::infrastructure::backup::files::LocalBackupFiles;
 use facturas_backend::infrastructure::backup::pg_dump::PgDumpArchiver;
@@ -21,6 +21,7 @@ use facturas_backend::infrastructure::http::router::router;
 use facturas_backend::infrastructure::http::state::AppState;
 use facturas_backend::infrastructure::i18n::Catalog;
 use facturas_backend::infrastructure::mail::{SmtpMailer, UnavailableMailer};
+use facturas_backend::infrastructure::microsoft::{HttpMicrosoftOAuth, UnavailableMicrosoft};
 use facturas_backend::infrastructure::postgres::{self, DEFAULT_MAX_CONNECTIONS};
 use facturas_backend::infrastructure::recurring::worker::{
     POLL_INTERVAL as RECURRING_POLL_INTERVAL, spawn_recurring_worker,
@@ -88,6 +89,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
     if config.mfa_encryption_key.is_none() {
         tracing::warn!("MFA_ENCRYPTION_KEY is not set: two-step verification is disabled");
     }
+    let microsoft: Arc<dyn MicrosoftOAuth> = match &config.ms_oauth_client_id {
+        Some(client_id) => Arc::new(HttpMicrosoftOAuth::new(
+            client_id,
+            &config.ms_oauth_authority,
+        )?),
+        None => Arc::new(UnavailableMicrosoft),
+    };
     let services = Arc::new(postgres_services(
         pool,
         storage,
@@ -109,6 +117,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         config.session_max_days,
         SecurityOptions {
             allow_private_smtp_hosts: config.smtp_allow_private_hosts,
+            microsoft,
             ..SecurityOptions::new(mailer, config.mfa_encryption_key)
         },
     )?);

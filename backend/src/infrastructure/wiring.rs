@@ -5,12 +5,13 @@ use sqlx::PgPool;
 use crate::application::backups::BackupWorker;
 use crate::application::ports::{
     BackupArchiver, BackupFiles, BackupQueue, ExportArchiver, ExportQueue, FileStorage,
-    HostResolver, Mailer, MailerFactory, PdfTextExtractor, RateProvider,
+    HostResolver, Mailer, MailerFactory, MicrosoftOAuth, PdfTextExtractor, RateProvider,
 };
 use crate::application::{Ports, Services};
 
 use super::exchange_rates::SystemClock;
 use super::mail::{SmtpMailerFactory, SystemHostResolver};
+use super::microsoft::UnavailableMicrosoft;
 use super::pdf::PdfInvoiceRenderer;
 use super::postgres::PostgresRepositories;
 use super::security::argon::Argon2Hasher;
@@ -28,6 +29,9 @@ pub struct SecurityOptions {
     pub host_resolver: Arc<dyn HostResolver>,
     /// `SMTP_ALLOW_PRIVATE_HOSTS`: account SMTP hosts may be internal.
     pub allow_private_smtp_hosts: bool,
+    /// Microsoft OAuth for personal Outlook mailboxes; unavailable without
+    /// `MS_OAUTH_CLIENT_ID`.
+    pub microsoft: Arc<dyn MicrosoftOAuth>,
 }
 
 impl SecurityOptions {
@@ -38,6 +42,7 @@ impl SecurityOptions {
             mailer_factory: Arc::new(SmtpMailerFactory),
             host_resolver: Arc::new(SystemHostResolver),
             allow_private_smtp_hosts: false,
+            microsoft: Arc::new(UnavailableMicrosoft),
         }
     }
 }
@@ -89,6 +94,8 @@ pub fn postgres_services(
         attachments: repositories.attachments,
         settings: repositories.settings,
         account_smtp: repositories.account_smtp,
+        smtp_oauth: repositories.smtp_oauth,
+        microsoft: security.microsoft,
         secrets: Arc::new(SecretCipher::new(security.mfa_key)),
         mailer_factory: security.mailer_factory,
         host_resolver: security.host_resolver,

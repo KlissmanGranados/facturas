@@ -1,0 +1,26 @@
+meta {
+  name: Disconnect Microsoft SMTP
+  type: http
+  seq: 9
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/smtp/microsoft
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Drops the stored Microsoft tokens and the mailbox, sets `auth_method` back to `password` and disables the account SMTP. Owner only.
+
+  - `204` no content.
+  - While connected, sending refreshes the access token when it expires within 5 minutes (one refresh at a time per account). If Microsoft revokes the grant, `oauth_status` becomes `reconnect_required` and sending fails with `422 smtp.microsoft_reconnect_required` (the invoice is kept) until the user connects again.
+  Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
+}

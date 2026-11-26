@@ -27,7 +27,8 @@ use super::routes::{
     MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE,
     MY_MFA_SETUP, RECURRING_INVOICE, RECURRING_INVOICE_ACTIVE, RECURRING_INVOICE_AUTO_SEND,
     RECURRING_INVOICE_GENERATE, RECURRING_INVOICE_RUNS, RECURRING_INVOICES, REFRESH, SETTINGS,
-    SMTP, SMTP_TEST, STATEMENT, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
+    SMTP, SMTP_MICROSOFT, SMTP_MICROSOFT_CONNECT, SMTP_MICROSOFT_POLL, SMTP_TEST, STATEMENT, TAX,
+    TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -97,6 +98,9 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
         .route(SETTINGS, get(settings::get).put(settings::save))
         .route(SMTP, get(smtp::get).put(smtp::save).delete(smtp::delete))
         .route(SMTP_TEST, post(smtp::test))
+        .route(SMTP_MICROSOFT, delete(smtp::microsoft_disconnect))
+        .route(SMTP_MICROSOFT_CONNECT, post(smtp::microsoft_connect))
+        .route(SMTP_MICROSOFT_POLL, post(smtp::microsoft_poll))
         .route(CLIENTS, get(clients::list).post(clients::create))
         .route(CLIENT, put(clients::update).delete(clients::delete))
         .route(TAXES, get(taxes::list).post(taxes::create))

@@ -4,6 +4,7 @@ mod invoice_mail;
 mod recurring;
 mod recurring_generator;
 mod smtp;
+mod smtp_microsoft;
 
 use facturas_backend::application::Services;
 use facturas_backend::application::auth::{AuthService, ClientContext, LoginOutcome, Session};

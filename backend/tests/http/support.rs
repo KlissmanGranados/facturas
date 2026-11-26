@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use facturas_backend::application::Services;
 use facturas_backend::application::ports::{
     ArchiveSummary, BackupArchiver, EmailMessage, HostResolver, Mailer, MailerFactory,
-    NewUserRecord, PasswordHasher, PdfTextExtractor, RateProvider, UserRepository,
+    MicrosoftOAuth, NewUserRecord, PasswordHasher, PdfTextExtractor, RateProvider, UserRepository,
 };
 use facturas_backend::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use facturas_backend::domain::exchange_rate::{RateError, RateQuote};
@@ -30,6 +30,7 @@ use facturas_backend::infrastructure::export::queue::NotifyQueue;
 use facturas_backend::infrastructure::http::router::router;
 use facturas_backend::infrastructure::http::state::AppState;
 use facturas_backend::infrastructure::i18n::Catalog;
+use facturas_backend::infrastructure::microsoft::UnavailableMicrosoft;
 use facturas_backend::infrastructure::postgres::users::PgUserRepository;
 use facturas_backend::infrastructure::postgres::{connect, migrate};
 use facturas_backend::infrastructure::security::argon::Argon2Hasher;
@@ -339,6 +340,14 @@ pub async fn app_with_proxy_trust(trust_proxy_headers: bool) -> Option<TestApp> 
 }
 
 pub async fn app_with(options: AppOptions) -> Option<TestApp> {
+    app_with_microsoft(options, Arc::new(UnavailableMicrosoft)).await
+}
+
+/// Like `app_with`, with the given Microsoft OAuth port.
+pub async fn app_with_microsoft(
+    options: AppOptions,
+    microsoft: Arc<dyn MicrosoftOAuth>,
+) -> Option<TestApp> {
     let trust_proxy_headers = options.trust_proxy_headers;
     let mailer = Arc::new(FakeMailer::new(options.mailer));
     let account_mailer = Arc::new(FakeMailer::new(true));
@@ -399,6 +408,7 @@ pub async fn app_with(options: AppOptions) -> Option<TestApp> {
                 mailer_factory: factory.clone(),
                 host_resolver: resolver.clone(),
                 allow_private_smtp_hosts: options.allow_private_smtp_hosts,
+                microsoft,
             },
         )
         .expect("services"),

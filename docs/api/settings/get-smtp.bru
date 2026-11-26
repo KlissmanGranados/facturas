@@ -21,7 +21,8 @@ docs {
   Outgoing mail (SMTP) of the account. Owner only: readers get `403 access.read_only`, others `403 access.denied`.
 
   - `200` with host, port, tls (starttls | tls | none), username, from_email, from_name, enabled and `password_set`. The password is never returned.
+  - Also `auth_method` (`password` | `microsoft`), `oauth_email` (the connected mailbox or null), `oauth_status` (`connected` | `reconnect_required` | null) and `microsoft_available` (the server has `MS_OAUTH_CLIENT_ID`). OAuth tokens are never returned.
   - An account without settings gets an empty, disabled configuration.
-  - Gmail: smtp.gmail.com:587 starttls. Outlook: smtp.office365.com:587 starttls. Both need an app password.
+  - Gmail: smtp.gmail.com:587 starttls with an app password. Outlook business (Microsoft 365): smtp.office365.com:587 starttls with a password. Outlook personal (Outlook.com / Hotmail) uses OAuth2: see Connect Microsoft.
   Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
 }

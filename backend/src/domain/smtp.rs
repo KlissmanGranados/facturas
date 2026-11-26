@@ -11,6 +11,65 @@ const PORT_IMPLICIT: u16 = 465;
 const PORT_PLAIN: u16 = 25;
 const REDACTED: &str = "<redacted>";
 
+pub const AUTH_PASSWORD: &str = "password";
+pub const AUTH_MICROSOFT: &str = "microsoft";
+pub const OAUTH_CONNECTED: &str = "connected";
+pub const OAUTH_RECONNECT_REQUIRED: &str = "reconnect_required";
+
+/// The fixed server of a connected personal Outlook.com / Hotmail mailbox.
+pub const MICROSOFT_HOST: &str = "smtp-mail.outlook.com";
+pub const MICROSOFT_PORT: u16 = 587;
+
+/// How the account authenticates to its SMTP server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SmtpAuthMethod {
+    #[default]
+    Password,
+    /// Microsoft OAuth2 (XOAUTH2) with a stored refresh token.
+    Microsoft,
+}
+
+impl SmtpAuthMethod {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            AUTH_PASSWORD => Some(Self::Password),
+            AUTH_MICROSOFT => Some(Self::Microsoft),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => AUTH_PASSWORD,
+            Self::Microsoft => AUTH_MICROSOFT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OauthStatus {
+    Connected,
+    /// The grant was revoked or expired: the owner must connect again.
+    ReconnectRequired,
+}
+
+impl OauthStatus {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            OAUTH_CONNECTED => Some(Self::Connected),
+            OAUTH_RECONNECT_REQUIRED => Some(Self::ReconnectRequired),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Connected => OAUTH_CONNECTED,
+            Self::ReconnectRequired => OAUTH_RECONNECT_REQUIRED,
+        }
+    }
+}
+
 pub const TEST_EMAIL_SUBJECT: &str = "Facturador: SMTP test / prueba de correo";
 pub const TEST_EMAIL_BODY: &str = "This account can send email through this SMTP server.\n\
 Esta cuenta puede enviar correo a través de este servidor SMTP.";
@@ -122,6 +181,10 @@ pub struct AccountSmtp {
     pub from_name: String,
     pub enabled: bool,
     pub password_set: bool,
+    pub auth_method: SmtpAuthMethod,
+    /// The connected Microsoft mailbox. Tokens are never part of this type.
+    pub oauth_email: Option<String>,
+    pub oauth_status: Option<OauthStatus>,
 }
 
 impl Default for AccountSmtp {
@@ -135,6 +198,9 @@ impl Default for AccountSmtp {
             from_name: String::new(),
             enabled: false,
             password_set: false,
+            auth_method: SmtpAuthMethod::Password,
+            oauth_email: None,
+            oauth_status: None,
         }
     }
 }
@@ -230,6 +296,9 @@ impl AccountSmtpInput {
                 from_name: self.from_name.trim().to_string(),
                 enabled: self.enabled,
                 password_set: new_password.is_some(),
+                auth_method: SmtpAuthMethod::Password,
+                oauth_email: None,
+                oauth_status: None,
             },
             new_password,
         })

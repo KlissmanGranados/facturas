@@ -38,6 +38,7 @@ docs {
   - `422 smtp.host_required`, `422 smtp.port_invalid` (1 to 65535), `422 smtp.tls_invalid`, `422 smtp.from_invalid`.
   - `503 smtp.secret_key_missing` when a password is sent but the server has no encryption key; nothing is stored.
   - `200` as GET: the password is never returned, only `password_set`.
+  - On a connected Microsoft mailbox (`auth_method: microsoft`) host, port, tls and username are fixed: changing them answers `422 smtp.microsoft_fixed` (disconnect first). `from_name` and `enabled` can change; the sender stays the mailbox and `password` is ignored. `auth_method` in the body is ignored.
   - Priority when sending: this SMTP (enabled) > the server SMTP > unavailable. System mail (codes, 2FA) always uses the server SMTP.
   Every error uses { "error": { "code", "message" } } with message localized by Accept-Language (es or en).
 }

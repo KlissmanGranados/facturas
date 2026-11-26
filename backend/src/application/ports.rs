@@ -20,7 +20,7 @@ use crate::domain::mfa::EmailPurpose;
 use crate::domain::reconciliation::{InvoiceBankLink, LinkContext};
 use crate::domain::recurring::{NewRun, RecurringDraft, RecurringInvoice, RecurringRun};
 use crate::domain::settings::Settings;
-use crate::domain::smtp::{AccountSmtp, StoredAccountSmtp};
+use crate::domain::smtp::{AccountSmtp, OauthStatus, StoredAccountSmtp};
 use crate::domain::statement::{
     BankMovement, MovementFilter, NewImport, NewMovement, ReconciliationStatus, StatementImport,
 };
@@ -404,6 +404,7 @@ pub enum RateScope {
     EmailSend,
     EmailVerify,
     SmtpTest,
+    SmtpOAuth,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -416,7 +417,7 @@ const RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60)
 const SMTP_TEST_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 impl RateScope {
-    pub const ALL: [RateScope; 9] = [
+    pub const ALL: [RateScope; 10] = [
         Self::Login,
         Self::LoginUser,
         Self::Refresh,
@@ -426,6 +427,7 @@ impl RateScope {
         Self::EmailSend,
         Self::EmailVerify,
         Self::SmtpTest,
+        Self::SmtpOAuth,
     ];
 
     pub fn default_policy(self) -> RatePolicy {
@@ -434,10 +436,10 @@ impl RateScope {
             Self::LoginUser | Self::MfaUser => 20,
             Self::EmailSend => 3,
             Self::EmailVerify => 10,
-            Self::SmtpTest => 5,
+            Self::SmtpTest | Self::SmtpOAuth => 5,
         };
         let window = match self {
-            Self::SmtpTest => SMTP_TEST_WINDOW,
+            Self::SmtpTest | Self::SmtpOAuth => SMTP_TEST_WINDOW,
             _ => RATE_WINDOW,
         };
         RatePolicy {
@@ -666,6 +668,185 @@ pub trait AccountSmtpRepository: Send + Sync {
         stored: &StoredAccountSmtp,
     ) -> DomainResult<StoredAccountSmtp>;
     async fn delete(&self, account_id: i64) -> DomainResult<()>;
+}
+
+/// What Microsoft returns to start a device code authorization.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeviceCode {
+    /// A secret: whoever holds it can redeem the user's grant.
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: u64,
+    pub interval: u64,
+}
+
+impl std::fmt::Debug for DeviceCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceCode")
+            .field("device_code", &"<redacted>")
+            .field("user_code", &self.user_code)
+            .field("verification_uri", &self.verification_uri)
+            .field("expires_in", &self.expires_in)
+            .field("interval", &self.interval)
+            .finish()
+    }
+}
+
+/// Tokens granted by Microsoft. `email` is the mailbox the id token names;
+/// a refresh may not carry one.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OAuthTokens {
+    pub access: String,
+    pub refresh: String,
+    pub expires_in: i64,
+    pub email: Option<String>,
+}
+
+impl std::fmt::Debug for OAuthTokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OAuthTokens")
+            .field("access", &"<redacted>")
+            .field("refresh", &"<redacted>")
+            .field("expires_in", &self.expires_in)
+            .field("email", &self.email)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DevicePoll {
+    Pending,
+    SlowDown,
+    Declined,
+    Expired,
+    Granted(OAuthTokens),
+    /// Microsoft refused for another reason; the text is safe to show.
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefreshOutcome {
+    Granted(OAuthTokens),
+    /// The refresh token was revoked or expired: the user must connect again.
+    InvalidGrant,
+}
+
+/// Microsoft identity platform, device code flow (public client, no secret).
+#[async_trait]
+pub trait MicrosoftOAuth: Send + Sync {
+    /// False when the server has no `MS_OAUTH_CLIENT_ID`.
+    fn available(&self) -> bool;
+    async fn start_device_code(&self) -> DomainResult<DeviceCode>;
+    async fn poll(&self, device_code: &str) -> DomainResult<DevicePoll>;
+    async fn refresh(&self, refresh_token: &str) -> DomainResult<RefreshOutcome>;
+}
+
+/// A device code authorization in progress.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OAuthSession {
+    pub id: String,
+    pub account_id: i64,
+    pub user_id: i64,
+    pub device_code_sealed: Vec<u8>,
+    pub expires_at: DateTime<Utc>,
+    pub interval_seconds: i64,
+    pub next_poll_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+}
+
+impl std::fmt::Debug for OAuthSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OAuthSession")
+            .field("id", &self.id)
+            .field("account_id", &self.account_id)
+            .field("user_id", &self.user_id)
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The sealed tokens of a connected mailbox.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StoredOAuth {
+    pub refresh_sealed: Vec<u8>,
+    pub access_sealed: Option<Vec<u8>>,
+    pub access_expires_at: Option<DateTime<Utc>>,
+    pub email: String,
+    pub status: OauthStatus,
+}
+
+impl std::fmt::Debug for StoredOAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredOAuth")
+            .field("email", &self.email)
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a granted authorization stores: the fixed Outlook settings and the
+/// sealed tokens. `from_name` of an existing configuration is kept by the
+/// repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MicrosoftConnection {
+    pub email: String,
+    pub from_name: String,
+    pub refresh_sealed: Vec<u8>,
+    pub access_sealed: Vec<u8>,
+    pub access_expires_at: DateTime<Utc>,
+}
+
+/// An exclusive hold on one account's stored tokens (a database row lock
+/// inside a transaction). Dropping it without storing rolls back.
+#[async_trait]
+pub trait OAuthTokenLock: Send {
+    fn tokens(&self) -> &StoredOAuth;
+    /// Stores the refreshed (rotated) tokens and releases the lock.
+    async fn store(
+        self: Box<Self>,
+        refresh_sealed: Vec<u8>,
+        access_sealed: Vec<u8>,
+        access_expires_at: DateTime<Utc>,
+    ) -> DomainResult<()>;
+    /// Marks the connection `reconnect_required` and releases the lock.
+    async fn require_reconnect(self: Box<Self>) -> DomainResult<()>;
+}
+
+/// Sessions and tokens of the Microsoft connection of an account.
+#[async_trait]
+pub trait SmtpOAuthRepository: Send + Sync {
+    /// Stores a session, dropping the account's earlier ones and every
+    /// expired one.
+    async fn create_session(&self, session: &OAuthSession, now: DateTime<Utc>) -> DomainResult<()>;
+    async fn find_session(&self, id: &str) -> DomainResult<Option<OAuthSession>>;
+    /// Atomically takes the right to call Microsoft: true only when the
+    /// session's `next_poll_at` has passed, moving it to `next_poll_at`.
+    async fn claim_poll(
+        &self,
+        id: &str,
+        now: DateTime<Utc>,
+        next_poll_at: DateTime<Utc>,
+    ) -> DomainResult<bool>;
+    async fn reschedule_session(
+        &self,
+        id: &str,
+        interval_seconds: i64,
+        next_poll_at: DateTime<Utc>,
+    ) -> DomainResult<()>;
+    async fn delete_session(&self, id: &str) -> DomainResult<()>;
+    /// Upserts the account's SMTP as the connected mailbox (password
+    /// cleared, enabled) and deletes the session, in one transaction.
+    async fn connect(
+        &self,
+        account_id: i64,
+        session_id: &str,
+        connection: &MicrosoftConnection,
+    ) -> DomainResult<AccountSmtp>;
+    /// Drops the tokens and disables the account SMTP (password auth again).
+    async fn disconnect(&self, account_id: i64) -> DomainResult<()>;
+    /// Locks the account's tokens; `None` when it has no Microsoft connection.
+    async fn lock_tokens(&self, account_id: i64) -> DomainResult<Option<Box<dyn OAuthTokenLock>>>;
 }
 
 /// Resolves a host name to its IP addresses; empty when it cannot.
