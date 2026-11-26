@@ -717,5 +717,8 @@
   "nav.more_title": "More options",
   "nav.direction_label": "Invoice type",
   "nav.account_menu": "Account and session",
-  "nav.current_draft": "Draft in progress"
+  "nav.current_draft": "Draft in progress",
+  "list.select_all": "Select all / none",
+  "list.select_row": "Select row",
+  "list.selected": "{count} selected"
 }

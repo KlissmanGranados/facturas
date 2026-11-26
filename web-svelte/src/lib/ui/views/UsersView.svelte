@@ -7,11 +7,13 @@
 	import { icons } from '../icons';
 	import { roleLabel } from '../labels';
 	import { paths } from '../paths';
+	import DataList, { type Column } from '../components/DataList.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import TextField from '../components/TextField.svelte';
 	import { shortDate } from './parts/forms';
 
 	const store = app();
+	type AppUser = (typeof store.users.list)[number];
 	let busy = $state(false);
 
 	// Only administrators manage users; anyone else goes back home.
@@ -19,6 +21,13 @@
 		if (!store.isAdmin) void goto(paths.home, { replaceState: true });
 		else untrack(() => void store.loadUsers());
 	});
+
+	const columns: Column<AppUser>[] = [
+		{ id: 'username', label: t('login.username'), cell: username, primary: true },
+		{ id: 'name', label: t('users.col_name'), cell: displayName },
+		{ id: 'role', label: t('users.col_role'), cell: role },
+		{ id: 'created', label: t('users.col_created'), cell: created }
+	];
 
 	async function create() {
 		if (busy) return;
@@ -37,6 +46,11 @@
 		}
 	}
 </script>
+
+{#snippet username(user: AppUser)}<span class="strong">{user.username}</span>{/snippet}
+{#snippet displayName(user: AppUser)}{user.displayName}{/snippet}
+{#snippet role(user: AppUser)}<span class="badge" class:accent={user.role === 'admin'}>{roleLabel(user.role)}</span>{/snippet}
+{#snippet created(user: AppUser)}<span class="muted">{shortDate(user.createdAt)}</span>{/snippet}
 
 {#if store.isAdmin}
 	<div class="page">
@@ -70,28 +84,7 @@
 				<h2 class="section-title">{t('users.list')}</h2>
 				<span class="badge accent">{store.users.list.length}</span>
 			</div>
-			<div class="table-wrap">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>{t('login.username')}</th>
-							<th>{t('users.col_name')}</th>
-							<th>{t('users.col_role')}</th>
-							<th>{t('users.col_created')}</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each store.users.list as user (user.id)}
-							<tr>
-								<td class="strong">{user.username}</td>
-								<td>{user.displayName}</td>
-								<td><span class="badge" class:accent={user.role === 'admin'}>{roleLabel(user.role)}</span></td>
-								<td class="muted">{shortDate(user.createdAt)}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<DataList rows={store.users.list} key={(user) => user.id} {columns} />
 		</section>
 	</div>
 {/if}

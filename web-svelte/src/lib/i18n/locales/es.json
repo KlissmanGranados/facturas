@@ -717,5 +717,8 @@
   "nav.more_title": "Más opciones",
   "nav.direction_label": "Tipo de factura",
   "nav.account_menu": "Cuenta y sesión",
-  "nav.current_draft": "Borrador en curso"
+  "nav.current_draft": "Borrador en curso",
+  "list.select_all": "Seleccionar todas / ninguna",
+  "list.select_row": "Seleccionar fila",
+  "list.selected": "{count} seleccionada(s)"
 }

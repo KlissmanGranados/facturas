@@ -157,7 +157,7 @@
 						<h2 class="section-title">{received ? t('counterparty.supplier') : t('sheet.bill_to')}</h2>
 						<button
 							type="button"
-							class="link"
+							class="btn-link"
 							title={received ? t('editor.new_supplier_tip') : t('editor.new_client_tip')}
 							onclick={() => store.openClientForm(null, true)}
 						>
@@ -230,19 +230,6 @@
 		align-items: baseline;
 		justify-content: space-between;
 		gap: var(--space-sm);
-	}
-
-	.link {
-		border: 0;
-		background: none;
-		padding: 0;
-		font: inherit;
-		color: var(--accent-hover);
-		cursor: pointer;
-	}
-
-	.link:hover {
-		text-decoration: underline;
 	}
 
 	.contact {

@@ -165,8 +165,8 @@
 			<div class="row">
 				<h2 class="section-title">{t('dashboard.recent_both')}</h2>
 				<span class="spacer"></span>
-				<button type="button" class="link" onclick={() => goto(paths.invoices)}>{t('dashboard.see_all')}</button>
-				<button type="button" class="link" onclick={() => goto(paths.payables)}>{t('dashboard.see_all_payables')}</button>
+				<button type="button" class="btn-link" onclick={() => goto(paths.invoices)}>{t('dashboard.see_all')}</button>
+				<button type="button" class="btn-link" onclick={() => goto(paths.payables)}>{t('dashboard.see_all_payables')}</button>
 			</div>
 			{#if recent.length === 0}
 				<EmptyState icon={icons.document} title={t('invoices.empty_title')} message={t('invoices.empty_message')} />
@@ -190,7 +190,7 @@
 									<td>
 										<button
 											type="button"
-											class="link strong"
+											class="btn-link strong"
 											title={t('action.view_detail')}
 											onclick={() => invoice.id !== null && store.openDetail(invoice.id)}>{invoice.invoiceNumber}</button
 										>
@@ -331,19 +331,6 @@
 		height: 22px;
 		line-height: 22px;
 		font-size: 12px;
-	}
-
-	.link {
-		border: 0;
-		padding: 0;
-		background: none;
-		font: inherit;
-		color: var(--accent-hover);
-		cursor: pointer;
-	}
-
-	.link:hover {
-		text-decoration: underline;
 	}
 
 	.strong {

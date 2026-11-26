@@ -63,7 +63,7 @@
 			<div class="row attachments">
 				<span class="caption">{t('attachments.title').toUpperCase()}</span>
 				{#each attachments as attachment (attachment.id)}
-					<button type="button" class="link" title={t('attachments.open')} onclick={() => store.openAttachment(attachment)}>
+					<button type="button" class="btn-link is-underlined" title={t('attachments.open')} onclick={() => store.openAttachment(attachment)}>
 						{icons.attach} {attachment.fileName}
 					</button>
 				{/each}
@@ -96,14 +96,4 @@
 		color: var(--text-faint);
 	}
 
-	.link {
-		border: 0;
-		background: none;
-		padding: 0;
-		font: inherit;
-		color: var(--accent-hover);
-		cursor: pointer;
-		text-decoration: underline;
-		text-underline-offset: 2px;
-	}
 </style>

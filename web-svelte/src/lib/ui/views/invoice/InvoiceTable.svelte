@@ -99,7 +99,7 @@
 							</td>
 							<td class="muted nowrap">{displayDate(invoice.date)}</td>
 							<td>
-								<button type="button" class="link" title={t('action.view_detail')} onclick={() => store.openDetail(id)}>
+								<button type="button" class="btn-link is-underlined is-bold" title={t('action.view_detail')} onclick={() => store.openDetail(id)}>
 									{invoice.invoiceNumber}
 								</button>
 							</td>
@@ -199,18 +199,6 @@
 
 	.small {
 		font-size: 12px;
-	}
-
-	.link {
-		border: 0;
-		background: none;
-		padding: 0;
-		font: inherit;
-		font-weight: 700;
-		color: var(--accent-hover);
-		cursor: pointer;
-		text-decoration: underline;
-		text-underline-offset: 2px;
 	}
 
 	.sr-only {
