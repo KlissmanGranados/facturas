@@ -89,8 +89,17 @@ describe('recurring dto mapping', () => {
 			active: true,
 			auto_send: false,
 			cc: [],
-			bcc: []
+			bcc: [],
+			sender_id: null
 		});
+	});
+
+	it('round-trips sender_id, null meaning the default sender', () => {
+		const r = toRecurring({ ...dto, sender_id: 3 });
+		expect(r.senderId).toBe(3);
+		expect(fromRecurring(r)).toMatchObject({ sender_id: 3 });
+		expect(toRecurring(dto).senderId).toBeNull();
+		expect(newRecurring(1).senderId).toBeNull();
 	});
 
 	it('round-trips cc and bcc, defaulting to empty lists', () => {

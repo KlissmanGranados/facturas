@@ -6,7 +6,9 @@ import type {
 	BackupSettings,
 	MicrosoftConnectSession,
 	MicrosoftPollResult,
-	SmtpSettings,
+	MailSender,
+	MailSenderDraft,
+	MailSenderList,
 	SmtpTestRequest,
 	RecurringInvoice,
 	RecurringRun,
@@ -353,8 +355,9 @@ export class HttpApi implements Api {
 		return dto.toInvoice(await this.write<dto.InvoiceDto>('PUT', path, { status }));
 	}
 
-	async sendInvoiceEmail(accountId: number, invoiceId: number): Promise<Invoice> {
-		return dto.toInvoice(await this.write<dto.InvoiceDto>('POST', routes.invoiceEmail(accountId, invoiceId), undefined));
+	async sendInvoiceEmail(accountId: number, invoiceId: number, senderId?: number): Promise<Invoice> {
+		const body = senderId === undefined ? undefined : { sender_id: senderId };
+		return dto.toInvoice(await this.write<dto.InvoiceDto>('POST', routes.invoiceEmail(accountId, invoiceId), body));
 	}
 
 	async requestExport(
@@ -489,35 +492,45 @@ export class HttpApi implements Api {
 		return dto.toSettings(await this.write<dto.SettingsDto>('PUT', path, dto.fromSettings(settings)));
 	}
 
-	async getSmtp(accountId: number): Promise<SmtpSettings> {
-		return dto.toSmtp(await this.get<dto.SmtpDto>(routes.account(accountId, routes.SMTP)));
+	async listMailSenders(accountId: number): Promise<MailSenderList> {
+		return dto.toMailSenderList(await this.get<dto.MailSenderListDto>(routes.account(accountId, routes.MAIL_SENDERS)));
 	}
 
-	async putSmtp(accountId: number, smtp: SmtpSettings, password: string): Promise<SmtpSettings> {
-		const path = routes.account(accountId, routes.SMTP);
-		return dto.toSmtp(await this.write<dto.SmtpDto>('PUT', path, dto.fromSmtp(smtp, password)));
+	/** A Microsoft draft creates a not-yet-connected sender (`auth_method` only travels on creation). */
+	async createMailSender(accountId: number, sender: MailSenderDraft, password: string): Promise<MailSender> {
+		const body = { ...dto.fromMailSender(sender, password), ...(sender.authMethod === 'microsoft' ? { auth_method: 'microsoft' } : {}) };
+		return dto.toMailSender(await this.write<dto.MailSenderDto>('POST', routes.account(accountId, routes.MAIL_SENDERS), body));
 	}
 
-	deleteSmtp(accountId: number): Promise<void> {
-		return this.remove(routes.account(accountId, routes.SMTP));
+	async updateMailSender(accountId: number, senderId: number, sender: MailSenderDraft, password: string): Promise<MailSender> {
+		const path = routes.mailSender(accountId, senderId);
+		return dto.toMailSender(await this.write<dto.MailSenderDto>('PUT', path, dto.fromMailSender(sender, password)));
 	}
 
-	async connectMicrosoftSmtp(accountId: number): Promise<MicrosoftConnectSession> {
-		const path = routes.account(accountId, routes.SMTP_MICROSOFT_CONNECT);
+	deleteMailSender(accountId: number, senderId: number): Promise<void> {
+		return this.remove(routes.mailSender(accountId, senderId));
+	}
+
+	async setDefaultMailSender(accountId: number, senderId: number): Promise<MailSender> {
+		return dto.toMailSender(await this.write<dto.MailSenderDto>('PUT', routes.mailSenderDefault(accountId, senderId), undefined));
+	}
+
+	async connectMicrosoftSender(accountId: number, senderId: number): Promise<MicrosoftConnectSession> {
+		const path = `${routes.mailSenderMicrosoft(accountId, senderId)}/connect`;
 		return dto.toMicrosoftConnect(await this.write<dto.MicrosoftConnectDto>('POST', path, {}));
 	}
 
-	async pollMicrosoftSmtp(accountId: number, sessionId: string): Promise<MicrosoftPollResult> {
-		const path = routes.account(accountId, routes.SMTP_MICROSOFT_POLL);
+	async pollMicrosoftSender(accountId: number, senderId: number, sessionId: string): Promise<MicrosoftPollResult> {
+		const path = `${routes.mailSenderMicrosoft(accountId, senderId)}/poll`;
 		return dto.toMicrosoftPoll(await this.write<dto.MicrosoftPollDto>('POST', path, { session_id: sessionId }));
 	}
 
-	disconnectMicrosoftSmtp(accountId: number): Promise<void> {
-		return this.remove(routes.account(accountId, routes.SMTP_MICROSOFT));
+	disconnectMicrosoftSender(accountId: number, senderId: number): Promise<void> {
+		return this.remove(routes.mailSenderMicrosoft(accountId, senderId));
 	}
 
-	async sendSmtpTest(accountId: number, request: SmtpTestRequest = {}): Promise<void> {
-		await this.send('POST', routes.account(accountId, routes.SMTP_TEST), { body: smtpTestBody(request) });
+	async sendMailSenderTest(accountId: number, senderId: number, request: SmtpTestRequest = {}): Promise<void> {
+		await this.send('POST', routes.mailSenderTest(accountId, senderId), { body: smtpTestBody(request) });
 	}
 
 	async listRecurring(accountId: number, clientId?: number): Promise<RecurringInvoice[]> {

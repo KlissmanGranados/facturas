@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { displayLocalTimestamp, type RecurringInvoice, type RecurringRun } from '#lib/domain';
+	import { displayLocalTimestamp, senderName, type MailSender, type RecurringInvoice, type RecurringRun } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
@@ -13,6 +13,17 @@
 	const panel = $derived(store.recurringPanel!);
 	/** The client as it is now: its billing email may have changed since the dialog opened. */
 	const billingEmail = $derived(store.client(panel.client.id ?? 0)?.billingEmail ?? panel.client.billingEmail);
+	let senders = $state<MailSender[]>([]);
+
+	$effect(() => {
+		let current = true;
+		void store.loadMailSenders().then((list) => {
+			if (current && list) senders = list.senders;
+		});
+		return () => {
+			current = false;
+		};
+	});
 	const generated = $derived(panel.generated);
 	const historyOf = $derived(panel.templates.find((item) => item.id === panel.historyFor) ?? null);
 
@@ -51,6 +62,10 @@
 {#snippet nameCell(template: RecurringInvoice)}
 	<div class="strong">{template.name}</div>
 	<div class="muted small">{scheduleSummary(template.schedule, t)}</div>
+	{@const via = senderName(senders, template.senderId)}
+	{#if via}
+		<div class="muted small" data-testid="recurring-sender-name">{t('recurring.summary_sender', { name: via })}</div>
+	{/if}
 	{#if template.cc.length > 0 || template.bcc.length > 0}
 		<div class="muted small recipients">{t('recurring.summary_recipients', { cc: template.cc.length, bcc: template.bcc.length })}</div>
 	{/if}

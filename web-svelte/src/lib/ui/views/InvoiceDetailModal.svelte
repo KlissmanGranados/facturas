@@ -62,7 +62,11 @@
 
 		{#if emailing === 'sent'}
 			<p class="email-note" data-testid="invoice-emailed">
-				{t('invoice_email.sent', { date: displayLocalTimestamp(invoice.email.sentAt ?? ''), email: invoice.email.sentTo ?? '' })}
+				{t(invoice.email.emailedVia ? 'invoice_email.sent_via' : 'invoice_email.sent', {
+					date: displayLocalTimestamp(invoice.email.sentAt ?? ''),
+					email: invoice.email.sentTo ?? '',
+					via: invoice.email.emailedVia ?? ''
+				})}
 				{#if invoice.email.mode === 'automatic'}({t('invoice_email.automatic')}){/if}
 			</p>
 		{:else if emailing === 'no_billing_email'}

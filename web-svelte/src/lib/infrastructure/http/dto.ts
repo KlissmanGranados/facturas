@@ -26,6 +26,9 @@ import {
 	type MicrosoftPollResult,
 	type MicrosoftPollStatus,
 	type SmtpSettings,
+	type MailSender,
+	type MailSenderDraft,
+	type MailSenderList,
 	type Invoice,
 	type InvoiceItem,
 	type InvoiceTax,
@@ -117,7 +120,17 @@ export interface SmtpDto {
 	auth_method?: string;
 	oauth_email?: string | null;
 	oauth_status?: string | null;
-	microsoft_available?: boolean;
+}
+
+export interface MailSenderDto extends SmtpDto {
+	id: number;
+	name: string;
+	is_default: boolean;
+}
+
+export interface MailSenderListDto {
+	senders: MailSenderDto[];
+	microsoft_available: boolean;
 }
 
 export interface MicrosoftConnectDto {
@@ -130,7 +143,7 @@ export interface MicrosoftConnectDto {
 
 export interface MicrosoftPollDto {
 	status: string;
-	smtp: SmtpDto | null;
+	sender: MailSenderDto | null;
 	message: string | null;
 }
 
@@ -189,6 +202,8 @@ export interface InvoiceDto {
 	recurring_invoice_id?: number | null;
 	email_cc?: string[];
 	email_bcc?: string[];
+	email_sender_id?: number | null;
+	emailed_via?: string | null;
 }
 
 export interface ExportDto {
@@ -281,8 +296,19 @@ export const toSmtp = (dto: SmtpDto): SmtpSettings => ({
 	passwordSet: dto.password_set ?? false,
 	authMethod: dto.auth_method === 'microsoft' ? 'microsoft' : 'password',
 	oauthEmail: dto.oauth_email ?? null,
-	oauthStatus: dto.oauth_status === 'connected' || dto.oauth_status === 'reconnect_required' ? dto.oauth_status : null,
-	microsoftAvailable: dto.microsoft_available ?? false
+	oauthStatus: dto.oauth_status === 'connected' || dto.oauth_status === 'reconnect_required' ? dto.oauth_status : null
+});
+
+export const toMailSender = (dto: MailSenderDto): MailSender => ({
+	...toSmtp(dto),
+	id: dto.id,
+	name: dto.name,
+	isDefault: dto.is_default
+});
+
+export const toMailSenderList = (dto: MailSenderListDto): MailSenderList => ({
+	senders: dto.senders.map(toMailSender),
+	microsoftAvailable: dto.microsoft_available
 });
 
 export const toMicrosoftConnect = (dto: MicrosoftConnectDto): MicrosoftConnectSession => ({
@@ -297,7 +323,7 @@ const POLL_STATUSES: MicrosoftPollStatus[] = ['pending', 'connected', 'expired',
 
 export const toMicrosoftPoll = (dto: MicrosoftPollDto): MicrosoftPollResult => ({
 	status: POLL_STATUSES.find((status) => status === dto.status) ?? 'failed',
-	smtp: dto.smtp ? toSmtp(dto.smtp) : null,
+	sender: dto.sender ? toMailSender(dto.sender) : null,
 	message: dto.message ?? null
 });
 
@@ -311,6 +337,12 @@ export const fromSmtp = (smtp: SmtpSettings, password: string): SmtpDto => ({
 	from_name: smtp.fromName.trim(),
 	enabled: smtp.enabled,
 	...(password === '' ? {} : { password })
+});
+
+/** Sends the name too; the server-owned fields (id, default, OAuth) never go back. */
+export const fromMailSender = (draft: MailSenderDraft, password: string): Omit<MailSenderDto, 'id' | 'is_default'> => ({
+	name: draft.name.trim(),
+	...fromSmtp(draft, password)
 });
 
 export const toClient = (dto: ClientDto): Client => ({
@@ -445,8 +477,10 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 		sentAt: dto.emailed_at ?? null,
 		sentTo: dto.emailed_to ?? null,
 		mode: parseEmailMode(dto.email_mode),
-		error: dto.email_error ?? null
+		error: dto.email_error ?? null,
+		emailedVia: dto.emailed_via ?? null
 	},
+	emailSenderId: dto.email_sender_id ?? null,
 	emailCc: dto.email_cc ?? [],
 	emailBcc: dto.email_bcc ?? []
 });

@@ -1,4 +1,5 @@
 import { isPlausibleEmail } from './client';
+import type { MailSender } from './mail-sender';
 
 export type SmtpTls = 'starttls' | 'tls' | 'none';
 export type SmtpAuthMethod = 'password' | 'microsoft';
@@ -24,8 +25,6 @@ export interface SmtpSettings {
 	oauthEmail: string | null;
 	/** Read-only. */
 	oauthStatus: SmtpOauthStatus | null;
-	/** Read-only: whether the server has a Microsoft client id configured. */
-	microsoftAvailable: boolean;
 }
 
 interface SmtpPreset {
@@ -53,8 +52,7 @@ export function emptySmtp(): SmtpSettings {
 		passwordSet: false,
 		authMethod: 'password',
 		oauthEmail: null,
-		oauthStatus: null,
-		microsoftAvailable: false
+		oauthStatus: null
 	};
 }
 
@@ -76,7 +74,7 @@ export function detectSmtpProvider(smtp: Pick<SmtpSettings, 'host' | 'port' | 't
 }
 
 /** Fills host, port and TLS from a preset; custom leaves them for the user. */
-export function applySmtpPreset(smtp: SmtpSettings, provider: SmtpProvider): SmtpSettings {
+export function applySmtpPreset<T extends SmtpSettings>(smtp: T, provider: SmtpProvider): T {
 	if (provider === 'custom') return { ...smtp };
 	return { ...smtp, ...SMTP_PRESETS[provider] };
 }
@@ -157,7 +155,8 @@ export type MicrosoftPollStatus = 'pending' | 'connected' | 'expired' | 'decline
 
 export interface MicrosoftPollResult {
 	status: MicrosoftPollStatus;
-	smtp: SmtpSettings | null;
+	/** The sender once connected. */
+	sender: MailSender | null;
 	message: string | null;
 }
 

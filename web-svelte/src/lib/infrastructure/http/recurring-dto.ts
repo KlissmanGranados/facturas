@@ -34,6 +34,7 @@ export interface RecurringDto {
 	auto_send?: boolean;
 	cc?: string[];
 	bcc?: string[];
+	sender_id?: number | null;
 	next_run_at?: string | null;
 	last_run_at?: string | null;
 }
@@ -83,6 +84,7 @@ export const toRecurring = (d: RecurringDto): RecurringInvoice => ({
 	autoSend: d.auto_send ?? false,
 	cc: d.cc ?? [],
 	bcc: d.bcc ?? [],
+	senderId: d.sender_id ?? null,
 	nextRunAt: d.next_run_at ?? null,
 	lastRunAt: d.last_run_at ?? null
 });
@@ -109,7 +111,8 @@ export const fromRecurring = (r: RecurringInvoice) => ({
 	active: r.active,
 	auto_send: r.autoSend,
 	cc: r.cc,
-	bcc: r.bcc
+	bcc: r.bcc,
+	sender_id: r.senderId
 });
 
 export const toRun = (d: RecurringRunDto): RecurringRun => ({

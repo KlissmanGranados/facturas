@@ -246,9 +246,9 @@ export class InvoiceService {
 	}
 
 	/** Emails the invoice to the client's billing address. Owner only. */
-	sendEmail(account: AccountAccess, invoiceId: number): Promise<Invoice> {
+	sendEmail(account: AccountAccess, invoiceId: number, senderId?: number): Promise<Invoice> {
 		ensureWritable(account);
-		return this.invoices.sendInvoiceEmail(accountId(account), invoiceId);
+		return this.invoices.sendInvoiceEmail(accountId(account), invoiceId, senderId);
 	}
 
 	async openAttachment(account: AccountAccess, attachment: Attachment): Promise<void> {

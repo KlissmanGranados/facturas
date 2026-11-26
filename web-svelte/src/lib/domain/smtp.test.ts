@@ -103,7 +103,7 @@ describe('outlook personal (microsoft)', () => {
 
 	it('defaults to password auth with no oauth data', () => {
 		const empty = emptySmtp();
-		expect([empty.authMethod, empty.oauthEmail, empty.oauthStatus, empty.microsoftAvailable]).toEqual(['password', null, null, false]);
+		expect([empty.authMethod, empty.oauthEmail, empty.oauthStatus]).toEqual(['password', null, null]);
 	});
 
 	it('detects outlook_personal from the auth method, keeping the server presets', () => {
@@ -113,7 +113,7 @@ describe('outlook personal (microsoft)', () => {
 	});
 
 	it('ignores the read-only oauth fields when comparing', () => {
-		expect(sameSmtp(connected, { ...connected, oauthStatus: 'reconnect_required', microsoftAvailable: true, oauthEmail: null })).toBe(true);
+		expect(sameSmtp(connected, { ...connected, oauthStatus: 'reconnect_required', oauthEmail: null })).toBe(true);
 		expect(sameSmtp(connected, { ...connected, fromName: 'x' })).toBe(false);
 	});
 

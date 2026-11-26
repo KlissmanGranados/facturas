@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyFilter, newClient, newInvoice, type Withholding } from '#lib/domain';
+import { emptyFilter, emptyMailSenderDraft as emptyDraft, newClient, newInvoice, type Withholding } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
 import { HttpApi, mapError } from './api';
 import { baseUrl } from './routes';
@@ -110,11 +110,11 @@ describe('HttpApi', () => {
 		const sent = fakeServer(200, { ...base, emailed_at: '2026-11-26T10:00:00Z', emailed_to: 'a@b.co', email_mode: 'manual', email_error: null });
 		const invoice = await sent.api.sendInvoiceEmail(2, 1);
 		expect(sent.calls[0]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/invoices/1/email', method: 'POST' });
-		expect(invoice.email).toEqual({ sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'manual', error: null });
+		expect(invoice.email).toEqual({ sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'manual', error: null, emailedVia: null });
 		const never = fakeServer(200, base);
-		expect((await never.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: null });
+		expect((await never.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: null, emailedVia: null });
 		const failed = fakeServer(200, { ...base, email_error: '550 refused', email_mode: 'bogus' });
-		expect((await failed.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: '550 refused' });
+		expect((await failed.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: '550 refused', emailedVia: null });
 	});
 
 	it('turns error envelopes into server errors and 401 into unauthorized', async () => {
@@ -408,8 +408,11 @@ describe('HttpApi security', () => {
 	});
 });
 
-describe('HttpApi smtp', () => {
-	const smtpDto = {
+describe('HttpApi mail senders', () => {
+	const senderDto = {
+		id: 5,
+		name: 'Ventas',
+		is_default: false,
 		host: 'smtp.gmail.com',
 		port: 587,
 		tls: 'starttls',
@@ -419,95 +422,107 @@ describe('HttpApi smtp', () => {
 		enabled: true,
 		password_set: true
 	};
+	const base = 'http://h:8080/api/v1/accounts/7/mail-senders';
 
-	it('reads the settings and maps password_set', async () => {
-		const { calls, api } = fakeServer(200, smtpDto);
-		const smtp = await api.getSmtp(7);
-		expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/7/smtp');
-		expect(smtp).toEqual({
-			host: 'smtp.gmail.com',
-			port: 587,
-			tls: 'starttls',
-			username: 'me@gmail.com',
-			fromEmail: 'me@gmail.com',
-			fromName: 'Me',
-			enabled: true,
-			passwordSet: true,
-			authMethod: 'password',
-			oauthEmail: null,
-			oauthStatus: null,
-			microsoftAvailable: false
-		});
-		expect('password' in smtp).toBe(false);
+	it('lists the senders with microsoft_available', async () => {
+		const { calls, api } = fakeServer(200, { senders: [senderDto], microsoft_available: true });
+		const list = await api.listMailSenders(7);
+		expect(calls[0].method).toBe('GET');
+		expect(calls[0].url).toBe(base);
+		expect(list.microsoftAvailable).toBe(true);
+		expect(list.senders[0]).toMatchObject({ id: 5, name: 'Ventas', isDefault: false, passwordSet: true, authMethod: 'password' });
+		expect('password' in list.senders[0]).toBe(false);
 	});
 
-	it('maps the microsoft fields and never sends them back', async () => {
-		const { calls, api } = fakeServer(200, {
-			...smtpDto,
-			auth_method: 'microsoft',
-			oauth_email: 'me@outlook.com',
-			oauth_status: 'reconnect_required',
-			microsoft_available: true
-		});
-		const smtp = await api.getSmtp(7);
-		expect([smtp.authMethod, smtp.oauthEmail, smtp.oauthStatus, smtp.microsoftAvailable]).toEqual(['microsoft', 'me@outlook.com', 'reconnect_required', true]);
-		await api.putSmtp(7, smtp, '');
-		for (const key of ['auth_method', 'oauth_email', 'oauth_status', 'microsoft_available', 'authMethod']) expect(calls[1].body).not.toHaveProperty(key);
+	it('creates a sender with name and password only when typed', async () => {
+		const { calls, api } = fakeServer(201, senderDto);
+		const created = await api.createMailSender(7, { ...emptyDraft(), name: ' Ventas ', host: 'smtp.gmail.com', fromEmail: 'me@gmail.com' }, 'app-pass');
+		expect(created.id).toBe(5);
+		expect(calls[0].method).toBe('POST');
+		expect(calls[0].url).toBe(base);
+		expect(calls[0].body).toMatchObject({ name: 'Ventas', host: 'smtp.gmail.com', password: 'app-pass' });
+		expect(calls[0].body).not.toHaveProperty('auth_method');
 	});
 
-	it('connects, polls and disconnects the microsoft account', async () => {
+	it('creates a not yet connected Microsoft sender with auth_method', async () => {
+		const { calls, api } = fakeServer(201, { ...senderDto, auth_method: 'microsoft', enabled: false });
+		await api.createMailSender(7, { ...emptyDraft(), name: 'Personal', authMethod: 'microsoft', host: 'smtp-mail.outlook.com' }, '');
+		expect(calls[0].body).toMatchObject({ name: 'Personal', auth_method: 'microsoft' });
+		expect(calls[0].body).not.toHaveProperty('password');
+	});
+
+	it('updates a sender and never sends read-only fields', async () => {
+		const { calls, api } = fakeServer(200, { ...senderDto, auth_method: 'microsoft', oauth_email: 'me@outlook.com', oauth_status: 'reconnect_required' });
+		const sender = await api.updateMailSender(7, 5, { ...emptyDraft(), name: 'Ventas', host: 'smtp.gmail.com' }, '');
+		await api.updateMailSender(7, 5, sender, '');
+		await api.updateMailSender(7, 5, sender, 'app-pass');
+		expect(calls[0].method).toBe('PUT');
+		expect(calls[0].url).toBe(`${base}/5`);
+		for (const key of ['auth_method', 'oauth_email', 'oauth_status', 'id', 'is_default', 'password', 'password_set']) expect(calls[1].body).not.toHaveProperty(key);
+		expect(calls[2].body).toMatchObject({ password: 'app-pass', name: 'Ventas' });
+	});
+
+	it('deletes, marks the default and sends the test email', async () => {
+		const gone = fakeServer(204, '');
+		await gone.api.deleteMailSender(7, 5);
+		expect([gone.calls[0].method, gone.calls[0].url]).toEqual(['DELETE', `${base}/5`]);
+
+		const def = fakeServer(200, { ...senderDto, is_default: true });
+		const marked = await def.api.setDefaultMailSender(7, 5);
+		expect([def.calls[0].method, def.calls[0].url]).toEqual(['PUT', `${base}/5/default`]);
+		expect(marked.isDefault).toBe(true);
+
+		const { calls, api } = fakeServer(204, '');
+		await api.sendMailSenderTest(7, 5);
+		await api.sendMailSenderTest(7, 5, { to: ' x@example.com ' });
+		await api.sendMailSenderTest(7, 5, { to: 'x@example.com', subject: 'Asunto', body: 'Cuerpo', cc: ['c@example.com'], bcc: ['b@example.com'] });
+		expect(calls[0].method).toBe('POST');
+		expect(calls[0].url).toBe(`${base}/5/test`);
+		expect(calls[0].body).toEqual({});
+		expect(calls[1].body).toEqual({ to: 'x@example.com' });
+		expect(calls[2].body).toEqual({ to: 'x@example.com', subject: 'Asunto', body: 'Cuerpo', cc: ['c@example.com'], bcc: ['b@example.com'] });
+	});
+
+	it('surfaces the 409 in_use message', async () => {
+		const { api } = fakeServer(409, { error: { code: 'mail_sender.in_use', message: 'En uso por: A, B' } });
+		await expect(api.deleteMailSender(7, 5)).rejects.toMatchObject({ detail: { status: 409, code: 'mail_sender.in_use', message: 'En uso por: A, B' } });
+	});
+
+	it('connects, polls and disconnects the microsoft account of a sender', async () => {
 		const session = { session_id: 's1', user_code: 'ABCD1234', verification_uri: 'https://microsoft.com/devicelogin', expires_at: '2026-01-01T00:15:00Z', interval: 5 };
 		const connect = fakeServer(200, session);
-		expect(await connect.api.connectMicrosoftSmtp(7)).toEqual({
+		expect(await connect.api.connectMicrosoftSender(7, 5)).toEqual({
 			sessionId: 's1',
 			userCode: 'ABCD1234',
 			verificationUri: 'https://microsoft.com/devicelogin',
 			expiresAt: '2026-01-01T00:15:00Z',
 			interval: 5
 		});
-		expect(connect.calls[0].method).toBe('POST');
-		expect(connect.calls[0].url).toBe('http://h:8080/api/v1/accounts/7/smtp/microsoft/connect');
+		expect([connect.calls[0].method, connect.calls[0].url]).toEqual(['POST', `${base}/5/microsoft/connect`]);
 
-		const poll = fakeServer(200, { status: 'connected', smtp: { ...smtpDto, auth_method: 'microsoft', oauth_email: 'me@outlook.com', oauth_status: 'connected', microsoft_available: true }, message: null });
-		const result = await poll.api.pollMicrosoftSmtp(7, 's1');
-		expect(poll.calls[0].method).toBe('POST');
-		expect(poll.calls[0].url).toBe('http://h:8080/api/v1/accounts/7/smtp/microsoft/poll');
+		const poll = fakeServer(200, { status: 'connected', sender: { ...senderDto, auth_method: 'microsoft', oauth_email: 'me@outlook.com', oauth_status: 'connected' }, message: null });
+		const result = await poll.api.pollMicrosoftSender(7, 5, 's1');
+		expect([poll.calls[0].method, poll.calls[0].url]).toEqual(['POST', `${base}/5/microsoft/poll`]);
 		expect(poll.calls[0].body).toEqual({ session_id: 's1' });
 		expect(result.status).toBe('connected');
-		expect(result.smtp?.oauthEmail).toBe('me@outlook.com');
-		expect(result.message).toBeNull();
+		expect(result.sender?.oauthEmail).toBe('me@outlook.com');
 
-		const pending = fakeServer(200, { status: 'pending', smtp: null, message: null });
-		expect(await pending.api.pollMicrosoftSmtp(7, 's1')).toEqual({ status: 'pending', smtp: null, message: null });
+		const pending = fakeServer(200, { status: 'pending', sender: null, message: null });
+		expect(await pending.api.pollMicrosoftSender(7, 5, 's1')).toEqual({ status: 'pending', sender: null, message: null });
 
 		const gone = fakeServer(204, '');
-		await gone.api.disconnectMicrosoftSmtp(7);
-		expect(gone.calls[0].method).toBe('DELETE');
-		expect(gone.calls[0].url).toBe('http://h:8080/api/v1/accounts/7/smtp/microsoft');
+		await gone.api.disconnectMicrosoftSender(7, 5);
+		expect([gone.calls[0].method, gone.calls[0].url]).toEqual(['DELETE', `${base}/5/microsoft`]);
 	});
 
-	it('sends the password only when one was typed', async () => {
-		const { calls, api } = fakeServer(200, smtpDto);
-		const smtp = await api.getSmtp(7);
-		await api.putSmtp(7, smtp, '');
-		await api.putSmtp(7, smtp, 'app-pass');
-		expect(calls[1].method).toBe('PUT');
-		expect(calls[1].body).not.toHaveProperty('password');
-		expect(calls[1].body).not.toHaveProperty('password_set');
-		expect(calls[2].body).toMatchObject({ password: 'app-pass', host: 'smtp.gmail.com', port: 587 });
-	});
-
-	it('deletes and sends the test email, with or without a target', async () => {
-		const { calls, api } = fakeServer(204, '');
-		await api.deleteSmtp(7);
-		await api.sendSmtpTest(7);
-		await api.sendSmtpTest(7, { to: ' x@example.com ' });
-		await api.sendSmtpTest(7, { to: 'x@example.com', subject: 'Asunto', body: 'Cuerpo' });
-		expect(calls[0].method).toBe('DELETE');
-		expect(calls[1].url).toBe('http://h:8080/api/v1/accounts/7/smtp/test');
-		expect(calls[1].body).toEqual({});
-		expect(calls[2].body).toEqual({ to: 'x@example.com' });
-		expect(calls[3].body).toEqual({ to: 'x@example.com', subject: 'Asunto', body: 'Cuerpo' });
+	it('sends the manual email with the chosen sender or an empty body', async () => {
+		const invoice = { id: 1, invoice_number: '1', date: '2026-01-01', client_id: 1, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
+		const { calls, api } = fakeServer(200, invoice);
+		await api.sendInvoiceEmail(7, 1);
+		await api.sendInvoiceEmail(7, 1, 5);
+		expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/7/invoices/1/email');
+		expect(calls[0].body).toBeUndefined();
+		expect(calls[1].body).toEqual({ sender_id: 5 });
 	});
 });
 

@@ -48,6 +48,8 @@ export interface RecurringInvoice {
 	/** Extra recipients of every email of the generated invoices. */
 	cc: string[];
 	bcc: string[];
+	/** Mail sender of the generated emails; null uses the account default. */
+	senderId: number | null;
 	/** Empty while paused or past the end date. */
 	nextRunAt: string | null;
 	lastRunAt: string | null;
@@ -100,6 +102,7 @@ export function newRecurring(clientId: number): RecurringInvoice {
 		autoSend: false,
 		cc: [],
 		bcc: [],
+		senderId: null,
 		nextRunAt: null,
 		lastRunAt: null
 	};

@@ -44,7 +44,9 @@ export const CLIENTS = LONG_NAMES.map((name, index) => ({
 	email: `contacto${index}@cliente-con-un-dominio-bastante-largo-${index}.example.com`,
 	phone: `+58 41${index} 555 01${index}0`,
 	address: 'Calle 5 con Avenida 3, Sector Industrial La Yaguara, Galpón 7, Caracas, Distrito Capital',
-	city: 'Caracas'
+	city: 'Caracas',
+	// Only the second client can be emailed (the first one keeps its "no billing email" cases).
+	...(index === 1 ? { billing_email: 'facturacion@cliente-dos.example.com' } : {})
 }));
 
 export const TAXES = [
@@ -78,7 +80,9 @@ export const INVOICES = Array.from({ length: 8 }, (_, index) => {
 		],
 		taxes: [{ id: index * 10 + 1, tax_id: 1, name: 'IVA General', rate: 16 }],
 		withholdings: [{ id: index * 10 + 1, withholding_id: 1, name: 'Retención ISLR servicios', rate: 5, base: 'subtotal', amount: 100 }],
-		status: ['PENDIENTE', 'PAGADA', 'ANULADA', 'PENDIENTE'][index % 4]
+		status: ['PENDIENTE', 'PAGADA', 'ANULADA', 'PENDIENTE'][index % 4],
+		// The second invoice comes from a template that sends from the second sender.
+		email_sender_id: index === 1 ? 2 : null
 	};
 });
 
@@ -180,5 +184,28 @@ export const RECURRING_RUNS = [
 	{ id: 1, period_key: '2026-11', scheduled_for: '2026-11-30T13:00:00Z', status: 'failed', invoice_id: null, error: 'recurring.rate_unavailable', email_status: null, created_at: '2026-11-30T13:00:01Z' }
 ];
 
-export const SMTP = { host: '', port: 587, tls: 'starttls', username: '', from_email: '', from_name: '', enabled: false, password_set: false, auth_method: 'password', oauth_email: null, oauth_status: null, microsoft_available: true };
+const SENDER_BASE = { port: 587, tls: 'starttls', password_set: true, auth_method: 'password', oauth_email: null, oauth_status: null };
+export const MAIL_SENDERS = {
+	senders: [
+		{ ...SENDER_BASE, id: 1, name: 'Principal', is_default: true, host: 'smtp.gmail.com', username: 'principal@gmail.com', from_email: 'principal@gmail.com', from_name: 'Empresa', enabled: true },
+		{
+			...SENDER_BASE,
+			id: 2,
+			name: 'Ventas con un nombre bastante largo para probar el ajuste',
+			is_default: false,
+			host: 'smtp-mail.outlook.com',
+			username: '',
+			from_email: 'ventas@outlook.com',
+			from_name: 'Ventas',
+			enabled: false,
+			password_set: false,
+			auth_method: 'microsoft',
+			oauth_email: 'ventas.con.un.correo.muy.largo@outlook.com',
+			oauth_status: 'reconnect_required'
+		}
+	],
+	microsoft_available: true
+};
+/** What the server answers when an Outlook personal sender is created: not connected yet. */
+export const NEW_MS_SENDER = { ...SENDER_BASE, id: 9, name: 'Personal', is_default: false, host: 'smtp-mail.outlook.com', username: '', from_email: '', from_name: '', enabled: false, password_set: false, auth_method: 'microsoft' };
 export const MS_CONNECT = { session_id: 'e2e-session', user_code: 'ABCD1234', verification_uri: 'https://microsoft.com/devicelogin', expires_at: '2099-01-01T00:15:00Z', interval: 5 };

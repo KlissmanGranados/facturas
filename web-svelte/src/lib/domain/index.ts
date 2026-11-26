@@ -13,6 +13,7 @@ export * from './locale';
 export * from './money';
 export * from './recurring';
 export * from './settings';
+export * from './mail-sender';
 export * from './smtp';
 export * from './recipients';
 export * from './tax';

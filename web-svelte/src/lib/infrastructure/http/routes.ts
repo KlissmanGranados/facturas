@@ -16,11 +16,7 @@ export const USERS = '/users';
 export const ACCOUNTS = '/accounts';
 export const ME_GRANTS = '/me/grants';
 export const SETTINGS = '/settings';
-export const SMTP = '/smtp';
-export const SMTP_TEST = '/smtp/test';
-export const SMTP_MICROSOFT = '/smtp/microsoft';
-export const SMTP_MICROSOFT_CONNECT = '/smtp/microsoft/connect';
-export const SMTP_MICROSOFT_POLL = '/smtp/microsoft/poll';
+export const MAIL_SENDERS = '/mail-senders';
 export const CLIENTS = '/clients';
 export const TAXES = '/taxes';
 export const WITHHOLDINGS = '/withholdings';
@@ -49,6 +45,10 @@ export const invoicePdf = (accountId: number, invoiceId: number) =>
 	`${accountItem(accountId, INVOICES, invoiceId)}/pdf`;
 export const invoiceEmail = (accountId: number, invoiceId: number) =>
 	`${accountItem(accountId, INVOICES, invoiceId)}/email`;
+export const mailSender = (accountId: number, senderId: number) => accountItem(accountId, MAIL_SENDERS, senderId);
+export const mailSenderDefault = (accountId: number, senderId: number) => `${mailSender(accountId, senderId)}/default`;
+export const mailSenderTest = (accountId: number, senderId: number) => `${mailSender(accountId, senderId)}/test`;
+export const mailSenderMicrosoft = (accountId: number, senderId: number) => `${mailSender(accountId, senderId)}/microsoft`;
 export const invoiceStatus = (accountId: number, invoiceId: number) =>
 	`${accountItem(accountId, INVOICES, invoiceId)}/status`;
 export const exportDownload = (accountId: number, exportId: number) =>

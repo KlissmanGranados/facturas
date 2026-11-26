@@ -26,7 +26,9 @@ import type {
 	RateSuggestion,
 	MicrosoftConnectSession,
 	MicrosoftPollResult,
-	SmtpSettings,
+	MailSender,
+	MailSenderDraft,
+	MailSenderList,
 	SmtpTestRequest,
 	RecurringInvoice,
 	RecurringRun,
@@ -148,7 +150,7 @@ export interface InvoicePort {
 	downloadInvoicePdf(accountId: number, invoiceId: number): Promise<Blob>;
 	updateInvoiceStatus(accountId: number, invoiceId: number, status: InvoiceStatus): Promise<Invoice>;
 	/** Emails the invoice PDF to the client's billing address (the server allows one manual send). */
-	sendInvoiceEmail(accountId: number, invoiceId: number): Promise<Invoice>;
+	sendInvoiceEmail(accountId: number, invoiceId: number, senderId?: number): Promise<Invoice>;
 }
 
 /** Suggested exchange rates; a failure is an unavailable suggestion, never an error. */
@@ -217,19 +219,21 @@ export interface SettingsPort {
 	putSettings(accountId: number, settings: AppSettings): Promise<AppSettings>;
 }
 
-/** Per-account outgoing mail (SMTP). The password only goes up, never down. */
-export interface SmtpPort {
-	getSmtp(accountId: number): Promise<SmtpSettings>;
-	/** An empty `password` keeps the stored one. */
-	putSmtp(accountId: number, smtp: SmtpSettings, password: string): Promise<SmtpSettings>;
-	deleteSmtp(accountId: number): Promise<void>;
-	/** Sends a test email; without `to` the server uses the actor's own address. */
-	sendSmtpTest(accountId: number, request?: SmtpTestRequest): Promise<void>;
-	/** Starts the Microsoft device-code sign-in for Outlook personal. */
-	connectMicrosoftSmtp(accountId: number): Promise<MicrosoftConnectSession>;
-	pollMicrosoftSmtp(accountId: number, sessionId: string): Promise<MicrosoftPollResult>;
-	/** Drops the Microsoft tokens and turns the account SMTP off. */
-	disconnectMicrosoftSmtp(accountId: number): Promise<void>;
+/** Per-account outgoing mail senders. Passwords only go up, never down. */
+export interface MailSenderPort {
+	listMailSenders(accountId: number): Promise<MailSenderList>;
+	/** A Microsoft draft creates a not-yet-connected sender to pair afterwards. */
+	createMailSender(accountId: number, sender: MailSenderDraft, password: string): Promise<MailSender>;
+	updateMailSender(accountId: number, senderId: number, sender: MailSenderDraft, password: string): Promise<MailSender>;
+	/** Rejected with 409 `mail_sender.in_use` while recurring templates use it. */
+	deleteMailSender(accountId: number, senderId: number): Promise<void>;
+	setDefaultMailSender(accountId: number, senderId: number): Promise<MailSender>;
+	/** Sends a test email; blank fields use the server defaults. */
+	sendMailSenderTest(accountId: number, senderId: number, request?: SmtpTestRequest): Promise<void>;
+	connectMicrosoftSender(accountId: number, senderId: number): Promise<MicrosoftConnectSession>;
+	pollMicrosoftSender(accountId: number, senderId: number, sessionId: string): Promise<MicrosoftPollResult>;
+	/** Drops the Microsoft tokens and turns the sender off. */
+	disconnectMicrosoftSender(accountId: number, senderId: number): Promise<void>;
 }
 
 /** Per-client recurring invoice templates, their run history and the manual "generate now". */
@@ -265,5 +269,5 @@ export type Api = ConnectionPort &
 	BankPort &
 	AttachmentPort &
 	SettingsPort &
-	SmtpPort &
+	MailSenderPort &
 	RecurringPort;

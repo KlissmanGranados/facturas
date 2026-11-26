@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toAttachment, toInvoice, toRateSuggestion } from './dto';
+import { fromMailSender, toAttachment, toInvoice, toMailSender, toMailSenderList, toMicrosoftPoll, toRateSuggestion } from './dto';
 
 const base = { available: true, rate: 36.5, source: 'BCV', source_url: 'https://bcv.org.ve', fetched_at: '2026-01-01T00:00:00Z' };
 
@@ -49,5 +49,77 @@ describe('toInvoice email recipients', () => {
 
 	it('defaults both to empty lists', () => {
 		expect(toInvoice(invoice)).toMatchObject({ emailCc: [], emailBcc: [] });
+	});
+});
+
+describe('toInvoice sender', () => {
+	const invoice = { id: 1, invoice_number: '1', date: '2026-01-01', client_id: 1, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
+
+	it('maps email_sender_id and emailed_via', () => {
+		const mapped = toInvoice({ ...invoice, emailed_at: '2026-01-02T00:00:00Z', emailed_to: 'a@b.co', email_sender_id: 4, emailed_via: 'Ventas' });
+		expect(mapped.emailSenderId).toBe(4);
+		expect(mapped.email.emailedVia).toBe('Ventas');
+	});
+
+	it('defaults both to null', () => {
+		const mapped = toInvoice(invoice);
+		expect(mapped.emailSenderId).toBeNull();
+		expect(mapped.email.emailedVia).toBeNull();
+	});
+});
+
+describe('mail sender dto', () => {
+	const sender = {
+		id: 3,
+		name: 'Ventas',
+		is_default: true,
+		host: 'smtp.gmail.com',
+		port: 587,
+		tls: 'starttls',
+		username: 'v@gmail.com',
+		from_email: 'v@gmail.com',
+		from_name: 'V',
+		enabled: true,
+		password_set: true,
+		auth_method: 'microsoft',
+		oauth_email: 'v@outlook.com',
+		oauth_status: 'reconnect_required'
+	};
+
+	it('maps a sender', () => {
+		expect(toMailSender(sender)).toEqual({
+			id: 3,
+			name: 'Ventas',
+			isDefault: true,
+			host: 'smtp.gmail.com',
+			port: 587,
+			tls: 'starttls',
+			username: 'v@gmail.com',
+			fromEmail: 'v@gmail.com',
+			fromName: 'V',
+			enabled: true,
+			passwordSet: true,
+			authMethod: 'microsoft',
+			oauthEmail: 'v@outlook.com',
+			oauthStatus: 'reconnect_required'
+		});
+	});
+
+	it('maps the list with microsoft_available', () => {
+		const list = toMailSenderList({ senders: [sender], microsoft_available: true });
+		expect([list.senders.length, list.microsoftAvailable]).toEqual([1, true]);
+		expect(toMailSenderList({ senders: [] , microsoft_available: false }).microsoftAvailable).toBe(false);
+	});
+
+	it('maps a poll result with a sender', () => {
+		expect(toMicrosoftPoll({ status: 'connected', sender, message: null }).sender?.name).toBe('Ventas');
+		expect(toMicrosoftPoll({ status: 'pending', sender: null, message: null }).sender).toBeNull();
+	});
+
+	it('sends the name and the typed password only, never read-only fields', () => {
+		const body = fromMailSender({ ...toMailSender(sender), name: '  Ventas ' }, '');
+		expect(body).toMatchObject({ name: 'Ventas', host: 'smtp.gmail.com', from_email: 'v@gmail.com' });
+		for (const key of ['id', 'is_default', 'password', 'password_set', 'auth_method', 'oauth_email', 'oauth_status']) expect(body).not.toHaveProperty(key);
+		expect(fromMailSender(toMailSender(sender), 'pw')).toMatchObject({ password: 'pw' });
 	});
 });

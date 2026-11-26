@@ -6,6 +6,8 @@
 		RECURRING_FREQUENCIES,
 		WEEKDAYS,
 		clampsToMonthEnd,
+		templateSenderChoice,
+		type MailSender,
 		validateRecurring
 	} from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
@@ -31,6 +33,18 @@
 	const options = $derived(currencyOptions(invoice, store.settings, currencyName));
 	const schedule = $derived(form.recurring.schedule);
 	let busy = $state(false);
+	let senders = $state<MailSender[]>([]);
+	const senderOptions = $derived(templateSenderChoice(senders));
+
+	$effect(() => {
+		let current = true;
+		void store.loadMailSenders().then((list) => {
+			if (current && list) senders = list.senders;
+		});
+		return () => {
+			current = false;
+		};
+	});
 
 	const frequencyKeys = { weekly: 'recurring.freq_weekly', biweekly: 'recurring.freq_biweekly', monthly: 'recurring.freq_monthly' } as const;
 	const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -84,6 +98,17 @@
 				<RecipientsField label={t('recipients.cc')} bind:value={form.recurring.cc} />
 				<RecipientsField label={t('recipients.bcc')} bind:value={form.recurring.bcc} />
 			</div>
+			{#if senderOptions.visible}
+				<div class="field">
+					<label class="field-label" for="recurring-sender">{t('recurring.sender')}</label>
+					<select id="recurring-sender" class="select" data-testid="recurring-sender" bind:value={form.recurring.senderId}>
+						<option value={null}>{senderOptions.defaultName ? t('recurring.sender_default', { name: senderOptions.defaultName }) : t('recurring.sender_default_plain')}</option>
+						{#each senderOptions.options as sender (sender.id)}
+							<option value={sender.id}>{sender.name}</option>
+						{/each}
+					</select>
+				</div>
+			{/if}
 			<div class="fields">
 				<div class="field">
 					<label class="field-label" for="recurring-frequency">{t('recurring.frequency')}</label>
