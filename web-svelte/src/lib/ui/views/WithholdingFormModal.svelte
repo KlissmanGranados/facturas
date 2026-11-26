@@ -128,7 +128,8 @@
 	}
 
 	.rate input {
-		width: 140px;
+		width: 100%;
+		max-width: 140px;
 	}
 
 	.choices {
@@ -160,7 +161,8 @@
 	}
 
 	.currency .short {
-		width: 110px;
+		flex: 0 1 110px;
+		min-width: 0;
 	}
 
 	.checkbox.disabled {

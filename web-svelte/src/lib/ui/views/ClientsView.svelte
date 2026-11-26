@@ -6,6 +6,7 @@
 	import { icons } from '../icons';
 	import { documentType } from '../labels';
 	import { paths } from '../paths';
+	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import Pagination from '../components/Pagination.svelte';
@@ -16,6 +17,18 @@
 	const visible = $derived(filterClients(store.clients, store.clientQuery, store.clientDocFilter));
 	const range = $derived(pageRange(visible.length, store.clientPage, PAGE_SIZE));
 	const filtered = $derived(store.clientQuery !== '' || store.clientDocFilter !== '');
+
+	const columns: Column<Client>[] = $derived([
+		{ id: 'name', label: t('col.client'), cell: name, primary: true },
+		{ id: 'document', label: t('col.document'), cell: docNumber },
+		{ id: 'phone', label: t('field.phone'), cell: phone, hideOnMobile: true },
+		{ id: 'city', label: t('field.city'), cell: city, hideOnMobile: true },
+		{ id: 'invoices', label: t('nav.invoices'), cell: invoiceCount, align: 'end' }
+	]);
+
+	function invoicesOf(client: Client): number {
+		return store.invoiceCounts.get(client.id ?? 0) ?? 0;
+	}
 
 	function setQuery(value: string) {
 		store.clientQuery = value;
@@ -41,6 +54,36 @@
 		await goto(paths.invoices);
 	}
 </script>
+
+{#snippet name(client: Client)}
+	<div class="strong">{client.name}</div>
+	{#if client.email}<div class="email muted">{client.email}</div>{/if}
+{/snippet}
+{#snippet docNumber(client: Client)}<span class="nowrap">{documentType(client.documentType)} {client.documentNumber}</span>{/snippet}
+{#snippet phone(client: Client)}<span class="muted">{dash(client.phone)}</span>{/snippet}
+{#snippet city(client: Client)}<span class="muted">{dash(client.city)}</span>{/snippet}
+{#snippet invoiceCount(client: Client)}{invoicesOf(client)}{/snippet}
+{#snippet rowActions(client: Client)}
+	{@const invoices = invoicesOf(client)}
+	<div class="row actions">
+		{#if store.canWrite}
+			<button type="button" class="btn btn-icon" title={t('clients.edit')} aria-label={t('clients.edit')} onclick={() => store.openClientForm(client)}>{icons.edit}</button>
+		{/if}
+		<button type="button" class="btn btn-icon" title={t('clients.see_invoices')} aria-label={t('clients.see_invoices')} onclick={() => seeInvoices(client)}>{icons.document}</button>
+		{#if store.canWrite}
+			{@const blocked = invoices > 0}
+			<span title={blocked ? t('clients.delete_blocked') : t('confirm.delete_client_title')}>
+				<button
+					type="button"
+					class="btn btn-icon danger"
+					aria-label={t('confirm.delete_client_title')}
+					disabled={blocked}
+					onclick={() => client.id !== null && store.askDeleteClient(client.id, client.name)}>{icons.delete}</button
+				>
+			</span>
+		{/if}
+	</div>
+{/snippet}
 
 <div class="page">
 	<PageHeader title={t('nav.clients')} subtitle={t('clients.subtitle')}>
@@ -89,67 +132,7 @@
 				<EmptyState icon={icons.noResults} title={t('empty.no_results')} message={t('clients.empty_filtered')} />
 			{/if}
 		{:else}
-			<div class="table-wrap">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>{t('col.client')}</th>
-							<th>{t('col.document')}</th>
-							<th>{t('field.phone')}</th>
-							<th>{t('field.city')}</th>
-							<th>{t('nav.invoices')}</th>
-							<th>{t('col.actions')}</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each visible.slice(range.start, range.end) as client (client.id)}
-							{@const invoices = store.invoiceCounts.get(client.id ?? 0) ?? 0}
-							<tr>
-								<td class="name">
-									<div class="strong ellipsis" title={client.name}>{client.name}</div>
-									{#if client.email}<div class="email muted ellipsis" title={client.email}>{client.email}</div>{/if}
-								</td>
-								<td class="nowrap">{documentType(client.documentType)} {client.documentNumber}</td>
-								<td class="muted">{dash(client.phone)}</td>
-								<td class="muted">{dash(client.city)}</td>
-								<td>{invoices}</td>
-								<td>
-									<div class="row actions">
-										{#if store.canWrite}
-											<button
-												type="button"
-												class="btn btn-icon"
-												title={t('clients.edit')}
-												aria-label={t('clients.edit')}
-												onclick={() => store.openClientForm(client)}>{icons.edit}</button
-											>
-										{/if}
-										<button
-											type="button"
-											class="btn btn-icon"
-											title={t('clients.see_invoices')}
-											aria-label={t('clients.see_invoices')}
-											onclick={() => seeInvoices(client)}>{icons.document}</button
-										>
-										{#if store.canWrite}
-											{@const blocked = invoices > 0}
-											<span title={blocked ? t('clients.delete_blocked') : t('confirm.delete_client_title')}>
-												<button
-													type="button"
-													class="btn btn-icon danger"
-													aria-label={t('confirm.delete_client_title')}
-													disabled={blocked}
-													onclick={() => client.id !== null && store.askDeleteClient(client.id, client.name)}>{icons.delete}</button
-												>
-											</span>
-										{/if}
-									</div>
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<DataList rows={visible.slice(range.start, range.end)} key={(client) => client.id ?? 0} {columns} actions={rowActions} />
 			{#if visible.length > PAGE_SIZE}
 				<Pagination bind:page={store.clientPage} pageSize={PAGE_SIZE} total={visible.length} />
 			{/if}
@@ -166,26 +149,17 @@
 	}
 
 	.search {
-		width: 340px;
-		max-width: 100%;
+		flex: 1 1 220px;
+		max-width: 340px;
 	}
 
 	.doc-type {
-		width: 180px;
+		flex: 1 1 160px;
+		max-width: 180px;
 	}
 
 	.strong {
 		font-weight: 600;
-	}
-
-	.name {
-		max-width: 240px;
-	}
-
-	.ellipsis {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 
 	.email {

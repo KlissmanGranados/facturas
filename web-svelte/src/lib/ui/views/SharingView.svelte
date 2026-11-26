@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { accountId, type Grant } from '#lib/domain';
+	import { accountId, type AccountAccess, type Grant } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
+	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import TextField from '../components/TextField.svelte';
@@ -14,6 +15,17 @@
 	const shared = $derived(store.accounts.filter((account) => account.permission === 'read'));
 	const activeId = $derived(store.account ? accountId(store.account) : null);
 	let busy = $state(false);
+
+	const grantColumns: Column<Grant>[] = $derived([
+		{ id: 'name', label: t('users.col_name'), cell: grantName, primary: true },
+		{ id: 'username', label: t('login.username'), cell: grantUsername },
+		{ id: 'since', label: t('sharing.col_since'), cell: grantSince }
+	]);
+
+	const sharedColumns: Column<AccountAccess>[] = $derived([
+		{ id: 'name', label: t('users.col_name'), cell: ownerName, primary: true },
+		{ id: 'username', label: t('login.username'), cell: ownerUsername }
+	]);
 
 	onMount(() => {
 		void store.loadSharing();
@@ -52,6 +64,22 @@
 	}
 </script>
 
+{#snippet grantName(item: Grant)}<span class="strong">{item.reader.displayName}</span>{/snippet}
+{#snippet grantUsername(item: Grant)}<span class="muted">{item.reader.username}</span>{/snippet}
+{#snippet grantSince(item: Grant)}<span class="muted">{shortDate(item.createdAt)}</span>{/snippet}
+{#snippet grantActions(item: Grant)}
+	<button type="button" class="btn btn-danger" onclick={() => askRevoke(item)}>{t('sharing.revoke')}</button>
+{/snippet}
+{#snippet ownerName(account: AccountAccess)}<span class="strong">{account.owner.displayName}</span>{/snippet}
+{#snippet ownerUsername(account: AccountAccess)}<span class="muted">{account.owner.username}</span>{/snippet}
+{#snippet sharedActions(account: AccountAccess)}
+	{#if activeId === accountId(account)}
+		<span class="badge success">{t('sharing.opened')}</span>
+	{:else}
+		<button type="button" class="btn" onclick={() => store.switchAccount(accountId(account))}>{t('sharing.open')}</button>
+	{/if}
+{/snippet}
+
 <div class="page">
 	<PageHeader title={t('nav.sharing')} subtitle={t('sharing.subtitle')} />
 
@@ -77,28 +105,7 @@
 		{#if store.sharing.grants.length === 0}
 			<EmptyState icon={icons.readOnly} title={t('sharing.readers_empty_title')} message={t('sharing.readers_empty_message')} />
 		{:else}
-			<div class="table-wrap">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>{t('users.col_name')}</th>
-							<th>{t('login.username')}</th>
-							<th>{t('sharing.col_since')}</th>
-							<th>{t('col.actions')}</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each store.sharing.grants as item (item.reader.id)}
-							<tr>
-								<td class="strong">{item.reader.displayName}</td>
-								<td class="muted">{item.reader.username}</td>
-								<td class="muted">{shortDate(item.createdAt)}</td>
-								<td><button type="button" class="btn btn-danger" onclick={() => askRevoke(item)}>{t('sharing.revoke')}</button></td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<DataList rows={store.sharing.grants} key={(item) => item.reader.id} columns={grantColumns} actions={grantActions} />
 		{/if}
 	</section>
 
@@ -111,32 +118,7 @@
 		{#if shared.length === 0}
 			<EmptyState icon={icons.people} title={t('sharing.shared_empty_title')} message={t('sharing.shared_empty_message')} />
 		{:else}
-			<div class="table-wrap">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>{t('users.col_name')}</th>
-							<th>{t('login.username')}</th>
-							<th>{t('col.actions')}</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each shared as account (accountId(account))}
-							<tr>
-								<td class="strong">{account.owner.displayName}</td>
-								<td class="muted">{account.owner.username}</td>
-								<td>
-									{#if activeId === accountId(account)}
-										<span class="badge success">{t('sharing.opened')}</span>
-									{:else}
-										<button type="button" class="btn" onclick={() => store.switchAccount(accountId(account))}>{t('sharing.open')}</button>
-									{/if}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<DataList rows={shared} key={(account) => accountId(account)} columns={sharedColumns} actions={sharedActions} />
 		{/if}
 	</section>
 </div>
@@ -155,8 +137,8 @@
 	}
 
 	.username {
-		width: 320px;
-		max-width: 100%;
+		flex: 1 1 220px;
+		max-width: 320px;
 	}
 
 	.strong {

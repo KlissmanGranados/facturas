@@ -6,6 +6,7 @@
 	import { icons } from '../icons';
 	import { directionLabel } from '../labels';
 	import { paths } from '../paths';
+	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import StatCard from '../components/StatCard.svelte';
@@ -43,6 +44,14 @@
 			.slice(0, RECENT_COUNT)
 	);
 
+	const recentColumns: Column<Invoice>[] = $derived([
+		{ id: 'date', label: t('col.date'), cell: dateCell },
+		{ id: 'direction', label: t('col.direction'), cell: directionCell },
+		{ id: 'number', label: t('col.number'), cell: numberCell, primary: true },
+		{ id: 'client', label: `${t('col.client')} / ${t('counterparty.supplier')}`, cell: clientCell },
+		{ id: 'total', label: t('col.total'), cell: totalCell, align: 'end' }
+	]);
+
 	let hovered = $state<number | null>(null);
 
 	/** Bar height in percent of the plot; empty months keep a thin line. */
@@ -62,6 +71,14 @@
 
 	const clientOf = (invoice: Invoice) => store.clientLabel(invoice.clientId, invoice.direction);
 </script>
+
+{#snippet dateCell(invoice: Invoice)}<span class="muted">{displayDate(invoice.date)}</span>{/snippet}
+{#snippet directionCell(invoice: Invoice)}<span class="badge {invoice.direction === 'received' ? 'warning' : 'accent'}">{directionLabel(invoice.direction)}</span>{/snippet}
+{#snippet numberCell(invoice: Invoice)}
+	<button type="button" class="btn-link strong" title={t('action.view_detail')} onclick={() => invoice.id !== null && store.openDetail(invoice.id)}>{invoice.invoiceNumber}</button>
+{/snippet}
+{#snippet clientCell(invoice: Invoice)}<span class="client">{clientOf(invoice)}</span>{/snippet}
+{#snippet totalCell(invoice: Invoice)}<span class="strong">{store.invoiceMoney(invoice, total(invoice))}</span>{/snippet}
 
 <div class="page">
 	<PageHeader title={t('nav.home')} subtitle={t('dashboard.subtitle', { date: displayDate(isoDate(today)) })}>
@@ -171,37 +188,7 @@
 			{#if recent.length === 0}
 				<EmptyState icon={icons.document} title={t('invoices.empty_title')} message={t('invoices.empty_message')} />
 			{:else}
-				<div class="table-wrap">
-					<table class="table">
-						<thead>
-							<tr>
-								<th>{t('col.date')}</th>
-								<th>{t('col.direction')}</th>
-								<th>{t('col.number')}</th>
-								<th>{t('col.client')} / {t('counterparty.supplier')}</th>
-								<th class="num">{t('col.total')}</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each recent as invoice (`${invoice.direction}-${invoice.id}`)}
-								<tr>
-									<td class="muted">{displayDate(invoice.date)}</td>
-									<td><span class="badge {invoice.direction === 'received' ? 'warning' : 'accent'}">{directionLabel(invoice.direction)}</span></td>
-									<td>
-										<button
-											type="button"
-											class="btn-link strong"
-											title={t('action.view_detail')}
-											onclick={() => invoice.id !== null && store.openDetail(invoice.id)}>{invoice.invoiceNumber}</button
-										>
-									</td>
-									<td class="client" title={clientOf(invoice)}>{clientOf(invoice)}</td>
-									<td class="num strong">{store.invoiceMoney(invoice, total(invoice))}</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
+				<DataList rows={recent} key={(invoice) => `${invoice.direction}-${invoice.id}`} columns={recentColumns} />
 			{/if}
 		</section>
 	</div>
@@ -338,10 +325,9 @@
 	}
 
 	.client {
+		display: inline-block;
 		max-width: 320px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.export {

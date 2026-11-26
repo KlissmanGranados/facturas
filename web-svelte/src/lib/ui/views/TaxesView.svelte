@@ -3,6 +3,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
+	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import { deleteTaxMessage } from './parts/forms';
@@ -21,6 +22,14 @@
 		store.toastOk(t('toast.tax_created', { name: saved.name }));
 		await store.reload();
 	}
+
+	const columns: Column<Tax>[] = $derived([
+		{ id: 'name', label: t('taxes.col_tax'), cell: name, primary: true },
+		{ id: 'rate', label: t('taxes.col_rate'), cell: rate, align: 'end' },
+		{ id: 'default', label: t('taxes.col_default'), cell: isDefault, hideOnMobile: true },
+		{ id: 'status', label: t('col.status'), cell: status },
+		{ id: 'usage', label: t('taxes.col_used_in'), cell: usedIn, hideOnMobile: true }
+	]);
 
 	async function toggle(tax: Tax) {
 		const account = store.account;
@@ -50,6 +59,29 @@
 		});
 	}
 </script>
+
+{#snippet name(tax: Tax)}<span class="strong">{tax.name}</span>{/snippet}
+{#snippet rate(tax: Tax)}{percent(tax.rate)}{/snippet}
+{#snippet isDefault(tax: Tax)}{tax.isDefault ? t('yes.') : icons.emptyCell}{/snippet}
+{#snippet status(tax: Tax)}
+	{#if tax.active}
+		<span class="badge success">{t('taxes.active')}</span>
+	{:else}
+		<span class="badge">{t('taxes.inactive')}</span>
+	{/if}
+{/snippet}
+{#snippet usedIn(tax: Tax)}<span class="muted">{t('taxes.usage', { count: store.taxUsage.get(tax.id ?? 0) ?? 0 })}</span>{/snippet}
+{#snippet rowActions(tax: Tax)}
+	{#if store.canWrite}
+		{@const usage = store.taxUsage.get(tax.id ?? 0) ?? 0}
+		{@const toggleTip = t(tax.active ? 'taxes.deactivate_tip' : 'taxes.activate_tip')}
+		<div class="row actions">
+			<button type="button" class="btn btn-icon" title={t('taxes.edit')} aria-label={t('taxes.edit')} onclick={() => store.openTaxForm(tax)}>{icons.edit}</button>
+			<button type="button" class="btn btn-icon" title={toggleTip} aria-label={toggleTip} onclick={() => toggle(tax)}>{tax.active ? icons.pause : icons.next}</button>
+			<button type="button" class="btn btn-icon danger" title={t('taxes.delete')} aria-label={t('taxes.delete')} onclick={() => askDelete(tax, usage)}>{icons.delete}</button>
+		</div>
+	{/if}
+{/snippet}
 
 <div class="page">
 	<PageHeader title={t('nav.taxes')} subtitle={t('taxes.subtitle')}>
@@ -81,64 +113,7 @@
 				</div>
 			{/if}
 		{:else}
-			<div class="table-wrap">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>{t('taxes.col_tax')}</th>
-							<th>{t('taxes.col_rate')}</th>
-							<th>{t('taxes.col_default')}</th>
-							<th>{t('col.status')}</th>
-							<th>{t('taxes.col_used_in')}</th>
-							<th>{t('col.actions')}</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each store.taxes as tax (tax.id)}
-							{@const usage = store.taxUsage.get(tax.id ?? 0) ?? 0}
-							<tr>
-								<td class="strong">{tax.name}</td>
-								<td class="nowrap">{percent(tax.rate)}</td>
-								<td>{tax.isDefault ? t('yes.') : icons.emptyCell}</td>
-								<td>
-									{#if tax.active}
-										<span class="badge success">{t('taxes.active')}</span>
-									{:else}
-										<span class="badge">{t('taxes.inactive')}</span>
-									{/if}
-								</td>
-								<td class="muted">{t('taxes.usage', { count: usage })}</td>
-								<td>
-									{#if store.canWrite}
-										{@const toggleTip = t(tax.active ? 'taxes.deactivate_tip' : 'taxes.activate_tip')}
-										<div class="row actions">
-											<button
-												type="button"
-												class="btn btn-icon"
-												title={t('taxes.edit')}
-												aria-label={t('taxes.edit')}
-												onclick={() => store.openTaxForm(tax)}>{icons.edit}</button
-											>
-											<button type="button" class="btn btn-icon" title={toggleTip} aria-label={toggleTip} onclick={() => toggle(tax)}
-												>{tax.active ? icons.pause : icons.next}</button
-											>
-											<button
-												type="button"
-												class="btn btn-icon danger"
-												title={t('taxes.delete')}
-												aria-label={t('taxes.delete')}
-												onclick={() => askDelete(tax, usage)}>{icons.delete}</button
-											>
-										</div>
-									{:else}
-										{icons.emptyCell}
-									{/if}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<DataList rows={store.taxes} key={(tax) => tax.id ?? 0} {columns} actions={store.canWrite ? rowActions : undefined} />
 		{/if}
 	</section>
 </div>
@@ -155,10 +130,6 @@
 
 	.strong {
 		font-weight: 600;
-	}
-
-	.nowrap {
-		white-space: nowrap;
 	}
 
 	.actions {

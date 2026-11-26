@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import Menu from './Menu.svelte';
 
 	/** A link of the group, or an action (the "create" entries) when `onpick` is set. */
 	export interface GroupItem {
@@ -17,45 +18,22 @@
 	/** A top-bar menu that opens a short list of links and actions. */
 	let { label, items, active }: Props = $props();
 
-	let open = $state(false);
-	let root: HTMLDivElement | undefined = $state();
-
 	function pick(item: GroupItem) {
-		open = false;
 		if (item.onpick) item.onpick();
 		else if (item.href) void goto(item.href);
 	}
-
-	function onwindowclick(event: MouseEvent) {
-		if (open && root && !root.contains(event.target as Node)) open = false;
-	}
-
-	function onkeydown(event: KeyboardEvent) {
-		if (open && event.key === 'Escape') open = false;
-	}
 </script>
 
-<svelte:window onclick={onwindowclick} {onkeydown} />
-
-<div class="group" bind:this={root}>
-	<button type="button" class="tab" class:active aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>
-		{label} ▾
-	</button>
-	{#if open}
-		<div class="menu-list" role="menu">
-			{#each items as item (item.label)}
-				<button type="button" role="menuitem" onclick={() => pick(item)}>{item.label}</button>
-			{/each}
-		</div>
-	{/if}
-</div>
+<Menu {label} buttonClass={active ? 'nav-group-tab active' : 'nav-group-tab'}>
+	{#snippet trigger()}{label} ▾{/snippet}
+	{#each items as item (item.label)}
+		<button type="button" role="menuitem" onclick={() => pick(item)}>{item.label}</button>
+	{/each}
+</Menu>
 
 <style>
-	.group {
-		position: relative;
-	}
-
-	.tab {
+	/* The trigger is rendered by Menu, so its classes are not scoped to this component. */
+	:global(.nav-group-tab) {
 		padding: 8px 12px;
 		border: 0;
 		border-radius: 999px;
@@ -67,18 +45,13 @@
 		cursor: pointer;
 	}
 
-	.tab:hover {
+	:global(.nav-group-tab:hover) {
 		color: var(--text);
 		background: var(--surface-alt);
 	}
 
-	.tab.active {
+	:global(.nav-group-tab.active) {
 		color: var(--accent-hover);
 		background: var(--accent-soft);
-	}
-
-	.menu-list {
-		right: auto;
-		left: 0;
 	}
 </style>

@@ -257,8 +257,9 @@
 	}
 
 	.qr {
-		width: 200px;
-		height: 200px;
+		width: min(200px, 100%);
+		height: auto;
+		aspect-ratio: 1;
 		image-rendering: pixelated;
 		background: #fff;
 		padding: 8px;

@@ -96,7 +96,7 @@
 
 	.fields {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(220px, 260px));
+		grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 260px));
 		gap: var(--space-sm) var(--space-md);
 		margin: var(--space-sm) 0;
 	}

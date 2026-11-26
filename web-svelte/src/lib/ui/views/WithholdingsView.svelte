@@ -3,11 +3,22 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
+	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import { deleteWithholdingMessage } from './parts/forms';
 
 	const store = app();
+
+	const columns: Column<Withholding>[] = $derived([
+		{ id: 'name', label: t('withholdings.col_withholding'), cell: name, primary: true },
+		{ id: 'rate', label: t('withholdings.col_rate'), cell: rate, align: 'end' },
+		{ id: 'base', label: t('withholdings.col_base'), cell: base, hideOnMobile: true },
+		{ id: 'subtrahend', label: t('withholdings.col_subtrahend'), cell: subtrahend, align: 'end', hideOnMobile: true },
+		{ id: 'default', label: t('withholdings.col_default'), cell: isDefault, hideOnMobile: true },
+		{ id: 'status', label: t('col.status'), cell: status },
+		{ id: 'usage', label: t('withholdings.col_used_in'), cell: usedIn, hideOnMobile: true }
+	]);
 
 	async function toggle(withholding: Withholding) {
 		const account = store.account;
@@ -38,6 +49,33 @@
 	}
 </script>
 
+{#snippet name(withholding: Withholding)}<span class="strong">{withholding.name}</span>{/snippet}
+{#snippet rate(withholding: Withholding)}{percent(withholding.rate)}{/snippet}
+{#snippet base(withholding: Withholding)}<span class="muted">{t(withholding.base === 'taxes' ? 'withholdings.base_taxes' : 'withholdings.base_subtotal')}</span>{/snippet}
+{#snippet subtrahend(withholding: Withholding)}
+	<span class="muted">{(withholding.subtrahend ?? 0) > 0 ? money(withholding.subtrahend ?? 0, withholding.subtrahendCurrencySymbol ?? withholding.subtrahendCurrencyCode ?? '') : icons.emptyCell}</span>
+{/snippet}
+{#snippet isDefault(withholding: Withholding)}{withholding.isDefault ? t('yes.') : icons.emptyCell}{/snippet}
+{#snippet status(withholding: Withholding)}
+	{#if withholding.active}
+		<span class="badge success">{t('withholdings.active')}</span>
+	{:else}
+		<span class="badge">{t('withholdings.inactive')}</span>
+	{/if}
+{/snippet}
+{#snippet usedIn(withholding: Withholding)}<span class="muted">{t('withholdings.usage', { count: store.withholdingUsage.get(withholding.id ?? 0) ?? 0 })}</span>{/snippet}
+{#snippet rowActions(withholding: Withholding)}
+	{#if store.canWrite}
+		{@const usage = store.withholdingUsage.get(withholding.id ?? 0) ?? 0}
+		{@const toggleTip = t(withholding.active ? 'withholdings.deactivate_tip' : 'withholdings.activate_tip')}
+		<div class="row actions">
+			<button type="button" class="btn btn-icon" title={t('withholdings.edit')} aria-label={t('withholdings.edit')} onclick={() => store.openWithholdingForm(withholding)}>{icons.edit}</button>
+			<button type="button" class="btn btn-icon" title={toggleTip} aria-label={toggleTip} onclick={() => toggle(withholding)}>{withholding.active ? icons.pause : icons.next}</button>
+			<button type="button" class="btn btn-icon danger" title={t('withholdings.delete')} aria-label={t('withholdings.delete')} onclick={() => askDelete(withholding, usage)}>{icons.delete}</button>
+		</div>
+	{/if}
+{/snippet}
+
 <div class="page">
 	<PageHeader title={t('nav.withholdings')} subtitle={t('withholdings.subtitle')}>
 		{#snippet actions()}
@@ -63,68 +101,7 @@
 				message={t(store.canWrite ? 'withholdings.empty_message' : 'withholdings.empty_read_only')}
 			/>
 		{:else}
-			<div class="table-wrap">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>{t('withholdings.col_withholding')}</th>
-							<th>{t('withholdings.col_rate')}</th>
-							<th>{t('withholdings.col_base')}</th>
-							<th>{t('withholdings.col_subtrahend')}</th>
-							<th>{t('withholdings.col_default')}</th>
-							<th>{t('col.status')}</th>
-							<th>{t('withholdings.col_used_in')}</th>
-							<th>{t('col.actions')}</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each store.withholdings as withholding (withholding.id)}
-							{@const usage = store.withholdingUsage.get(withholding.id ?? 0) ?? 0}
-							<tr>
-								<td class="strong">{withholding.name}</td>
-								<td class="nowrap">{percent(withholding.rate)}</td>
-								<td class="muted">{t(withholding.base === 'taxes' ? 'withholdings.base_taxes' : 'withholdings.base_subtotal')}</td>
-								<td class="nowrap muted">{(withholding.subtrahend ?? 0) > 0 ? money(withholding.subtrahend ?? 0, withholding.subtrahendCurrencySymbol ?? withholding.subtrahendCurrencyCode ?? '') : icons.emptyCell}</td>
-								<td>{withholding.isDefault ? t('yes.') : icons.emptyCell}</td>
-								<td>
-									{#if withholding.active}
-										<span class="badge success">{t('withholdings.active')}</span>
-									{:else}
-										<span class="badge">{t('withholdings.inactive')}</span>
-									{/if}
-								</td>
-								<td class="muted">{t('withholdings.usage', { count: usage })}</td>
-								<td>
-									{#if store.canWrite}
-										{@const toggleTip = t(withholding.active ? 'withholdings.deactivate_tip' : 'withholdings.activate_tip')}
-										<div class="row actions">
-											<button
-												type="button"
-												class="btn btn-icon"
-												title={t('withholdings.edit')}
-												aria-label={t('withholdings.edit')}
-												onclick={() => store.openWithholdingForm(withholding)}>{icons.edit}</button
-											>
-											<button type="button" class="btn btn-icon" title={toggleTip} aria-label={toggleTip} onclick={() => toggle(withholding)}
-												>{withholding.active ? icons.pause : icons.next}</button
-											>
-											<button
-												type="button"
-												class="btn btn-icon danger"
-												title={t('withholdings.delete')}
-												aria-label={t('withholdings.delete')}
-												onclick={() => askDelete(withholding, usage)}>{icons.delete}</button
-											>
-										</div>
-									{:else}
-										{icons.emptyCell}
-									{/if}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<DataList rows={store.withholdings} key={(withholding) => withholding.id ?? 0} {columns} actions={store.canWrite ? rowActions : undefined} />
 		{/if}
 	</section>
 </div>
@@ -136,10 +113,6 @@
 
 	.strong {
 		font-weight: 600;
-	}
-
-	.nowrap {
-		white-space: nowrap;
 	}
 
 	.actions {

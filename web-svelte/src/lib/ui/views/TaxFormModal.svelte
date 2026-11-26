@@ -85,7 +85,8 @@
 	}
 
 	.rate input {
-		width: 140px;
+		width: 100%;
+		max-width: 140px;
 	}
 
 	.checkbox.disabled {

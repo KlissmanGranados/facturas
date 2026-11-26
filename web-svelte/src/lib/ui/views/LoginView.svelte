@@ -126,14 +126,14 @@
 			{/if}
 			<div class="links">
 				{#if flow.step === 'code'}
-					<button type="button" class="link" onclick={lost}>{t('login.mfa_lost')}</button>
+					<button type="button" class="btn-link is-underlined" onclick={lost}>{t('login.mfa_lost')}</button>
 				{:else}
-					<button type="button" class="link" onclick={() => store.backToCode()}>{t('login.mfa_use_app')}</button>
+					<button type="button" class="btn-link is-underlined" onclick={() => store.backToCode()}>{t('login.mfa_use_app')}</button>
 					{#if flow.hint !== null}
-						<button type="button" class="link" disabled={busy} onclick={sendEmail}>{t('login.recovery_resend')}</button>
+						<button type="button" class="btn-link is-underlined" disabled={busy} onclick={sendEmail}>{t('login.recovery_resend')}</button>
 					{/if}
 				{/if}
-				<button type="button" class="link" onclick={back}>{t('login.mfa_cancel')}</button>
+				<button type="button" class="btn-link is-underlined" onclick={back}>{t('login.mfa_cancel')}</button>
 			</div>
 		</form>
 	{/if}
@@ -166,21 +166,6 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-md);
-	}
-
-	.link {
-		background: none;
-		border: 0;
-		padding: 0;
-		font: inherit;
-		color: var(--accent-hover);
-		text-decoration: underline;
-		cursor: pointer;
-	}
-
-	.link:disabled {
-		opacity: 0.5;
-		cursor: default;
 	}
 
 	.brand {

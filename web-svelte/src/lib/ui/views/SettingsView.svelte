@@ -181,7 +181,8 @@
 	}
 
 	.locale {
-		width: 200px;
+		width: 100%;
+		max-width: 200px;
 	}
 
 	.currency {
@@ -193,7 +194,8 @@
 	}
 
 	.short {
-		width: 120px;
+		width: 100%;
+		max-width: 120px;
 	}
 
 	.preview {

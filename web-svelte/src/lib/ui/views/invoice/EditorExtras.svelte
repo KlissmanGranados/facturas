@@ -46,7 +46,7 @@
 		<ul>
 			{#each editor.attachments as attachment, i (attachment.id)}
 				<li>
-					<button type="button" class="link" title={t('attachments.open')} onclick={() => store.openAttachment(attachment)}>
+					<button type="button" class="btn-link file-link" title={t('attachments.open')} onclick={() => store.openAttachment(attachment)}>
 						{icons.document} {attachment.fileName}
 					</button>
 					<button type="button" class="btn btn-icon danger" title={t('attachments.remove')} aria-label={t('attachments.remove')} onclick={() => removeStored(i)}>
@@ -57,7 +57,7 @@
 			{#each editor.pendingFiles as file, i (i)}
 				<li>
 					<span class="name">
-						<button type="button" class="link" title={t('attachments.open')} onclick={() => store.documents.openFile(file.name, file)}>
+						<button type="button" class="btn-link file-link" title={t('attachments.open')} onclick={() => store.documents.openFile(file.name, file)}>
 							{icons.document} {file.name}
 						</button>
 						<span class="badge success">{t('attachments.new')}</span>
@@ -122,13 +122,7 @@
 		min-width: 0;
 	}
 
-	.link {
-		border: 0;
-		background: none;
-		padding: 0;
-		font: inherit;
-		color: var(--accent-hover);
-		cursor: pointer;
+	.file-link {
 		text-align: left;
 		overflow: hidden;
 		text-overflow: ellipsis;

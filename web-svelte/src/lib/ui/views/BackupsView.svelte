@@ -25,6 +25,7 @@
 	import { icons } from '../icons';
 	import { BACKUP_STATUS_TONE, backupKindLabel, backupStatusLabel } from '../labels';
 	import { paths } from '../paths';
+	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import TextField from '../components/TextField.svelte';
@@ -112,6 +113,14 @@
 		return item.sizeBytes === null ? icons.emptyCell : fileSize(item.sizeBytes, store.locale);
 	}
 
+	const columns: Column<Backup>[] = $derived([
+		{ id: 'kind', label: t('backups.col_kind'), cell: kind, primary: true },
+		{ id: 'status', label: t('col.status'), cell: status },
+		{ id: 'created', label: t('backups.col_created'), cell: created },
+		{ id: 'finished', label: t('backups.col_finished'), cell: finished, hideOnMobile: true },
+		{ id: 'size', label: t('backups.col_size'), cell: size, align: 'end', hideOnMobile: true }
+	]);
+
 	async function save() {
 		if (saving) return;
 		const problem = validateBackupSettings(settings);
@@ -169,6 +178,25 @@
 		});
 	}
 </script>
+
+{#snippet kind(item: Backup)}{backupKindLabel(item.kind)}{/snippet}
+{#snippet status(item: Backup)}
+	<span class="badge {BACKUP_STATUS_TONE[item.status]}">{backupStatusLabel(item.status)}</span>
+	{#if item.status === 'failed' && item.error}
+		<div class="muted error-text">{item.error}</div>
+	{/if}
+{/snippet}
+{#snippet created(item: Backup)}<span class="muted nowrap">{displayLocalTimestamp(item.createdAt)}</span>{/snippet}
+{#snippet finished(item: Backup)}<span class="muted nowrap">{finishedText(item)}</span>{/snippet}
+{#snippet size(item: Backup)}<span class="muted">{sizeText(item)}</span>{/snippet}
+{#snippet rowActions(item: Backup)}
+	<div class="row actions">
+		{#if isBackupDownloadable(item)}
+			<button type="button" class="btn" onclick={() => download(item)}>{icons.download} {t('backups.download')}</button>
+		{/if}
+		<button type="button" class="btn btn-danger" disabled={item.status === 'pending' || item.status === 'running'} onclick={() => askDelete(item)}>{t('backups.delete')}</button>
+	</div>
+{/snippet}
 
 {#if store.isAdmin}
 	<div class="page">
@@ -250,44 +278,7 @@
 			{#if list.length === 0}
 				<EmptyState icon={icons.download} title={t('backups.empty_title')} message={t('backups.empty_message')} />
 			{:else}
-				<div class="table-wrap">
-					<table class="table">
-						<thead>
-							<tr>
-								<th>{t('backups.col_kind')}</th>
-								<th>{t('col.status')}</th>
-								<th>{t('backups.col_created')}</th>
-								<th>{t('backups.col_finished')}</th>
-								<th>{t('backups.col_size')}</th>
-								<th>{t('col.actions')}</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each list as item (item.id)}
-								<tr>
-									<td>{backupKindLabel(item.kind)}</td>
-									<td>
-										<span class="badge {BACKUP_STATUS_TONE[item.status]}" title={item.error ?? undefined}>{backupStatusLabel(item.status)}</span>
-										{#if item.status === 'failed' && item.error}
-											<div class="muted error-text">{item.error}</div>
-										{/if}
-									</td>
-									<td class="muted nowrap">{displayLocalTimestamp(item.createdAt)}</td>
-									<td class="muted nowrap">{finishedText(item)}</td>
-									<td class="muted nowrap">{sizeText(item)}</td>
-									<td>
-										<div class="row actions">
-											{#if isBackupDownloadable(item)}
-												<button type="button" class="btn" onclick={() => download(item)}>{icons.download} {t('backups.download')}</button>
-											{/if}
-											<button type="button" class="btn btn-danger" disabled={item.status === 'pending' || item.status === 'running'} onclick={() => askDelete(item)}>{t('backups.delete')}</button>
-										</div>
-									</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
+				<DataList rows={list} key={(item) => item.id} {columns} actions={rowActions} />
 			{/if}
 		</section>
 	</div>
@@ -300,7 +291,7 @@
 
 	.fields {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(200px, 240px));
+		grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 240px));
 		gap: var(--space-sm) var(--space-md);
 		margin: var(--space-sm) 0;
 		border: 0;
@@ -321,10 +312,8 @@
 
 	.error-text {
 		font-size: 12.5px;
-		max-width: 320px;
+		max-width: min(320px, 100%);
 	}
 
-	.actions {
-		flex-wrap: nowrap;
-	}
+
 </style>

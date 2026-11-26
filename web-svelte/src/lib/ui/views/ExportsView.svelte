@@ -14,6 +14,7 @@
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
 	import { directionLabel, exportStatusLabel } from '../labels';
+	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import { availableUntil, exportStatusTone, reloadExports, sizeText } from './parts/exports';
@@ -67,6 +68,16 @@
 	});
 
 	/** Checks the export is still finished, then downloads it. */
+	const columns: Column<Export>[] = $derived([
+		{ id: 'file', label: t('exports.col_file'), cell: file, primary: true },
+		{ id: 'direction', label: t('exports.col_direction'), cell: direction, hideOnMobile: true },
+		{ id: 'requested', label: t('exports.col_requested'), cell: requested },
+		{ id: 'invoices', label: t('exports.col_invoices'), cell: invoices, align: 'end', hideOnMobile: true },
+		{ id: 'size', label: t('exports.col_size'), cell: size, align: 'end', hideOnMobile: true },
+		{ id: 'until', label: t('exports.col_available_until'), cell: until, hideOnMobile: true },
+		{ id: 'status', label: t('col.status'), cell: status }
+	]);
+
 	async function download(id: number) {
 		const account = store.account;
 		if (!account) return;
@@ -110,6 +121,25 @@
 	}
 </script>
 
+{#snippet file(item: Export)}<span class="strong">{item.fileName}</span>{/snippet}
+{#snippet direction(item: Export)}<span class="badge {item.direction === 'received' ? 'warning' : 'accent'}">{directionLabel(item.direction)}</span>{/snippet}
+{#snippet requested(item: Export)}<span class="muted nowrap">{displayLocalTimestamp(item.createdAt)}</span>{/snippet}
+{#snippet invoices(item: Export)}{item.invoiceCount}{/snippet}
+{#snippet size(item: Export)}<span class="muted">{sizeText(item, store.locale)}</span>{/snippet}
+{#snippet until(item: Export)}<span class="muted nowrap">{availableUntil(item)}</span>{/snippet}
+{#snippet status(item: Export)}
+	<span class="badge {exportStatusTone(item.status)}">{exportStatusLabel(item.status)}</span>
+	{#if statusTip(item)}<div class="muted tip">{statusTip(item)}</div>{/if}
+{/snippet}
+{#snippet rowActions(item: Export)}
+	<div class="row actions">
+		{#if isDownloadable(item)}
+			<button type="button" class="btn" onclick={() => download(item.id)}>{icons.download} {t('exports.download')}</button>
+		{/if}
+		<button type="button" class="btn btn-danger" onclick={() => askDelete(item)}>{t('exports.delete')}</button>
+	</div>
+{/snippet}
+
 <div class="page">
 	<PageHeader title={t('nav.exports')} subtitle={t('exports.subtitle')}>
 		{#snippet actions()}
@@ -128,43 +158,7 @@
 		{#if store.exports.list.length === 0}
 			<EmptyState icon={icons.download} title={t('exports.empty_title')} message={t('exports.empty_message')} />
 		{:else}
-			<div class="table-wrap">
-				<table class="table">
-					<thead>
-						<tr>
-							<th>{t('exports.col_file')}</th>
-							<th>{t('exports.col_direction')}</th>
-							<th>{t('exports.col_requested')}</th>
-							<th>{t('exports.col_invoices')}</th>
-							<th>{t('exports.col_size')}</th>
-							<th>{t('exports.col_available_until')}</th>
-							<th>{t('col.status')}</th>
-							<th>{t('col.actions')}</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each store.exports.list as item (item.id)}
-							<tr>
-								<td class="strong">{item.fileName}</td>
-								<td class="nowrap"><span class="badge {item.direction === 'received' ? 'warning' : 'accent'}">{directionLabel(item.direction)}</span></td>
-								<td class="muted nowrap">{displayLocalTimestamp(item.createdAt)}</td>
-								<td>{item.invoiceCount}</td>
-								<td class="muted nowrap">{sizeText(item, store.locale)}</td>
-								<td class="muted nowrap">{availableUntil(item)}</td>
-								<td><span class="badge {exportStatusTone(item.status)}" title={statusTip(item)}>{exportStatusLabel(item.status)}</span></td>
-								<td>
-									<div class="row actions">
-										{#if isDownloadable(item)}
-											<button type="button" class="btn" onclick={() => download(item.id)}>{icons.download} {t('exports.download')}</button>
-										{/if}
-										<button type="button" class="btn btn-danger" onclick={() => askDelete(item)}>{t('exports.delete')}</button>
-									</div>
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<DataList rows={store.exports.list} key={(item) => item.id} {columns} actions={rowActions} />
 		{/if}
 	</section>
 </div>
@@ -182,7 +176,7 @@
 		white-space: nowrap;
 	}
 
-	.actions {
-		flex-wrap: nowrap;
+	.tip {
+		font-size: 12.5px;
 	}
 </style>
