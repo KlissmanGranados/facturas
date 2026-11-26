@@ -47,3 +47,7 @@ Desktop.ini
 # ---------- Binarios compilados (por si se generan en la raíz) ----------
 facturas-backend
 facturador
+
+# Local AI agent tooling
+.atl/
+.junie/
