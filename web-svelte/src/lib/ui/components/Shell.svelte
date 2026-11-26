@@ -121,7 +121,7 @@
 	{/if}
 {/snippet}
 
-<header class="nav nav-desktop">
+<header class="nav nav-desktop" class:has-draft={draft !== null}>
 	<div class="nav-inner">
 		<span class="brand" title={brandTip}>{icons.brand}</span>
 		<strong class="app-name">{t('app.name')}</strong>
@@ -325,6 +325,14 @@
 
 		.tab {
 			padding: 8px 9px;
+		}
+	}
+
+	/* The draft tab adds a ninth item: compact the header a little longer so it stays on one row. */
+	@media (min-width: 1210px) and (max-width: 1399px) {
+		.has-draft .app-name,
+		.has-draft .trigger-name {
+			display: none;
 		}
 	}
 

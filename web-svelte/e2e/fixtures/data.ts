@@ -1,0 +1,143 @@
+/* Deterministic API fixtures (wire shapes, snake_case) served through page.route. */
+
+export const USER = {
+	id: 1,
+	username: 'admin',
+	display_name: 'Administrador con un nombre bastante largo',
+	role: 'admin',
+	created_at: '2025-01-01T00:00:00Z',
+	email: 'admin@example.com',
+	email_verified: true,
+	mfa_enabled: false
+};
+
+export const ACCOUNTS = [{ owner: { id: 1, username: 'admin', display_name: USER.display_name }, permission: 'owner' }];
+
+export const SETTINGS = {
+	currency_code: 'VES',
+	currency_symbol: 'Bs.',
+	theme: 'dark',
+	locale: 'es',
+	issuer_name: 'Inversiones y Servicios Tecnológicos Internacionales del Caribe, C.A.',
+	issuer_document: 'J-12345678-9',
+	issuer_address: 'Avenida Principal de Las Mercedes, Edificio Torre Empresarial, Piso 12, Oficina 12-B, Caracas',
+	issuer_phone: '+58 212 555 0100',
+	issuer_email: 'facturacion@empresa-con-dominio-muy-largo.example.com'
+};
+
+const LONG_NAMES = [
+	'Corporación Internacional de Distribución y Comercialización de Productos Alimenticios y Bebidas, C.A.',
+	'Asociación Civil para el Desarrollo Sostenible de las Comunidades Rurales del Occidente del País',
+	'Servicios Profesionales de Ingeniería, Arquitectura y Construcción Integral Sociedad Anónima',
+	'Ana María de los Ángeles Fernández-Rodríguez de la Santísima Trinidad',
+	'Tecnología',
+	'Importadora Los Andes',
+	'Farmacia Central 24 Horas',
+	'Grupo Empresarial Orinoco Holdings International Limited'
+];
+
+export const CLIENTS = LONG_NAMES.map((name, index) => ({
+	id: index + 1,
+	name,
+	document_type: index % 2 ? 'V' : 'J',
+	document_number: `${12000000 + index}-${index}`,
+	email: `contacto${index}@cliente-con-un-dominio-bastante-largo-${index}.example.com`,
+	phone: `+58 41${index} 555 01${index}0`,
+	address: 'Calle 5 con Avenida 3, Sector Industrial La Yaguara, Galpón 7, Caracas, Distrito Capital',
+	city: 'Caracas'
+}));
+
+export const TAXES = [
+	{ id: 1, name: 'IVA General', rate: 16, is_default: true, active: true },
+	{ id: 2, name: 'IVA Reducido', rate: 8, is_default: false, active: true },
+	{ id: 3, name: 'IGTF (Impuesto a las Grandes Transacciones Financieras)', rate: 3, is_default: false, active: false }
+];
+
+export const WITHHOLDINGS = [
+	{ id: 1, name: 'Retención ISLR servicios', rate: 5, base: 'subtotal', subtrahend: null, is_default: true, active: true },
+	{ id: 2, name: 'Retención IVA 75%', rate: 75, base: 'taxes', subtrahend: 1500, subtrahend_currency_code: 'VES', subtrahend_currency_symbol: 'Bs.', is_default: false, active: true }
+];
+
+export const INVOICES = Array.from({ length: 8 }, (_, index) => {
+	const received = index >= 4;
+	return {
+		id: index + 1,
+		direction: received ? 'received' : 'issued',
+		invoice_number: `${received ? 'R' : 'F'}-00000${index + 1}`,
+		date: `2026-0${(index % 9) + 1}-1${index}`,
+		client_id: index + 1,
+		notes: 'Pago a 30 días. Favor depositar en la cuenta indicada y enviar el comprobante por correo electrónico.',
+		currency_code: 'VES',
+		currency_symbol: 'Bs.',
+		exchange_rate: 1,
+		rate_currency_code: 'VES',
+		rate_currency_symbol: 'Bs.',
+		items: [
+			{ id: index * 10 + 1, description: 'Servicio de consultoría especializada en implementación de sistemas de gestión', quantity: 2, unit_price: 1250.5 },
+			{ id: index * 10 + 2, description: 'Licencia anual', quantity: 1, unit_price: 9999.99 }
+		],
+		taxes: [{ id: index * 10 + 1, tax_id: 1, name: 'IVA General', rate: 16 }],
+		withholdings: [{ id: index * 10 + 1, withholding_id: 1, name: 'Retención ISLR servicios', rate: 5, base: 'subtotal', amount: 100 }],
+		status: ['PENDIENTE', 'PAGADA', 'ANULADA', 'PENDIENTE'][index % 4]
+	};
+});
+
+export const BANK_ACCOUNTS = [
+	{ id: 1, bank_code: '0134', bank_name: 'Banesco', alias: 'Banesco operaciones principales', account_mask: '****1234', currency_code: 'VES' },
+	{ id: 2, bank_code: '0105', bank_name: 'Mercantil', alias: 'Mercantil USD', account_mask: '****5678', currency_code: 'USD' }
+];
+
+export const MOVEMENTS = Array.from({ length: 12 }, (_, index) => {
+	const credit = index % 3 !== 0;
+	const cents = (credit ? 1 : -1) * (150000 + index * 12345);
+	return {
+		id: index + 1,
+		bank_account_id: (index % 2) + 1,
+		import_id: 1,
+		booked_on: `2026-03-${String(index + 1).padStart(2, '0')}`,
+		reference: `REF${900000 + index}`,
+		description: `Transferencia recibida del cliente número ${index + 1} por concepto de pago de factura pendiente`,
+		amount: cents / 100,
+		amount_cents: cents,
+		direction: credit ? 'credit' : 'debit',
+		reconciliation_status: ['UNMATCHED', 'MATCHED', 'IGNORED'][index % 3],
+		linked_invoice_id: index % 3 === 1 ? 1 : null
+	};
+});
+
+export const STATEMENTS = [
+	{
+		id: 1,
+		bank_account_id: 1,
+		format: 'banesco_csv',
+		file_name: 'estado-de-cuenta-banesco-marzo-2026-version-final-definitiva.csv',
+		status: 'COMPLETED',
+		period_from: '2026-03-01',
+		period_to: '2026-03-31',
+		rows_total: 12,
+		rows_inserted: 12,
+		rows_duplicated: 0,
+		error_code: null,
+		error_line: null,
+		uploaded_at: '2026-04-01T10:00:00Z'
+	}
+];
+
+export const EXPORTS = [
+	{ id: 1, direction: 'issued', status: 'finished', file_name: 'facturas-emitidas-2026-03-con-nombre-largo.zip', invoice_count: 4, size_bytes: 123456, created_at: '2026-04-01T10:00:00Z', finished_at: '2026-04-01T10:01:00Z', expires_at: '2099-04-03T10:01:00Z', error_code: null },
+	{ id: 2, direction: 'received', status: 'expired', file_name: 'facturas-recibidas.zip', invoice_count: 2, size_bytes: 2048, created_at: '2026-01-01T10:00:00Z', finished_at: '2026-01-01T10:01:00Z', expires_at: '2026-01-03T10:01:00Z', error_code: null }
+];
+
+export const BACKUPS = [
+	{ id: 1, kind: 'scheduled', status: 'succeeded', file_name: 'respaldo-2026-04-01-0300.zip', size_bytes: 5242880, sha256: 'a'.repeat(64), error: null, created_by: null, created_at: '2026-04-01T03:00:00Z', started_at: '2026-04-01T03:00:00Z', finished_at: '2026-04-01T03:01:00Z' },
+	{ id: 2, kind: 'manual', status: 'failed', file_name: null, size_bytes: null, sha256: null, error: 'disk full', created_by: 1, created_at: '2026-04-02T03:00:00Z', started_at: null, finished_at: null }
+];
+
+export const BACKUP_SETTINGS = { enabled: true, frequency: 'weekly', weekday: 'monday', day_of_month: null, time: '03:00', timezone: 'America/Caracas', retention: 7, next_run_at: '2099-01-01T03:00:00Z' };
+
+export const USERS = [
+	USER,
+	{ id: 2, username: 'lector.con.nombre.de.usuario.largo', display_name: 'Lector de Prueba con Apellidos Muy Largos y Compuestos', role: 'user', created_at: '2025-02-01T00:00:00Z', email: null, email_verified: false, mfa_enabled: true }
+];
+
+export const GRANTS = [{ reader: { id: 2, username: USERS[1].username, display_name: USERS[1].display_name }, created_at: '2025-03-01T00:00:00Z' }];

@@ -27,6 +27,10 @@
 		min-width: 0;
 	}
 
+	.stat > div {
+		min-width: 0;
+	}
+
 	.icon {
 		display: inline-flex;
 		align-items: center;
@@ -61,10 +65,28 @@
 	}
 
 	.value {
-		font-size: 21px;
+		font-size: clamp(14px, 4.4vw, 21px);
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
-		overflow-wrap: anywhere;
+		white-space: nowrap;
+	}
+
+	@media (max-width: 639px) {
+		.stat {
+			gap: var(--space-sm);
+		}
+
+		.icon {
+			width: 32px;
+			height: 32px;
+			font-size: 16px;
+		}
+	}
+
+	@media (min-width: 640px) {
+		.value {
+			font-size: 21px;
+		}
 	}
 
 	.note {

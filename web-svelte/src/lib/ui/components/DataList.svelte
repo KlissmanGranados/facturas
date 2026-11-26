@@ -71,7 +71,7 @@
 					<div class="title" class:end={titleColumn.align === 'end'}>{@render titleColumn.cell(row)}</div>
 				</div>
 				{#each detailColumns as column (column.id)}
-					<div class="field">
+					<div class="row">
 						<span class="label">{column.label}</span>
 						<span class="value" class:amount={column.align === 'end'}>{@render column.cell(row)}</span>
 					</div>
@@ -168,6 +168,10 @@
 			min-width: 44px;
 			min-height: 44px;
 		}
+
+		.item-head .check {
+			margin: -10px 0 -10px -12px;
+		}
 	}
 
 	.cards {
@@ -182,8 +186,8 @@
 	.item {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
-		padding: 12px;
+		gap: 4px;
+		padding: 10px 12px;
 		background: var(--surface);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-md);
@@ -195,7 +199,7 @@
 
 	.item-head {
 		display: flex;
-		align-items: center;
+		align-items: flex-start;
 		gap: var(--space-sm);
 	}
 
@@ -206,11 +210,12 @@
 		overflow-wrap: anywhere;
 	}
 
-	.field {
+	.row {
 		display: flex;
 		justify-content: space-between;
 		align-items: baseline;
 		gap: var(--space-md);
+		min-height: 20px;
 	}
 
 	.label {
@@ -229,8 +234,9 @@
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: flex-end;
-		gap: var(--space-sm);
+		gap: 6px;
 		padding-top: 6px;
+		margin-top: 2px;
 		border-top: 1px solid var(--border);
 	}
 
