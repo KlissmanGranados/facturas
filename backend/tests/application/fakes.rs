@@ -211,6 +211,10 @@ impl RecurringInvoiceRepository for NoRecurring {
         Ok(None)
     }
 
+    async fn find_run(&self, _: i64, _: &str) -> DomainResult<Option<RecurringRun>> {
+        Ok(None)
+    }
+
     async fn record_run_with_invoice(
         &self,
         _: i64,

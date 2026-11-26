@@ -324,6 +324,24 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         row.as_ref().map(map_run).transpose()
     }
 
+    async fn find_run(
+        &self,
+        recurring_id: i64,
+        period_key: &str,
+    ) -> DomainResult<Option<RecurringRun>> {
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            run_columns!(),
+            " FROM recurring_invoice_runs r WHERE r.recurring_id = $1 AND r.period_key = $2"
+        ))
+        .bind(recurring_id)
+        .bind(period_key)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failure)?;
+        row.as_ref().map(map_run).transpose()
+    }
+
     async fn record_run_with_invoice(
         &self,
         owner_id: i64,

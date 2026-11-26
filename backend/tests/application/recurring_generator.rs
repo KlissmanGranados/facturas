@@ -9,7 +9,9 @@ use facturas_backend::application::exchange_rates::ExchangeRateService;
 use facturas_backend::application::ports::{
     Clock, ExchangeRateRepository, InvoiceRepository, RecurringInvoiceRepository,
 };
-use facturas_backend::application::recurring_generator::RecurringGenerator;
+use facturas_backend::application::recurring_generator::{
+    GENERATION_LEASE_SECONDS, RecurringGenerator,
+};
 use facturas_backend::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use facturas_backend::domain::exchange_rate::{CurrencyPair, RateQuote, RateSource};
 use facturas_backend::domain::invoice::{EmailMode, InvoiceDirection, InvoiceDraft, InvoiceStatus};
@@ -62,6 +64,8 @@ struct Store {
     runs: Vec<RecurringRun>,
     drafts: Vec<InvoiceDraft>,
     leases: HashMap<i64, DateTime<Utc>>,
+    /// How many invoice creations still fail with a duplicated number.
+    number_conflicts: usize,
 }
 
 /// Templates and runs in memory; invoices go to the shared `Memory`.
@@ -161,12 +165,28 @@ impl RecurringInvoiceRepository for FakeRecurring {
     async fn record_run(&self, run: &NewRun) -> DomainResult<Option<RecurringRun>> {
         Ok(self.insert_run(run, None))
     }
+    async fn find_run(&self, id: i64, period_key: &str) -> DomainResult<Option<RecurringRun>> {
+        let store = self.store.lock().unwrap();
+        Ok(store
+            .runs
+            .iter()
+            .find(|r| r.recurring_id == id && r.period_key == period_key)
+            .cloned())
+    }
     async fn record_run_with_invoice(
         &self,
         owner_id: i64,
         draft: &InvoiceDraft,
         run: &NewRun,
     ) -> DomainResult<Option<RecurringRun>> {
+        {
+            let mut store = self.store.lock().unwrap();
+            if store.number_conflicts > 0 {
+                store.number_conflicts -= 1;
+                return Err(Failure::new(ErrorCode::InvoiceNumberDuplicated)
+                    .with(ErrorParam::Number, "000001"));
+            }
+        }
         if self.has_period(run) {
             return Ok(None);
         }
@@ -620,4 +640,89 @@ async fn manual_numbering_is_unchanged() {
         .await
         .unwrap();
     assert_eq!(created.recurring_invoice_id, None);
+}
+
+#[tokio::test]
+async fn a_crash_after_the_commit_still_sends_the_automatic_email_once() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    // The run and invoice were committed, the process died before the send.
+    f.generator.run_once(f.now).await.unwrap();
+    assert!(f.w.memory.mails().is_empty());
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        store.templates[0].auto_send = true;
+        store.templates[0].next_run_at = Some(utc(2026, 12, 7, 8));
+        store.leases.clear();
+    }
+    f.generator.run_once(f.now).await.unwrap();
+    let count = |f: &Fixture| {
+        f.w.memory
+            .mails()
+            .into_iter()
+            .filter(|m| m.to == "billing@acme.test")
+            .count()
+    };
+    assert_eq!(count(&f), 1);
+    assert_eq!(f.invoices().await.len(), 1);
+    assert_eq!(f.recurring.runs()[0].email_status.as_deref(), Some("sent"));
+    // A second pass over the same period sends nothing more.
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        store.templates[0].next_run_at = Some(utc(2026, 12, 7, 8));
+        store.leases.clear();
+    }
+    f.generator.run_once(f.now).await.unwrap();
+    assert_eq!(count(&f), 1);
+    assert_eq!(f.invoices().await.len(), 1);
+}
+
+#[tokio::test]
+async fn two_manual_generations_in_the_same_instant_are_two_runs() {
+    let f = fixture(utc(2026, 12, 3, 9)).await;
+    let first = f
+        .generator
+        .generate_now(&f.w.owner, f.w.owner.id, f.template_id)
+        .await
+        .unwrap();
+    let second = f
+        .generator
+        .generate_now(&f.w.owner, f.w.owner.id, f.template_id)
+        .await
+        .unwrap();
+    assert_ne!(first.run.period_key, second.run.period_key);
+    assert!(first.run.period_key.starts_with("manual-"));
+    assert!(second.run.period_key.starts_with("manual-"));
+    assert_eq!(f.recurring.runs().len(), 2);
+    assert_eq!(f.invoices().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_persistent_number_conflict_records_no_run_and_is_retried_next_tick() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    let before = f.recurring.template(f.template_id).next_run_at;
+    f.recurring.store.lock().unwrap().number_conflicts = 10;
+    assert!(f.generator.run_once(f.now).await.unwrap());
+    assert!(f.recurring.runs().is_empty());
+    assert!(f.invoices().await.is_empty());
+    assert_eq!(f.recurring.template(f.template_id).next_run_at, before);
+    // The conflict clears; once the lease lapses the same period is generated.
+    f.recurring.store.lock().unwrap().number_conflicts = 0;
+    let later = f.now + Duration::seconds(GENERATION_LEASE_SECONDS + 1);
+    assert!(f.generator.run_once(later).await.unwrap());
+    assert_eq!(f.recurring.runs().len(), 1);
+    assert_eq!(f.recurring.runs()[0].status, RunStatus::Created);
+    assert_eq!(f.invoices().await.len(), 1);
+}
+
+#[tokio::test]
+async fn generating_now_reports_a_persistent_number_conflict_as_a_retryable_error() {
+    let f = fixture(utc(2026, 12, 3, 9)).await;
+    f.recurring.store.lock().unwrap().number_conflicts = 10;
+    let error = f
+        .generator
+        .generate_now(&f.w.owner, f.w.owner.id, f.template_id)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvoiceNumberDuplicated);
+    assert!(f.recurring.runs().is_empty());
 }

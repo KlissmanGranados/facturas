@@ -611,6 +611,12 @@ pub trait RecurringInvoiceRepository: Send + Sync {
     /// Records the outcome of a period; `None` when that period of the
     /// template already has a run (nothing is written).
     async fn record_run(&self, run: &NewRun) -> DomainResult<Option<RecurringRun>>;
+    /// The run of a period of the template, if it exists.
+    async fn find_run(
+        &self,
+        recurring_id: i64,
+        period_key: &str,
+    ) -> DomainResult<Option<RecurringRun>>;
     /// Creates the invoice of a period and records its run (status
     /// `created`, linked to the invoice) in ONE transaction: both exist or
     /// neither. `None` when that period of the template already has a run;

@@ -28,7 +28,8 @@ use super::ports::{Clock, InvoiceView, RecurringInvoiceRepository};
 pub const GENERATION_LEASE_SECONDS: i64 = 300;
 /// A stored rate older than this is not used for a new invoice.
 const MAX_RATE_AGE: Duration = Duration::hours(24);
-/// Retries when another invoice took the number in between.
+/// In-call retries when another invoice took the number in between; past
+/// them the period is left for the next tick.
 const MAX_NUMBER_ATTEMPTS: usize = 3;
 const MAX_ERROR_LEN: usize = 500;
 const EMAIL_SENT: &str = "sent";
@@ -103,7 +104,7 @@ impl RecurringGenerator {
             .await?
             .ok_or(ErrorCode::RecurringNotFound)?;
         let now = self.clock.now();
-        let key = format!("manual-{}", now.format("%Y%m%dT%H%M%S%3fZ"));
+        let key = manual_period_key(now)?;
         let date = local_date(&template, now);
         let mut run = self
             .issue(&template, key, now, date, now)
@@ -142,11 +143,29 @@ impl RecurringGenerator {
                         self.send(template, run).await;
                     }
                 }
-                Ok(None) => tracing::info!(
-                    recurring_id = template.id,
-                    period = key,
-                    "period already generated"
-                ),
+                Ok(None) => {
+                    tracing::info!(
+                        recurring_id = template.id,
+                        period = key,
+                        "period already generated"
+                    );
+                    // A crash between the commit and the send leaves a run
+                    // whose invoice was never emailed: finish it. The send
+                    // is idempotent (emailed_at + the atomic claim).
+                    if template.auto_send
+                        && let Some(run) = self.recurring.find_run(template.id, &key).await?
+                        && run.invoice_id.is_some()
+                        && run.email_status.as_deref() != Some(EMAIL_SENT)
+                    {
+                        self.send(template, run).await;
+                    }
+                }
+                // The number kept being taken: record nothing and keep the
+                // lease and the schedule, so the same period is retried when
+                // the lease lapses.
+                Err(failure) if failure.code == ErrorCode::InvoiceNumberDuplicated => {
+                    return Err(failure);
+                }
                 Err(failure) if failure.code.category() == ErrorCategory::Internal => {
                     return Err(failure);
                 }
@@ -311,6 +330,18 @@ impl RecurringGenerator {
         }
         run
     }
+}
+
+/// A key unique per click: the instant plus a random suffix, so two manual
+/// runs in the same millisecond never collide.
+fn manual_period_key(now: DateTime<Utc>) -> DomainResult<String> {
+    let mut bytes = [0_u8; 4];
+    getrandom::fill(&mut bytes).map_err(Failure::internal)?;
+    let suffix: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!(
+        "manual-{}-{suffix}",
+        now.format("%Y%m%dT%H%M%S%3fZ")
+    ))
 }
 
 fn local_date(template: &RecurringInvoice, instant: DateTime<Utc>) -> NaiveDate {
