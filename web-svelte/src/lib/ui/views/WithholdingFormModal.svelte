@@ -1,8 +1,8 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { DEFAULT_SUBTRAHEND_CURRENCY, PRESET_CURRENCIES } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
 	import { currencyName } from '../labels';
 	import Modal from '../components/Modal.svelte';
 	import TextField from '../components/TextField.svelte';
@@ -116,7 +116,7 @@
 	</form>
 
 	{#snippet footer()}
-		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy}>{icons.save} {t('withholdings.save')}</button>
+		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy}><Icon name="save" /> {t('withholdings.save')}</button>
 		<button type="button" class="btn" onclick={close}>{t('action.cancel')}</button>
 	{/snippet}
 </Modal>

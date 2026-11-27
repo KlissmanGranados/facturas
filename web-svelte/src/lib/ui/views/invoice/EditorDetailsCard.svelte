@@ -1,8 +1,9 @@
 <script lang="ts">
+	import DateField from '#lib/ui/components/DateField.svelte';
 	import { RATE_AGE_TICK_MS, displayLocalTimestamp, formatRateAge, needsExchangeRate } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
-	import { icons } from '#lib/ui/icons';
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { currencyName } from '#lib/ui/labels';
 	import AmountInput from './AmountInput.svelte';
 	import { currencyOptions, exchangeRateFor, sameCurrency, suggestionShown } from './rules';
@@ -113,16 +114,16 @@
 						aria-label={t('editor.use_suggested', { number: editor.suggestedNumber })}
 						onclick={() => (invoice.invoiceNumber = editor.suggestedNumber)}
 					>
-						{icons.reset}
+						<Icon name="reset" />
 					</button>
 				{/if}
 			</div>
 		</div>
 		<div class="field">
 			<label class="field-label" for="editor-date">{t('sheet.issue_date')}<span class="required" aria-hidden="true">*</span></label>
-			<input id="editor-date" class="input" type="date" title={t('date.hint')} bind:value={invoice.date} required />
+			<DateField id="editor-date" bind:value={invoice.date} required />
 		</div>
-		<div class="field">
+		<div class="field currency">
 			<label class="field-label" for="editor-currency">{t('sheet.currency')}<span class="required" aria-hidden="true">*</span></label>
 			<select
 				id="editor-currency"
@@ -180,6 +181,10 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 		gap: var(--space-md);
+	}
+
+	.currency {
+		grid-column: 1 / -1;
 	}
 
 	.number {

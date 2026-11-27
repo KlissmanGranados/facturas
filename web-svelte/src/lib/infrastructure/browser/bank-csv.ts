@@ -15,8 +15,7 @@ const HEADER_KEYS = [
 
 const STATUS_KEYS: Record<MovementStatus, string> = {
 	UNMATCHED: 'banks.movement_unmatched',
-	MATCHED: 'banks.movement_matched',
-	IGNORED: 'banks.movement_ignored'
+	MATCHED: 'banks.movement_matched'
 };
 
 /**

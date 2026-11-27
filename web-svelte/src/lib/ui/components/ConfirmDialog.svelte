@@ -1,7 +1,7 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
 	import Modal from './Modal.svelte';
 
 	const store = app();
@@ -10,7 +10,7 @@
 {#if store.confirmRequest}
 	{@const request = store.confirmRequest}
 	<Modal title={request.title} width={420} role="alertdialog" describedby="confirm-message" zIndex={60} closeButton={false} onclose={() => store.resolveConfirm(false)}>
-		{#snippet icon()}<span class="icon">{icons.error}</span>{/snippet}
+		{#snippet icon()}<span class="icon"><Icon name="error" /></span>{/snippet}
 		<p id="confirm-message" class="muted message">{request.message}</p>
 		{#each [request.select, request.extraSelect] as select, index (index)}
 			{#if select}

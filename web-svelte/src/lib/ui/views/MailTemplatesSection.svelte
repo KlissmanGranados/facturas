@@ -1,8 +1,8 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { accountId, sortTemplates, type MailTemplate } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import MailTemplateEditor from './MailTemplateEditor.svelte';
@@ -86,11 +86,11 @@
 
 {#snippet rowActions(template: MailTemplate)}
 	<div class="row actions">
-		<button type="button" class="btn btn-icon" title={t('action.edit')} aria-label={t('action.edit')} onclick={() => (editing = template)}>{icons.edit}</button>
+		<button type="button" class="btn btn-icon" title={t('action.edit')} aria-label={t('action.edit')} onclick={() => (editing = template)}><Icon name="edit" /></button>
 		{#if !template.isDefault}
 			<button type="button" class="btn" disabled={busy} data-testid="mail-template-default" onclick={() => makeDefault(template)}>{t('mail_templates.make_default')}</button>
 		{/if}
-		<button type="button" class="btn btn-icon danger" title={t('action.delete')} aria-label={t('action.delete')} onclick={() => askDelete(template)}>{icons.delete}</button>
+		<button type="button" class="btn btn-icon danger" title={t('action.delete')} aria-label={t('action.delete')} onclick={() => askDelete(template)}><Icon name="delete" /></button>
 	</div>
 {/snippet}
 
@@ -101,10 +101,10 @@
 				<h2 class="section-title">{t('mail_templates.title')}</h2>
 				<p class="muted">{t('mail_templates.hint')}</p>
 			</div>
-			<button type="button" class="btn btn-primary" data-testid="mail-template-add" onclick={() => (editing = null)}>{icons.add} {t('mail_templates.add')}</button>
+			<button type="button" class="btn btn-primary" data-testid="mail-template-add" onclick={() => (editing = null)}><Icon name="add" /> {t('mail_templates.add')}</button>
 		</div>
 		{#if list && templates.length === 0}
-			<EmptyState icon={icons.info} title={t('mail_templates.empty_title')} message={t('mail_templates.empty_message')} />
+			<EmptyState icon="info" title={t('mail_templates.empty_title')} message={t('mail_templates.empty_message')} />
 		{:else if list}
 			<DataList rows={templates} key={(template) => template.id} {columns} actions={rowActions} />
 		{/if}

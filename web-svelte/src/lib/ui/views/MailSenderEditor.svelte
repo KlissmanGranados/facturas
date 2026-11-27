@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { onDestroy } from 'svelte';
 	import {
 		accountId,
@@ -24,7 +25,6 @@
 	} from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
 	import Modal from '../components/Modal.svelte';
 	import TextField from '../components/TextField.svelte';
 	import { copyToClipboard } from './parts/security';
@@ -258,21 +258,21 @@
 			</select>
 		</div>
 		{#if provider === 'gmail' || provider === 'outlook'}
-			<p class="muted note">{icons.info} {t('smtp.app_password_hint')}</p>
+			<p class="muted note"><Icon name="info" /> {t('smtp.app_password_hint')}</p>
 		{:else if isMicrosoft}
-			<p class="muted note">{icons.info} {t('smtp.ms_hint')}</p>
+			<p class="muted note"><Icon name="info" /> {t('smtp.ms_hint')}</p>
 		{/if}
 		{#if mustDisconnect && saved}
-			<p class="alert warning" role="alert">{icons.error} {t('smtp.ms_disconnect_first', { email: saved.oauthEmail ?? saved.fromEmail })}</p>
+			<p class="alert warning" role="alert"><Icon name="error" /> {t('smtp.ms_disconnect_first', { email: saved.oauthEmail ?? saved.fromEmail })}</p>
 		{/if}
 		{#if isMicrosoft && !connected && !microsoftAvailable}
-			<p class="alert warning" role="alert">{icons.error} {t('smtp.ms_unavailable')}</p>
+			<p class="alert warning" role="alert"><Icon name="error" /> {t('smtp.ms_unavailable')}</p>
 		{:else if isMicrosoft && !connected}
 			{#if pairing}
 				{@render pairingPanel()}
 			{:else}
 				{#if pairMessage}
-					<p class="alert warning" role="alert">{icons.error} {pairMessage}</p>
+					<p class="alert warning" role="alert"><Icon name="error" /> {pairMessage}</p>
 				{/if}
 				<div class="row">
 					<button type="button" class="btn btn-primary" disabled={connecting || !hasMailSenderName(draft)} onclick={startConnect}>
@@ -282,14 +282,14 @@
 			{/if}
 		{:else}
 			{#if isMicrosoft && saved}
-				<p class="status" data-testid="ms-connected">{icons.ok} {t('smtp.ms_connected_as', { email: saved.oauthEmail ?? saved.fromEmail })}</p>
+				<p class="status" data-testid="ms-connected"><Icon name="ok" /> {t('smtp.ms_connected_as', { email: saved.oauthEmail ?? saved.fromEmail })}</p>
 				{#if saved.oauthStatus === 'reconnect_required'}
-					<p class="alert warning" role="alert">{icons.error} {t('smtp.ms_reconnect_required')}</p>
+					<p class="alert warning" role="alert"><Icon name="error" /> {t('smtp.ms_reconnect_required')}</p>
 				{/if}
 				{#if pairing}
 					{@render pairingPanel()}
 				{:else if pairMessage}
-					<p class="alert warning" role="alert">{icons.error} {pairMessage}</p>
+					<p class="alert warning" role="alert"><Icon name="error" /> {pairMessage}</p>
 				{/if}
 			{:else}
 				<div class="grid-2">
@@ -310,7 +310,7 @@
 					</div>
 				</div>
 				{#if sendsPasswordUnencrypted(draft)}
-					<p class="alert warning" role="alert">{icons.error} {t('smtp.tls_none_warning')}</p>
+					<p class="alert warning" role="alert"><Icon name="error" /> {t('smtp.tls_none_warning')}</p>
 				{/if}
 				<div class="grid-2">
 					<TextField label={t('smtp.username')} bind:value={draft.username} oninput={usernameChanged} autocomplete="off" />
@@ -354,7 +354,7 @@
 
 	{#snippet footer()}
 		{#if !isMicrosoft || connected}
-			<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={!dirty || !valid || busy || saveBlocked}>{icons.save} {t('smtp.save')}</button>
+			<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={!dirty || !valid || busy || saveBlocked}><Icon name="save" /> {t('smtp.save')}</button>
 		{/if}
 		<button type="button" class="btn" onclick={onclose}>{t('action.close')}</button>
 	{/snippet}

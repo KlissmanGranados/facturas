@@ -13,7 +13,7 @@ export const BANK_CODE_LENGTH = 4;
 export const MAX_ACCOUNT_MASK = 40;
 export const MOVEMENT_PAGE_SIZE = 100;
 
-export const MOVEMENT_STATUSES = ['UNMATCHED', 'MATCHED', 'IGNORED'] as const;
+export const MOVEMENT_STATUSES = ['UNMATCHED', 'MATCHED'] as const;
 export type MovementStatus = (typeof MOVEMENT_STATUSES)[number];
 
 /** Credit: money in (amount > 0, pays an issued invoice). Debit: money out (pays a received one). */
@@ -26,6 +26,8 @@ export interface BankAccount {
 	alias: string;
 	accountMask: string;
 	currencyCode: string;
+	/** Imported movements of the account; the account cannot be deleted while it is above zero. */
+	movementCount: number;
 }
 
 export interface StatementImport {
@@ -125,6 +127,12 @@ export function emptyMovementFilter(): MovementFilter {
 	return { status: '', direction: '', q: '', amount: '', dateFrom: '', dateTo: '', bankAccountId: null };
 }
 
+/** How many movement filter fields hold a value (blank ones do not count). */
+export function activeMovementFilterCount(filter: MovementFilter): number {
+	const texts = [filter.status, filter.direction, filter.q, filter.amount, filter.dateFrom, filter.dateTo];
+	return texts.filter((value) => value.trim() !== '').length + (filter.bankAccountId === null ? 0 : 1);
+}
+
 export function newBankAccount(): BankAccount {
 	return {
 		id: null,
@@ -132,7 +140,8 @@ export function newBankAccount(): BankAccount {
 		bankName: null,
 		alias: '',
 		accountMask: '',
-		currencyCode: DEFAULT_BANK_CURRENCY
+		currencyCode: DEFAULT_BANK_CURRENCY,
+		movementCount: 0
 	};
 }
 
@@ -199,16 +208,13 @@ const BANK_ERROR_KEYS: Record<string, string> = {
 	'statement.parse_failed': 'bank_err.parse_failed',
 	'statement.validation_failed': 'bank_err.validation_failed',
 	'statement.totals_mismatch': 'bank_err.totals_mismatch',
-	'statement.has_matched_movements': 'bank_err.has_matched_movements',
 	'bank_account.in_use': 'bank_err.account_in_use',
 	'bank_account.code_invalid': 'bank_err.code_invalid',
 	'bank_account.alias_required': 'bank_err.alias_required',
 	'bank_account.currency_invalid': 'bank_err.currency_invalid',
 	'bank_account.mask_invalid': 'bank_err.mask_invalid',
-	'bank_movement.matched': 'bank_err.movement_matched',
 	'reconciliation.invoice_annulled': 'bank_err.invoice_annulled',
 	'reconciliation.direction_mismatch': 'bank_err.direction_mismatch',
-	'reconciliation.movement_not_available': 'bank_err.movement_not_available',
 	'reconciliation.movement_already_linked': 'bank_err.movement_already_linked',
 	'reconciliation.amount_mismatch': 'bank_err.amount_mismatch',
 	'reconciliation.currency_mismatch': 'bank_err.currency_mismatch',
@@ -219,4 +225,12 @@ const BANK_ERROR_KEYS: Record<string, string> = {
 /** i18n key of the client's own text for a bank error code, or null for an unknown code. */
 export function bankErrorKey(code: string): string | null {
 	return BANK_ERROR_KEYS[code] ?? null;
+}
+
+const MASK_VISIBLE = 4;
+
+/** Display form of an account number: bullets plus its last four characters; short values stay as they are. */
+export function maskedAccountNumber(value: string): string {
+	const text = value.trim();
+	return text.length <= MASK_VISIBLE ? text : `•••• ${text.slice(-MASK_VISIBLE)}`;
 }

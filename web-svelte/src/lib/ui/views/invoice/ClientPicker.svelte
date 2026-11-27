@@ -57,7 +57,7 @@
 				type="search"
 				bind:this={search}
 				bind:value={editor.clientQuery}
-				placeholder="{icons.search} {t('editor.client_search')}"
+				placeholder={t('editor.client_search')}
 				aria-label={t('editor.client_search')}
 			/>
 			<hr />

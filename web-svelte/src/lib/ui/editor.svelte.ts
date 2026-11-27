@@ -16,6 +16,8 @@ export class EditorState {
 	clientQuery = $state('');
 	error = $state<string | null>(null);
 	private snapshot = $state('');
+	/** The currency the editor opened with, to tell whether the user changed it. */
+	readonly initialCurrencyCode: string;
 
 	constructor(invoice: Invoice, attachments: Attachment[] = [], suggestedNumber?: string) {
 		const items = invoice.id === null || invoice.items.length === 0 ? [newInvoiceItem()] : structuredClone($state.snapshot(invoice.items));
@@ -23,6 +25,7 @@ export class EditorState {
 		this.items = items;
 		this.attachments = attachments;
 		this.suggestedNumber = suggestedNumber ?? invoice.invoiceNumber;
+		this.initialCurrencyCode = this.invoice.currencyCode;
 		this.snapshot = snapshotOf(this.invoice, this.items);
 	}
 

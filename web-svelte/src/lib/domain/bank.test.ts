@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
 	bankErrorKey,
+	activeMovementFilterCount,
 	candidateFilter,
+	emptyMovementFilter,
+	maskedAccountNumber,
 	canMarkPaid,
 	knownBankName,
 	movementDirectionFor,
@@ -74,8 +77,7 @@ describe('bank domain', () => {
 			'reconciliation.amount_mismatch',
 			'reconciliation.movement_already_linked',
 			'reconciliation.invoice_has_links',
-			'reconciliation.invoice_annulled',
-			'reconciliation.movement_not_available'
+			'reconciliation.invoice_annulled'
 		];
 		for (const code of codes) {
 			const key = bankErrorKey(code);
@@ -84,5 +86,26 @@ describe('bank domain', () => {
 			expect(CATALOGS.en[key as string], code).toBeTruthy();
 		}
 		expect(bankErrorKey('nope')).toBeNull();
+	});
+});
+
+describe('maskedAccountNumber', () => {
+	it('keeps only the last four characters behind a bullet prefix', () => {
+		expect(maskedAccountNumber('0195101951024508')).toBe('•••• 4508');
+		expect(maskedAccountNumber('0134****1234')).toBe('•••• 1234');
+	});
+
+	it('leaves short or empty values as they are', () => {
+		expect(maskedAccountNumber('4508')).toBe('4508');
+		expect(maskedAccountNumber('123')).toBe('123');
+		expect(maskedAccountNumber('')).toBe('');
+		expect(maskedAccountNumber('  ')).toBe('');
+	});
+});
+
+describe('activeMovementFilterCount', () => {
+	it('counts only the filter fields that hold a value', () => {
+		expect(activeMovementFilterCount(emptyMovementFilter())).toBe(0);
+		expect(activeMovementFilterCount({ ...emptyMovementFilter(), status: 'MATCHED', q: ' ', bankAccountId: 2, dateFrom: '2026-03-01' })).toBe(3);
 	});
 });

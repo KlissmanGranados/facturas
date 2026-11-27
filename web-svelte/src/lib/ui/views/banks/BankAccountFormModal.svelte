@@ -1,9 +1,9 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { KNOWN_BANKS, type BankAccount } from '#lib/domain';
 	import { bankErrorMessage } from '#lib/application/banks';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
-	import { icons } from '../../icons';
 	import Modal from '../../components/Modal.svelte';
 	import TextField from '../../components/TextField.svelte';
 
@@ -75,7 +75,7 @@
 	</form>
 
 	{#snippet footer()}
-		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy}>{icons.save} {t('banks.account_save')}</button>
+		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy}><Icon name="save" /> {t('banks.account_save')}</button>
 		<button type="button" class="btn" onclick={onclose}>{t('action.cancel')}</button>
 	{/snippet}
 </Modal>

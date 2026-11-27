@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import {
 		accountId,
 		detectSmtpProvider,
@@ -10,7 +11,6 @@
 	} from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import MailSenderEditor from './MailSenderEditor.svelte';
@@ -108,12 +108,12 @@
 
 {#snippet rowActions(sender: MailSender)}
 	<div class="row actions">
-		<button type="button" class="btn btn-icon" title={t('action.edit')} aria-label={t('action.edit')} onclick={() => (editing = sender)}>{icons.edit}</button>
+		<button type="button" class="btn btn-icon" title={t('action.edit')} aria-label={t('action.edit')} onclick={() => (editing = sender)}><Icon name="edit" /></button>
 		{#if !sender.isDefault}
 			<button type="button" class="btn" disabled={busy} data-testid="mail-sender-default" onclick={() => makeDefault(sender)}>{t('mail_senders.make_default')}</button>
 		{/if}
 		<button type="button" class="btn" data-testid="mail-sender-test-open" onclick={() => (testing = sender)}>{t('mail_senders.test')}</button>
-		<button type="button" class="btn btn-icon danger" title={t('action.delete')} aria-label={t('action.delete')} onclick={() => askDelete(sender)}>{icons.delete}</button>
+		<button type="button" class="btn btn-icon danger" title={t('action.delete')} aria-label={t('action.delete')} onclick={() => askDelete(sender)}><Icon name="delete" /></button>
 	</div>
 {/snippet}
 
@@ -124,10 +124,10 @@
 				<h2 class="section-title">{t('smtp.title')}</h2>
 				<p class="muted">{t('smtp.hint')}</p>
 			</div>
-			<button type="button" class="btn btn-primary" data-testid="mail-sender-add" onclick={() => (editing = null)}>{icons.add} {t('mail_senders.add')}</button>
+			<button type="button" class="btn btn-primary" data-testid="mail-sender-add" onclick={() => (editing = null)}><Icon name="add" /> {t('mail_senders.add')}</button>
 		</div>
 		{#if list && senders.length === 0}
-			<EmptyState icon={icons.info} title={t('mail_senders.empty_title')} message={t('mail_senders.empty_message')} />
+			<EmptyState icon="info" title={t('mail_senders.empty_title')} message={t('mail_senders.empty_message')} />
 		{:else if list}
 			<DataList rows={senders} key={(sender) => sender.id} {columns} actions={rowActions} />
 		{/if}

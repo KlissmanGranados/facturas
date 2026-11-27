@@ -95,7 +95,8 @@
 		</div>
 	</div>
 
-	<table class="items">
+	<div class="items-scroll">
+<table class="items">
 		<thead>
 			<tr>
 				<th>{t('col.description').toUpperCase()}</th>
@@ -119,7 +120,7 @@
 			{/each}
 		</tbody>
 	</table>
-
+</div>
 	<div class="totals">
 		<div class="total-row">
 			<span class="paper-muted">{t('totals.subtotal')}</span>
@@ -224,6 +225,7 @@
 
 	.muted-line {
 		font-size: 12.5px;
+		white-space: pre-line;
 		overflow-wrap: anywhere;
 	}
 
@@ -256,10 +258,14 @@
 		font-weight: 700;
 	}
 
+	.items-scroll {
+		overflow-x: auto;
+		margin-bottom: calc(var(--space-md) - var(--space-lg));
+	}
+
 	.items {
 		width: 100%;
 		border-collapse: collapse;
-		margin-bottom: calc(var(--space-md) - var(--space-lg));
 	}
 
 	.items th {
@@ -282,8 +288,16 @@
 	}
 
 	.description {
-		overflow-wrap: anywhere;
+		overflow-wrap: break-word;
+		word-break: normal;
+		hyphens: auto;
 		width: 100%;
+		min-width: 90px;
+	}
+
+	.items td.num,
+	.items th.num {
+		white-space: nowrap;
 	}
 
 	.no-items {
@@ -348,7 +362,7 @@
 		}
 
 		.items td.num {
-			white-space: nowrap;
+			font-size: 11.5px;
 		}
 	}
 

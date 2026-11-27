@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isLinkActive, moreGroups, sectionOf } from './nav';
+import { bottomNavItem, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from './nav';
 import { paths } from './paths';
 
 const hrefs = (isAdmin: boolean) => moreGroups(isAdmin).flatMap((g) => g.links.map((l) => l.href));
@@ -35,5 +35,61 @@ describe('nav', () => {
 		expect(isLinkActive('/editor', '/editor?direction=received')).toBe(true);
 		expect(isLinkActive('/clients', '/')).toBe(false);
 		expect(isLinkActive('/', '/')).toBe(true);
+	});
+});
+
+describe('bottom nav active item', () => {
+	it('highlights New on a new invoice and Invoices when editing one', () => {
+		expect(bottomNavItem(paths.editor, false)).toBe('new');
+		expect(bottomNavItem(paths.editor, true)).toBe('invoices');
+	});
+
+	it('follows the section elsewhere', () => {
+		expect(bottomNavItem(paths.home, false)).toBe('home');
+		expect(bottomNavItem(paths.invoices, false)).toBe('invoices');
+		expect(bottomNavItem(paths.payables, true)).toBe('invoices');
+		expect(bottomNavItem(paths.banks, false)).toBe('banks');
+		expect(bottomNavItem(paths.settings, false)).toBe('more');
+	});
+
+	it('hides the bottom nav only on the editor route', () => {
+		expect(hidesBottomNav(paths.editor)).toBe(true);
+		expect(hidesBottomNav(paths.invoices)).toBe(false);
+		expect(hidesBottomNav(paths.home)).toBe(false);
+	});
+});
+
+describe('desktop nav', () => {
+	it('keeps Invoices highlighted while editing an existing invoice and none on a new draft', () => {
+		expect(desktopNavSection(paths.editor, true)).toBe('invoices');
+		expect(desktopNavSection(paths.editor, false)).toBeNull();
+	});
+
+	it('follows the section elsewhere', () => {
+		expect(desktopNavSection(paths.invoices, false)).toBe('invoices');
+		expect(desktopNavSection(paths.home, true)).toBe('home');
+		expect(desktopNavSection(paths.settings, false)).toBe('more');
+	});
+
+	it('hides the header create action only on the editor route', () => {
+		expect(hidesCreateAction(paths.editor)).toBe(true);
+		expect(hidesCreateAction(paths.invoices)).toBe(false);
+		expect(hidesCreateAction(paths.home)).toBe(false);
+	});
+});
+
+describe('showsDraftTab', () => {
+	it('hides the draft tab on editor routes', () => {
+		expect(showsDraftTab(paths.editor, true)).toBe(false);
+	});
+
+	it('shows the way back to the draft on any other route', () => {
+		expect(showsDraftTab(paths.home, true)).toBe(true);
+		expect(showsDraftTab(paths.invoices, true)).toBe(true);
+	});
+
+	it('hides the tab when there is no draft', () => {
+		expect(showsDraftTab(paths.home, false)).toBe(false);
+		expect(showsDraftTab(paths.editor, false)).toBe(false);
 	});
 });

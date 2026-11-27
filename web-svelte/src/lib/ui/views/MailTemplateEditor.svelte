@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { onDestroy, tick } from 'svelte';
 	import {
 		accountId,
@@ -14,7 +15,6 @@
 	} from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
 	import Modal from '../components/Modal.svelte';
 	import TextField from '../components/TextField.svelte';
 
@@ -195,7 +195,7 @@
 		</aside>
 	</div>
 	{#snippet footer()}
-		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={!dirty || !valid || busy}>{icons.save} {t('mail_templates.save')}</button>
+		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={!dirty || !valid || busy}><Icon name="save" /> {t('mail_templates.save')}</button>
 		<button type="button" class="btn" onclick={onclose}>{t('action.close')}</button>
 	{/snippet}
 </Modal>

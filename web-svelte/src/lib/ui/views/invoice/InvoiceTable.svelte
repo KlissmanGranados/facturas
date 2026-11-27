@@ -1,8 +1,8 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { displayDate, isFilterActive, isUnsent, total, totalIn, type Invoice, type InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, PAGE_SIZE } from '#lib/ui/app.svelte';
-	import { icons } from '#lib/ui/icons';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
 	import InvoiceStatusBadge from '#lib/ui/components/InvoiceStatusBadge.svelte';
@@ -33,16 +33,18 @@
 	}
 
 	const columns: Column<Invoice>[] = $derived([
-		{ id: 'date', label: t('col.date'), cell: dateCell },
-		{ id: 'number', label: t('col.number'), cell: numberCell },
+		{ id: 'date', label: t('col.date'), cell: dateCell, cardSlot: 'meta' },
+		{ id: 'number', label: t('col.number'), cell: numberCell, cardSlot: 'title' },
 		{
 			id: 'client',
 			label: received ? t('counterparty.supplier') : t('col.client'),
 			cell: clientCell,
+			cardCell: clientCardCell,
+			cardSlot: 'subtitle',
 			primary: true
 		},
-		{ id: 'status', label: t('col.status'), cell: statusCell },
-		{ id: 'total', label: t('col.total'), align: 'end', cell: totalCell }
+		{ id: 'status', label: t('col.status'), cell: statusCell, cardSlot: 'badge' },
+		{ id: 'total', label: t('col.total'), align: 'end', cell: totalCell, cardSlot: 'amount' }
 	]);
 </script>
 
@@ -67,6 +69,10 @@
 			<span class="muted">{store.clientLabel(invoice.clientId, direction)}</span>
 		{/if}
 	</div>
+{/snippet}
+
+{#snippet clientCardCell(invoice: Invoice)}
+	<span title={store.clientLabel(invoice.clientId, direction)}>{store.clientLabel(invoice.clientId, direction)}</span>
 {/snippet}
 
 {#snippet statusCell(invoice: Invoice)}
@@ -94,15 +100,15 @@
 	<div class="row nowrap-row actions">
 		<button type="button" class="btn" title={t('action.view_invoice')} onclick={() => store.openDetail(id)}>{t('action.view')}</button>
 		<ActionMenu label={t('action.more')}>
-			{#snippet trigger()}<strong>{icons.more}</strong>{/snippet}
-			<button type="button" role="menuitem" onclick={() => store.downloadInvoicePdf(invoice)}>{icons.download} {t('action.download')}</button>
+			{#snippet trigger()}<strong><Icon name="more" /></strong>{/snippet}
+			<button type="button" role="menuitem" onclick={() => store.downloadInvoicePdf(invoice)}><Icon name="download" /> {t('action.download')}</button>
 			{#if store.canWrite}
 				<InvoiceStatusMenu current={invoice.status} {direction} onpick={(status) => store.setInvoiceStatus(id, status)} />
 				<hr />
-				<button type="button" role="menuitem" onclick={() => store.editInvoice(id)}>{icons.edit} {t('action.edit')}</button>
+				<button type="button" role="menuitem" onclick={() => store.editInvoice(id)}><Icon name="edit" /> {t('action.edit')}</button>
 				<hr />
 				<button type="button" role="menuitem" class="danger" onclick={() => store.askDeleteInvoice(id, invoice.invoiceNumber)}>
-					{icons.delete} {t('action.delete')}
+					<Icon name="delete" /> {t('action.delete')}
 				</button>
 			{/if}
 		</ActionMenu>
@@ -111,7 +117,7 @@
 
 {#snippet bulkActions()}
 	<button type="button" class="btn" title={t('invoices.export_tip')} onclick={() => store.exportSelectedInvoices()}>
-		{icons.download} {t('invoices.export')}
+		<Icon name="download" /> {t('invoices.export')}
 	</button>
 {/snippet}
 
@@ -122,17 +128,17 @@
 			<span class="badge accent">{results.length}</span>
 		</div>
 		<div class="row">
-			<strong class="num">{sum}</strong>
 			<span class="muted">{t('invoices.sum')}</span>
+			<strong class="num">{sum}</strong>
 		</div>
 	</div>
 
 	{#if results.length === 0}
 		{#if filtered}
-			<EmptyState icon={icons.noResults} title={t('empty.no_results')} message={t('invoices.empty_filtered')} />
+			<EmptyState icon="noResults" title={t('empty.no_results')} message={t('invoices.empty_filtered')} />
 		{:else}
 			<EmptyState
-				icon={icons.document}
+				icon="document"
 				title={received ? t('received.empty_title') : t('invoices.empty_title')}
 				message={received ? t('received.empty_message') : t('invoices.empty_message')}
 			/>

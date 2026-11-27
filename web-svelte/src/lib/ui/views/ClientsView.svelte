@@ -1,9 +1,10 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { goto } from '$app/navigation';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { DOCUMENT_TYPES, emptyFilter, type Client } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, PAGE_SIZE } from '../app.svelte';
-	import { icons } from '../icons';
 	import { documentType } from '../labels';
 	import { paths } from '../paths';
 	import DataList, { type Column } from '../components/DataList.svelte';
@@ -13,17 +14,19 @@
 	import { dash, filterClients, pageRange } from './parts/clients';
 
 	const store = app();
+	// Same phone breakpoint as DataList's cards: there is no tooltip on touch, so actions get text.
+	const phoneCards = new MediaQuery('max-width: 639px');
 
 	const visible = $derived(filterClients(store.clients, store.clientQuery, store.clientDocFilter));
 	const range = $derived(pageRange(visible.length, store.clientPage, PAGE_SIZE));
 	const filtered = $derived(store.clientQuery !== '' || store.clientDocFilter !== '');
 
 	const columns: Column<Client>[] = $derived([
-		{ id: 'name', label: t('col.client'), cell: name, primary: true },
-		{ id: 'document', label: t('col.document'), cell: docNumber },
+		{ id: 'name', label: t('col.client'), cell: name, cardCell: nameOnly, primary: true, cardSlot: 'title' },
+		{ id: 'document', label: t('col.document'), cell: docNumber, cardSlot: 'subtitle' },
 		{ id: 'phone', label: t('field.phone'), cell: phone, hideOnMobile: true },
 		{ id: 'city', label: t('field.city'), cell: city, hideOnMobile: true },
-		{ id: 'invoices', label: t('nav.invoices'), cell: invoiceCount, align: 'end' }
+		{ id: 'invoices', label: t('nav.invoices'), cell: invoiceCount, cardCell: invoiceCountLabel, align: 'end', cardSlot: 'meta' }
 	]);
 
 	function invoicesOf(client: Client): number {
@@ -59,18 +62,40 @@
 	<div class="strong">{client.name}</div>
 	{#if client.email}<div class="email muted">{client.email}</div>{/if}
 {/snippet}
+{#snippet nameOnly(client: Client)}<span class="strong">{client.name}</span>{/snippet}
 {#snippet docNumber(client: Client)}<span class="nowrap">{documentType(client.documentType)} {client.documentNumber}</span>{/snippet}
 {#snippet phone(client: Client)}<span class="muted">{dash(client.phone)}</span>{/snippet}
 {#snippet city(client: Client)}<span class="muted">{dash(client.city)}</span>{/snippet}
 {#snippet invoiceCount(client: Client)}{invoicesOf(client)}{/snippet}
+{#snippet invoiceCountLabel(client: Client)}{t('nav.invoices')}: {invoicesOf(client)}{/snippet}
 {#snippet rowActions(client: Client)}
 	{@const invoices = invoicesOf(client)}
+	{#if phoneCards.current}
+		<div class="row labelled">
+			{#if store.canWrite}
+				<button type="button" class="btn" onclick={() => store.openClientForm(client)}><Icon name="edit" /> {t('clients.edit')}</button>
+			{/if}
+			<button type="button" class="btn" data-testid="client-recurring" onclick={() => store.openRecurring(client)}><Icon name="calendar" /> {t('recurring.open')}</button>
+			<button type="button" class="btn" onclick={() => seeInvoices(client)}><Icon name="document" /> {t('clients.see_invoices')}</button>
+			{#if store.canWrite}
+				<button
+					type="button"
+					class="btn danger"
+					disabled={invoices > 0}
+					title={invoices > 0 ? t('clients.delete_blocked') : ''}
+					onclick={() => client.id !== null && store.askDeleteClient(client.id, client.name)}
+				>
+					<Icon name="delete" /> {t('confirm.delete_client_title')}
+				</button>
+			{/if}
+		</div>
+	{:else}
 	<div class="row actions">
 		{#if store.canWrite}
-			<button type="button" class="btn btn-icon" title={t('clients.edit')} aria-label={t('clients.edit')} onclick={() => store.openClientForm(client)}>{icons.edit}</button>
+			<button type="button" class="btn btn-icon" title={t('clients.edit')} aria-label={t('clients.edit')} onclick={() => store.openClientForm(client)}><Icon name="edit" /></button>
 		{/if}
-		<button type="button" class="btn btn-icon" title={t('recurring.open')} aria-label={t('recurring.open')} data-testid="client-recurring" onclick={() => store.openRecurring(client)}>{icons.calendar}</button>
-		<button type="button" class="btn btn-icon" title={t('clients.see_invoices')} aria-label={t('clients.see_invoices')} onclick={() => seeInvoices(client)}>{icons.document}</button>
+		<button type="button" class="btn btn-icon" title={t('recurring.open')} aria-label={t('recurring.open')} data-testid="client-recurring" onclick={() => store.openRecurring(client)}><Icon name="calendar" /></button>
+		<button type="button" class="btn btn-icon" title={t('clients.see_invoices')} aria-label={t('clients.see_invoices')} onclick={() => seeInvoices(client)}><Icon name="document" /></button>
 		{#if store.canWrite}
 			{@const blocked = invoices > 0}
 			<span title={blocked ? t('clients.delete_blocked') : t('confirm.delete_client_title')}>
@@ -79,18 +104,19 @@
 					class="btn btn-icon danger"
 					aria-label={t('confirm.delete_client_title')}
 					disabled={blocked}
-					onclick={() => client.id !== null && store.askDeleteClient(client.id, client.name)}>{icons.delete}</button
+					onclick={() => client.id !== null && store.askDeleteClient(client.id, client.name)}><Icon name="delete" /></button
 				>
 			</span>
 		{/if}
 	</div>
+	{/if}
 {/snippet}
 
 <div class="page">
 	<PageHeader title={t('nav.clients')} subtitle={t('clients.subtitle')}>
 		{#snippet actions()}
 			{#if store.canWrite}
-				<button type="button" class="btn btn-primary" onclick={() => store.openClientForm(null)}>{icons.add} {t('clients.new')}</button>
+				<button type="button" class="btn btn-primary" onclick={() => store.openClientForm(null)}><Icon name="add" /> {t('clients.new')}</button>
 			{/if}
 		{/snippet}
 	</PageHeader>
@@ -128,9 +154,9 @@
 		</div>
 		{#if visible.length === 0}
 			{#if store.clients.length === 0}
-				<EmptyState icon={icons.people} title={t('clients.empty_title')} message={t('clients.empty_message')} />
+				<EmptyState icon="people" title={t('clients.empty_title')} message={t('clients.empty_message')} />
 			{:else}
-				<EmptyState icon={icons.noResults} title={t('empty.no_results')} message={t('clients.empty_filtered')} />
+				<EmptyState icon="noResults" title={t('empty.no_results')} message={t('clients.empty_filtered')} />
 			{/if}
 		{:else}
 			<DataList rows={visible.slice(range.start, range.end)} key={(client) => client.id ?? 0} {columns} actions={rowActions} />
@@ -169,6 +195,11 @@
 
 	.nowrap {
 		white-space: nowrap;
+	}
+
+	.labelled {
+		gap: 6px;
+		justify-content: flex-start;
 	}
 
 	.actions {

@@ -93,8 +93,7 @@ export const INVOICE_STATUS_TONE: Record<InvoiceStatus, 'warning' | 'success' | 
 
 const MOVEMENT_STATUS_KEYS: Record<MovementStatus, string> = {
 	UNMATCHED: 'banks.movement_unmatched',
-	MATCHED: 'banks.movement_matched',
-	IGNORED: 'banks.movement_ignored'
+	MATCHED: 'banks.movement_matched'
 };
 
 export function movementStatusLabel(status: MovementStatus): string {
@@ -102,10 +101,9 @@ export function movementStatusLabel(status: MovementStatus): string {
 }
 
 /** Badge tone of each reconciliation status ('' is the neutral grey). */
-export const MOVEMENT_STATUS_TONE: Record<MovementStatus, 'warning' | 'success' | ''> = {
+export const MOVEMENT_STATUS_TONE: Record<MovementStatus, 'warning' | 'success'> = {
 	UNMATCHED: 'warning',
-	MATCHED: 'success',
-	IGNORED: ''
+	MATCHED: 'success'
 };
 
 export function movementDirectionLabel(direction: MovementDirection): string {

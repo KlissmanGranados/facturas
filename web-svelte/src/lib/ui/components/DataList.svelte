@@ -1,5 +1,6 @@
 <script module lang="ts">
 	import type { Snippet } from 'svelte';
+	import type { CardSlot } from './data-list';
 
 	export interface Column<R> {
 		id: string;
@@ -9,6 +10,10 @@
 		/** Card title on phones (the first column when none is marked). */
 		primary?: boolean;
 		hideOnMobile?: boolean;
+		/** Opts the list into the compact phone card: where this column goes in it. */
+		cardSlot?: CardSlot;
+		/** Replaces `cell` inside the compact phone card. */
+		cardCell?: Snippet<[R]>;
 	}
 </script>
 
@@ -16,6 +21,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { t } from '#lib/i18n/index.svelte';
 	import type { Selection } from '../selection.svelte';
+	import { cardLayout } from './data-list';
 
 	interface Props {
 		rows: T[];
@@ -39,6 +45,8 @@
 	const titleColumn = $derived(columns.find((column) => column.primary) ?? columns[0]);
 	const detailColumns = $derived(columns.filter((column) => column !== titleColumn && !column.hideOnMobile));
 
+	const layout = $derived(cardLayout(columns));
+
 	function rowId(row: T): number {
 		return key(row) as number;
 	}
@@ -57,6 +65,45 @@
 
 {#if rows.length === 0 && empty}
 	{@render empty()}
+{:else if phone.current && layout.compact}
+	<ul class="cards">
+		{#each rows as row (key(row))}
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+			<li class="item compact" class:clickable={onRowClick} onclick={(event) => clicked(event, row)}>
+				<div class="item-head">
+					{#if selection}
+						<label class="check">
+							<input type="checkbox" aria-label={t('list.select_row')} checked={selection.isSelected(rowId(row))} onchange={() => selection.toggle(rowId(row))} />
+						</label>
+					{/if}
+					<div class="title">
+						{#each layout.title as column (column.id)}{@render (column.cardCell ?? column.cell)(row)}{/each}
+					</div>
+					{#if layout.badge.length > 0}
+						<div class="badges">
+							{#each layout.badge as column (column.id)}{@render (column.cardCell ?? column.cell)(row)}{/each}
+						</div>
+					{/if}
+				</div>
+				{#if layout.subtitle.length > 0}
+					<div class="subtitle">
+						{#each layout.subtitle as column (column.id)}{@render (column.cardCell ?? column.cell)(row)}{/each}
+					</div>
+				{/if}
+				{#if layout.meta.length > 0 || layout.amount.length > 0 || actions}
+					<div class="foot">
+						<div class="meta">
+							{#each layout.meta as column (column.id)}{@render (column.cardCell ?? column.cell)(row)}{/each}
+						</div>
+						<div class="amounts amount">
+							{#each layout.amount as column (column.id)}{@render (column.cardCell ?? column.cell)(row)}{/each}
+						</div>
+						{#if actions}<div class="foot-actions">{@render actions(row)}</div>{/if}
+					</div>
+				{/if}
+			</li>
+		{/each}
+	</ul>
 {:else if phone.current}
 	<ul class="cards">
 		{#each rows as row (key(row))}
@@ -163,7 +210,7 @@
 		text-align: right;
 	}
 
-	@media (pointer: coarse) {
+	@media (pointer: coarse), (max-width: 899px) {
 		.check {
 			min-width: 44px;
 			min-height: 44px;
@@ -228,6 +275,66 @@
 		min-width: 0;
 		text-align: right;
 		overflow-wrap: anywhere;
+	}
+
+	.item.compact {
+		gap: 2px;
+	}
+
+	.item.compact .title {
+		display: flex;
+		align-items: baseline;
+		flex-wrap: wrap;
+		gap: 4px 8px;
+	}
+
+	.badges {
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 4px;
+		max-width: 50%;
+	}
+
+	.subtitle {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--text-muted);
+	}
+
+	.foot {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-sm);
+		min-height: 24px;
+	}
+
+	.meta {
+		flex: 1;
+		min-width: 0;
+		font-size: 13px;
+		color: var(--text-muted);
+	}
+
+	.amounts {
+		font-weight: 700;
+		text-align: right;
+	}
+
+	.foot-actions {
+		flex: none;
+	}
+
+	/* Labelled actions (text buttons) take their own row instead of squeezing the meta line. */
+	.foot-actions:has(:global(.labelled)) {
+		flex: 1 0 100%;
+		padding-top: 6px;
+		margin-top: 2px;
+		border-top: 1px solid var(--border);
 	}
 
 	.item-actions {

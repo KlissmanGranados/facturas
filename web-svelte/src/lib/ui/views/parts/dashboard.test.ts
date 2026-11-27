@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { newInvoice, type Invoice } from '#lib/domain';
-import { amountsCaptionKey, inMonth, lastMonths, monthKey, monthlyTotals, monthPrefix, netBalance, summarizeDirection } from './dashboard';
+import { amountsCaptionKey, barHeightCss, compactAmount, inMonth, lastMonths, monthKey, monthlyTotals, monthPrefix, netBalance, summarizeDirection } from './dashboard';
 
 const invoice = (date: string, price: number, fields: Partial<Invoice> = {}): Invoice => ({
 	...newInvoice(),
@@ -92,5 +92,18 @@ describe('dashboard with withholdings', () => {
 		const summary = summarizeDirection([withheld(100)], '2026-11', 'USD');
 		expect(summary.total.converted).toBe(90);
 		expect(monthlyTotals([withheld(100)], lastMonths(new Date(2026, 10, 21), 1), 'USD')).toEqual([90]);
+	});
+
+	it('keeps a minimum visible height for non-zero bars and a thin line for zero', () => {
+		expect(barHeightCss(0, 100)).toBe('max(0%, 2px)');
+		expect(barHeightCss(1, 1000)).toBe('max(0.1%, 6px)');
+		expect(barHeightCss(100, 100)).toBe('max(100%, 6px)');
+		expect(barHeightCss(5, 0)).toBe('max(0%, 6px)');
+	});
+
+	it('shortens amounts for the bar labels', () => {
+		expect(compactAmount(12, 'en')).toBe('12');
+		expect(compactAmount(1234, 'en')).toBe('1.2K');
+		expect(compactAmount(0, 'en')).toBe('0');
 	});
 });

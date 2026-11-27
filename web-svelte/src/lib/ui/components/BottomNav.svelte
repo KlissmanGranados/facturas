@@ -1,11 +1,11 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
-	import { icons } from '../icons';
 	import { paths } from '../paths';
-	import type { Section } from '../nav';
+	import type { BottomNavItem } from '../nav';
 
 	interface Props {
-		section: Section;
+		item: BottomNavItem;
 		invoicesHref: string;
 		canWrite: boolean;
 		moreOpen: boolean;
@@ -14,30 +14,30 @@
 	}
 
 	/** The mobile (<900px) bottom bar: Home, Invoices, + New, Banks, More. */
-	let { section, invoicesHref, canWrite, moreOpen, onnew, onmore }: Props = $props();
+	let { item, invoicesHref, canWrite, moreOpen, onnew, onmore }: Props = $props();
 </script>
 
 <nav class="bottom-nav" aria-label={t('nav.main_label')}>
-	<a href={paths.home} class:active={section === 'home' && !moreOpen} aria-current={section === 'home' ? 'page' : undefined}>
-		<span class="glyph" aria-hidden="true">{icons.home}</span>
+	<a href={paths.home} class:active={item === 'home' && !moreOpen} aria-current={item === 'home' ? 'page' : undefined}>
+		<span class="glyph" aria-hidden="true"><Icon name="home" /></span>
 		<span class="label">{t('nav.home')}</span>
 	</a>
-	<a href={invoicesHref} class:active={section === 'invoices' && !moreOpen} aria-current={section === 'invoices' ? 'page' : undefined}>
-		<span class="glyph" aria-hidden="true">{icons.invoices}</span>
+	<a href={invoicesHref} class:active={item === 'invoices' && !moreOpen} aria-current={item === 'invoices' ? 'page' : undefined}>
+		<span class="glyph" aria-hidden="true"><Icon name="invoices" /></span>
 		<span class="label">{t('nav.invoices')}</span>
 	</a>
 	{#if canWrite}
-		<button type="button" class="create" title={t('action.create_invoice_tip')} onclick={onnew}>
-			<span class="glyph" aria-hidden="true">{icons.add}</span>
+		<button type="button" class="create" class:active={item === 'new' && !moreOpen} aria-current={item === 'new' ? 'page' : undefined} title={t('action.create_invoice_tip')} onclick={onnew}>
+			<span class="glyph" aria-hidden="true"><Icon name="add" /></span>
 			<span class="label">{t('nav.new')}</span>
 		</button>
 	{/if}
-	<a href={paths.banks} class:active={section === 'banks' && !moreOpen} aria-current={section === 'banks' ? 'page' : undefined}>
-		<span class="glyph" aria-hidden="true">{icons.bank}</span>
+	<a href={paths.banks} class:active={item === 'banks' && !moreOpen} aria-current={item === 'banks' ? 'page' : undefined}>
+		<span class="glyph" aria-hidden="true"><Icon name="bank" /></span>
 		<span class="label">{t('nav.banks')}</span>
 	</a>
-	<button type="button" class:active={section === 'more' || moreOpen} aria-haspopup="dialog" aria-expanded={moreOpen} onclick={onmore}>
-		<span class="glyph" aria-hidden="true">{icons.menu}</span>
+	<button type="button" class:active={item === 'more' || moreOpen} aria-haspopup="dialog" aria-expanded={moreOpen} onclick={onmore}>
+		<span class="glyph" aria-hidden="true"><Icon name="menu" /></span>
 		<span class="label">{t('nav.more')}</span>
 	</button>
 </nav>
@@ -72,7 +72,7 @@
 		background: transparent;
 		color: var(--text-muted);
 		font: inherit;
-		font-size: var(--font-xs);
+		font-size: 12px;
 		font-weight: 600;
 		text-decoration: none;
 		cursor: pointer;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { displayLocalTimestamp, senderName, type MailSender, type RecurringInvoice, type RecurringRun } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
@@ -107,14 +108,14 @@
 {#snippet rowActions(template: RecurringInvoice)}
 	<div class="row actions">
 		{#if store.canWrite}
-			<button type="button" class="btn btn-icon" title={t('recurring.edit')} aria-label={t('recurring.edit')} onclick={() => store.openRecurringForm(template)}>{icons.edit}</button>
-			<button type="button" class="btn" data-testid="recurring-generate" onclick={() => store.askGenerateRecurring(template)}>{icons.next} {t('recurring.generate')}</button>
+			<button type="button" class="btn btn-icon" title={t('recurring.edit')} aria-label={t('recurring.edit')} onclick={() => store.openRecurringForm(template)}><Icon name="edit" /></button>
+			<button type="button" class="btn" data-testid="recurring-generate" onclick={() => store.askGenerateRecurring(template)}><Icon name="play" /> {t('recurring.generate')}</button>
 		{/if}
 		<button type="button" class="btn" aria-pressed={panel.historyFor === template.id} onclick={() => template.id !== null && store.toggleRecurringHistory(template.id)}>
-			{icons.calendar} {panel.historyFor === template.id ? t('recurring.history_hide') : t('recurring.history')}
+			<Icon name="calendar" /> {panel.historyFor === template.id ? t('recurring.history_hide') : t('recurring.history')}
 		</button>
 		{#if store.canWrite}
-			<button type="button" class="btn btn-icon danger" title={t('recurring.delete')} aria-label={t('recurring.delete')} onclick={() => store.askDeleteRecurring(template)}>{icons.delete}</button>
+			<button type="button" class="btn btn-icon danger" title={t('recurring.delete')} aria-label={t('recurring.delete')} onclick={() => store.askDeleteRecurring(template)}><Icon name="delete" /></button>
 		{/if}
 	</div>
 {/snippet}
@@ -141,7 +142,7 @@
 
 		{#if store.canWrite}
 			<div class="row">
-				<button type="button" class="btn btn-primary" data-testid="recurring-new" onclick={() => store.openRecurringForm(null)}>{icons.add} {t('recurring.new')}</button>
+				<button type="button" class="btn btn-primary" data-testid="recurring-new" onclick={() => store.openRecurringForm(null)}><Icon name="add" /> {t('recurring.new')}</button>
 			</div>
 		{/if}
 
@@ -159,7 +160,7 @@
 		{#if panel.loading}
 			<p class="muted">…</p>
 		{:else if panel.templates.length === 0}
-			<EmptyState icon={icons.calendar} title={t('recurring.empty_title')} message={t('recurring.empty_message')} />
+			<EmptyState icon="calendar" title={t('recurring.empty_title')} message={t('recurring.empty_message')} />
 		{:else}
 			<DataList rows={panel.templates} key={(template) => template.id ?? 0} {columns} actions={rowActions} />
 		{/if}

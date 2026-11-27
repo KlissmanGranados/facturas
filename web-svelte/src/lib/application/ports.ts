@@ -201,10 +201,7 @@ export interface BankPort {
 	/** Dry run: parses and validates the file, stores nothing. */
 	previewStatement(accountId: number, bankAccountId: number, file: File): Promise<StatementPreview>;
 	importStatement(accountId: number, bankAccountId: number, file: File): Promise<StatementImport>;
-	deleteStatement(accountId: number, statementId: number): Promise<void>;
 	listBankMovements(accountId: number, filter: MovementFilter): Promise<BankMovement[]>;
-	/** Only IGNORED and UNMATCHED can be set. */
-	setBankMovementStatus(accountId: number, movementId: number, status: 'IGNORED' | 'UNMATCHED'): Promise<BankMovement>;
 	listBankLinks(accountId: number, invoiceId: number): Promise<BankLinks>;
 	linkBankMovement(accountId: number, invoiceId: number, request: LinkRequest): Promise<BankLinks>;
 	unlinkBankMovement(accountId: number, invoiceId: number, movementId: number): Promise<void>;

@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { newBankAccount, type BankAccount } from '#lib/domain';
+	import Icon from '#lib/ui/components/Icon.svelte';
+	import { maskedAccountNumber, newBankAccount, type BankAccount } from '#lib/domain';
 	import { bankErrorMessage } from '#lib/application/banks';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
@@ -56,28 +57,35 @@
 	}
 </script>
 
-{#snippet aliasCell(item: BankAccount)}<strong class:selected-alias={item.id === selectedId}>{item.alias}</strong>{/snippet}
+{#snippet aliasCell(item: BankAccount)}<strong class:selected-alias={item.id === selectedId} aria-current={item.id === selectedId ? 'true' : undefined}>{item.alias}</strong>{/snippet}
 {#snippet bankCell(item: BankAccount)}{item.bankName ?? item.bankCode} <span class="muted">({item.bankCode})</span>{/snippet}
-{#snippet maskCell(item: BankAccount)}<span class="muted">{item.accountMask || icons.emptyCell}</span>{/snippet}
+{#snippet maskCell(item: BankAccount)}<span class="muted">{maskedAccountNumber(item.accountMask) || icons.emptyCell}</span>{/snippet}
 {#snippet currencyCell(item: BankAccount)}{item.currencyCode}{/snippet}
 
-<section class="card">
+<section class="card accounts-card">
 	<div class="row">
 		<h2 class="section-title">{t('banks.accounts')}</h2>
 		<span class="badge accent">{accounts.length}</span>
 		{#if store.canWrite}
-			<button type="button" class="btn btn-primary push" onclick={() => (editing = newBankAccount())}>{icons.add} {t('banks.account_new')}</button>
+			<button type="button" class="btn btn-primary push" onclick={() => (editing = newBankAccount())}><Icon name="add" /> {t('banks.account_new')}</button>
 		{/if}
 	</div>
 	{#if accounts.length === 0}
-		<EmptyState icon={icons.money} title={t('banks.accounts_empty_title')} message={store.canWrite ? t('banks.accounts_empty_message') : ''} />
+		<EmptyState icon="money" title={t('banks.accounts_empty_title')} message={store.canWrite ? t('banks.accounts_empty_message') : ''} />
 	{:else}
 		<DataList rows={accounts} key={(item) => item.id ?? 0} {columns} onRowClick={(item) => item.id !== null && onselect(item.id)}>
 			{#snippet actions(item)}
 				{#if store.canWrite}
+					{@const locked = item.movementCount > 0}
 					<div class="row actions">
-						<button type="button" class="btn" onclick={() => (editing = { ...item })}>{icons.edit} {t('action.edit')}</button>
-						<button type="button" class="btn btn-danger" aria-label={t('action.delete')} onclick={() => askDelete(item)}>{icons.delete}</button>
+						<button type="button" class="btn" onclick={() => (editing = { ...item })}><Icon name="edit" /> {t('action.edit')}</button>
+						<button
+							type="button"
+							class="btn btn-icon danger"
+							aria-label={t('action.delete')}
+							disabled={locked}
+							title={locked ? t('banks.account_delete_blocked', { count: item.movementCount }) : undefined}
+							onclick={() => askDelete(item)}><Icon name="delete" /></button>
 					</div>
 				{/if}
 			{/snippet}
@@ -100,5 +108,25 @@
 
 	.actions {
 		flex-wrap: nowrap;
+	}
+
+	/* The selected account: tinted row with an accent bar on its left edge (aria-current sits on its alias). */
+	.accounts-card :global(tr:has([aria-current='true'])),
+	.accounts-card :global(li:has([aria-current='true'])) {
+		background: var(--accent-soft);
+	}
+
+	.accounts-card :global(tr:has([aria-current='true']) > td:first-child) {
+		box-shadow: inset 3px 0 0 var(--accent);
+	}
+
+	.accounts-card :global(.btn-icon.danger:focus-visible:not(:disabled)) {
+		color: var(--danger);
+		background: var(--danger-soft);
+	}
+
+	.accounts-card :global(.btn-icon.danger:disabled) {
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 </style>

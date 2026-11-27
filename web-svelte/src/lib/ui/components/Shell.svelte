@@ -1,11 +1,12 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { page } from '$app/state';
 	import type { Snippet } from 'svelte';
 	import { accountId } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
-	import { isLinkActive, moreGroups, sectionOf } from '../nav';
+	import { bottomNavItem, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from '../nav';
 	import { editorPath, listPath, paths } from '../paths';
 	import BottomNav from './BottomNav.svelte';
 	import MoreSheet from './MoreSheet.svelte';
@@ -19,7 +20,10 @@
 	let accountRoot: HTMLDivElement | undefined = $state();
 
 	const pathname = $derived(page.url.pathname);
-	const section = $derived(sectionOf(pathname));
+	const section = $derived(desktopNavSection(pathname, store.editor.isEditing));
+	const createHidden = $derived(hidesCreateAction(pathname));
+	const navItem = $derived(bottomNavItem(pathname, store.editor.isEditing));
+	const bottomNavHidden = $derived(hidesBottomNav(pathname));
 	const groups = $derived(moreGroups(store.isAdmin));
 	const invoicesHref = $derived(listPath(store.listDirection));
 
@@ -57,9 +61,8 @@
 		return id === store.user?.id ? t('account.mine') : t('account.shared_item', { name: displayName, username });
 	}
 
-	const activeAccountLabel = $derived(
-		store.account ? accountLabel(accountId(store.account), store.account.owner.displayName, store.account.owner.username) : ''
-	);
+	// Name of the account being viewed when it belongs to someone else (read-only share).
+	const sharedOwner = $derived(store.account && store.account.owner.id !== store.user?.id ? store.account.owner.displayName : '');
 
 	function onwindowclick(event: MouseEvent) {
 		if (accountOpen && accountRoot && !accountRoot.contains(event.target as Node)) accountOpen = false;
@@ -79,9 +82,9 @@
 
 {#snippet themeToggle()}
 	{#if theme === 'dark'}
-		<button type="button" class="btn btn-icon" title={t('theme.use_light')} aria-label={t('theme.use_light')} onclick={() => store.setTheme('light')}>{icons.sun}</button>
+		<button type="button" class="btn btn-icon" title={t('theme.use_light')} aria-label={t('theme.use_light')} onclick={() => store.setTheme('light')}><Icon name="sun" /></button>
 	{:else}
-		<button type="button" class="btn btn-icon" title={t('theme.use_dark')} aria-label={t('theme.use_dark')} onclick={() => store.setTheme('dark')}>{icons.moon}</button>
+		<button type="button" class="btn btn-icon" title={t('theme.use_dark')} aria-label={t('theme.use_dark')} onclick={() => store.setTheme('dark')}><Icon name="moon" /></button>
 	{/if}
 {/snippet}
 
@@ -106,30 +109,33 @@
 				{/each}
 			</select>
 			{#if !store.canWrite}
-				<span class="badge warning">{icons.readOnly} {t('account.read_only_by', { name: active.owner.displayName })}</span>
+				<span class="badge warning"><Icon name="readOnly" /> {t('account.read_only_by', { name: active.owner.displayName })}</span>
 			{/if}
 			<div class="who">
-				<span class="who-name">{icons.user} {store.user.displayName}</span>
+				<span class="who-name"><Icon name="user" /> {store.user.displayName}</span>
 				<span class="badge accent">{t(store.isAdmin ? 'role.admin' : 'role.user')}</span>
 				{#if withTheme}
 					<span class="spacer"></span>
 					{@render themeToggle()}
 				{/if}
 			</div>
-			<button type="button" class="btn" onclick={() => store.logout()}>{icons.logout} {t('action.logout')}</button>
+			<button type="button" class="btn" onclick={() => store.logout()}><Icon name="logout" /> {t('action.logout')}</button>
 		</div>
 	{/if}
 {/snippet}
 
-<header class="nav nav-desktop" class:has-draft={draft !== null}>
+<header class="nav nav-desktop" class:has-draft={draft !== null && showsDraftTab(pathname, true)}>
 	<div class="nav-inner">
 		<span class="brand" title={brandTip}>{icons.brand}</span>
-		<strong class="app-name">{t('app.name')}</strong>
+		<div class="title">
+			<strong class="app-name">{t('app.name')}</strong>
+			{#if sharedOwner}<span class="shared-account" title={t('account.read_only_by', { name: sharedOwner })}><Icon name="readOnly" size="0.9em" /> {sharedOwner}</span>{/if}
+		</div>
 		<nav aria-label={t('nav.main_label')}>
 			<a href={paths.home} class="tab" class:active={section === 'home'} aria-current={section === 'home' ? 'page' : undefined}>{t('nav.home')}</a>
-			<a href={invoicesHref} class="tab" class:active={section === 'invoices' && pathname !== paths.editor} aria-current={section === 'invoices' && pathname !== paths.editor ? 'page' : undefined}>{t('nav.invoices')}</a>
-			{#if draft}
-				<a href={draft.href} class="tab" class:active={pathname === paths.editor} aria-current={pathname === paths.editor ? 'page' : undefined}>{draft.label}</a>
+			<a href={invoicesHref} class="tab" class:active={section === 'invoices'} aria-current={section === 'invoices' ? 'page' : undefined}>{t('nav.invoices')}</a>
+			{#if draft && showsDraftTab(pathname, true)}
+				<a href={draft.href} class="tab">{draft.label}</a>
 			{/if}
 			<a href={paths.banks} class="tab" class:active={section === 'banks'} aria-current={section === 'banks' ? 'page' : undefined}>{t('nav.banks')}</a>
 			<a href={paths.exports} class="tab" class:active={isLinkActive(pathname, paths.exports)} aria-current={isLinkActive(pathname, paths.exports) ? 'page' : undefined}>{t('nav.exports')}</a>
@@ -139,15 +145,15 @@
 		</nav>
 		<div class="spacer"></div>
 		{#if store.canWrite}
-			<button type="button" class="btn btn-primary" title={t('action.create_invoice_tip')} onclick={() => store.newInvoice()}>+ {t('action.create_invoice')}</button>
+			{#if !createHidden}<button type="button" class="btn btn-primary" title={t('action.create_invoice_tip')} onclick={() => store.newInvoice()}><Icon name="add" /> {t('action.create_invoice')}</button>{/if}
 		{:else if store.account}
-			<span class="badge warning" title={t('account.read_only_by', { name: store.account.owner.displayName })}>{icons.readOnly}</span>
+			<span class="badge warning" title={t('account.read_only_by', { name: store.account.owner.displayName })}><Icon name="readOnly" /></span>
 		{/if}
 		{@render themeToggle()}
 		{#if store.account && store.user}
 			<div class="account-menu" bind:this={accountRoot}>
 				<button type="button" class="btn account-trigger" aria-haspopup="true" aria-expanded={accountOpen} title={t('nav.account_menu')} onclick={() => (accountOpen = !accountOpen)}>
-					{icons.user} <span class="trigger-name">{store.user.displayName}</span> ▾
+					<Icon name="user" /> <span class="trigger-name">{store.user.displayName}</span> <Icon name="chevronDown" size="0.9em" />
 				</button>
 				{#if accountOpen}
 					<div class="menu-list account-panel">
@@ -162,19 +168,19 @@
 <header class="nav nav-mobile">
 	<div class="nav-inner">
 		<span class="brand" title={brandTip}>{icons.brand}</span>
-		<span class="current-account" class:read-only={!store.canWrite}>
-			{#if !store.canWrite}{icons.readOnly}{/if}
-			{activeAccountLabel || t('app.name')}
-		</span>
+		<div class="title">
+			<strong class="app-name">{t('app.name')}</strong>
+			{#if sharedOwner}<span class="shared-account" title={t('account.read_only_by', { name: sharedOwner })}><Icon name="readOnly" size="0.9em" /> {sharedOwner}</span>{/if}
+		</div>
 	</div>
 </header>
 
-<main class:wide={pathname === paths.editor}>
+<main class:no-bottom-nav={bottomNavHidden}>
 	{@render children()}
 </main>
 
-<div class="bottom-nav-host">
-	<BottomNav {section} {invoicesHref} canWrite={store.canWrite} {moreOpen} onnew={create} onmore={() => (moreOpen = !moreOpen)} />
+<div class="bottom-nav-host" class:hidden={bottomNavHidden}>
+	<BottomNav item={navItem} {invoicesHref} canWrite={store.canWrite} {moreOpen} onnew={create} onmore={() => (moreOpen = !moreOpen)} />
 </div>
 
 {#if moreOpen}
@@ -216,9 +222,25 @@
 		font-weight: 800;
 	}
 
+	.title {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		line-height: 1.15;
+		margin-right: var(--space-sm);
+	}
+
 	.app-name {
 		font-size: var(--font-lg);
-		margin-right: var(--space-sm);
+	}
+
+	.shared-account {
+		font-size: 12px;
+		color: var(--warning);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		max-width: 180px;
 	}
 
 	nav {
@@ -308,10 +330,6 @@
 		padding: 24px 20px 48px;
 	}
 
-	main.wide {
-		max-width: none;
-	}
-
 	/* Tight desktop widths: the header stays on one row. */
 	@media (min-width: 900px) and (max-width: 1209px) {
 		.app-name,
@@ -349,24 +367,27 @@
 			display: block;
 		}
 
+		/* The editor has its own fixed action bar at the bottom. */
+		.bottom-nav-host.hidden {
+			display: none;
+		}
+
 		.nav-inner {
 			padding: 0 12px;
 		}
 
-		.current-account {
-			min-width: 0;
+		.title {
 			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-			font-weight: 600;
-		}
-
-		.current-account.read-only {
-			color: var(--warning);
 		}
 
 		main {
 			padding-bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom) + 16px);
+		}
+	}
+
+	@media (max-width: 899px) {
+		main.no-bottom-nav {
+			padding-bottom: 16px;
 		}
 	}
 

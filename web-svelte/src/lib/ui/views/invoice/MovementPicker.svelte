@@ -1,9 +1,11 @@
 <script lang="ts">
+	import DateField from '#lib/ui/components/DateField.svelte';
 	import { amount, canMarkPaid, displayDate, emptyMovementFilter, movementDirectionFor, type BankAccount, type BankLinks, type BankMovement, type Invoice } from '#lib/domain';
 	import { bankErrorMessage, isConfirmableLinkError } from '#lib/application/banks';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
 	import { icons } from '../../icons';
+	import Icon from '../../components/Icon.svelte';
 	import DataList, { type Column } from '../../components/DataList.svelte';
 	import Modal from '../../components/Modal.svelte';
 
@@ -134,13 +136,13 @@
 			</div>
 			<div class="field">
 				<label class="field-label" for="pick-from">{t('banks.filter_from')}</label>
-				<input id="pick-from" class="input" type="date" bind:value={filter.dateFrom} />
+				<DateField id="pick-from" bind:value={filter.dateFrom} />
 			</div>
 			<div class="field">
 				<label class="field-label" for="pick-to">{t('banks.filter_to')}</label>
-				<input id="pick-to" class="input" type="date" bind:value={filter.dateTo} />
+				<DateField id="pick-to" bind:value={filter.dateTo} />
 			</div>
-			<button type="submit" class="btn">{icons.search} {t('picker.search')}</button>
+			<button type="submit" class="btn"><Icon name="search" /> {t('picker.search')}</button>
 		</form>
 
 		{#if canMarkPaid(invoice.status)}

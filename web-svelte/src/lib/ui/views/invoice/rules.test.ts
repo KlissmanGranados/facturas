@@ -9,6 +9,8 @@ import {
 	currencyOptions,
 	editorDocument,
 	exchangeRateFor,
+	saveBlockedReason,
+	subtrahendAlertVisible,
 	suggestionShown,
 	locationLine,
 	nextLine,
@@ -294,5 +296,41 @@ describe('withholdingAgent (who withholds: the payer)', () => {
 		expect(withholdingAgent('issued', settings, undefined)).toBeNull();
 		expect(withholdingAgent('issued', settings, { ...client, name: ' ' })).toBeNull();
 		expect(withholdingAgent('received', { ...settings, issuerName: '' }, client)).toBeNull();
+	});
+});
+
+describe('subtrahendAlertVisible', () => {
+	it('stays hidden on an empty invoice with the original currency', () => {
+		expect(subtrahendAlertVisible([newInvoiceItem()], 'USD', 'USD')).toBe(false);
+		expect(subtrahendAlertVisible([{ description: '   ' }], 'USD', 'USD')).toBe(false);
+	});
+
+	it('shows once an item has a description', () => {
+		expect(subtrahendAlertVisible([{ description: 'Consulting' }], 'USD', 'USD')).toBe(true);
+	});
+
+	it('shows once the currency was changed', () => {
+		expect(subtrahendAlertVisible([newInvoiceItem()], 'EUR', 'USD')).toBe(true);
+	});
+});
+
+describe('saveBlockedReason', () => {
+	const blocked = invoice({
+		currencyCode: 'USD',
+		rateCurrencyCode: 'USD',
+		withholdings: [{ id: null, withholdingId: 2, name: 'IVA', rate: 75, base: 'taxes', subtrahend: 1500, subtrahendCurrencyCode: 'VES', subtrahendCurrencySymbol: 'Bs.' }]
+	});
+
+	it('is null when saving is possible', () => {
+		expect(saveBlockedReason(invoice(), false)).toBeNull();
+	});
+
+	it('explains a subtrahend currency the invoice cannot convert', () => {
+		expect(saveBlockedReason(blocked, false)).toBe('editor.save_blocked_subtrahend');
+	});
+
+	it('explains a save already in flight, ahead of the other reasons', () => {
+		expect(saveBlockedReason(invoice(), true)).toBe('editor.save_blocked_saving');
+		expect(saveBlockedReason(blocked, true)).toBe('editor.save_blocked_saving');
 	});
 });

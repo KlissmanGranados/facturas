@@ -1,4 +1,5 @@
 <script lang="ts">
+	import DateField from '#lib/ui/components/DateField.svelte';
 	import {
 		COMMON_TIMEZONES,
 		MAX_RECURRING_DAY,
@@ -20,6 +21,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
+	import Icon from '../components/Icon.svelte';
 	import { currencyName } from '../labels';
 	import Modal from '../components/Modal.svelte';
 	import TextField from '../components/TextField.svelte';
@@ -213,17 +215,14 @@
 				</div>
 				<div class="field">
 					<label class="field-label" for="recurring-start">{t('recurring.start_date')}<span class="required" aria-hidden="true">*</span></label>
-					<input id="recurring-start" class="input" type="date" title={t('date.hint')} bind:value={form.recurring.schedule.startDate} />
+					<DateField id="recurring-start" bind:value={form.recurring.schedule.startDate} />
 				</div>
 				<div class="field">
 					<label class="field-label" for="recurring-end">{t('recurring.end_date')}</label>
-					<input
+					<DateField
 						id="recurring-end"
-						class="input"
-						type="date"
-						title={t('date.hint')}
 						value={form.recurring.schedule.endDate ?? ''}
-						oninput={(event) => (form.recurring.schedule.endDate = event.currentTarget.value === '' ? null : event.currentTarget.value)}
+						oninput={(iso) => (form.recurring.schedule.endDate = iso === '' ? null : iso)}
 					/>
 				</div>
 			</div>
@@ -306,7 +305,7 @@
 	</form>
 
 	{#snippet footer()}
-		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy || sameBase}>{icons.save} {t('recurring.save')}</button>
+		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy || sameBase}><Icon name="save" /> {t('recurring.save')}</button>
 		<button type="button" class="btn" onclick={close}>{t('action.cancel')}</button>
 	{/snippet}
 </Modal>

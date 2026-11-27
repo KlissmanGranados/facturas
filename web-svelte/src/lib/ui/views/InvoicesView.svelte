@@ -3,7 +3,6 @@
 	import type { InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
-	import { icons } from '#lib/ui/icons';
 	import { paths } from '#lib/ui/paths';
 	import InvoiceDirectionSwitch from '#lib/ui/components/InvoiceDirectionSwitch.svelte';
 	import PageHeader from '#lib/ui/components/PageHeader.svelte';
@@ -31,15 +30,11 @@
 	>
 		{#snippet actions()}
 			{#if store.canWrite}
-				<button type="button" class="btn btn-primary" onclick={() => store.newInvoice(direction)}>
+				<button type="button" class="btn btn-primary" class:create={!received} onclick={() => store.newInvoice(direction)}>
 					{received ? t('nav.record_invoice') : t('action.create_invoice')}
 				</button>
 			{/if}
-			<button type="button" class="btn" title={t('invoices.export_tip')} onclick={() => store.exportSelectedInvoices()}>
-				{icons.download} {t('invoices.export')}
-			</button>
 			<a class="btn" href={paths.exports}>{t('invoices.view_exports')}</a>
-			<span class="muted selected">{t('invoices.selected', { count: store.invoiceSelection.count })}</span>
 		{/snippet}
 	</PageHeader>
 
@@ -48,7 +43,10 @@
 </div>
 
 <style>
-	.selected {
-		align-self: center;
+	/* The bottom nav "Nueva" creates an issued invoice, so only the issued list drops its header button below 900px. */
+	@media (max-width: 899px) {
+		.create {
+			display: none;
+		}
 	}
 </style>

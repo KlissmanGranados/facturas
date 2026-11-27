@@ -1,9 +1,9 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { onMount } from 'svelte';
 	import { accountId, type AccountAccess, type Grant } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
@@ -90,7 +90,7 @@
 			<div class="username">
 				<TextField label={t('login.username')} bind:value={store.sharing.username} placeholder={t('sharing.username_hint')} required />
 			</div>
-			<button type="submit" class="btn btn-primary" disabled={!ready || busy}>{icons.share} {t('sharing.grant_action')}</button>
+			<button type="submit" class="btn btn-primary" disabled={!ready || busy}><Icon name="share" /> {t('sharing.grant_action')}</button>
 		</form>
 		{#if store.sharing.error}
 			<div class="alert" role="alert">{store.sharing.error}</div>
@@ -103,7 +103,7 @@
 			<span class="badge accent">{store.sharing.grants.length}</span>
 		</div>
 		{#if store.sharing.grants.length === 0}
-			<EmptyState icon={icons.readOnly} title={t('sharing.readers_empty_title')} message={t('sharing.readers_empty_message')} />
+			<EmptyState icon="readOnly" title={t('sharing.readers_empty_title')} message={t('sharing.readers_empty_message')} />
 		{:else}
 			<DataList rows={store.sharing.grants} key={(item) => item.reader.id} columns={grantColumns} actions={grantActions} />
 		{/if}
@@ -116,7 +116,7 @@
 		</div>
 		<p class="muted">{t('sharing.shared_hint')}</p>
 		{#if shared.length === 0}
-			<EmptyState icon={icons.people} title={t('sharing.shared_empty_title')} message={t('sharing.shared_empty_message')} />
+			<EmptyState icon="people" title={t('sharing.shared_empty_title')} message={t('sharing.shared_empty_message')} />
 		{:else}
 			<DataList rows={shared} key={(account) => accountId(account)} columns={sharedColumns} actions={sharedActions} />
 		{/if}

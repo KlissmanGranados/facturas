@@ -1,8 +1,8 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { displayLocalTimestamp, emailAction, fileSize, isUnsent } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
-	import { icons } from '#lib/ui/icons';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
 	import InvoiceStatusBadge from '#lib/ui/components/InvoiceStatusBadge.svelte';
 	import InvoiceStatusMenu from '#lib/ui/components/InvoiceStatusMenu.svelte';
@@ -41,11 +41,11 @@
 		{/snippet}
 
 		<div class="row actions">
-			<button type="button" class="btn btn-primary" onclick={() => store.downloadInvoicePdf(invoice)}>{icons.download} {t('action.download')}</button>
+			<button type="button" class="btn btn-primary" onclick={() => store.downloadInvoicePdf(invoice)}><Icon name="download" /> {t('action.download')}</button>
 			{#if store.canWrite && id !== null}
-				<button type="button" class="btn" onclick={() => store.editInvoice(id)}>{icons.edit} {t('action.edit')}</button>
+				<button type="button" class="btn" onclick={() => store.editInvoice(id)}><Icon name="edit" /> {t('action.edit')}</button>
 				<ActionMenu label={t('invoice_status.change')} buttonClass="btn">
-					{#snippet trigger()}{t('invoice_status.change')} ▾{/snippet}
+					{#snippet trigger()}{t('invoice_status.change')} <Icon name="chevronDown" size="0.9em" />{/snippet}
 					<InvoiceStatusMenu current={invoice.status} direction={invoice.direction} onpick={(status) => store.setInvoiceStatus(id, status)} />
 				</ActionMenu>
 				<button
@@ -55,7 +55,7 @@
 					aria-label={t('confirm.delete_invoice_title')}
 					onclick={() => store.askDeleteInvoice(id, invoice.invoiceNumber)}
 				>
-					{icons.delete}
+					<Icon name="delete" />
 				</button>
 			{/if}
 		</div>
@@ -106,7 +106,7 @@
 					{#each attachments as attachment (attachment.id)}
 						<li>
 							<button type="button" class="btn-link is-underlined file-link" title={t('attachments.open')} onclick={() => store.openAttachment(attachment)}>
-								{icons.attach} {attachment.fileName}
+								<Icon name="attach" /> {attachment.fileName}
 							</button>
 							<span class="muted small nowrap">{fileSize(attachment.sizeBytes, store.locale)}</span>
 							{#if invoice.direction === 'issued'}
@@ -154,15 +154,11 @@
 		background: var(--canvas);
 		border-radius: var(--radius-lg);
 		padding: 16px;
-		max-height: max(240px, calc(100vh - 300px));
-		overflow-y: auto;
 	}
 
-	/* On phones the modal body is the only scroll container. */
+	/* The modal body is the only scroll container: the preview grows to its content inside it. */
 	@media (max-width: 639px) {
 		.canvas {
-			max-height: none;
-			overflow: visible;
 			padding: 8px;
 		}
 

@@ -1,10 +1,10 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { tick } from 'svelte';
 	import { itemSubtotal, money, newInvoiceItem } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import type { EditorState } from '#lib/ui/editor.svelte';
-	import { icons } from '#lib/ui/icons';
 	import AmountInput from './AmountInput.svelte';
 	import TotalsPanel from './TotalsPanel.svelte';
 	import { editorDocument, nextLine } from './rules';
@@ -110,13 +110,13 @@
 					aria-label={t('editor.remove_line')}
 					onclick={() => removeLine(i)}
 				>
-					{icons.close}
+					<Icon name="close" />
 				</button>
 			</div>
 		{/each}
 	</div>
 
-	<button type="button" class="add" onclick={addLine}>{icons.add} {t('editor.add_line')}</button>
+	<button type="button" class="add" onclick={addLine}><Icon name="add" /> {t('editor.add_line')}</button>
 	<hr />
 	<TotalsPanel invoice={draft} />
 </section>
@@ -135,7 +135,7 @@
 
 	.line {
 		display: grid;
-		grid-template-columns: minmax(160px, 1fr) 80px 130px 108px 32px;
+		grid-template-columns: minmax(160px, 1fr) 72px 116px 104px 32px;
 		gap: 8px;
 		align-items: center;
 	}

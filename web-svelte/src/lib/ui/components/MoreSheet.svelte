@@ -1,7 +1,7 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import type { Snippet } from 'svelte';
 	import { t } from '#lib/i18n/index.svelte';
-	import { icons } from '../icons';
 	import { isLinkActive, type NavGroupDef } from '../nav';
 
 	interface Props {
@@ -33,7 +33,7 @@
 	<div class="sheet" role="dialog" aria-modal="true" aria-label={t('nav.more_title')} tabindex="-1" bind:this={sheet}>
 		<header>
 			<h2>{t('nav.more_title')}</h2>
-			<button type="button" class="btn btn-icon" title={t('action.close')} aria-label={t('action.close')} onclick={onclose}>{icons.close}</button>
+			<button type="button" class="btn btn-icon" title={t('action.close')} aria-label={t('action.close')} onclick={onclose}><Icon name="close" /></button>
 		</header>
 		<div class="body">
 			{#if draft}

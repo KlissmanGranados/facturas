@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { untrack } from 'svelte';
 	import {
 		accountId,
@@ -11,8 +12,9 @@
 	} from '#lib/domain';
 	import { toAppError } from '#lib/application/errors';
 	import { t } from '#lib/i18n/index.svelte';
+	import { goto } from '$app/navigation';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
+	import { paths } from '../paths';
 	import { directionLabel, exportStatusLabel } from '../labels';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
@@ -134,7 +136,7 @@
 {#snippet rowActions(item: Export)}
 	<div class="row actions">
 		{#if isDownloadable(item)}
-			<button type="button" class="btn" onclick={() => download(item.id)}>{icons.download} {t('exports.download')}</button>
+			<button type="button" class="btn" onclick={() => download(item.id)}><Icon name="download" /> {t('exports.download')}</button>
 		{/if}
 		<button type="button" class="btn btn-danger" onclick={() => askDelete(item)}>{t('exports.delete')}</button>
 	</div>
@@ -143,7 +145,7 @@
 <div class="page">
 	<PageHeader title={t('nav.exports')} subtitle={t('exports.subtitle')}>
 		{#snippet actions()}
-			<button type="button" class="btn" onclick={() => load()}>{icons.reset} {t('exports.refresh')}</button>
+			<button type="button" class="btn" onclick={() => load()}><Icon name="reset" /> {t('exports.refresh')}</button>
 		{/snippet}
 	</PageHeader>
 
@@ -156,7 +158,11 @@
 			<p class="muted">{t('exports.processing_hint')}</p>
 		{/if}
 		{#if store.exports.list.length === 0}
-			<EmptyState icon={icons.download} title={t('exports.empty_title')} message={t('exports.empty_message')} />
+			<EmptyState icon="download" title={t('exports.empty_title')} message={t('exports.empty_message')}>
+				{#snippet action()}
+					<button type="button" class="btn btn-primary" onclick={() => goto(paths.invoices)}>{t('exports.go_to_invoices')}</button>
+				{/snippet}
+			</EmptyState>
 		{:else}
 			<DataList rows={store.exports.list} key={(item) => item.id} {columns} actions={rowActions} />
 		{/if}

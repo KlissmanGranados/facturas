@@ -1,7 +1,7 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
 
 	const store = app();
 </script>
@@ -9,14 +9,14 @@
 <div class="toasts" aria-live="polite">
 	{#each store.toasts as toast (toast.id)}
 		<div class="toast" class:error={toast.error} role={toast.error ? 'alert' : 'status'}>
-			<span class="icon">{toast.error ? icons.error : icons.ok}</span>
+			<span class="icon"><Icon name={toast.error ? 'error' : 'ok'} /></span>
 			<span class="text">
 				{toast.text}
 				{#if toast.link}
 					<a href={toast.link.href} onclick={() => store.dismissToast(toast.id)}>{toast.link.label}</a>
 				{/if}
 			</span>
-			<button type="button" class="btn btn-icon" title={t('toast.close_tip')} aria-label={t('toast.close_tip')} onclick={() => store.dismissToast(toast.id)}>{icons.close}</button>
+			<button type="button" class="btn btn-icon" title={t('toast.close_tip')} aria-label={t('toast.close_tip')} onclick={() => store.dismissToast(toast.id)}><Icon name="close" /></button>
 		</div>
 	{/each}
 </div>

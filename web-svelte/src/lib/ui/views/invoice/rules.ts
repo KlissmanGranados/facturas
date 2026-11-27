@@ -9,6 +9,7 @@ import {
 	percent,
 	PRESET_CURRENCIES,
 	toInvoiceTax,
+	withholdingsWithUnavailableCurrency,
 	toInvoiceWithholding,
 	type AppSettings,
 	type Client,
@@ -309,4 +310,21 @@ export function withholdingLabel(
 		if (converted !== null) subtrahend += ` ≈ ${money(converted, invoice.currencySymbol)}`;
 	}
 	return t(taxes ? 'totals.withholding_subtrahend_taxes' : 'totals.withholding_subtrahend', { ...common, subtrahend });
+}
+
+/**
+ * Whether the "subtrahend currency unavailable" alert may show. An untouched, empty new invoice stays quiet
+ * (its catalog pre-checks the retention); it shows once an item has a description or the currency was changed.
+ */
+export function subtrahendAlertVisible(items: Pick<InvoiceItem, 'description'>[], currencyCode: string, initialCurrencyCode: string): boolean {
+	return items.some((item) => item.description.trim() !== '') || currencyCode !== initialCurrencyCode;
+}
+
+export type SaveBlockedReason = 'editor.save_blocked_saving' | 'editor.save_blocked_subtrahend';
+
+/** Why "Save invoice" is disabled, from the very conditions that disable it; null when saving is possible. */
+export function saveBlockedReason(invoice: Invoice, saving: boolean): SaveBlockedReason | null {
+	if (saving) return 'editor.save_blocked_saving';
+	if (withholdingsWithUnavailableCurrency(invoice).length > 0) return 'editor.save_blocked_subtrahend';
+	return null;
 }

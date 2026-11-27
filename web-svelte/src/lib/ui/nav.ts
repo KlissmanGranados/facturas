@@ -61,3 +61,35 @@ export function isLinkActive(pathname: string, href: string): boolean {
 	const base = href.split('?')[0];
 	return base === paths.home ? pathname === base : startsWithPath(pathname, base);
 }
+
+export type BottomNavItem = 'home' | 'invoices' | 'new' | 'banks' | 'more';
+
+/** The mobile editor owns the bottom of the screen with its own action bar, so the bottom nav steps aside. */
+export function hidesBottomNav(pathname: string): boolean {
+	return startsWithPath(pathname, paths.editor);
+}
+
+/** The bottom-nav item to highlight: a new invoice lights "New", an existing one stays under "Invoices". */
+export function bottomNavItem(pathname: string, editingExisting: boolean): BottomNavItem {
+	if (startsWithPath(pathname, paths.editor) && !editingExisting) return 'new';
+	return sectionOf(pathname);
+}
+
+/**
+ * The section lit in the desktop header. Desktop has no "New" tab, so a new draft lights none, while an
+ * existing invoice being edited stays under Invoices (the same rule as the bottom nav).
+ */
+export function desktopNavSection(pathname: string, editingExisting: boolean): Section | null {
+	if (startsWithPath(pathname, paths.editor) && !editingExisting) return null;
+	return sectionOf(pathname);
+}
+
+/** The editor has its own save and cancel actions, so the header "Create invoice" button steps aside. */
+export function hidesCreateAction(pathname: string): boolean {
+	return startsWithPath(pathname, paths.editor);
+}
+
+/** The desktop header offers the way back to an unsaved draft everywhere except inside the editor itself. */
+export function showsDraftTab(pathname: string, hasDraft: boolean): boolean {
+	return hasDraft && !startsWithPath(pathname, paths.editor);
+}

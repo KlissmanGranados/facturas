@@ -4,7 +4,7 @@
 	import { app } from '#lib/ui/app.svelte';
 	import type { EditorState } from '#lib/ui/editor.svelte';
 	import { paths } from '#lib/ui/paths';
-	import { editorDocument, toggleWithholding, withholdingChoices } from './rules';
+	import { editorDocument, subtrahendAlertVisible, toggleWithholding, withholdingChoices } from './rules';
 
 	/** The editor to bind to; the invoice editor when omitted (the recurring template form passes its own). */
 	let { editor: given }: { editor?: EditorState } = $props();
@@ -16,6 +16,7 @@
 	const base = $derived(subtotal(draft));
 	const taxesBase = $derived(taxesTotal(draft));
 	const choices = $derived(withholdingChoices(store.withholdings, editor.invoice.withholdings));
+	const alertsShown = $derived(subtrahendAlertVisible(editor.items, editor.invoice.currencyCode, editor.initialCurrencyCode));
 	const empty = $derived(choices.catalog.length === 0 && editor.invoice.withholdings.length === 0);
 
 	function toggle(withholding: Withholding) {
@@ -48,7 +49,7 @@
 					<input type="checkbox" checked={choice.on} onchange={() => toggle(choice.withholding)} />
 					{choice.withholding.name} ({percent(choice.rate)})  ·  {amount}
 				</label>
-				{#if applied && hasSubtrahend(applied) && !subtrahendConvertible(applied, editor.invoice)}
+				{#if alertsShown && applied && hasSubtrahend(applied) && !subtrahendConvertible(applied, editor.invoice)}
 					<p class="alert" role="alert">{t('editor.subtrahend_currency_unavailable', { name: choice.withholding.name, currency: applied.subtrahendCurrencyCode ?? '' })}</p>
 				{/if}
 			{/each}
@@ -57,7 +58,7 @@
 					<input type="checkbox" checked onchange={() => remove(choice.index)} />
 					{choice.withholding.name} ({percent(choice.withholding.rate)})  ·  {money(withholdingAmount(choice.withholding, base, taxesBase, editor.invoice), symbol)}
 				</label>
-				{#if hasSubtrahend(choice.withholding) && !subtrahendConvertible(choice.withholding, editor.invoice)}
+				{#if alertsShown && hasSubtrahend(choice.withholding) && !subtrahendConvertible(choice.withholding, editor.invoice)}
 					<p class="alert" role="alert">{t('editor.subtrahend_currency_unavailable', { name: choice.withholding.name, currency: choice.withholding.subtrahendCurrencyCode ?? '' })}</p>
 				{/if}
 			{/each}

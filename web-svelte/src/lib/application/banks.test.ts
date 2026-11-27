@@ -30,7 +30,6 @@ describe('BankService', () => {
 			importStatement: vi.fn(),
 			linkBankMovement: vi.fn(),
 			unlinkBankMovement: vi.fn(),
-			setBankMovementStatus: vi.fn(),
 			previewStatement: vi.fn()
 		} as unknown as BankPort;
 		const service = new BankService(port);
@@ -40,7 +39,6 @@ describe('BankService', () => {
 		expect(() => service.previewStatement(reader, 1, file)).toThrow(AppError);
 		expect(() => service.link(reader, 5, { movementId: 1, confirmAmountMismatch: false, markPaid: false })).toThrow(AppError);
 		await expect(service.unlink(reader, 5, 1)).rejects.toBeInstanceOf(AppError);
-		expect(() => service.setIgnored(reader, 1, true)).toThrow(AppError);
 		expect(port.createBankAccount).not.toHaveBeenCalled();
 		expect(port.linkBankMovement).not.toHaveBeenCalled();
 	});
@@ -79,15 +77,6 @@ describe('BankService', () => {
 			expect.objectContaining({ status: 'UNMATCHED', direction: 'debit', q: '123' })
 		);
 		expect(ranked.map((m) => m.id)).toEqual([2, 1]);
-	});
-
-	it('marks a movement ignored or restores it', async () => {
-		const setBankMovementStatus = vi.fn().mockResolvedValue({});
-		const service = new BankService({ setBankMovementStatus } as unknown as BankPort);
-		await service.setIgnored(owner, 3, true);
-		await service.setIgnored(owner, 3, false);
-		expect(setBankMovementStatus).toHaveBeenNthCalledWith(1, 1, 3, 'IGNORED');
-		expect(setBankMovementStatus).toHaveBeenNthCalledWith(2, 1, 3, 'UNMATCHED');
 	});
 });
 

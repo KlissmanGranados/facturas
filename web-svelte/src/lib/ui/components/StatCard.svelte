@@ -1,6 +1,8 @@
 <script lang="ts">
+	import Icon from './Icon.svelte';
+	import type { IconName } from './icon-paths';
 	interface Props {
-		icon: string;
+		icon: IconName;
 		label: string;
 		value: string;
 		note?: string | null;
@@ -11,7 +13,7 @@
 </script>
 
 <div class="card stat {tone}">
-	<span class="icon" aria-hidden="true">{icon}</span>
+	<span class="icon" aria-hidden="true"><Icon name={icon} /></span>
 	<div>
 		<div class="label">{label}</div>
 		<div class="value">{value}</div>

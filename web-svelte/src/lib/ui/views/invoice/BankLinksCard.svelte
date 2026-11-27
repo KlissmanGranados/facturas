@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { amount, displayDate, type BankAccount, type BankLinks, type Invoice } from '#lib/domain';
 	import { bankErrorMessage } from '#lib/application/banks';
 	import { t } from '#lib/i18n/index.svelte';
@@ -97,7 +98,7 @@
 		<div class="row head">
 			<span class="caption">{t('links.title').toUpperCase()}</span>
 			{#if actionable}
-				<button type="button" class="btn push" onclick={() => (picking = true)}>{icons.add} {t('links.link')}</button>
+				<button type="button" class="btn push" onclick={() => (picking = true)}><Icon name="add" /> {t('links.link')}</button>
 			{/if}
 		</div>
 

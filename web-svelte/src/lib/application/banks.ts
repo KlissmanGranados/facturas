@@ -58,11 +58,6 @@ export class BankService {
 		return this.port.importStatement(accountId(account), bankAccountId, file);
 	}
 
-	async deleteStatement(account: AccountAccess, statementId: number): Promise<void> {
-		ensureWritable(account);
-		await this.port.deleteStatement(accountId(account), statementId);
-	}
-
 	movements(account: AccountAccess, filter: MovementFilter): Promise<BankMovement[]> {
 		return this.port.listBankMovements(accountId(account), filter);
 	}
@@ -79,11 +74,6 @@ export class BankService {
 			all.push(...page);
 			if (page.length < MOVEMENT_PAGE_SIZE) return all;
 		}
-	}
-
-	setIgnored(account: AccountAccess, movementId: number, ignored: boolean): Promise<BankMovement> {
-		ensureWritable(account);
-		return this.port.setBankMovementStatus(accountId(account), movementId, ignored ? 'IGNORED' : 'UNMATCHED');
 	}
 
 	links(account: AccountAccess, invoiceId: number): Promise<BankLinks> {

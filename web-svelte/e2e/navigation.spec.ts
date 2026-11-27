@@ -39,13 +39,37 @@ test.describe('desktop', () => {
 	});
 });
 
-test('every header tab stays inside the header while the draft tab is shown', async ({ page, viewport }) => {
+test('the desktop header drops the draft tab and the create button inside the editor', async ({ page, viewport }) => {
 	test.skip((viewport?.width ?? 0) < 900, 'desktop header only');
 	await page.goto('/editor');
 	const header = page.locator('header.nav-desktop');
-	await expect(header.getByRole('link', { name: 'Borrador' })).toBeVisible();
+	await expect(header.getByRole('link', { name: 'Configuración' })).toBeVisible();
+	await expect(header.getByRole('link', { name: 'Borrador' })).toHaveCount(0);
+	await expect(header.getByRole('button', { name: /Crear factura/ })).toHaveCount(0);
+});
+
+test('an open draft keeps a tab in the desktop header outside the editor', async ({ page, viewport }) => {
+	test.skip((viewport?.width ?? 0) < 1280, 'single-row header is for wide screens');
+	// Leaving a dirty new draft asks to discard it, so the draft that survives navigation is an invoice being edited.
+	await page.goto('/invoices');
+	const row = page.locator('tbody tr', { hasText: 'F-000001' }).first();
+	await row.getByRole('button', { name: 'Más acciones' }).click();
+	await page.getByRole('menuitem', { name: /Editar/ }).click();
+	await expect(page).toHaveURL(/\/editor/);
+	const header = page.locator('header.nav-desktop');
+	await expect(header.getByRole('link', { name: /Factura F-000001/ })).toHaveCount(0);
+
+	await header.getByRole('link', { name: 'Facturas', exact: true }).click();
+	await expect(page).toHaveURL(/\/invoices/);
+	const tab = header.getByRole('link', { name: /Factura F-000001/ });
+	await expect(tab).toBeVisible();
 	const create = await header.getByRole('button', { name: /Crear factura/ }).boundingBox();
 	const last = await header.getByRole('link', { name: 'Configuración' }).boundingBox();
-	// Settings (the last tab) must end before the "create invoice" button starts.
+	const tabBox = await tab.boundingBox();
 	expect(last!.x + last!.width).toBeLessThanOrEqual(create!.x + 1);
+	expect(tabBox!.x + tabBox!.width).toBeLessThanOrEqual(create!.x + 1);
+
+	await tab.click();
+	await expect(page).toHaveURL(/\/editor/);
+	await expect(header.getByRole('link', { name: /Factura F-000001/ })).toHaveCount(0);
 });

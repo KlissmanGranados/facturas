@@ -91,8 +91,8 @@ export const INVOICES = Array.from({ length: 8 }, (_, index) => {
 export const ATTACHMENT = { id: 1, invoice_id: 1, file_name: 'comprobante.pdf', content_type: 'application/pdf', size_bytes: 2048, created_at: '2026-01-01T00:00:00Z', send_by_email: false };
 
 export const BANK_ACCOUNTS = [
-	{ id: 1, bank_code: '0134', bank_name: 'Banesco', alias: 'Banesco operaciones principales', account_mask: '****1234', currency_code: 'VES' },
-	{ id: 2, bank_code: '0105', bank_name: 'Mercantil', alias: 'Mercantil USD', account_mask: '****5678', currency_code: 'USD' }
+	{ id: 1, bank_code: '0134', bank_name: 'Banesco', alias: 'Banesco operaciones principales', account_mask: '0195101951024508', currency_code: 'VES', movement_count: 6 },
+	{ id: 2, bank_code: '0105', bank_name: 'Mercantil', alias: 'Mercantil USD', account_mask: '0105****5678', currency_code: 'USD', movement_count: 0 }
 ];
 
 export const MOVEMENTS = Array.from({ length: 12 }, (_, index) => {
@@ -108,7 +108,7 @@ export const MOVEMENTS = Array.from({ length: 12 }, (_, index) => {
 		amount: cents / 100,
 		amount_cents: cents,
 		direction: credit ? 'credit' : 'debit',
-		reconciliation_status: ['UNMATCHED', 'MATCHED', 'IGNORED'][index % 3],
+		reconciliation_status: ['UNMATCHED', 'MATCHED', 'UNMATCHED'][index % 3],
 		linked_invoice_id: index % 3 === 1 ? 1 : null
 	};
 });

@@ -21,6 +21,7 @@ export interface BankAccountDto {
 	alias: string;
 	account_mask?: string | null;
 	currency_code: string;
+	movement_count?: number;
 }
 
 export interface StatementImportDto {
@@ -101,7 +102,8 @@ export const toBankAccount = (dto: BankAccountDto): BankAccount => ({
 	bankName: dto.bank_name ?? null,
 	alias: dto.alias,
 	accountMask: dto.account_mask ?? '',
-	currencyCode: dto.currency_code
+	currencyCode: dto.currency_code,
+	movementCount: dto.movement_count ?? 0
 });
 
 export const fromBankAccount = (account: BankAccount) => ({

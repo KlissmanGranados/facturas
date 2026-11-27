@@ -1,8 +1,9 @@
 <script lang="ts">
+	import DateField from '#lib/ui/components/DateField.svelte';
 	import { emptyFilter, isFilterActive, type InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
-	import { icons } from '#lib/ui/icons';
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { activeFilterCount } from './filters';
 	import { validOrEmpty } from './rules';
@@ -37,12 +38,12 @@
 <form class="card" onsubmit={search}>
 	{#if phone.current}
 		<button type="button" class="toggle" aria-expanded={open} aria-controls="invoice-filter-fields" onclick={() => (open = !open)}>
-			<span class="section-title">{icons.search} {t('invoices.filters')}</span>
+			<span class="section-title"><Icon name="search" /> {t('invoices.filters')}</span>
 			{#if count > 0}<span class="badge accent">{count}</span>{/if}
 			<span class="chevron" aria-hidden="true">{open ? '▴' : '▾'}</span>
 		</button>
 	{:else}
-		<h2 class="section-title">{icons.search} {t('invoices.filters')}</h2>
+		<h2 class="section-title"><Icon name="search" /> {t('invoices.filters')}</h2>
 	{/if}
 	{#if !phone.current || open}
 	<div id="invoice-filter-fields">
@@ -58,29 +59,15 @@
 		</div>
 		<div class="field">
 			<label class="field-label" for="filter-from">{t('invoices.filter_from')}</label>
-			<input
-				id="filter-from"
-				class="input"
-				type="date"
-				title={t('date.hint')}
-				bind:value={filter.dateFrom}
-				onchange={() => dateChanged(filter.dateFrom)}
-			/>
+			<DateField id="filter-from" bind:value={filter.dateFrom} onchange={dateChanged} />
 		</div>
 		<div class="field">
 			<label class="field-label" for="filter-to">{t('invoices.filter_to')}</label>
-			<input
-				id="filter-to"
-				class="input"
-				type="date"
-				title={t('date.hint')}
-				bind:value={filter.dateTo}
-				onchange={() => dateChanged(filter.dateTo)}
-			/>
+			<DateField id="filter-to" bind:value={filter.dateTo} onchange={dateChanged} />
 		</div>
 	</div>
 	<div class="row actions">
-		<button type="submit" class="btn btn-primary">{icons.search} {t('action.search')}</button>
+		<button type="submit" class="btn btn-primary"><Icon name="search" /> {t('action.search')}</button>
 		<button type="button" class="btn" disabled={!isFilterActive(filter)} onclick={clear}>{t('invoices.clear_filters')}</button>
 	</div>
 	</div>

@@ -1,4 +1,5 @@
 <script module lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	// Open dialogs, topmost last: only the topmost one reacts to the keyboard.
 	const stack: symbol[] = [];
 </script>
@@ -6,7 +7,6 @@
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte';
 	import { t } from '#lib/i18n/index.svelte';
-	import { icons } from '../icons';
 	import { FOCUSABLE_SELECTOR, nextFocusIndex } from './focus';
 
 	interface Props {
@@ -86,7 +86,7 @@
 			<h2>{title}</h2>
 			{@render header?.()}
 			{#if closeButton ?? dismissable}
-				<button type="button" class="btn btn-icon" title={t('action.close')} aria-label={t('action.close')} onclick={onclose}>{icons.close}</button>
+				<button type="button" class="btn btn-icon" title={t('action.close')} aria-label={t('action.close')} onclick={onclose}><Icon name="close" /></button>
 			{/if}
 		</header>
 		<div class="body">

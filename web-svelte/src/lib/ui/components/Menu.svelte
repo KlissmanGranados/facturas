@@ -1,6 +1,6 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { tick, type Snippet } from 'svelte';
-	import { icons } from '../icons';
 	import { placePopover } from './popover';
 
 	interface Props {
@@ -75,7 +75,7 @@
 	bind:this={button}
 	onclick={toggle}
 >
-	{#if trigger}{@render trigger()}{:else}{icons.more}{/if}
+	{#if trigger}{@render trigger()}{:else}<Icon name="more" />{/if}
 </button>
 {#if open}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->

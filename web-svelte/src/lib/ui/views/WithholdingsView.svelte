@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { money, percent, type Withholding } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
@@ -69,9 +70,9 @@
 		{@const usage = store.withholdingUsage.get(withholding.id ?? 0) ?? 0}
 		{@const toggleTip = t(withholding.active ? 'withholdings.deactivate_tip' : 'withholdings.activate_tip')}
 		<div class="row actions">
-			<button type="button" class="btn btn-icon" title={t('withholdings.edit')} aria-label={t('withholdings.edit')} onclick={() => store.openWithholdingForm(withholding)}>{icons.edit}</button>
-			<button type="button" class="btn btn-icon" title={toggleTip} aria-label={toggleTip} onclick={() => toggle(withholding)}>{withholding.active ? icons.pause : icons.next}</button>
-			<button type="button" class="btn btn-icon danger" title={t('withholdings.delete')} aria-label={t('withholdings.delete')} onclick={() => askDelete(withholding, usage)}>{icons.delete}</button>
+			<button type="button" class="btn btn-icon" title={t('withholdings.edit')} aria-label={t('withholdings.edit')} onclick={() => store.openWithholdingForm(withholding)}><Icon name="edit" /></button>
+			<button type="button" class="btn btn-icon" title={toggleTip} aria-label={toggleTip} onclick={() => toggle(withholding)}>{#if withholding.active}<Icon name="pause" />{:else}<Icon name="play" />{/if}</button>
+			<button type="button" class="btn btn-icon danger" title={t('withholdings.delete')} aria-label={t('withholdings.delete')} onclick={() => askDelete(withholding, usage)}><Icon name="delete" /></button>
 		</div>
 	{/if}
 {/snippet}
@@ -80,7 +81,7 @@
 	<PageHeader title={t('nav.withholdings')} subtitle={t('withholdings.subtitle')}>
 		{#snippet actions()}
 			{#if store.canWrite}
-				<button type="button" class="btn btn-primary" onclick={() => store.openWithholdingForm(null)}>{icons.add} {t('withholdings.new')}</button>
+				<button type="button" class="btn btn-primary" onclick={() => store.openWithholdingForm(null)}><Icon name="add" /> {t('withholdings.new')}</button>
 			{/if}
 		{/snippet}
 	</PageHeader>
@@ -96,7 +97,7 @@
 		</div>
 		{#if store.withholdings.length === 0}
 			<EmptyState
-				icon={icons.percent}
+				icon="percent"
 				title={t('withholdings.empty_title')}
 				message={t(store.canWrite ? 'withholdings.empty_message' : 'withholdings.empty_read_only')}
 			/>

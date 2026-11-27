@@ -1,10 +1,10 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { newUser, ROLES } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
 	import { roleLabel } from '../labels';
 	import { paths } from '../paths';
 	import DataList, { type Column } from '../components/DataList.svelte';
@@ -76,7 +76,7 @@
 			{#if store.users.error}
 				<div class="alert" role="alert">{store.users.error}</div>
 			{/if}
-			<button type="button" class="btn btn-primary create" disabled={busy} onclick={create}>{icons.add} {t('users.create')}</button>
+			<button type="button" class="btn btn-primary create" disabled={busy} onclick={create}><Icon name="add" /> {t('users.create')}</button>
 		</section>
 
 		<section class="card">

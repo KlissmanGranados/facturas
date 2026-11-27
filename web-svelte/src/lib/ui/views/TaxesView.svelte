@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { newTax, percent, type Tax } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
@@ -76,9 +77,9 @@
 		{@const usage = store.taxUsage.get(tax.id ?? 0) ?? 0}
 		{@const toggleTip = t(tax.active ? 'taxes.deactivate_tip' : 'taxes.activate_tip')}
 		<div class="row actions">
-			<button type="button" class="btn btn-icon" title={t('taxes.edit')} aria-label={t('taxes.edit')} onclick={() => store.openTaxForm(tax)}>{icons.edit}</button>
-			<button type="button" class="btn btn-icon" title={toggleTip} aria-label={toggleTip} onclick={() => toggle(tax)}>{tax.active ? icons.pause : icons.next}</button>
-			<button type="button" class="btn btn-icon danger" title={t('taxes.delete')} aria-label={t('taxes.delete')} onclick={() => askDelete(tax, usage)}>{icons.delete}</button>
+			<button type="button" class="btn btn-icon" title={t('taxes.edit')} aria-label={t('taxes.edit')} onclick={() => store.openTaxForm(tax)}><Icon name="edit" /></button>
+			<button type="button" class="btn btn-icon" title={toggleTip} aria-label={toggleTip} onclick={() => toggle(tax)}>{#if tax.active}<Icon name="pause" />{:else}<Icon name="play" />{/if}</button>
+			<button type="button" class="btn btn-icon danger" title={t('taxes.delete')} aria-label={t('taxes.delete')} onclick={() => askDelete(tax, usage)}><Icon name="delete" /></button>
 		</div>
 	{/if}
 {/snippet}
@@ -87,7 +88,7 @@
 	<PageHeader title={t('nav.taxes')} subtitle={t('taxes.subtitle')}>
 		{#snippet actions()}
 			{#if store.canWrite}
-				<button type="button" class="btn btn-primary" onclick={() => store.openTaxForm(null)}>{icons.add} {t('taxes.new')}</button>
+				<button type="button" class="btn btn-primary" onclick={() => store.openTaxForm(null)}><Icon name="add" /> {t('taxes.new')}</button>
 			{/if}
 		{/snippet}
 	</PageHeader>
@@ -103,13 +104,13 @@
 		</div>
 		{#if store.taxes.length === 0}
 			<EmptyState
-				icon={icons.percent}
+				icon="percent"
 				title={t('taxes.empty_title')}
 				message={t(store.canWrite ? 'taxes.empty_message' : 'taxes.empty_read_only')}
 			/>
 			{#if store.canWrite}
 				<div class="quick">
-					<button type="button" class="btn" onclick={quickCreate}>{icons.add} {t('taxes.quick_create')}</button>
+					<button type="button" class="btn" onclick={quickCreate}><Icon name="add" /> {t('taxes.quick_create')}</button>
 				</div>
 			{/if}
 		{:else}

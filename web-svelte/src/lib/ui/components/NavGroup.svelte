@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { goto } from '$app/navigation';
 	import Menu from './Menu.svelte';
 
@@ -25,7 +26,7 @@
 </script>
 
 <Menu {label} buttonClass={active ? 'nav-group-tab active' : 'nav-group-tab'}>
-	{#snippet trigger()}{label} ▾{/snippet}
+	{#snippet trigger()}{label} <Icon name="chevronDown" size="0.9em" />{/snippet}
 	{#each items as item (item.label)}
 		<button type="button" role="menuitem" onclick={() => pick(item)}>{item.label}</button>
 	{/each}

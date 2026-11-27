@@ -72,3 +72,18 @@ export function summarizeDirection(invoices: Invoice[], monthPrefixOf: string, c
 export function netBalance(receivable: DisplayTotals, payable: DisplayTotals): number {
 	return roundMoney(receivable.converted - payable.converted);
 }
+
+/** Smallest visible height, in px, of a bar with a non-zero value. */
+export const MIN_BAR_PX = 6;
+
+/** CSS height of a bar: proportional to `max`, never below the minimum (a thin line when zero). */
+export function barHeightCss(value: number, max: number): string {
+	const ratio = max > 0 ? value / max : 0;
+	const min = value > 0 ? MIN_BAR_PX : 2;
+	return `max(${ratio * 100}%, ${min}px)`;
+}
+
+/** Short amount for a bar label (`1.2K`); the full amount stays in the tooltip. */
+export function compactAmount(value: number, locale: string): string {
+	return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+}

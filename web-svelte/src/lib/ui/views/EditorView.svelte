@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -6,7 +7,6 @@
 	import { AppError } from '#lib/application/errors';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, errorText } from '#lib/ui/app.svelte';
-	import { icons } from '#lib/ui/icons';
 	import { listPath, paths } from '#lib/ui/paths';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
 	import PageHeader from '#lib/ui/components/PageHeader.svelte';
@@ -17,7 +17,7 @@
 	import EditorTaxesCard from './invoice/EditorTaxesCard.svelte';
 	import EditorWithholdingsCard from './invoice/EditorWithholdingsCard.svelte';
 	import InvoiceSheet from './invoice/InvoiceSheet.svelte';
-	import { contactLine, editorDocument, numberMissing } from './invoice/rules';
+	import { contactLine, editorDocument, numberMissing, saveBlockedReason } from './invoice/rules';
 
 	const store = app();
 	const editor = $derived(store.editor);
@@ -36,6 +36,7 @@
 
 	const blockedBySubtrahend = $derived(withholdingsWithUnavailableCurrency(editor.invoice).length > 0);
 	let saving = $state(false);
+	const blockedReason = $derived(saveBlockedReason(editor.invoice, saving));
 
 	// Read-only accounts cannot edit invoices.
 	$effect(() => {
@@ -123,8 +124,16 @@
 
 <svelte:window {onkeydown} />
 
-{#snippet saveButton()}
-	<button type="button" class="btn btn-primary" title={t('editor.save_shortcut')} disabled={saving || blockedBySubtrahend} onclick={save}>{t('editor.save')}</button>
+{#snippet saveButton(where: string)}
+	<button
+		type="button"
+		class="btn btn-primary"
+		title={blockedReason ? t(blockedReason) : t('editor.save_shortcut')}
+		disabled={saving || blockedBySubtrahend}
+		aria-describedby={blockedReason ? `save-blocked-${where}` : undefined}
+		onclick={save}>{t('editor.save')}</button
+	>
+	{#if blockedReason}<span id="save-blocked-{where}" class="save-blocked" data-testid="save-blocked-reason">{t(blockedReason)}</span>{/if}
 {/snippet}
 
 {#snippet paneToggle()}
@@ -140,7 +149,7 @@
 	<PageHeader {title} {subtitle}>
 		{#snippet badge()}<EditorStatusBadge status={editor.status} direction={editor.invoice.direction} />{/snippet}
 		{#snippet actions()}
-			<span class="header-save">{@render saveButton()}</span>
+			<span class="header-save">{@render saveButton('header')}</span>
 			<button type="button" class="btn" onclick={cancel}>{t('action.cancel')}</button>
 			<span class="header-toggle">{@render paneToggle()}</span>
 		{/snippet}
@@ -161,7 +170,7 @@
 						title={received ? t('editor.new_supplier_tip') : t('editor.new_client_tip')}
 						onclick={() => store.openClientForm(null, true)}
 					>
-						{icons.add} {received ? t('editor.new_supplier') : t('clients.new')}
+						<Icon name="add" /> {received ? t('editor.new_supplier') : t('clients.new')}
 					</button>
 				</div>
 				<ClientPicker />
@@ -183,7 +192,7 @@
 	</div>
 
 	<div class="action-bar">
-		{@render saveButton()}
+		{@render saveButton('bar')}
 		{@render paneToggle()}
 	</div>
 </div>
@@ -233,10 +242,22 @@
 		display: none;
 	}
 
+	.header-save {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-sm);
+	}
+
+	.save-blocked {
+		font-size: 12.5px;
+		color: var(--danger);
+		max-width: 320px;
+	}
+
 	/* Two panes from 1210px; below that one pane at a time, chosen by the toggle. */
 	@media (min-width: 1210px) {
 		.panes {
-			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
 		}
 
 		.preview {
@@ -268,7 +289,7 @@
 			position: fixed;
 			left: 0;
 			right: 0;
-			bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
+			bottom: env(safe-area-inset-bottom);
 			z-index: 20;
 			display: flex;
 			align-items: center;
@@ -282,6 +303,17 @@
 
 		.action-bar :global(.btn-primary) {
 			flex: 1;
+			min-width: 0;
+			padding-inline: 10px;
+		}
+
+		.action-bar .segmented {
+			flex: none;
+		}
+
+		.action-bar .segmented :global(button) {
+			white-space: nowrap;
+			padding-inline: 10px;
 		}
 
 		.panes {
@@ -292,7 +324,8 @@
 	@media (pointer: coarse) {
 		.segmented button {
 			min-height: 44px;
-			padding-inline: 16px;
+			padding-inline: 12px;
+			white-space: nowrap;
 		}
 	}
 </style>

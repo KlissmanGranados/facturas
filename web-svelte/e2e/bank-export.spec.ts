@@ -16,6 +16,7 @@ const lines = (csv: string) => csv.replace(BOM, '').split(/\r?\n/).filter((line)
 test.beforeEach(async ({ page }) => {
 	await mockApi(page);
 	await page.goto('/banks');
+	if ((page.viewportSize()?.width ?? 0) < 768) await page.getByRole('tab', { name: 'Movimientos' }).click();
 	await expect(page.getByText('cliente número 1 por').first()).toBeVisible();
 });
 

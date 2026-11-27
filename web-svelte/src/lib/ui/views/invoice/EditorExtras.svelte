@@ -1,7 +1,7 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
-	import { icons } from '#lib/ui/icons';
 	import { addPendingFiles } from './rules';
 
 	/** Notes and attachments of the draft; new files upload and removals apply on save. */
@@ -37,7 +37,7 @@
 	<section class="card">
 		<div class="head">
 			<h2 class="section-title">{t('attachments.title')}</h2>
-			<button type="button" class="btn" onclick={() => picker?.click()}>{icons.attach} {t('attachments.add')}</button>
+			<button type="button" class="btn" onclick={() => picker?.click()}><Icon name="attach" /> {t('attachments.add')}</button>
 			<input bind:this={picker} type="file" multiple hidden onchange={attach} />
 		</div>
 		{#if editor.attachments.length === 0 && editor.pendingFiles.length === 0}
@@ -50,7 +50,7 @@
 			{#each editor.attachments as attachment, i (attachment.id)}
 				<li>
 					<button type="button" class="btn-link file-link" title={t('attachments.open')} onclick={() => store.openAttachment(attachment)}>
-						{icons.document} {attachment.fileName}
+						<Icon name="document" /> {attachment.fileName}
 					</button>
 					{#if editor.invoice.direction === 'issued'}
 						<label class="send-flag">
@@ -65,7 +65,7 @@
 						</label>
 					{/if}
 					<button type="button" class="btn btn-icon danger" title={t('attachments.remove')} aria-label={t('attachments.remove')} onclick={() => removeStored(i)}>
-						{icons.delete}
+						<Icon name="delete" />
 					</button>
 				</li>
 			{/each}
@@ -73,12 +73,12 @@
 				<li>
 					<span class="name">
 						<button type="button" class="btn-link file-link" title={t('attachments.open')} onclick={() => store.documents.openFile(file.name, file)}>
-							{icons.document} {file.name}
+							<Icon name="document" /> {file.name}
 						</button>
 						<span class="badge success">{t('attachments.new')}</span>
 					</span>
 					<button type="button" class="btn btn-icon danger" title={t('attachments.remove')} aria-label={t('attachments.remove')} onclick={() => removePending(i)}>
-						{icons.delete}
+						<Icon name="delete" />
 					</button>
 				</li>
 			{/each}

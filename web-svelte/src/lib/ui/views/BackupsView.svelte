@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import {
@@ -192,7 +193,7 @@
 {#snippet rowActions(item: Backup)}
 	<div class="row actions">
 		{#if isBackupDownloadable(item)}
-			<button type="button" class="btn" onclick={() => download(item)}>{icons.download} {t('backups.download')}</button>
+			<button type="button" class="btn" onclick={() => download(item)}><Icon name="download" /> {t('backups.download')}</button>
 		{/if}
 		<button type="button" class="btn btn-danger" disabled={item.status === 'pending' || item.status === 'running'} onclick={() => askDelete(item)}>{t('backups.delete')}</button>
 	</div>
@@ -202,9 +203,9 @@
 	<div class="page">
 		<PageHeader title={t('nav.backups')} subtitle={t('backups.subtitle')}>
 			{#snippet actions()}
-				<button type="button" class="btn" onclick={() => reload(true)}>{icons.reset} {t('backups.refresh')}</button>
+				<button type="button" class="btn" onclick={() => reload(true)}><Icon name="reset" /> {t('backups.refresh')}</button>
 				<button type="button" class="btn btn-primary" disabled={active || starting} onclick={backUpNow}>
-					{icons.save} {t('backups.backup_now')}
+					<Icon name="save" /> {t('backups.backup_now')}
 				</button>
 			{/snippet}
 		</PageHeader>
@@ -264,7 +265,7 @@
 			{#if formError}
 				<div class="alert" role="alert">{formError}</div>
 			{/if}
-			<button type="button" class="btn btn-primary" disabled={saving} onclick={save}>{icons.save} {t('backups.save')}</button>
+			<button type="button" class="btn btn-primary" disabled={saving} onclick={save}><Icon name="save" /> {t('backups.save')}</button>
 		</section>
 
 		<section class="card">
@@ -276,7 +277,7 @@
 				<p class="muted">{t('backups.running_hint')}</p>
 			{/if}
 			{#if list.length === 0}
-				<EmptyState icon={icons.download} title={t('backups.empty_title')} message={t('backups.empty_message')} />
+				<EmptyState icon="download" title={t('backups.empty_title')} message={t('backups.empty_message')} />
 			{:else}
 				<DataList rows={list} key={(item) => item.id} {columns} actions={rowActions} />
 			{/if}

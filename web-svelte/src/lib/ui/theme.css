@@ -558,6 +558,26 @@ h3 {
 	}
 }
 
+/* Phones and tablets (below the 900px bottom-nav breakpoint): small inline controls keep a 40px hit area. */
+@media (max-width: 899px) {
+	.btn-link {
+		padding: 13px 8px;
+		margin: -13px -8px;
+		min-width: 40px;
+		min-height: 40px;
+		box-sizing: border-box;
+	}
+
+	/* Adjacent text links stay apart so a thumb hits one of them. */
+	.row > .btn-link + .btn-link {
+		margin-left: 4px;
+	}
+
+	.checkbox {
+		min-height: 40px;
+	}
+}
+
 /* Phones: 16px fields keep iOS from zooming on focus; tighter spacing. */
 @media (max-width: 639px) {
 	.input,

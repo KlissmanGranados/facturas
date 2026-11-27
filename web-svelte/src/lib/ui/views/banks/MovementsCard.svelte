@@ -1,7 +1,10 @@
 <script lang="ts">
+	import DateField from '#lib/ui/components/DateField.svelte';
 	import { untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import {
-		amount,
+		activeMovementFilterCount,
+	amount,
 		displayDate,
 		emptyMovementFilter,
 		MOVEMENT_PAGE_SIZE,
@@ -13,6 +16,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
 	import { icons } from '../../icons';
+	import Icon from '../../components/Icon.svelte';
 	import { MOVEMENT_STATUS_TONE, movementDirectionLabel, movementStatusLabel } from '../../labels';
 	import DataList, { type Column } from '../../components/DataList.svelte';
 	import EmptyState from '../../components/EmptyState.svelte';
@@ -33,6 +37,10 @@
 	let exporting = $state(false);
 	/** Drops answers of a search that a newer one replaced. */
 	let generation = 0;
+	/** Phones get collapsible filters and compact rows. */
+	const phone = new MediaQuery('max-width: 767px');
+	let filtersOpen = $state(false);
+	const filterCount = $derived(activeMovementFilterCount(filter));
 
 
 	const columns: Column<BankMovement>[] = [
@@ -93,22 +101,13 @@
 		void search(false);
 	}
 
-	async function toggleIgnored(item: BankMovement) {
-		const account = store.account;
-		if (!account) return;
-		const ignoring = item.reconciliationStatus !== 'IGNORED';
-		try {
-			const updated = await store.bankService.setIgnored(account, item.id, ignoring);
-			list = list.map((row) => (row.id === updated.id ? updated : row));
-			store.movementSelection.sync(list.map((row) => row.id));
-			store.toastOk(t(ignoring ? 'toast.movement_ignored' : 'toast.movement_restored'));
-		} catch (error) {
-			const text = store.fail(error) === null ? null : bankErrorMessage(error, t);
-			if (text) store.toastError(text);
-		}
-	}
 </script>
 
+{#snippet exportButton()}
+	<button type="button" class="btn push" disabled={list.length === 0 || exporting} onclick={exportAll}>
+		<Icon name="download" /> {exporting ? t('banks.exporting') : t('banks.export_all')}
+	</button>
+{/snippet}
 {#snippet dateCell(item: BankMovement)}<span class="nowrap">{displayDate(item.bookedOn)}</span>{/snippet}
 {#snippet referenceCell(item: BankMovement)}<span class="nowrap">{item.reference}</span>{/snippet}
 {#snippet descriptionCell(item: BankMovement)}{item.description}{/snippet}
@@ -123,9 +122,20 @@
 	{/if}
 {/snippet}
 
-<section class="card">
+<section class="card movements-card">
 	<h2 class="section-title">{t('banks.movements')}</h2>
-	<form class="filters" onsubmit={submit}>
+	{#if phone.current}
+		<div class="row mobile-bar">
+			<button type="button" class="toggle btn" aria-expanded={filtersOpen} aria-controls="movement-filter-fields" onclick={() => (filtersOpen = !filtersOpen)}>
+				<Icon name="search" /> {t('banks.filters')}
+				{#if filterCount > 0}<span class="badge accent">{filterCount}</span>{/if}
+				<span aria-hidden="true">{filtersOpen ? '▴' : '▾'}</span>
+			</button>
+			{@render exportButton()}
+		</div>
+	{/if}
+	{#if !phone.current || filtersOpen}
+	<form id="movement-filter-fields" class="filters" onsubmit={submit}>
 		<div class="field">
 			<label class="field-label" for="mv-account">{t('banks.filter_account')}</label>
 			<select id="mv-account" class="select" bind:value={filter.bankAccountId}>
@@ -162,40 +172,68 @@
 		</div>
 		<div class="field">
 			<label class="field-label" for="mv-from">{t('banks.filter_from')}</label>
-			<input id="mv-from" class="input" type="date" bind:value={filter.dateFrom} />
+			<DateField id="mv-from" bind:value={filter.dateFrom} />
 		</div>
 		<div class="field">
 			<label class="field-label" for="mv-to">{t('banks.filter_to')}</label>
-			<input id="mv-to" class="input" type="date" bind:value={filter.dateTo} />
+			<DateField id="mv-to" bind:value={filter.dateTo} />
 		</div>
-		<div class="row buttons">
-			<button type="submit" class="btn btn-primary">{icons.search} {t('banks.filter_apply')}</button>
-			<button type="button" class="btn" onclick={clear}>{t('banks.filter_clear')}</button>
-			<button type="button" class="btn push" disabled={list.length === 0 || exporting} onclick={exportAll}>
-				{icons.download} {exporting ? t('banks.exporting') : t('banks.export_all')}
-			</button>
+		<div class="buttons">
+			<div class="row">
+				<button type="submit" class="btn btn-primary"><Icon name="search" /> {t('banks.filter_apply')}</button>
+				<button type="button" class="btn" onclick={clear}>{t('banks.filter_clear')}</button>
+			</div>
+			{#if !phone.current}{@render exportButton()}{/if}
 		</div>
 	</form>
+	{/if}
 
 	{#if list.length === 0 && !loading}
-		<EmptyState icon={icons.noResults} title={t('banks.movements_empty_title')} message={t('banks.movements_empty_message')} />
+		<EmptyState icon="noResults" title={t('banks.movements_empty_title')} message={t('banks.movements_empty_message')} />
+	{:else if phone.current}
+		<ul class="compact">
+			{#each list as item (item.id)}
+				<li class="mv">
+					<label class="mv-check">
+						<input type="checkbox" aria-label={t('list.select_row')} checked={store.movementSelection.isSelected(item.id)} onchange={() => store.movementSelection.toggle(item.id)} />
+					</label>
+					<div class="mv-body">
+						<div class="mv-top">
+							<span class="nowrap muted">{displayDate(item.bookedOn)}</span>
+							<span class="nowrap amount" class:debit={item.direction === 'debit'} title={movementDirectionLabel(item.direction)}>{amount(item.amount)}</span>
+						</div>
+						<div class="mv-desc">{item.description}</div>
+						<div class="mv-meta">
+							<span class="badge {MOVEMENT_STATUS_TONE[item.reconciliationStatus]}">{movementStatusLabel(item.reconciliationStatus)}</span>
+							{#if item.linkedInvoiceId !== null}
+								<button type="button" class="btn-link" onclick={() => item.linkedInvoiceId !== null && store.openDetail(item.linkedInvoiceId)}>{t('banks.open_invoice')}</button>
+							{/if}
+						</div>
+					</div>
+				</li>
+			{/each}
+		</ul>
+		{#if store.movementSelection.count > 0}
+			<div class="bulk-bar" role="region" aria-label={t('list.selected', { count: store.movementSelection.count })}>
+				<strong>{t('list.selected', { count: store.movementSelection.count })}</strong>
+				<button type="button" class="btn btn-primary" onclick={() => store.exportSelectedMovements(list, accounts)}>
+					<Icon name="download" /> {t('banks.export_selected')} ({store.movementSelection.count})
+				</button>
+			</div>
+		{/if}
+		{#if more}
+			<button type="button" class="btn more" disabled={loading} onclick={() => search(true)}>{t('banks.load_more_loaded', { count: list.length })}</button>
+		{/if}
 	{:else}
 		<DataList rows={list} key={(item) => item.id} {columns} selection={store.movementSelection}>
-			{#snippet actions(item)}
-				{#if store.canWrite && item.reconciliationStatus !== 'MATCHED'}
-					<button type="button" class="btn" onclick={() => toggleIgnored(item)}>
-						{item.reconciliationStatus === 'IGNORED' ? t('banks.restore') : t('banks.ignore')}
-					</button>
-				{/if}
-			{/snippet}
 			{#snippet bulkActions()}
 				<button type="button" class="btn btn-primary" onclick={() => store.exportSelectedMovements(list, accounts)}>
-					{icons.download} {t('banks.export_selected')} ({store.movementSelection.count})
+					<Icon name="download" /> {t('banks.export_selected')} ({store.movementSelection.count})
 				</button>
 			{/snippet}
 		</DataList>
 		{#if more}
-			<button type="button" class="btn more" disabled={loading} onclick={() => search(true)}>{t('banks.load_more')}</button>
+			<button type="button" class="btn more" disabled={loading} onclick={() => search(true)}>{t('banks.load_more_loaded', { count: list.length })}</button>
 		{/if}
 	{/if}
 </section>
@@ -207,6 +245,35 @@
 		gap: var(--space-sm) var(--space-md);
 		align-items: end;
 		margin-bottom: var(--space-md);
+	}
+
+	.buttons {
+		grid-column: 1 / -1;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-sm) var(--space-md);
+	}
+
+	.buttons .push {
+		margin-left: auto;
+	}
+
+	/* Where the table fits its card, clip (unlike auto) does not turn the wrapper into the scroll
+	   container, so the column headers stay under the sticky top bar while the long table scrolls.
+	   Narrower widths keep the default horizontal scroll so no column is ever cut off. */
+	@media (min-width: 1280px) {
+		.movements-card :global(.table-wrap) {
+			overflow-x: clip;
+		}
+	}
+
+	.movements-card :global(.table thead th) {
+		position: sticky;
+		top: var(--nav-height);
+		z-index: 2;
+		background: var(--surface);
 	}
 
 	.nowrap {
@@ -223,5 +290,100 @@
 
 	.push {
 		margin-left: auto;
+	}
+
+	.mobile-bar {
+		margin-bottom: var(--space-sm);
+	}
+
+	.toggle {
+		min-height: 44px;
+	}
+
+	.compact {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-sm);
+	}
+
+	.mv {
+		display: flex;
+		align-items: flex-start;
+		gap: 4px;
+		padding: 6px 12px 6px 0;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+	}
+
+	.mv-check {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 44px;
+		min-height: 44px;
+		margin-top: -4px;
+		cursor: pointer;
+	}
+
+	.mv-body {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.mv-top {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: var(--space-sm);
+		font-size: 13px;
+	}
+
+	.amount {
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+	}
+
+	.mv-desc {
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		font-size: 13.5px;
+		line-height: 1.3;
+	}
+
+	.mv-meta {
+		display: flex;
+		align-items: center;
+		gap: var(--space-sm);
+		font-size: 13px;
+	}
+
+	.bulk-bar {
+		position: sticky;
+		bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
+		z-index: 10;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: var(--space-sm);
+		margin-top: var(--space-sm);
+		padding: 10px 14px;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		box-shadow: var(--shadow-lg);
 	}
 </style>

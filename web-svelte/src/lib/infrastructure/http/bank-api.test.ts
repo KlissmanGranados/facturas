@@ -57,14 +57,14 @@ const movement = {
 
 describe('HttpApi bank accounts', () => {
 	it('lists, creates, updates and deletes accounts', async () => {
-		const dto = { id: 1, bank_code: '0134', bank_name: 'Banesco', alias: 'Main', account_mask: '0134****1', currency_code: 'VES' };
+		const dto = { id: 1, bank_code: '0134', bank_name: 'Banesco', alias: 'Main', account_mask: '0134****1', currency_code: 'VES', movement_count: 4 };
 		const list = fakeServer(200, [dto]);
 		expect(await list.api.listBankAccounts(2)).toEqual([
-			{ id: 1, bankCode: '0134', bankName: 'Banesco', alias: 'Main', accountMask: '0134****1', currencyCode: 'VES' }
+			{ id: 1, bankCode: '0134', bankName: 'Banesco', alias: 'Main', accountMask: '0134****1', currencyCode: 'VES', movementCount: 4 }
 		]);
 		expect(list.calls[0].url).toBe(`${BASE}/bank-accounts`);
 
-		const input = { id: null, bankCode: '0134', bankName: null, alias: ' Main ', accountMask: '', currencyCode: 'ves' };
+		const input = { id: null, bankCode: '0134', bankName: null, alias: ' Main ', accountMask: '', currencyCode: 'ves', movementCount: 0 };
 		const create = fakeServer(201, dto);
 		await create.api.createBankAccount(2, input);
 		expect(create.calls[0]).toMatchObject({ method: 'POST', url: `${BASE}/bank-accounts` });
@@ -140,13 +140,10 @@ describe('HttpApi statements', () => {
 		expect(done).toMatchObject({ id: 5, format: 'BDV_PDF', status: 'COMPLETED', rowsInserted: 2, rowsDuplicated: 1, uploadedAt: '2026-11-25T10:00:00Z' });
 	});
 
-	it('lists and deletes statements', async () => {
+	it('lists statements', async () => {
 		const list = fakeServer(200, []);
 		await list.api.listStatements(2, 1);
 		expect(list.calls[0].url).toBe(`${BASE}/bank-accounts/1/statements`);
-		const del = fakeServer(204, '');
-		await del.api.deleteStatement(2, 5);
-		expect(del.calls[0]).toMatchObject({ method: 'DELETE', url: `${BASE}/statements/5` });
 	});
 });
 
@@ -173,13 +170,6 @@ describe('HttpApi movements and links', () => {
 	it('keeps booked_on as the calendar date it came as', async () => {
 		const { api } = fakeServer(200, [{ ...movementDto, booked_on: '2026-01-01' }]);
 		expect((await api.listBankMovements(2, emptyMovementFilter()))[0].bookedOn).toBe('2026-01-01');
-	});
-
-	it('ignores and restores a movement', async () => {
-		const { calls, api } = fakeServer(200, { ...movementDto, reconciliation_status: 'IGNORED', linked_invoice_id: null });
-		const updated = await api.setBankMovementStatus(2, 7, 'IGNORED');
-		expect(calls[0]).toMatchObject({ method: 'PATCH', url: `${BASE}/bank-movements/7`, body: { status: 'IGNORED' } });
-		expect(updated.reconciliationStatus).toBe('IGNORED');
 	});
 
 	it('reads the links with their totals', async () => {

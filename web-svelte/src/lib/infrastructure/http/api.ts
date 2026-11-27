@@ -461,18 +461,9 @@ export class HttpApi implements Api {
 		return bank.toStatementImport(await this.json<bank.StatementImportDto>(response));
 	}
 
-	deleteStatement(accountId: number, statementId: number): Promise<void> {
-		return this.remove(routes.accountItem(accountId, routes.STATEMENTS, statementId));
-	}
-
 	async listBankMovements(accountId: number, filter: MovementFilter): Promise<BankMovement[]> {
 		const path = routes.account(accountId, routes.BANK_MOVEMENTS);
 		return (await this.get<bank.BankMovementDto[]>(path, bank.movementQuery(filter))).map(bank.toBankMovement);
-	}
-
-	async setBankMovementStatus(accountId: number, movementId: number, status: 'IGNORED' | 'UNMATCHED'): Promise<BankMovement> {
-		const path = routes.accountItem(accountId, routes.BANK_MOVEMENTS, movementId);
-		return bank.toBankMovement(await this.write<bank.BankMovementDto>('PATCH', path, { status }));
 	}
 
 	async listBankLinks(accountId: number, invoiceId: number): Promise<BankLinks> {

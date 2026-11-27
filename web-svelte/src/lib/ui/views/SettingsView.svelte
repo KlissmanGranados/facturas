@@ -1,11 +1,13 @@
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { LOCALES, money, PRESET_CURRENCIES, type ThemeMode } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
+	import type { IconName } from '#lib/ui/components/icon-paths';
 	import { currencyName, localeName } from '../labels';
 	import PageHeader from '../components/PageHeader.svelte';
 	import TextField from '../components/TextField.svelte';
+	import SaveBar from '../components/SaveBar.svelte';
 	import SecuritySection from './SecuritySection.svelte';
 	import MailSendersSection from './MailSendersSection.svelte';
 	import MailTemplatesSection from './MailTemplatesSection.svelte';
@@ -16,9 +18,9 @@
 	const SYMBOL_HINT = '$';
 	const DOCUMENT_HINT = 'J-12345678-9';
 	const PHONE_HINT = '0261-0000000';
-	const THEMES: [ThemeMode, string, string][] = [
-		['dark', icons.moon, 'settings.theme_dark'],
-		['light', icons.sun, 'settings.theme_light']
+	const THEMES: [ThemeMode, IconName, string][] = [
+		['dark', 'moon', 'settings.theme_dark'],
+		['light', 'sun', 'settings.theme_light']
 	];
 
 	const store = app();
@@ -48,20 +50,15 @@
 		store.settingsDraft.currencyCode = code;
 		store.settingsDraft.currencySymbol = symbol;
 	}
+	let barHeight = $state(0);
+	const showBar = $derived(store.canWrite && dirty);
 </script>
 
-<div class="page">
-	<PageHeader title={t('nav.settings')} subtitle={t('settings.subtitle')}>
-		{#snippet actions()}
-			{#if store.canWrite}
-				<button type="button" class="btn btn-primary" disabled={!dirty || busy} onclick={save}>{icons.save} {t('settings.save')}</button>
-				<button type="button" class="btn" disabled={!dirty} onclick={revert}>{t('settings.undo')}</button>
-			{/if}
-		{/snippet}
-	</PageHeader>
+<div class="page" class:with-save-bar={showBar} style:--save-bar-h="{barHeight}px">
+	<PageHeader title={t('nav.settings')} subtitle={t('settings.subtitle')} />
 
 	{#if !store.canWrite}
-		<section class="card read-only">{icons.readOnly} {t('settings.read_only', { name: store.account?.owner.displayName ?? '' })}</section>
+		<section class="card read-only"><Icon name="readOnly" /> {t('settings.read_only', { name: store.account?.owner.displayName ?? '' })}</section>
 	{/if}
 
 	<section class="card">
@@ -69,7 +66,7 @@
 		<p class="muted">{t('settings.theme_hint')}</p>
 		<div class="choices">
 			{#each THEMES as [mode, icon, key] (mode)}
-				<button type="button" class="choice" aria-pressed={store.ownSettings.theme === mode} onclick={() => store.setTheme(mode)}>{icon} {t(key)}</button>
+				<button type="button" class="choice" aria-pressed={store.ownSettings.theme === mode} onclick={() => store.setTheme(mode)}><Icon name={icon} /> {t(key)}</button>
 			{/each}
 		</div>
 	</section>
@@ -94,7 +91,7 @@
 		<section class="card">
 			<h2 class="section-title">{t('sheet.currency')}</h2>
 			<p class="muted">{t('settings.currency_hint')}</p>
-			<p class="muted note">{icons.info} {t('settings.currency_note')}</p>
+			<p class="muted note"><Icon name="info" /> {t('settings.currency_note')}</p>
 			<div class="choices">
 				{#each PRESET_CURRENCIES as [code, symbol] (code)}
 					<button
@@ -124,7 +121,7 @@
 					<TextField label={t('field.name')} bind:value={draft.issuerName} placeholder={t('settings.issuer_name_hint')} />
 					<TextField label={t('settings.issuer_document')} bind:value={draft.issuerDocument} placeholder={DOCUMENT_HINT} />
 				</div>
-				<TextField label={t('field.address')} bind:value={draft.issuerAddress} placeholder={t('settings.issuer_address_hint')} />
+				<TextField label={t('field.address')} bind:value={draft.issuerAddress} multiline rows={3} placeholder={t('settings.issuer_address_hint')} />
 				<div class="grid-2">
 					<TextField label={t('field.phone')} bind:value={draft.issuerPhone} placeholder={PHONE_HINT} />
 					<TextField label={t('field.email')} bind:value={draft.issuerEmail} placeholder={t('settings.issuer_email_hint')} />
@@ -134,7 +131,22 @@
 	</fieldset>
 </div>
 
+{#if showBar}
+	<SaveBar bind:height={barHeight} {busy} onsave={save} onundo={revert} />
+{/if}
+
 <style>
+	/* Room for the fixed save bar (24px offset on desktop; above the bottom nav on mobile) so the last field scrolls clear of it. */
+	.with-save-bar {
+		padding-bottom: calc(var(--save-bar-h) + 48px);
+	}
+
+	@media (max-width: 899px) {
+		.with-save-bar {
+			padding-bottom: calc(var(--save-bar-h) + var(--space-md));
+		}
+	}
+
 	p {
 		margin: 0 0 var(--space-sm);
 	}
