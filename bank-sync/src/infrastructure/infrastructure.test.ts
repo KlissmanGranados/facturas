@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { buildExporter } from '../composition.ts';
 import { loadConfig } from '../config.ts';
 import { pickAccountOption, toBanescoDate } from './banks/banesco/banesco-format.ts';
 import { BrowserProfiles } from './browser/browser-profiles.ts';
@@ -114,4 +115,16 @@ test('loadConfig applies defaults and requires Redis and a 32-byte payload key',
 	);
 	assert.throws(() => loadConfig({ REDIS_URL: REDIS, BANK_SYNC_PAYLOAD_KEY: KEY, MAX_BROWSERS: '0' }), /MAX_BROWSERS/);
 	assert.equal(loadConfig({ REDIS_URL: REDIS, BANK_SYNC_PAYLOAD_KEY: KEY, HEADLESS: 'false', PORT: '9000' }).port, 9000);
+});
+
+test('the composition root registers Banesco and BDV', () => {
+	const exporter = buildExporter({
+		profilesDir: tmpdir(),
+		maxBrowsers: 1,
+		stepTimeoutMs: 1_000,
+		exportTimeoutMs: 1_000,
+		headless: true,
+		log: () => undefined
+	});
+	assert.deepEqual(exporter.banks(), ['banesco', 'bdv']);
 });

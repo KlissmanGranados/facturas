@@ -6,13 +6,15 @@
 import type { StatementParser } from '../../../application/ports.ts';
 import { SyncError } from '../../../domain/errors.ts';
 import type { Movement } from '../../../domain/statement.ts';
+import { parseVesAmount } from '../shared/ves-amount.ts';
+
+export { parseVesAmount };
 
 export const BANESCO_FORMAT = 'BANESCO_TXT';
 
 const DATE_LENGTH = 10;
 /** Date, reference, at least one description word, amount, balance. */
 const MIN_TOKENS = 5;
-const FRACTION_DIGITS = 2;
 
 // Rust's `char::is_whitespace` (Unicode White_Space). JS `trim` differs
 // (it also strips the BOM), so the set is spelled out.
@@ -28,54 +30,6 @@ const splitWhitespace = (value: string): string[] => trim(value).split(WS_RUN).f
 const DIGITS = /^\d+$/;
 const DATE = /^(\d{1,2})\/(\d{1,2})\/(\d+)$/;
 
-/**
- * Cents of an amount written the Venezuelan way (`-1.234,56`, `+0,00`,
- * `1234,50`) or with a dot decimal (`0.00`). Exactly two decimals are
- * required, so `1.234` (a thousands group) is rejected as ambiguous.
- * Undefined when the text is not an amount. Values beyond 2^53 cents are
- * refused (the backend allows up to 2^63).
- */
-export function parseVesAmount(input: string): number | undefined {
-	const raw = trim(input);
-	if (raw === '') {
-		return undefined;
-	}
-	let negative = false;
-	let unsigned = raw;
-	if (raw[0] === '-') {
-		negative = true;
-		unsigned = raw.slice(1);
-	} else if (raw[0] === '+') {
-		unsigned = raw.slice(1);
-	}
-	let integer: string;
-	let fraction: string;
-	const comma = unsigned.lastIndexOf(',');
-	if (comma >= 0) {
-		integer = unsigned.slice(0, comma);
-		fraction = unsigned.slice(comma + 1);
-	} else {
-		const dot = unsigned.lastIndexOf('.');
-		if (dot < 0 || unsigned.slice(0, dot).includes('.')) {
-			return undefined;
-		}
-		integer = unsigned.slice(0, dot);
-		fraction = unsigned.slice(dot + 1);
-	}
-	if (fraction.length !== FRACTION_DIGITS || !DIGITS.test(fraction)) {
-		return undefined;
-	}
-	const [first, ...rest] = integer.split('.');
-	const groupedOk = rest.every((group) => group.length === 3) && (rest.length === 0 || (first.length >= 1 && first.length <= 3));
-	if (!groupedOk || ![first, ...rest].every((group) => DIGITS.test(group))) {
-		return undefined;
-	}
-	const cents = Number([first, ...rest].join('') + fraction);
-	if (!Number.isSafeInteger(cents)) {
-		return undefined;
-	}
-	return negative ? 0 - cents || 0 : cents;
-}
 
 /** A calendar date as `d/m/Y` (chrono's `%d/%m/%Y`), or undefined. */
 function parseDate(token: string): string | undefined {

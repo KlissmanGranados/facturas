@@ -5,6 +5,8 @@ import { ExportMovements } from './application/export-movements.ts';
 import type { KeyedLock } from './application/ports.ts';
 import { BanescoGateway } from './infrastructure/banks/banesco/banesco-gateway.ts';
 import { BanescoTxtParser } from './infrastructure/banks/banesco/banesco-parser.ts';
+import { BdvGateway } from './infrastructure/banks/bdv/bdv-gateway.ts';
+import { BdvOnlineParser } from './infrastructure/banks/bdv/bdv-parser.ts';
 import { BrowserProfiles } from './infrastructure/browser/browser-profiles.ts';
 import { InMemoryKeyedLock, InMemorySlotPool } from './infrastructure/locking/in-memory.ts';
 
@@ -27,9 +29,15 @@ export function buildExporter(options: CompositionOptions): ExportMovements {
 			headless: options.headless,
 			stepTimeoutMs: options.stepTimeoutMs,
 			log: (message) => options.log(`[banesco] ${message}`)
+		}),
+		new BdvGateway({
+			profiles,
+			headless: options.headless,
+			stepTimeoutMs: options.stepTimeoutMs,
+			log: (message) => options.log(`[bdv] ${message}`)
 		})
 	];
-	const parsers = [new BanescoTxtParser()];
+	const parsers = [new BanescoTxtParser(), new BdvOnlineParser()];
 	return new ExportMovements(
 		gateways,
 		parsers,

@@ -46,11 +46,14 @@ Summary:
 - C6: the Banesco parser (`src/infrastructure/banks/banesco/banesco-parser.ts`)
   is a port of the backend's `BanescoTxtParser` and `parse_ves_amount`; the
   same cases are tested in `banesco-parser.test.ts`. An empty file yields
-  `movements: []`.
+  `movements: []`. BDV has no bank file: its gateway serializes the
+  last-movements table as TSV (format `BDV_ONLINE`, see below) and
+  `bdv-parser.ts` reads it; the backend has no parser for that format and
+  only re-validates the rows.
 
 ### `GET /health`
 
-No auth. `200 {"status":"ok","banks":["banesco"]}` when Redis answers and the
+No auth. `200 {"status":"ok","banks":["banesco","bdv"]}` when Redis answers and the
 consumer loop is alive, `503 {"status":"unavailable",...}` otherwise. It is
 the only HTTP route; Docker's `HEALTHCHECK` uses it.
 
@@ -101,6 +104,8 @@ src/
     process-job.ts   use case: one job message end to end, with the C4 idempotency
   infrastructure/
     banks/banesco/   BanescoGateway (Playwright), BanescoTxtParser, pure format helpers
+    banks/bdv/       BdvGateway (Playwright), BdvOnlineParser, pure format helpers
+    banks/shared/    parseVesAmount (port of the backend's parse_ves_amount)
     browser/         persistent profile per bank user (hashed, no usernames on disk)
     crypto/          AES-256-GCM payload cipher
     locking/         in-memory lock (tests, CLI) and Redis lock (shared by replicas)
@@ -137,6 +142,41 @@ Export: `MovimientosCuenta.aspx` (range query) → `Exportar.aspx` with the
 predefined format → `.txt`, decoded like the backend does (UTF-8 without BOM,
 Latin-1 fallback) and parsed. Up to 3000 movements per export.
 
+### BDV map (job `bank: "bdv"`)
+
+BDVenlínea (`https://bdvenlinea.banvenez.com`) is an Angular Material SPA
+whose API payloads are encrypted in the browser, so the gateway reads the DOM.
+
+1. `input[formcontrolname=username]` + "Entrar", then the dialog "Introduce
+   tu contraseña": `input[formcontrolname=password]` + "Continuar" →
+   `/main/posicionconsolidada`. No security questions were asked from a new
+   device; an unmapped step fails with `BANK_UNAVAILABLE` and the page's
+   control names. The password dialog sometimes stays open over the home page;
+   the gateway reloads it.
+2. In `table.table-saldo-cuenta` the row whose masked account (`0102***8348`)
+   ends with `accountSuffix`; its `subject` icon opens "Consulta de
+   movimientos" (`app-modal-movimientos-cuentas`).
+3. 50 rows per page, every page read (`.cdk-column-fecha`, `-referencia`,
+   `-descripcion`, `-indicador`, `-importe`, `-saldo`); the row count must
+   match the paginator total.
+
+The bank only offers the **last movements** (no date range), so `from`/`to`
+do not narrow the query: every listed row is sent and the backend's
+fingerprints (date, reference, amount, balance) drop what an earlier sync
+stored. Movements older than what the bank lists cannot be synced this way;
+a monthly PDF upload (`BDV_PDF`) covers those.
+
+`rawText` is TSV: the header `Fecha, Referencia, Descripción, Débito / Crédito,
+Monto, Saldo`, then one line per row as displayed (newest first). The parser
+returns rows oldest first and fails with `PARSE_FAILED` on a row whose sign
+contradicts DEBITO/CREDITO.
+
+**Third-party script.** As of 2026-11-27 the site's `index.html` loads
+`/assets/bdv81mjs-red.js`, an obfuscated loader that injects a script from an
+unrelated `netlify.app` host, a pattern typical of credential skimmers. The
+gateway blocks every request outside `*.banvenez.com` / `*.banvenez.com.ve`,
+that asset explicitly, and service workers (whose requests routes cannot see).
+
 ## Development
 
 ```bash
@@ -166,4 +206,5 @@ secrets, prints the parsed `succeeded` / `failed` JSON into the file):
 
 ```bash
 scripts/try-banesco.sh 4508 2026-11-01 2026-11-27 /path/outside/repo/out.json
+scripts/try-bdv.sh 8348 /path/outside/repo/out.json
 ```
