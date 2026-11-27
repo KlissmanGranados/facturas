@@ -72,6 +72,5 @@ pub const BANK_ACCOUNT: &str = "/accounts/{account_id}/bank-accounts/{id}";
 pub const BANK_ACCOUNT_STATEMENTS: &str = "/accounts/{account_id}/bank-accounts/{id}/statements";
 pub const STATEMENT: &str = "/accounts/{account_id}/statements/{id}";
 pub const BANK_MOVEMENTS: &str = "/accounts/{account_id}/bank-movements";
-pub const BANK_MOVEMENT: &str = "/accounts/{account_id}/bank-movements/{id}";
 pub const INVOICE_BANK_LINKS: &str = "/accounts/{account_id}/invoices/{id}/bank-links";
 pub const INVOICE_BANK_LINK: &str = "/accounts/{account_id}/invoices/{id}/bank-links/{movement_id}";

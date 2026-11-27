@@ -100,20 +100,6 @@ impl StatementImportService {
             .ok_or(Failure::new(ErrorCode::StatementNotFound))
     }
 
-    /// Deletes the import with its movements; blocked while any is reconciled.
-    pub async fn delete(&self, actor: &User, account_id: i64, id: i64) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
-        let deleted = self
-            .statements
-            .delete_import(account_id, id)
-            .await?
-            .ok_or(Failure::new(ErrorCode::StatementNotFound))?;
-        if let Some(key) = deleted.storage_key {
-            self.discard_file(&key).await;
-        }
-        Ok(())
-    }
-
     pub async fn import(
         &self,
         actor: &User,

@@ -31,6 +31,8 @@ pub struct BankAccount {
     pub alias: String,
     pub account_mask: String,
     pub currency_code: String,
+    /// Movements imported into the account; any makes it undeletable.
+    pub movement_count: i64,
     pub created_at: DateTime<Utc>,
 }
 

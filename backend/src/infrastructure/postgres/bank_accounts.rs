@@ -18,6 +18,14 @@ impl PgBankAccountRepository {
     }
 }
 
+/// Account columns plus the number of movements, counted per row.
+macro_rules! account_columns {
+    () => {
+        "a.id, a.bank_code, a.alias, a.account_mask, a.currency_code, a.created_at, \
+         (SELECT count(*) FROM bank_movements m WHERE m.bank_account_id = a.id) AS movement_count"
+    };
+}
+
 fn map_account(row: &PgRow) -> DomainResult<BankAccount> {
     Ok(BankAccount {
         id: row.try_get("id").map_err(failure)?,
@@ -25,6 +33,7 @@ fn map_account(row: &PgRow) -> DomainResult<BankAccount> {
         alias: row.try_get("alias").map_err(failure)?,
         account_mask: row.try_get("account_mask").map_err(failure)?,
         currency_code: row.try_get("currency_code").map_err(failure)?,
+        movement_count: row.try_get("movement_count").map_err(failure)?,
         created_at: row.try_get("created_at").map_err(failure)?,
     })
 }
@@ -32,10 +41,11 @@ fn map_account(row: &PgRow) -> DomainResult<BankAccount> {
 #[async_trait]
 impl BankAccountRepository for PgBankAccountRepository {
     async fn list(&self, owner_id: i64) -> DomainResult<Vec<BankAccount>> {
-        let rows = sqlx::query(
-            "SELECT id, bank_code, alias, account_mask, currency_code, created_at \
-             FROM bank_accounts WHERE owner_id = $1 ORDER BY lower(alias), id",
-        )
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            account_columns!(),
+            " FROM bank_accounts a WHERE a.owner_id = $1 ORDER BY lower(a.alias), a.id"
+        ))
         .bind(owner_id)
         .fetch_all(&self.pool)
         .await
@@ -44,10 +54,11 @@ impl BankAccountRepository for PgBankAccountRepository {
     }
 
     async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankAccount>> {
-        let row = sqlx::query(
-            "SELECT id, bank_code, alias, account_mask, currency_code, created_at \
-             FROM bank_accounts WHERE owner_id = $1 AND id = $2",
-        )
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            account_columns!(),
+            " FROM bank_accounts a WHERE a.owner_id = $1 AND a.id = $2"
+        ))
         .bind(owner_id)
         .bind(id)
         .fetch_optional(&self.pool)
@@ -60,7 +71,8 @@ impl BankAccountRepository for PgBankAccountRepository {
         let row = sqlx::query(
             "INSERT INTO bank_accounts (owner_id, bank_code, alias, account_mask, currency_code) \
              VALUES ($1, $2, $3, $4, $5) \
-             RETURNING id, bank_code, alias, account_mask, currency_code, created_at",
+             RETURNING id, bank_code, alias, account_mask, currency_code, created_at, \
+             0::bigint AS movement_count",
         )
         .bind(owner_id)
         .bind(&draft.bank_code)
@@ -80,9 +92,10 @@ impl BankAccountRepository for PgBankAccountRepository {
         draft: &BankAccountDraft,
     ) -> DomainResult<Option<BankAccount>> {
         let row = sqlx::query(
-            "UPDATE bank_accounts SET bank_code = $3, alias = $4, account_mask = $5, currency_code = $6 \
-             WHERE owner_id = $1 AND id = $2 \
-             RETURNING id, bank_code, alias, account_mask, currency_code, created_at",
+            "UPDATE bank_accounts a SET bank_code = $3, alias = $4, account_mask = $5, currency_code = $6 \
+             WHERE a.owner_id = $1 AND a.id = $2 \
+             RETURNING a.id, a.bank_code, a.alias, a.account_mask, a.currency_code, a.created_at, \
+             (SELECT count(*) FROM bank_movements m WHERE m.bank_account_id = a.id) AS movement_count",
         )
         .bind(owner_id)
         .bind(id)

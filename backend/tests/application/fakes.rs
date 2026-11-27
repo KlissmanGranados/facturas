@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
-use facturas_backend::application::ports::DeletedImport;
 use facturas_backend::application::ports::{
     ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
     BackupRepository, BankAccountRepository, ClientRepository, Clock, EmailCodeRepository,
@@ -44,7 +43,7 @@ use facturas_backend::domain::recurring::{NewRun, RecurringDraft, RecurringInvoi
 use facturas_backend::domain::settings::Settings;
 use facturas_backend::domain::smtp::{MailSender, StoredAccountSmtp, StoredMailSender};
 use facturas_backend::domain::statement::{
-    BankMovement, MovementFilter, NewImport, NewMovement, ReconciliationStatus, StatementImport,
+    BankMovement, MovementFilter, NewImport, NewMovement, StatementImport,
 };
 use facturas_backend::domain::tax::{Tax, TaxDraft};
 use facturas_backend::domain::user::{Role, User, UserSummary};
@@ -496,10 +495,6 @@ impl StatementRepository for NoBank {
         Ok(None)
     }
 
-    async fn delete_import(&self, _owner_id: i64, _id: i64) -> DomainResult<Option<DeletedImport>> {
-        Ok(None)
-    }
-
     async fn list_movements(
         &self,
         _owner_id: i64,
@@ -509,15 +504,6 @@ impl StatementRepository for NoBank {
     }
 
     async fn find_movement(&self, _owner_id: i64, _id: i64) -> DomainResult<Option<BankMovement>> {
-        Ok(None)
-    }
-
-    async fn set_movement_status(
-        &self,
-        _owner_id: i64,
-        _id: i64,
-        _status: ReconciliationStatus,
-    ) -> DomainResult<Option<BankMovement>> {
         Ok(None)
     }
 }

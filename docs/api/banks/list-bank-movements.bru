@@ -21,7 +21,7 @@ auth:bearer {
 docs {
   Bank movements of the account, newest first. Owner or reader. Every filter is optional and they combine with AND.
 
-  - `status`: `UNMATCHED`, `MATCHED` or `IGNORED` (`422 bank_movement.status_invalid`).
+  - `status`: `UNMATCHED` or `MATCHED` (`422 bank_movement.status_invalid`).
   - `direction`: `credit` (amount >= 0) or `debit` (amount < 0) (`422 bank_movement.direction_invalid`).
   - `q`: a reference prefix, a reference suffix (the last digits), or a piece of the description (case-insensitive). `%` and `_` are literal.
   - `amount`: a decimal such as `92072.43`, `92.072,43` or `100`. Without a sign it matches credits and debits of that absolute value; with a sign (`-54`) it matches exactly (`422 bank_movement.amount_invalid`). `amount_cents`: the exact signed amount in cents.

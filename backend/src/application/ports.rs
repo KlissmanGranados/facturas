@@ -25,7 +25,7 @@ use crate::domain::smtp::{
     AccountSmtp, MailSender, OauthStatus, StoredAccountSmtp, StoredMailSender,
 };
 use crate::domain::statement::{
-    BankMovement, MovementFilter, NewImport, NewMovement, ReconciliationStatus, StatementImport,
+    BankMovement, MovementFilter, NewImport, NewMovement, StatementImport,
 };
 use crate::domain::tax::{Tax, TaxDraft};
 use crate::domain::user::{Role, User, UserSummary};
@@ -1130,12 +1130,6 @@ pub trait BankAccountRepository: Send + Sync {
     async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<bool>;
 }
 
-/// What deleting a statement left behind for the caller to clean up.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DeletedImport {
-    pub storage_key: Option<String>,
-}
-
 #[async_trait]
 pub trait StatementRepository: Send + Sync {
     /// Whether a completed import of these exact bytes exists for the account.
@@ -1174,23 +1168,12 @@ pub trait StatementRepository: Send + Sync {
         bank_account_id: i64,
     ) -> DomainResult<Vec<StatementImport>>;
     async fn find_import(&self, owner_id: i64, id: i64) -> DomainResult<Option<StatementImport>>;
-    /// Deletes the import and its movements; fails with
-    /// `statement.has_matched_movements` when any movement is reconciled.
-    async fn delete_import(&self, owner_id: i64, id: i64) -> DomainResult<Option<DeletedImport>>;
     async fn list_movements(
         &self,
         owner_id: i64,
         filter: &MovementFilter,
     ) -> DomainResult<Vec<BankMovement>>;
     async fn find_movement(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankMovement>>;
-    /// Moves an UNMATCHED or IGNORED movement between those two states;
-    /// `None` when it does not exist or is MATCHED.
-    async fn set_movement_status(
-        &self,
-        owner_id: i64,
-        id: i64,
-        status: ReconciliationStatus,
-    ) -> DomainResult<Option<BankMovement>>;
 }
 
 /// The rules a link must pass, evaluated by the repository under row locks.

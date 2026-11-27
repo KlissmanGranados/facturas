@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
-use crate::application::ports::{DeletedImport, StatementRepository};
-use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
+use crate::application::ports::StatementRepository;
+use crate::domain::error::{DomainResult, Failure};
 use crate::domain::statement::{
     AmountMatch, BankMovement, ImportStatus, MovementDirection, MovementFilter, NewImport,
     NewMovement, ReconciliationStatus, StatementFormat, StatementImport,
@@ -300,47 +300,6 @@ impl StatementRepository for PgStatementRepository {
         row.as_ref().map(map_import).transpose()
     }
 
-    async fn delete_import(&self, owner_id: i64, id: i64) -> DomainResult<Option<DeletedImport>> {
-        let mut tx = self.pool.begin().await.map_err(failure)?;
-        let found = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT storage_key FROM statement_imports WHERE owner_id = $1 AND id = $2 FOR UPDATE",
-        )
-        .bind(owner_id)
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(failure)?;
-        let Some(storage_key) = found else {
-            return Ok(None);
-        };
-        // Locked so a reconciliation cannot slip in between the check and the delete.
-        let statuses = sqlx::query_scalar::<_, String>(
-            "SELECT reconciliation_status FROM bank_movements \
-             WHERE owner_id = $1 AND import_id = $2 FOR UPDATE",
-        )
-        .bind(owner_id)
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(failure)?;
-        let matched = statuses
-            .iter()
-            .filter(|status| status.as_str() == ReconciliationStatus::Matched.as_str())
-            .count();
-        if matched > 0 {
-            return Err(Failure::new(ErrorCode::StatementHasMatchedMovements)
-                .with(ErrorParam::Count, matched));
-        }
-        sqlx::query("DELETE FROM statement_imports WHERE owner_id = $1 AND id = $2")
-            .bind(owner_id)
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(failure)?;
-        tx.commit().await.map_err(failure)?;
-        Ok(Some(DeletedImport { storage_key }))
-    }
-
     async fn list_movements(
         &self,
         owner_id: i64,
@@ -397,26 +356,6 @@ impl StatementRepository for PgStatementRepository {
         ))
         .bind(owner_id)
         .bind(id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(failure)?;
-        row.as_ref().map(map_movement).transpose()
-    }
-
-    async fn set_movement_status(
-        &self,
-        owner_id: i64,
-        id: i64,
-        status: ReconciliationStatus,
-    ) -> DomainResult<Option<BankMovement>> {
-        let row = sqlx::query(concat!(
-            "UPDATE bank_movements SET reconciliation_status = $3 \
-             WHERE owner_id = $1 AND id = $2 AND reconciliation_status <> 'MATCHED' RETURNING ",
-            movement_columns!()
-        ))
-        .bind(owner_id)
-        .bind(id)
-        .bind(status.as_str())
         .fetch_optional(&self.pool)
         .await
         .map_err(failure)?;

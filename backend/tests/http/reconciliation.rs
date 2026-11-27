@@ -272,7 +272,7 @@ async fn a_matching_movement_is_linked_and_reported_everywhere() {
 }
 
 #[tokio::test]
-async fn the_rules_reject_wrong_direction_state_and_double_use() {
+async fn the_rules_reject_wrong_direction_and_double_use() {
     let Some(app) = app().await else { return };
     let mut owner = owner(&app, "rules").await;
     let issued = invoice(&app, &owner, "F-1", 1000.0).await;
@@ -294,22 +294,6 @@ async fn the_rules_reject_wrong_direction_state_and_double_use() {
     assert_eq!(wrong.code(), "reconciliation.direction_mismatch");
     let ok = link(&app, &owner, received, debit, false, false).await;
     assert_eq!(ok.status, StatusCode::CREATED, "{:?}", ok.json());
-
-    // An ignored movement is not available.
-    let ignored = movement(&app, &mut owner, 100_000).await;
-    let patched = app
-        .send(
-            Method::PATCH,
-            &format!("/accounts/{}/bank-movements/{ignored}", owner.id),
-            Some(&owner.token),
-            None,
-            Some(json!({ "status": "IGNORED" })),
-        )
-        .await;
-    assert_eq!(patched.status, StatusCode::OK);
-    let reply = link(&app, &owner, issued, ignored, true, false).await;
-    assert_eq!(reply.status, StatusCode::CONFLICT);
-    assert_eq!(reply.code(), "reconciliation.movement_not_available");
 
     // A movement is used once: by the same or by another invoice.
     assert_eq!(
@@ -579,20 +563,12 @@ async fn an_invoice_with_links_cannot_be_annulled_but_the_other_transitions_stil
 }
 
 #[tokio::test]
-async fn deleting_an_invoice_frees_its_movements_and_a_statement_with_links_stays() {
+async fn deleting_an_invoice_frees_its_movements() {
     let Some(app) = app().await else { return };
     let mut owner = owner(&app, "delete").await;
     let invoice = invoice(&app, &owner, "F-1", 1000.0).await;
     let id = movement(&app, &mut owner, 100_000).await;
     link(&app, &owner, invoice, id, false, false).await;
-
-    // The statement of a reconciled movement cannot be deleted.
-    let statement = format!("/accounts/{}/statements/{}", owner.id, owner.import_id);
-    let blocked = app
-        .send(Method::DELETE, &statement, Some(&owner.token), None, None)
-        .await;
-    assert_eq!(blocked.status, StatusCode::CONFLICT);
-    assert_eq!(blocked.code(), "statement.has_matched_movements");
 
     let deleted = app
         .send(
@@ -613,12 +589,6 @@ async fn deleting_an_invoice_frees_its_movements_and_a_statement_with_links_stay
     let row = movement_row(&app, &owner, id).await;
     assert_eq!(row["reconciliation_status"], "UNMATCHED");
     assert_eq!(row["linked_invoice_id"], Value::Null);
-
-    // With nothing reconciled the statement goes.
-    let gone = app
-        .send(Method::DELETE, &statement, Some(&owner.token), None, None)
-        .await;
-    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{:?}", gone.json());
 }
 
 #[tokio::test]

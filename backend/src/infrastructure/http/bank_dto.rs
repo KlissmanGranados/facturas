@@ -26,6 +26,7 @@ pub struct BankAccountDto {
     pub alias: String,
     pub account_mask: String,
     pub currency_code: String,
+    pub movement_count: i64,
     pub created_at: String,
 }
 
@@ -38,6 +39,7 @@ impl From<BankAccount> for BankAccountDto {
             alias: account.alias,
             account_mask: account.account_mask,
             currency_code: account.currency_code,
+            movement_count: account.movement_count,
             created_at: timestamp(account.created_at),
         }
     }
@@ -274,12 +276,6 @@ impl From<MovementQuery> for MovementFilterInput {
             offset: query.offset,
         }
     }
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct MovementStatusRequest {
-    pub status: String,
 }
 
 #[derive(Deserialize)]

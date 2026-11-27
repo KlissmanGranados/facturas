@@ -7,7 +7,7 @@ use axum::http::header::{
 };
 use axum::http::{HeaderValue, Method};
 use axum::middleware::from_fn_with_state;
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{delete, get, post, put};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
@@ -21,8 +21,8 @@ use super::handlers::{
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENT_SEND_BY_EMAIL, ATTACHMENTS, BACKUP,
     BACKUP_DOWNLOAD, BACKUPS, BACKUPS_SETTINGS, BANK_ACCOUNT, BANK_ACCOUNT_STATEMENTS,
-    BANK_ACCOUNTS, BANK_MOVEMENT, BANK_MOVEMENTS, CLIENT, CLIENTS, EXCHANGE_RATE_SUGGESTION,
-    EXPORT, EXPORT_DOWNLOAD, EXPORTS, HEALTH, INVOICE, INVOICE_BANK_LINK, INVOICE_BANK_LINKS,
+    BANK_ACCOUNTS, BANK_MOVEMENTS, CLIENT, CLIENTS, EXCHANGE_RATE_SUGGESTION, EXPORT,
+    EXPORT_DOWNLOAD, EXPORTS, HEALTH, INVOICE, INVOICE_BANK_LINK, INVOICE_BANK_LINKS,
     INVOICE_EMAIL, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS, INVOICES,
     INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, MAIL_SENDER,
     MAIL_SENDER_DEFAULT, MAIL_SENDER_MICROSOFT, MAIL_SENDER_MICROSOFT_CONNECT,
@@ -192,17 +192,13 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
                 .put(banks::update_account)
                 .delete(banks::delete_account),
         )
-        .route(
-            STATEMENT,
-            get(banks::get_statement).delete(banks::delete_statement),
-        )
+        .route(STATEMENT, get(banks::get_statement))
         .route(
             INVOICE_BANK_LINKS,
             get(banks::list_links).post(banks::link_movement),
         )
         .route(INVOICE_BANK_LINK, delete(banks::unlink_movement))
         .route(BANK_MOVEMENTS, get(banks::list_movements))
-        .route(BANK_MOVEMENT, patch(banks::set_movement_status))
         .merge(
             Router::new()
                 .route(

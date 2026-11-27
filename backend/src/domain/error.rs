@@ -111,11 +111,8 @@ pub enum ErrorCode {
     BankMovementNotFound,
     BankAccountInUse,
     StatementAlreadyImported,
-    StatementHasMatchedMovements,
-    BankMovementMatched,
     ReconciliationInvoiceAnnulled,
     ReconciliationDirectionMismatch,
-    ReconciliationMovementNotAvailable,
     ReconciliationMovementAlreadyLinked,
     ReconciliationAmountMismatch,
     ReconciliationCurrencyMismatch,
@@ -291,11 +288,8 @@ impl ErrorCode {
             Self::BankMovementNotFound => "bank_movement.not_found",
             Self::BankAccountInUse => "bank_account.in_use",
             Self::StatementAlreadyImported => "statement.already_imported",
-            Self::StatementHasMatchedMovements => "statement.has_matched_movements",
-            Self::BankMovementMatched => "bank_movement.matched",
             Self::ReconciliationInvoiceAnnulled => "reconciliation.invoice_annulled",
             Self::ReconciliationDirectionMismatch => "reconciliation.direction_mismatch",
-            Self::ReconciliationMovementNotAvailable => "reconciliation.movement_not_available",
             Self::ReconciliationMovementAlreadyLinked => "reconciliation.movement_already_linked",
             Self::ReconciliationAmountMismatch => "reconciliation.amount_mismatch",
             Self::ReconciliationCurrencyMismatch => "reconciliation.currency_mismatch",
@@ -431,10 +425,7 @@ impl ErrorCode {
             | Self::MfaSetupRequired
             | Self::BankAccountInUse
             | Self::StatementAlreadyImported
-            | Self::StatementHasMatchedMovements
-            | Self::BankMovementMatched
             | Self::ReconciliationInvoiceAnnulled
-            | Self::ReconciliationMovementNotAvailable
             | Self::ReconciliationMovementAlreadyLinked
             | Self::ReconciliationInvoiceHasLinks
             | Self::MailSenderInUse

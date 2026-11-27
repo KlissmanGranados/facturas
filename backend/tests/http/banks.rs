@@ -1,6 +1,8 @@
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use facturas_backend::infrastructure::postgres::{MIGRATOR, connect};
+
 use crate::support::{FAKE_PDF_MAGIC, MAX_UPLOAD_BYTES, Reply, TestApp, app};
 
 const BANESCO: &[u8] = include_bytes!("../fixtures/statements/banesco_synthetic.txt");
@@ -539,6 +541,7 @@ async fn movements_filter_by_every_documented_criterion() {
 
     for (query, code) in [
         ("?status=nope", "bank_movement.status_invalid"),
+        ("?status=IGNORED", "bank_movement.status_invalid"),
         ("?direction=sideways", "bank_movement.direction_invalid"),
         ("?amount=abc", "bank_movement.amount_invalid"),
         ("?from=01/09/2026", "bank_movement.date_invalid"),
@@ -559,10 +562,9 @@ async fn movements_filter_by_every_documented_criterion() {
 }
 
 #[tokio::test]
-async fn movements_can_be_ignored_restored_and_deleted_with_their_statement() {
+async fn imports_cannot_be_deleted_and_movements_cannot_be_ignored() {
     let Some(app) = app().await else { return };
     let owner = owner(&app, "lifecycle").await;
-    let reader = grant_reader(&app, &owner, "lreader").await;
     let account = bank_account(&app, &owner, "0134", "Main").await;
     let import = upload(&app, &owner, account, "", "a.txt", BANESCO)
         .await
@@ -570,89 +572,9 @@ async fn movements_can_be_ignored_restored_and_deleted_with_their_statement() {
     let import_id = import["id"].as_i64().unwrap();
     let rows = movements(&app, &owner, "").await;
     let id = rows[0]["id"].as_i64().unwrap();
-    let path = format!("/accounts/{}/bank-movements/{id}", owner.id);
 
-    let ignored = app
-        .send(
-            Method::PATCH,
-            &path,
-            Some(&owner.token),
-            None,
-            Some(json!({ "status": "IGNORED" })),
-        )
-        .await;
-    assert_eq!(ignored.status, StatusCode::OK, "{:?}", ignored.json());
-    assert_eq!(ignored.json()["reconciliation_status"], "IGNORED");
-    assert_eq!(movements(&app, &owner, "?status=IGNORED").await.len(), 1);
-    let restored = app
-        .send(
-            Method::PATCH,
-            &path,
-            Some(&owner.token),
-            None,
-            Some(json!({ "status": "UNMATCHED" })),
-        )
-        .await;
-    assert_eq!(restored.json()["reconciliation_status"], "UNMATCHED");
-
-    for status in ["MATCHED", "nope", ""] {
-        let rejected = app
-            .send(
-                Method::PATCH,
-                &path,
-                Some(&owner.token),
-                None,
-                Some(json!({ "status": status })),
-            )
-            .await;
-        assert_eq!(
-            rejected.status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{status}"
-        );
-        assert_eq!(rejected.code(), "bank_movement.status_invalid");
-    }
-    let read_only = app
-        .send(
-            Method::PATCH,
-            &path,
-            Some(&reader),
-            None,
-            Some(json!({ "status": "IGNORED" })),
-        )
-        .await;
-    assert_eq!(read_only.status, StatusCode::FORBIDDEN);
-    let missing = app
-        .send(
-            Method::PATCH,
-            &format!("/accounts/{}/bank-movements/999999999", owner.id),
-            Some(&owner.token),
-            None,
-            Some(json!({ "status": "IGNORED" })),
-        )
-        .await;
-    assert_eq!(missing.status, StatusCode::NOT_FOUND);
-    assert_eq!(missing.code(), "bank_movement.not_found");
-
-    // A reconciled movement can neither change state nor lose its statement.
-    sqlx::query("UPDATE bank_movements SET reconciliation_status = 'MATCHED' WHERE id = $1")
-        .bind(id)
-        .execute(&app.pool)
-        .await
-        .unwrap();
-    let matched = app
-        .send(
-            Method::PATCH,
-            &path,
-            Some(&owner.token),
-            None,
-            Some(json!({ "status": "IGNORED" })),
-        )
-        .await;
-    assert_eq!(matched.status, StatusCode::CONFLICT);
-    assert_eq!(matched.code(), "bank_movement.matched");
     let statement_path = format!("/accounts/{}/statements/{import_id}", owner.id);
-    let blocked = app
+    let delete = app
         .send(
             Method::DELETE,
             &statement_path,
@@ -660,48 +582,93 @@ async fn movements_can_be_ignored_restored_and_deleted_with_their_statement() {
             None,
             None,
         )
+        .await;
+    assert_eq!(delete.status, StatusCode::METHOD_NOT_ALLOWED);
+    let fetched = app
+        .send(Method::GET, &statement_path, Some(&owner.token), None, None)
+        .await;
+    assert_eq!(fetched.status, StatusCode::OK);
+
+    let movement_path = format!("/accounts/{}/bank-movements/{id}", owner.id);
+    let patch = app
+        .send(
+            Method::PATCH,
+            &movement_path,
+            Some(&owner.token),
+            None,
+            Some(json!({ "status": "IGNORED" })),
+        )
+        .await;
+    assert_eq!(patch.status, StatusCode::NOT_FOUND);
+
+    assert_eq!(count(&app, "bank_movements", owner.id).await, 5);
+    assert_eq!(count(&app, "statement_imports", owner.id).await, 1);
+    assert_eq!(app.stored_files(), 1);
+    let rows = movements(&app, &owner, "").await;
+    assert!(
+        rows.iter()
+            .all(|row| row["reconciliation_status"] == "UNMATCHED")
+    );
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn bank_accounts_report_their_movement_count_and_stay_locked_with_movements() {
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "counter").await;
+    let account = bank_account(&app, &owner, "0134", "Main").await;
+    let empty = bank_account(&app, &owner, "0102", "Empty").await;
+    let list_path = format!("/accounts/{}/bank-accounts", owner.id);
+    let get_path = format!("{list_path}/{account}");
+    let counts = |rows: Value| -> Vec<(i64, i64)> {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["id"].as_i64().unwrap(),
+                    row["movement_count"].as_i64().unwrap(),
+                )
+            })
+            .collect()
+    };
+
+    let listed = app
+        .send(Method::GET, &list_path, Some(&owner.token), None, None)
+        .await;
+    assert_eq!(counts(listed.json()), vec![(empty, 0), (account, 0)]);
+    let fetched = app
+        .send(Method::GET, &get_path, Some(&owner.token), None, None)
+        .await;
+    assert_eq!(fetched.json()["movement_count"], 0);
+
+    let imported = upload(&app, &owner, account, "", "a.txt", BANESCO).await;
+    assert_eq!(imported.status, StatusCode::CREATED);
+    let listed = app
+        .send(Method::GET, &list_path, Some(&owner.token), None, None)
+        .await;
+    assert_eq!(counts(listed.json()), vec![(empty, 0), (account, 5)]);
+    let fetched = app
+        .send(Method::GET, &get_path, Some(&owner.token), None, None)
+        .await;
+    assert_eq!(fetched.json()["movement_count"], 5);
+
+    let blocked = app
+        .send(Method::DELETE, &get_path, Some(&owner.token), None, None)
         .await;
     assert_eq!(blocked.status, StatusCode::CONFLICT);
-    assert_eq!(blocked.code(), "statement.has_matched_movements");
+    assert_eq!(blocked.code(), "bank_account.in_use");
     assert_eq!(count(&app, "bank_movements", owner.id).await, 5);
-    assert_eq!(app.stored_files(), 1);
-
-    sqlx::query("UPDATE bank_movements SET reconciliation_status = 'UNMATCHED' WHERE id = $1")
-        .bind(id)
-        .execute(&app.pool)
-        .await
-        .unwrap();
-    let denied = app
-        .send(Method::DELETE, &statement_path, Some(&reader), None, None)
-        .await;
-    assert_eq!(denied.status, StatusCode::FORBIDDEN);
-    let deleted = app
+    let free = app
         .send(
             Method::DELETE,
-            &statement_path,
+            &format!("{list_path}/{empty}"),
             Some(&owner.token),
             None,
             None,
         )
         .await;
-    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
-    assert_eq!(count(&app, "bank_movements", owner.id).await, 0);
-    assert_eq!(count(&app, "statement_imports", owner.id).await, 0);
-    assert_eq!(app.stored_files(), 0);
-    let gone = app
-        .send(
-            Method::DELETE,
-            &statement_path,
-            Some(&owner.token),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(gone.code(), "statement.not_found");
-
-    // The same file can be imported again once its statement is gone.
-    let again = upload(&app, &owner, account, "", "a.txt", BANESCO).await;
-    assert_eq!(again.status, StatusCode::CREATED);
+    assert_eq!(free.status, StatusCode::NO_CONTENT);
     app.cleanup().await;
 }
 
@@ -770,4 +737,100 @@ async fn statement_access_follows_the_account_grants() {
     assert_eq!(no_file.status, StatusCode::BAD_REQUEST);
     assert_eq!(no_file.code(), "attachment.file_missing");
     app.cleanup().await;
+}
+
+#[tokio::test]
+async fn migration_0028_moves_ignored_movements_to_unmatched_and_forbids_the_status() {
+    let Ok(url) = std::env::var(crate::support::TEST_DATABASE_URL) else {
+        eprintln!("skipping Postgres migration test: TEST_DATABASE_URL is not set");
+        return;
+    };
+    let admin = connect(&url, 2).await.expect("test database");
+    let name = format!("ignored_{}", uuid::Uuid::new_v4().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+        .execute(&admin)
+        .await
+        .expect("create database");
+    let (base, _) = url.rsplit_once('/').expect("database url");
+    let pool = connect(&format!("{base}/{name}"), 4)
+        .await
+        .expect("fresh database");
+    MIGRATOR
+        .run_to(27, &pool)
+        .await
+        .expect("migrations up to 0027");
+    let owner: i64 = sqlx::query_scalar(
+        "INSERT INTO users (username, display_name, password_hash, role) \
+         VALUES ('legacy', 'legacy', 'x', 'user') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let account: i64 = sqlx::query_scalar(
+        "INSERT INTO bank_accounts (owner_id, bank_code, alias, account_mask, currency_code) \
+         VALUES ($1, '0134', 'Main', '0134****0001', 'VES') RETURNING id",
+    )
+    .bind(owner)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let import: i64 = sqlx::query_scalar(
+        "INSERT INTO statement_imports (owner_id, bank_account_id, file_name, file_sha256, \
+         format, status) VALUES ($1, $2, 'a.txt', 'abc', 'BANESCO_TXT', 'COMPLETED') RETURNING id",
+    )
+    .bind(owner)
+    .bind(account)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let insert = "INSERT INTO bank_movements (owner_id, bank_account_id, import_id, booked_on, \
+         reference, description, amount_cents, line_no, fingerprint, reconciliation_status) \
+         VALUES ($1, $2, $3, '2026-01-01', 'R', 'D', 100, 1, $4, $5)";
+    for (fingerprint, status) in [("f-ignored", "IGNORED"), ("f-matched", "MATCHED")] {
+        sqlx::query(insert)
+            .bind(owner)
+            .bind(account)
+            .bind(import)
+            .bind(fingerprint)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .expect("pre-0028 movement");
+    }
+
+    MIGRATOR.run(&pool).await.expect("migrations 0028+");
+    let statuses: Vec<(String, String)> = sqlx::query_as(
+        "SELECT fingerprint, reconciliation_status FROM bank_movements ORDER BY fingerprint",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        statuses,
+        vec![
+            ("f-ignored".to_string(), "UNMATCHED".to_string()),
+            ("f-matched".to_string(), "MATCHED".to_string()),
+        ]
+    );
+    let rejected = sqlx::query(insert)
+        .bind(owner)
+        .bind(account)
+        .bind(import)
+        .bind("f-new")
+        .bind("IGNORED")
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert!(
+        rejected.to_string().contains("bank_movements_status_check"),
+        "{rejected}"
+    );
+
+    pool.close().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE {name} WITH (FORCE)"
+    )))
+    .execute(&admin)
+    .await
+    .expect("drop database");
 }

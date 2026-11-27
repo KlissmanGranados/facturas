@@ -103,9 +103,6 @@ pub fn check_link(
     }
     match context.movement.reconciliation_status {
         ReconciliationStatus::Unmatched => {}
-        ReconciliationStatus::Ignored => {
-            return Err(ErrorCode::ReconciliationMovementNotAvailable.into());
-        }
         ReconciliationStatus::Matched => {
             return Err(ErrorCode::ReconciliationMovementAlreadyLinked.into());
         }
@@ -262,11 +259,6 @@ mod tests {
             ErrorCode::ReconciliationDirectionMismatch
         );
         let mut ctx = context(100_000, 0);
-        ctx.movement.reconciliation_status = ReconciliationStatus::Ignored;
-        assert_eq!(
-            check_link(&ctx, &amounts(), true).unwrap_err().code,
-            ErrorCode::ReconciliationMovementNotAvailable
-        );
         ctx.movement.reconciliation_status = ReconciliationStatus::Matched;
         assert_eq!(
             check_link(&ctx, &amounts(), true).unwrap_err().code,

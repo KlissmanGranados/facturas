@@ -9,7 +9,7 @@ use crate::domain::error::{ErrorCode, Failure};
 use crate::domain::statement::StatementFormat;
 use crate::infrastructure::http::bank_dto::{
     BankAccountDto, BankAccountRequest, BankLinkRequest, BankLinksDto, BankMovementDto,
-    ImportPreviewDto, ImportQuery, MovementQuery, MovementStatusRequest, StatementImportDto,
+    ImportPreviewDto, ImportQuery, MovementQuery, StatementImportDto,
 };
 use crate::infrastructure::http::dto::{AccountPath, BankLinkPath, ResourcePath};
 use crate::infrastructure::http::error::ApiError;
@@ -157,19 +157,6 @@ pub async fn get_statement(
     Ok(Json(import.into()))
 }
 
-pub async fn delete_statement(
-    State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
-    ApiPath(path): ApiPath<ResourcePath>,
-) -> Result<StatusCode, ApiError> {
-    state
-        .services
-        .statement_imports
-        .delete(&actor, path.account_id, path.id)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
 pub async fn list_movements(
     State(state): State<AppState>,
     CurrentUser(actor): CurrentUser,
@@ -184,20 +171,6 @@ pub async fn list_movements(
     Ok(Json(
         movements.into_iter().map(BankMovementDto::from).collect(),
     ))
-}
-
-pub async fn set_movement_status(
-    State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
-    ApiPath(path): ApiPath<ResourcePath>,
-    ApiJson(request): ApiJson<MovementStatusRequest>,
-) -> Result<Json<BankMovementDto>, ApiError> {
-    let movement = state
-        .services
-        .bank_movements
-        .set_status(&actor, path.account_id, path.id, &request.status)
-        .await?;
-    Ok(Json(movement.into()))
 }
 
 pub async fn list_links(

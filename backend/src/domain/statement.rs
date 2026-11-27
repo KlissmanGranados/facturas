@@ -363,7 +363,6 @@ pub struct NewMovement {
 pub enum ReconciliationStatus {
     Unmatched,
     Matched,
-    Ignored,
 }
 
 impl ReconciliationStatus {
@@ -371,7 +370,6 @@ impl ReconciliationStatus {
         match self {
             Self::Unmatched => "UNMATCHED",
             Self::Matched => "MATCHED",
-            Self::Ignored => "IGNORED",
         }
     }
 
@@ -379,7 +377,6 @@ impl ReconciliationStatus {
         match code.trim().to_ascii_uppercase().as_str() {
             "UNMATCHED" => Some(Self::Unmatched),
             "MATCHED" => Some(Self::Matched),
-            "IGNORED" => Some(Self::Ignored),
             _ => None,
         }
     }

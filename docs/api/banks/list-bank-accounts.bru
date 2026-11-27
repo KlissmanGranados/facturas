@@ -21,7 +21,7 @@ auth:bearer {
 docs {
   The account's bank accounts, ordered by alias. Owner or reader.
 
-  - `200 [BankAccount]`: `{ id, bank_code, bank_name, alias, account_mask, currency_code, created_at }`.
+  - `200 [BankAccount]`: `{ id, bank_code, bank_name, alias, account_mask, currency_code, movement_count, created_at }`; `movement_count` is an integer: the number of bank movements imported into that bank account.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

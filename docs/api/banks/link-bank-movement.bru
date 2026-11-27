@@ -40,7 +40,6 @@ docs {
   - `422 reconciliation.amount_mismatch`: the message carries the expected and the actual amounts. Repeat with `confirm_amount_mismatch: true` to accept.
   - `422 reconciliation.currency_mismatch`: the invoice has no total in the account currency; also overridable with `confirm_amount_mismatch`.
   - `409 reconciliation.invoice_annulled`.
-  - `409 reconciliation.movement_not_available`: the movement is `IGNORED`; restore it first.
   - `409 reconciliation.movement_already_linked`: already used by this or another invoice.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).

@@ -21,7 +21,7 @@ auth:bearer {
 docs {
   One bank account. Owner or reader.
 
-  - `200 BankAccount`; `404 bank_account.not_found`.
+  - `200 BankAccount` (includes `movement_count`, an integer: the number of bank movements imported into the account); `404 bank_account.not_found`.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }
