@@ -929,6 +929,20 @@ async fn the_latest_movement_reference_is_the_newest_booked_row_of_the_account()
             .as_deref(),
         Some("100000000004")
     );
+    // A movement without a reference (an interest credit) is skipped.
+    sqlx::query("UPDATE bank_movements SET reference = '' WHERE bank_account_id = $1 AND reference = '100000000004'")
+        .bind(account)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .latest_movement_reference(owner.id, account)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("100000000003")
+    );
     assert_eq!(
         repository
             .latest_movement_reference(owner.id, empty)

@@ -175,7 +175,9 @@ a monthly PDF upload (`BDV_PDF`) covers those.
 `rawText` is TSV: the header `Fecha, Referencia, Descripción, Débito / Crédito,
 Monto, Saldo`, then one line per row as displayed (newest first). The parser
 returns rows oldest first and fails with `PARSE_FAILED` on a row whose sign
-contradicts DEBITO/CREDITO.
+contradicts DEBITO/CREDITO. Some movements (interest credits) have no
+reference; they are kept with an empty one, and the backend never sends an
+empty `lastReference`.
 
 **Third-party script.** As of 2026-11-27 the site's `index.html` loads
 `/assets/bdv81mjs-red.js`, an obfuscated loader that injects a script from an

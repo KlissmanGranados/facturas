@@ -93,6 +93,13 @@ test('tolerates CRLF line endings and amounts without the currency', () => {
 	assert.equal(movement.rawLine, '01-12-2026\t77\tX\tCREDITO\t10,00\t10,00');
 });
 
+test('accepts a movement without a reference (an interest credit)', () => {
+	const [movement] = parser.parse(`${HEADER}\n27-11-2026 10:00\t\tABONO DE INTERESES\tCREDITO\t12,34 Bs.\t1.012,34 Bs.`);
+	assert.equal(movement.reference, '');
+	assert.equal(movement.description, 'ABONO DE INTERESES');
+	assert.equal(movement.amountCents, 1234);
+});
+
 test('fails on a row whose sign contradicts DEBITO or CREDITO, naming the line', () => {
 	const debit = parseError(`${HEADER}\n27-11-2026 10:00\t1\tX\tDEBITO\t5,00 Bs.\t5,00 Bs.`);
 	assert.equal(debit.code, 'PARSE_FAILED');
@@ -105,7 +112,6 @@ test('fails on unreadable rows, naming the line', () => {
 	const cases = [
 		'27/11/2026 10:00\t1\tX\tDEBITO\t-5,00 Bs.\t5,00 Bs.',
 		'31-02-2026 10:00\t1\tX\tDEBITO\t-5,00 Bs.\t5,00 Bs.',
-		'27-11-2026 10:00\t\tX\tDEBITO\t-5,00 Bs.\t5,00 Bs.',
 		'27-11-2026 10:00\t1\tX\tOTRO\t-5,00 Bs.\t5,00 Bs.',
 		'27-11-2026 10:00\t1\tX\tDEBITO\t-5 Bs.\t5,00 Bs.',
 		'27-11-2026 10:00\t1\tX\tDEBITO\t-5,00 Bs.',

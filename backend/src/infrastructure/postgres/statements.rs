@@ -369,7 +369,7 @@ impl StatementRepository for PgStatementRepository {
     ) -> DomainResult<Option<String>> {
         sqlx::query_scalar::<_, String>(
             "SELECT reference FROM bank_movements \
-             WHERE owner_id = $1 AND bank_account_id = $2 \
+             WHERE owner_id = $1 AND bank_account_id = $2 AND reference <> '' \
              ORDER BY booked_on DESC, id DESC LIMIT 1",
         )
         .bind(owner_id)

@@ -53,7 +53,8 @@ function parseRow(line: string): Row | undefined {
 	const sign = direction(indicator);
 	const amountCents = amount(amountText);
 	const balanceCents = amount(balanceText);
-	if (!when || reference === '' || !sign || amountCents === undefined || balanceCents === undefined) {
+	// The reference may be empty: some movements (interest credits) have none.
+	if (!when || !sign || amountCents === undefined || balanceCents === undefined) {
 		return undefined;
 	}
 	// A debit that adds money (or a credit that takes it) means the columns were misread.

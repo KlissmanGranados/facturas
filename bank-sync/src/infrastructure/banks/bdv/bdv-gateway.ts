@@ -349,6 +349,9 @@ export class BdvGateway implements BankGateway {
 			if (error instanceof errors.TimeoutError && !signal.aborted) {
 				throw new SyncError('BANK_UNAVAILABLE', 'The bank site did not respond as expected', page?.url());
 			}
+			if (!signal.aborted && !(error instanceof SyncError) && page?.isClosed()) {
+				throw new SyncError('BANK_UNAVAILABLE', 'The bank site closed the browser window', signedIn ? 'after login' : 'during login');
+			}
 			throw error;
 		} finally {
 			signal.removeEventListener('abort', stop);
