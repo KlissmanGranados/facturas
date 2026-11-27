@@ -20,7 +20,8 @@ import { SyncError } from '../../../domain/errors.ts';
 import type { ExportRequest } from '../../../domain/export-request.ts';
 import type { StatementFile } from '../../../domain/statement.ts';
 import type { BrowserProfiles } from '../../browser/browser-profiles.ts';
-import { accountRowIndex, BDV_FORMAT, type BdvRow, isBankRequest, paginatorTotal, toTsv } from './bdv-format.ts';
+import { accountRowIndex, BDV_FORMAT, type BdvRow, isBankRequest, paginatorTotal, toTsv, TSV_HEADER } from './bdv-format.ts';
+import { collectUntil, type Pager } from './bdv-pages.ts';
 
 const BASE = 'https://bdvenlinea.banvenez.com';
 const HOME_URL = /\/main\/posicionconsolidada/;
@@ -34,7 +35,6 @@ const MOVEMENTS_DIALOG = 'app-modal-movimientos-cuentas';
 const MESSAGES = 'mat-error, simple-snack-bar, .mat-snack-bar-container, mat-dialog-container:not(:has(input))';
 const NO_MOVEMENTS = /No hay movimientos/i;
 const PAGE_SIZE = '50';
-const MAX_LOGIN_STEPS = 6;
 const MAX_PAGES = 20;
 
 export interface BdvGatewayOptions {
@@ -73,37 +73,59 @@ async function describePage(page: Page): Promise<string> {
 	return `url=${new URL(page.url()).pathname} fields=${fields.join(',')}`;
 }
 
-/** Each step is detected by what is on screen instead of assuming a fixed order. */
+/** What the password dialog says besides its own title, labels and buttons (the bank's error). */
+async function passwordDialogMessage(page: Page): Promise<string | undefined> {
+	const dialog = page.locator(PASSWORD_DIALOG).filter({ visible: true }).last();
+	if ((await dialog.count()) === 0) {
+		return undefined;
+	}
+	const text = (await dialog.innerText().catch(() => ''))
+		.replace(/Introduce tu contraseña|visibility(_off)?|Contraseña|Continuar|Cancelar/gi, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+	return text === '' ? undefined : text;
+}
+
+/**
+ * Username, then password, each submitted exactly once: retrying a rejected
+ * password could get the bank user locked out.
+ */
 async function login(page: Page, request: ExportRequest, options: BdvGatewayOptions): Promise<void> {
 	const { log, stepTimeoutMs } = options;
 	await page.goto(BASE);
-	await page.locator(USERNAME).waitFor({ state: 'visible' });
+	const username = page.locator(USERNAME).filter({ visible: true }).first();
+	await username.waitFor({ state: 'visible' });
 
-	for (let step = 0; step < MAX_LOGIN_STEPS; step++) {
-		if (HOME_URL.test(page.url())) {
-			log('login: signed in');
-			return;
-		}
+	log('login: username step');
+	await username.fill(request.credentials.username);
+	await page.getByRole('button', { name: 'Entrar' }).filter({ visible: true }).first().click();
+	const password = page.locator(PASSWORD).filter({ visible: true }).last();
+	await Promise.race([
+		password.waitFor({ state: 'visible', timeout: stepTimeoutMs }),
+		page.locator(MESSAGES).first().waitFor({ state: 'visible', timeout: stepTimeoutMs })
+	]).catch(() => undefined);
+	if (!(await isVisible(password))) {
 		const message = await visibleMessage(page);
 		if (message) {
-			throw new SyncError('LOGIN_REJECTED', 'The bank rejected the login', message);
+			throw new SyncError('LOGIN_REJECTED', 'The bank rejected the username', message);
 		}
-		if (await isVisible(page.locator(PASSWORD))) {
-			log('login: password step');
-			await page.locator(PASSWORD).fill(request.credentials.password);
-			await page.locator(PASSWORD_DIALOG).getByRole('button', { name: 'Continuar' }).click();
-			await page.waitForURL(HOME_URL, { timeout: stepTimeoutMs }).catch(() => undefined);
-		} else if (await isVisible(page.locator(USERNAME))) {
-			log('login: username step');
-			await page.locator(USERNAME).fill(request.credentials.username);
-			await page.getByRole('button', { name: 'Entrar' }).click();
-			await Promise.race([
-				page.locator(PASSWORD).waitFor({ state: 'visible', timeout: stepTimeoutMs }),
-				page.locator(MESSAGES).first().waitFor({ state: 'visible', timeout: stepTimeoutMs })
-			]).catch(() => undefined);
-		} else {
-			await page.waitForTimeout(1_000);
-		}
+		throw new SyncError('BANK_UNAVAILABLE', 'The password step did not appear', await describePage(page));
+	}
+
+	log('login: password step');
+	await password.fill(request.credentials.password);
+	await page.locator(PASSWORD_DIALOG).filter({ visible: true }).last().getByRole('button', { name: 'Continuar' }).click();
+	const signedIn = await page
+		.waitForURL(HOME_URL, { timeout: stepTimeoutMs })
+		.then(() => true)
+		.catch(() => false);
+	if (signedIn) {
+		log('login: signed in');
+		return;
+	}
+	const message = (await visibleMessage(page)) ?? (await passwordDialogMessage(page));
+	if (message) {
+		throw new SyncError('LOGIN_REJECTED', 'The bank rejected the login', message);
 	}
 	throw new SyncError('BANK_UNAVAILABLE', 'Login did not reach the home page', await describePage(page));
 }
@@ -139,25 +161,92 @@ async function openMovements(page: Page, request: ExportRequest, log: Log): Prom
 	return dialog;
 }
 
+/**
+ * Rows read by header position, not by column class: the cells are found
+ * under the header whose text is each of TSV_HEADER (accents and case ignored).
+ */
 async function readRows(dialog: Locator): Promise<BdvRow[]> {
-	return dialog.locator('mat-row').evaluateAll((nodes) =>
-		nodes.map((row) => {
-			const text = (column: string): string =>
-				row.querySelector(`.cdk-column-${column}`)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
-			return {
-				date: text('fecha'),
-				reference: text('referencia'),
-				description: text('descripcion'),
-				indicator: text('indicador'),
-				amount: text('importe'),
-				balance: text('saldo')
-			};
-		})
-	);
+	const result = await dialog.evaluate((root, wanted) => {
+		const normalize = (value: string): string =>
+			value.normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+		const headers = [...root.querySelectorAll('mat-header-row mat-header-cell')].map((cell) =>
+			normalize(cell.textContent ?? '')
+		);
+		const positions = wanted.map((name) => headers.findIndex((header) => header.startsWith(normalize(name))));
+		if (positions.some((position) => position < 0)) {
+			return { headers, rows: [] as string[][] };
+		}
+		const rows = [...root.querySelectorAll('mat-row')].map((row) => {
+			const cells = [...row.querySelectorAll('mat-cell')];
+			return positions.map((position) => (cells[position]?.textContent ?? '').replace(/\s+/g, ' ').trim());
+		});
+		return { headers: null, rows };
+	}, TSV_HEADER);
+	if (result.headers) {
+		throw new SyncError('BANK_UNAVAILABLE', 'The movements table changed its columns', result.headers.join(' | '));
+	}
+	return result.rows.map(([date, reference, description, indicator, amount, balance]) => ({
+		date,
+		reference,
+		description,
+		indicator,
+		amount,
+		balance
+	}));
+}
+
+/** Empty cells per column (names and counts only), to diagnose a changed table without its values. */
+function emptyCells(rows: BdvRow[]): string {
+	const columns = Object.keys(rows[0] ?? {}) as (keyof BdvRow)[];
+	const empty = columns
+		.map((column) => [column, rows.filter((row) => row[column] === '').length] as const)
+		.filter(([, count]) => count > 0);
+	return empty.map(([column, count]) => `${column}=${count}`).join(',');
 }
 
 /** Every row of the last-movements table, across pages, in the order shown (newest first). */
-async function collectMovements(page: Page, dialog: Locator, log: Log): Promise<BdvRow[]> {
+/** The dialog's paginated table, driven through its Material paginator. */
+function domPager(page: Page, dialog: Locator): Pager {
+	const paginator = dialog.locator('mat-paginator');
+	const label = paginator.locator('.mat-paginator-range-label');
+	const nextButton = paginator.locator('button.mat-paginator-navigation-next');
+	return {
+		current: () => readRows(dialog),
+		async hasMore() {
+			return (await isVisible(nextButton)) && !(await nextButton.isDisabled());
+		},
+		async enlarge() {
+			const total = paginatorTotal(await label.innerText().catch(() => ''));
+			if (total !== undefined && (await isVisible(paginator.locator('mat-select')))) {
+				await paginator.locator('mat-select').click();
+				await page.locator('mat-option', { hasText: PAGE_SIZE }).click();
+				await page.waitForFunction(
+					({ selector, count }) => document.querySelectorAll(selector).length === count,
+					{ selector: `${MOVEMENTS_DIALOG} mat-row`, count: Math.min(Number(PAGE_SIZE), total) }
+				);
+			}
+			return readRows(dialog);
+		},
+		async next() {
+			if (!(await this.hasMore())) {
+				return undefined;
+			}
+			const before = await label.innerText();
+			await nextButton.click();
+			await page.waitForFunction(
+				({ selector, previous }) => document.querySelector(selector)?.textContent?.trim() !== previous.trim(),
+				{ selector: `${MOVEMENTS_DIALOG} .mat-paginator-range-label`, previous: before }
+			);
+			return readRows(dialog);
+		}
+	};
+}
+
+/**
+ * Rows of the last-movements table in the order shown (newest first): up to
+ * the page holding `lastReference` when given and found, otherwise every row.
+ */
+async function collectMovements(page: Page, dialog: Locator, lastReference: string | undefined, log: Log): Promise<BdvRow[]> {
 	// "No hay Movimientos" also shows elsewhere on the home page: only the dialog's counts.
 	await Promise.race([
 		dialog.locator('mat-row').first().waitFor({ state: 'visible' }),
@@ -167,41 +256,16 @@ async function collectMovements(page: Page, dialog: Locator, log: Log): Promise<
 		log('movements: none');
 		return [];
 	}
-	const paginator = dialog.locator('mat-paginator');
-	const label = await paginator.locator('.mat-paginator-range-label').innerText().catch(() => '');
-	const total = paginatorTotal(label);
-	const shown = await dialog.locator('mat-row').count();
-	if (total !== undefined && total > shown && (await isVisible(paginator.locator('mat-select')))) {
-		await paginator.locator('mat-select').click();
-		await page.locator('mat-option', { hasText: PAGE_SIZE }).click();
-		const expected = Math.min(Number(PAGE_SIZE), total);
-		await page.waitForFunction(
-			({ selector, count }) => document.querySelectorAll(selector).length === count,
-			{ selector: `${MOVEMENTS_DIALOG} mat-row`, count: expected }
-		);
-	}
-
-	const rows: BdvRow[] = [];
-	for (let pageNumber = 0; pageNumber < MAX_PAGES; pageNumber++) {
-		rows.push(...(await readRows(dialog)));
-		const next = paginator.locator('button.mat-paginator-navigation-next');
-		if (!(await isVisible(next)) || (await next.isDisabled())) {
-			break;
-		}
-		const before = await paginator.locator('.mat-paginator-range-label').innerText();
-		await next.click();
-		await page.waitForFunction(
-			({ selector, previous }) => document.querySelector(selector)?.textContent?.trim() !== previous.trim(),
-			{ selector: `${MOVEMENTS_DIALOG} .mat-paginator-range-label`, previous: before }
-		);
-	}
-	if (total !== undefined && rows.length !== total) {
+	const total = paginatorTotal(
+		await dialog.locator('mat-paginator .mat-paginator-range-label').innerText().catch(() => '')
+	);
+	const { rows, reachedEnd } = await collectUntil(domPager(page, dialog), lastReference, MAX_PAGES);
+	if (reachedEnd && total !== undefined && rows.length !== total) {
 		throw new SyncError('EXPORT_FAILED', 'The movements table did not yield every row', `${rows.length} of ${total}`);
 	}
-	if (rows.some((row) => row.date === '' || row.amount === '')) {
-		throw new SyncError('BANK_UNAVAILABLE', 'The movements table changed its columns', await describePage(page));
-	}
-	log(`movements: ${rows.length} rows`);
+	const empty = emptyCells(rows);
+	const stop = lastReference === undefined ? 'no last reference' : reachedEnd ? 'last reference not found' : 'stopped at the last reference';
+	log(`movements: ${rows.length} of ${total ?? '?'} rows, ${stop}${empty ? `, empty cells ${empty}` : ''}`);
 	return rows;
 }
 
@@ -242,8 +306,9 @@ export class BdvGateway implements BankGateway {
 
 	/**
 	 * BDVenlínea only offers the last movements, so `from`/`to` do not narrow
-	 * the query: every listed row is returned and the backend's fingerprints
-	 * drop the ones an earlier sync already stored.
+	 * the query. Reading stops at the page holding `lastReference` (the
+	 * newest movement the backend has); without it, or when it is not listed,
+	 * every row is read. The backend's fingerprints drop what it already has.
 	 */
 	async exportMovements(request: ExportRequest, signal: AbortSignal): Promise<StatementFile> {
 		const { profiles, headless, stepTimeoutMs, log } = this.#options;
@@ -274,7 +339,7 @@ export class BdvGateway implements BankGateway {
 			signedIn = true;
 			await clearLeftoverDialog(page, log);
 			const dialog = await openMovements(page, request, log);
-			const rows = await collectMovements(page, dialog, log);
+			const rows = await collectMovements(page, dialog, request.lastReference, log);
 			return {
 				format: BDV_FORMAT,
 				fileName: `bdv-ultimos-movimientos-${request.accountSuffix}-${today()}.tsv`,

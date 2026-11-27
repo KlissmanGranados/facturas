@@ -27,7 +27,9 @@ Summary:
   base64(nonce12 || AES-256-GCM ciphertext || tag16), AAD `job:{runId}:{attempt}`
   or `result:{runId}:{attempt}`. Unknown version, bad base64, wrong key or AAD:
   the message is acknowledged and dropped with a warning, nothing is published.
-- C3: the job is `{bank, credentials, accountSuffix, from, to}`; the result is
+- C3: the job is `{bank, credentials, accountSuffix, from, to, lastReference?}`
+  (`lastReference`: reference of the account's newest stored movement, sent
+  when the account has one); the result is
   `{status:"succeeded", format, fileName, period, movements[], rawText}` or
   `{status:"failed", error:{code, message, detail?}}`. A decryptable job with an
   invalid body fails with `INVALID_INPUT`. Codes: `INVALID_INPUT`,
@@ -151,17 +153,21 @@ whose API payloads are encrypted in the browser, so the gateway reads the DOM.
    tu contraseña": `input[formcontrolname=password]` + "Continuar" →
    `/main/posicionconsolidada`. No security questions were asked from a new
    device; an unmapped step fails with `BANK_UNAVAILABLE` and the page's
-   control names. The password dialog sometimes stays open over the home page;
+   control names. Username and password are each submitted once: a rejected
+   password fails with `LOGIN_REJECTED` and is never retried (lockout risk). The password dialog sometimes stays open over the home page;
    the gateway reloads it.
 2. In `table.table-saldo-cuenta` the row whose masked account (`0102***8348`)
    ends with `accountSuffix`; its `subject` icon opens "Consulta de
    movimientos" (`app-modal-movimientos-cuentas`).
-3. 50 rows per page, every page read (`.cdk-column-fecha`, `-referencia`,
-   `-descripcion`, `-indicador`, `-importe`, `-saldo`); the row count must
-   match the paginator total.
+3. Cells are read by header position (Fecha, Referencia, Descripción,
+   Débito / Crédito, Monto, Saldo). If the job's `lastReference` is on the
+   first page (10 rows), reading stops there. Otherwise the page size goes to
+   50 and pages are read until the page holding it, or to the end; a full
+   read must match the paginator total. Whole pages are kept, since a
+   reference can repeat (a payment and its fee).
 
 The bank only offers the **last movements** (no date range), so `from`/`to`
-do not narrow the query: every listed row is sent and the backend's
+do not narrow the query: the rows read are sent and the backend's
 fingerprints (date, reference, amount, balance) drop what an earlier sync
 stored. Movements older than what the bank lists cannot be synced this way;
 a monthly PDF upload (`BDV_PDF`) covers those.
@@ -206,5 +212,5 @@ secrets, prints the parsed `succeeded` / `failed` JSON into the file):
 
 ```bash
 scripts/try-banesco.sh 4508 2026-11-01 2026-11-27 /path/outside/repo/out.json
-scripts/try-bdv.sh 8348 /path/outside/repo/out.json
+scripts/try-bdv.sh 8348 /path/outside/repo/out.json [last-reference]
 ```

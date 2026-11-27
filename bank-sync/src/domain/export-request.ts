@@ -22,6 +22,12 @@ export interface ExportRequest {
 	/** ISO dates (YYYY-MM-DD), inclusive. */
 	from: string;
 	to: string;
+	/**
+	 * Reference of the newest movement the backend already stored for the
+	 * account, when it has one. Banks that page through recent movements
+	 * (BDV) stop once they reach it.
+	 */
+	lastReference?: string;
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -90,7 +96,7 @@ export function parseExportRequest(bank: string, body: unknown): ExportRequest {
 	if (from > to) {
 		throw invalid('"from" must not be after "to"');
 	}
-	return {
+	const request: ExportRequest = {
 		bank,
 		credentials: {
 			username: requireString(raw, 'username'),
@@ -101,6 +107,10 @@ export function parseExportRequest(bank: string, body: unknown): ExportRequest {
 		from,
 		to
 	};
+	if (raw.lastReference !== undefined && raw.lastReference !== null) {
+		request.lastReference = requireString(raw, 'lastReference').trim();
+	}
+	return request;
 }
 
 /**
@@ -114,6 +124,7 @@ export function parseJobRequest(body: unknown): ExportRequest {
 		...credentials,
 		accountSuffix: raw.accountSuffix,
 		from: raw.from,
-		to: raw.to
+		to: raw.to,
+		lastReference: raw.lastReference
 	});
 }

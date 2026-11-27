@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { SyncError } from './errors.ts';
-import { parseExportRequest } from './export-request.ts';
+import { parseExportRequest, parseJobRequest } from './export-request.ts';
 import { findAnswer } from './security-questions.ts';
 
 const body = {
@@ -29,6 +29,20 @@ test('parseExportRequest treats missing securityAnswers as none', () => {
 	assert.deepEqual(parseExportRequest('banesco', rest).credentials.securityAnswers, []);
 });
 
+test('the last stored reference is optional and travels from the job', () => {
+	assert.equal(parseExportRequest('bdv', { ...body, lastReference: ' 001234567890 ' }).lastReference, '001234567890');
+	assert.equal('lastReference' in parseExportRequest('bdv', body), false);
+	const job = {
+		bank: 'bdv',
+		credentials: { username: 'user01', password: 'secret123', securityAnswers: [] },
+		accountSuffix: '8348',
+		from: '2026-11-01',
+		to: '2026-11-27',
+		lastReference: '001234567890'
+	};
+	assert.equal(parseJobRequest(job).lastReference, '001234567890');
+});
+
 test('parseExportRequest rejects bad input with INVALID_INPUT naming the field', () => {
 	const cases: [unknown, RegExp][] = [
 		[[], /"body"/],
@@ -40,7 +54,9 @@ test('parseExportRequest rejects bad input with INVALID_INPUT naming the field',
 		[{ ...body, to: '2026-02-31' }, /"to"/],
 		[{ ...body, from: '2026-11-28' }, /must not be after/],
 		[{ ...body, securityAnswers: 'x' }, /"securityAnswers"/],
-		[{ ...body, securityAnswers: [{ question: 'x' }] }, /"securityAnswers\[0\]\.answer"/]
+		[{ ...body, securityAnswers: [{ question: 'x' }] }, /"securityAnswers\[0\]\.answer"/],
+		[{ ...body, lastReference: 7 }, /"lastReference"/],
+		[{ ...body, lastReference: ' ' }, /"lastReference"/]
 	];
 	for (const [raw, message] of cases) {
 		assert.throws(
