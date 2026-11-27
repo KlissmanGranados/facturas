@@ -514,6 +514,13 @@ impl StatementRepository for NoBank {
     async fn find_movement(&self, _owner_id: i64, _id: i64) -> DomainResult<Option<BankMovement>> {
         Ok(None)
     }
+    async fn latest_movement_reference(
+        &self,
+        _owner_id: i64,
+        _bank_account_id: i64,
+    ) -> DomainResult<Option<String>> {
+        Ok(None)
+    }
 }
 
 #[async_trait]

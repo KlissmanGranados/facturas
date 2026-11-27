@@ -207,6 +207,19 @@ impl StatementImportService {
         }
     }
 
+    /// Reference of the account's newest stored movement, for bank-sync
+    /// jobs (a worker stops reading once it reaches it). No actor: the sync
+    /// run owns the authorization.
+    pub async fn latest_reference(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+    ) -> DomainResult<Option<String>> {
+        self.statements
+            .latest_movement_reference(owner_id, bank_account_id)
+            .await
+    }
+
     /// Imports rows a worker already parsed (bank-sync). There is no actor:
     /// the sync run owns the authorization. Same immutability, fingerprints
     /// and counters as a manual import, `uploaded_by` is the owner. An

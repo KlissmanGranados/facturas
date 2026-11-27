@@ -1179,6 +1179,13 @@ pub trait StatementRepository: Send + Sync {
         filter: &MovementFilter,
     ) -> DomainResult<Vec<BankMovement>>;
     async fn find_movement(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankMovement>>;
+    /// Reference of the account's newest stored movement (latest booking
+    /// date, then the last inserted), if it has any.
+    async fn latest_movement_reference(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+    ) -> DomainResult<Option<String>>;
 }
 
 /// The rules a link must pass, evaluated by the repository under row locks.

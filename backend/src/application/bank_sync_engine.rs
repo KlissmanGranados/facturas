@@ -391,13 +391,25 @@ impl BankSyncEngine {
             .map_err(|_| "the stored credentials cannot be read")?;
         let credentials = SyncCredentials::from_json(&plain)
             .map_err(|_| "the stored credentials cannot be read")?;
-        let job = serde_json::json!({
+        let mut job = serde_json::json!({
             "bank": provider.id,
             "credentials": credentials,
             "accountSuffix": stored.config.account_suffix,
             "from": from.format("%Y-%m-%d").to_string(),
             "to": to.format("%Y-%m-%d").to_string(),
         });
+        // Only an optimization for the worker: without it, it reads everything.
+        match self
+            .imports
+            .latest_reference(run.owner_id, run.bank_account_id)
+            .await
+        {
+            Ok(Some(reference)) => job["lastReference"] = serde_json::Value::String(reference),
+            Ok(None) => {}
+            Err(failure) => {
+                tracing::warn!(run_id = %run.id, code = %failure.code, "last stored reference unavailable");
+            }
+        }
         serde_json::to_vec(&job).map_err(|_| "the job cannot be encoded")
     }
 

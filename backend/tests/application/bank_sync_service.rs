@@ -116,6 +116,8 @@ impl BankAccountRepository for Accounts {
 struct Statements {
     imports: Mutex<Vec<StatementImport>>,
     fingerprints: Mutex<HashSet<String>>,
+    /// (booked_on, reference) of the newest inserted movement.
+    latest: Mutex<Option<(chrono::NaiveDate, String)>>,
 }
 
 impl Statements {
@@ -182,10 +184,15 @@ impl StatementRepository for Statements {
         movements: &[NewMovement],
     ) -> DomainResult<StatementImport> {
         let mut known = self.fingerprints.lock().unwrap();
+        let mut latest = self.latest.lock().unwrap();
         let mut inserted = 0;
         for movement in movements {
             if known.insert(movement.fingerprint.clone()) {
                 inserted += 1;
+                let row = &movement.row;
+                if latest.as_ref().is_none_or(|(day, _)| row.booked_on >= *day) {
+                    *latest = Some((row.booked_on, row.reference.clone()));
+                }
             }
         }
         let mut imports = self.imports.lock().unwrap();
@@ -212,6 +219,14 @@ impl StatementRepository for Statements {
     }
     async fn find_movement(&self, _: i64, _: i64) -> DomainResult<Option<BankMovement>> {
         Ok(None)
+    }
+    async fn latest_movement_reference(&self, _: i64, _: i64) -> DomainResult<Option<String>> {
+        Ok(self
+            .latest
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(_, reference)| reference.clone()))
     }
 }
 
@@ -1312,4 +1327,23 @@ async fn a_bdv_online_success_imports_the_rows_like_a_banesco_file() {
     assert_eq!(imports[0].format, Some(StatementFormat::BdvOnline));
     assert_eq!(imports[0].file_name, "movimientos.tsv");
     assert_eq!(run.statement_import_id, Some(imports[0].id));
+}
+
+#[tokio::test]
+async fn the_next_job_carries_the_last_stored_reference() {
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    assert!(s.publisher.jobs()[0].2.get("lastReference").is_none());
+    let run = s.run().await;
+    let done = t0() + Duration::minutes(2);
+    assert_eq!(
+        s.result(&run, &success_body(RAW, movements()), done).await,
+        ResultDisposition::Applied
+    );
+    let later = t0() + Duration::minutes(10);
+    assert_eq!(s.trigger_and_dispatch(later).await, 1);
+    let jobs = s.publisher.jobs();
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[1].2["lastReference"], "222");
 }

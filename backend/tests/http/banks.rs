@@ -900,3 +900,48 @@ async fn bank_sync_imports_are_stored_and_listed_as_bdv_online() {
     assert_eq!(completed[0]["file_name"], "movimientos.tsv");
     app.cleanup().await;
 }
+
+#[tokio::test]
+async fn the_latest_movement_reference_is_the_newest_booked_row_of_the_account() {
+    use facturas_backend::application::ports::StatementRepository;
+    use facturas_backend::infrastructure::postgres::statements::PgStatementRepository;
+
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "latestref").await;
+    let (stranger_id, _) = app.user(&owner.admin_token, "latestref2").await;
+    let account = bank_account(&app, &owner, "0134", "Latest").await;
+    let empty = bank_account(&app, &owner, "0134", "Empty").await;
+    let repository = PgStatementRepository::new(app.pool.clone());
+    assert_eq!(
+        repository
+            .latest_movement_reference(owner.id, account)
+            .await
+            .unwrap(),
+        None
+    );
+    let reply = upload(&app, &owner, account, "", "estado.txt", BANESCO).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    assert_eq!(
+        repository
+            .latest_movement_reference(owner.id, account)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("100000000004")
+    );
+    assert_eq!(
+        repository
+            .latest_movement_reference(owner.id, empty)
+            .await
+            .unwrap(),
+        None
+    );
+    // Scoped by owner: another user's id never sees this account's rows.
+    assert_eq!(
+        repository
+            .latest_movement_reference(stranger_id, account)
+            .await
+            .unwrap(),
+        None
+    );
+}

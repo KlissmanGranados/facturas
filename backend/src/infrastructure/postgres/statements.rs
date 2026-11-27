@@ -361,4 +361,21 @@ impl StatementRepository for PgStatementRepository {
         .map_err(failure)?;
         row.as_ref().map(map_movement).transpose()
     }
+
+    async fn latest_movement_reference(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+    ) -> DomainResult<Option<String>> {
+        sqlx::query_scalar::<_, String>(
+            "SELECT reference FROM bank_movements \
+             WHERE owner_id = $1 AND bank_account_id = $2 \
+             ORDER BY booked_on DESC, id DESC LIMIT 1",
+        )
+        .bind(owner_id)
+        .bind(bank_account_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failure)
+    }
 }
