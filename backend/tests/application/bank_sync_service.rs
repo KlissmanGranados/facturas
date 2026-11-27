@@ -22,7 +22,8 @@ use facturas_backend::domain::bank_sync::{
 };
 use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
 use facturas_backend::domain::statement::{
-    BankMovement, ImportStatus, MovementFilter, NewImport, NewMovement, StatementImport,
+    BankMovement, ImportStatus, MovementFilter, NewImport, NewMovement, StatementFormat,
+    StatementImport,
 };
 use facturas_backend::infrastructure::security::cipher::SecretCipher;
 use serde_json::{Value, json};
@@ -216,6 +217,7 @@ impl StatementRepository for Statements {
 
 const ACCOUNT: i64 = 7;
 const OTHER_BANK_ACCOUNT: i64 = 8;
+const BDV_ACCOUNT: i64 = 9;
 
 struct Sync {
     w: World,
@@ -257,6 +259,7 @@ async fn sync_with(
     let accounts: Arc<dyn BankAccountRepository> = Arc::new(Accounts(vec![
         account(ACCOUNT, "0134"),
         account(OTHER_BANK_ACCOUNT, "0105"),
+        account(BDV_ACCOUNT, "0102"),
     ]));
     let imports = Arc::new(StatementImportService::new(
         w.services.access.clone(),
@@ -1203,4 +1206,110 @@ async fn redis_result_consumer_blocks_on_an_empty_stream_without_errors() {
         .unwrap();
     assert_eq!(consumer.poll_once().await.unwrap(), 1);
     assert_eq!(s.run().await.status, RunStatus::Succeeded);
+}
+
+fn bdv_input(password: Option<&str>) -> ConfigInput {
+    ConfigInput {
+        username: "user1".into(),
+        password: password.map(str::to_string),
+        security_answers: Vec::new(),
+        account_suffix: "8348".into(),
+        enabled: true,
+    }
+}
+
+#[tokio::test]
+async fn a_bdv_config_needs_no_security_answers_and_refuses_them() {
+    let s = sync().await;
+    let offer = s
+        .client
+        .providers(&s.w.owner, s.w.owner.id, BDV_ACCOUNT)
+        .await
+        .unwrap();
+    assert_eq!(offer.providers.len(), 1);
+    assert_eq!(offer.providers[0].id, "bdv");
+    let view = s
+        .client
+        .save_config(
+            &s.w.owner,
+            s.w.owner.id,
+            BDV_ACCOUNT,
+            bdv_input(Some("p4ssw0rd")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(view.config.provider, "bdv");
+    assert!(view.password_set);
+    assert!(view.security_questions.is_empty());
+    // Editing without the password keeps it.
+    let mut input = bdv_input(None);
+    input.username = "user2".into();
+    s.client
+        .save_config(&s.w.owner, s.w.owner.id, BDV_ACCOUNT, input)
+        .await
+        .unwrap();
+    let stored = s
+        .client
+        .get_config(&s.w.owner, s.w.owner.id, BDV_ACCOUNT)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.username, "user2");
+    assert!(stored.security_questions.is_empty());
+    // A provider that declares no security answers refuses them.
+    let mut input = bdv_input(Some("p4ssw0rd"));
+    input.security_answers.push(AnswerInput {
+        question: "Color favorito?".into(),
+        answer: Some("azul".into()),
+    });
+    assert_eq!(
+        code(
+            s.client
+                .save_config(&s.w.owner, s.w.owner.id, BDV_ACCOUNT, input)
+                .await
+        ),
+        ErrorCode::BankSyncFieldInvalid
+    );
+    assert_eq!(s.trigger_and_dispatch(t0()).await, 1);
+    assert_eq!(
+        s.publisher.jobs()[0].2,
+        json!({"bank":"bdv","credentials":{"username":"user2","password":"p4ssw0rd",
+            "securityAnswers":[]},
+            "accountSuffix":"8348","from":"2026-12-07","to":"2026-12-10"})
+    );
+}
+
+#[tokio::test]
+async fn a_bdv_online_success_imports_the_rows_like_a_banesco_file() {
+    let s = sync().await;
+    s.client
+        .save_config(
+            &s.w.owner,
+            s.w.owner.id,
+            BDV_ACCOUNT,
+            bdv_input(Some("p4ssw0rd")),
+        )
+        .await
+        .unwrap();
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.run().await;
+    let mut body = success_body(RAW, movements());
+    body["format"] = json!("BDV_ONLINE");
+    body["fileName"] = json!("movimientos.tsv");
+    assert_eq!(
+        s.result(&run, &body, t0() + Duration::minutes(2)).await,
+        ResultDisposition::Applied
+    );
+    let run = s.run().await;
+    assert_eq!(run.status, RunStatus::Succeeded);
+    assert_eq!(
+        (run.rows_total, run.rows_inserted, run.rows_duplicated),
+        (2, 2, 0)
+    );
+    let imports = s.statements.imports();
+    assert_eq!(imports.len(), 1);
+    assert_eq!(imports[0].bank_account_id, BDV_ACCOUNT);
+    assert_eq!(imports[0].format, Some(StatementFormat::BdvOnline));
+    assert_eq!(imports[0].file_name, "movimientos.tsv");
+    assert_eq!(run.statement_import_id, Some(imports[0].id));
 }

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 
 pub const PROVIDER_BANESCO: &str = "banesco";
+pub const PROVIDER_BDV: &str = "bdv";
 pub const MIN_ACCOUNT_SUFFIX_DIGITS: usize = 4;
 const MAX_ACCOUNT_SUFFIX_DIGITS: usize = 20;
 const MAX_USERNAME_CHARS: usize = 128;
@@ -93,7 +94,35 @@ const BANESCO: Provider = Provider {
     ],
 };
 
-const CATALOG: &[Provider] = &[BANESCO];
+/// BDVenlínea asks no security questions (none on two logins from a fresh
+/// device), so the provider declares no answers.
+const BDV: Provider = Provider {
+    id: PROVIDER_BDV,
+    bank_code: "0102",
+    name: "Banco de Venezuela",
+    fields: &[
+        FieldDescriptor {
+            key: FIELD_USERNAME,
+            kind: FieldKind::Text,
+            required: true,
+            min: None,
+        },
+        FieldDescriptor {
+            key: FIELD_PASSWORD,
+            kind: FieldKind::Secret,
+            required: true,
+            min: None,
+        },
+        FieldDescriptor {
+            key: FIELD_ACCOUNT_SUFFIX,
+            kind: FieldKind::Digits,
+            required: true,
+            min: Some(MIN_ACCOUNT_SUFFIX_DIGITS),
+        },
+    ],
+};
+
+const CATALOG: &[Provider] = &[BANESCO, BDV];
 
 pub fn providers() -> &'static [Provider] {
     CATALOG
@@ -200,9 +229,14 @@ fn text_field(value: &str, field: &str, max_chars: usize, trim: bool) -> DomainR
 }
 
 impl Provider {
+    fn field(&self, key: &str) -> Option<&FieldDescriptor> {
+        self.fields.iter().find(|field| field.key == key)
+    }
+
     /// Checks what the client submitted against the provider's descriptors:
-    /// every required field present, bounded, with at least one security
-    /// answer and an account suffix of four or more digits.
+    /// every required field present, bounded, with as many security answers
+    /// as the provider requires (any answer is refused when it declares
+    /// none) and an account suffix of four or more digits.
     pub fn validate(
         &self,
         credentials: &SyncCredentials,
@@ -221,11 +255,17 @@ impl Provider {
             MAX_SECRET_CHARS,
             false,
         )?;
-        if credentials.security_answers.is_empty() {
-            return Err(required(FIELD_SECURITY_ANSWERS));
-        }
-        if credentials.security_answers.len() > MAX_SECURITY_ANSWERS {
-            return Err(invalid(FIELD_SECURITY_ANSWERS));
+        let answers = credentials.security_answers.len();
+        match self.field(FIELD_SECURITY_ANSWERS) {
+            None if answers > 0 => return Err(invalid(FIELD_SECURITY_ANSWERS)),
+            None => {}
+            Some(field) if field.required && answers < field.min.unwrap_or(1).max(1) => {
+                return Err(required(FIELD_SECURITY_ANSWERS));
+            }
+            Some(_) if answers > MAX_SECURITY_ANSWERS => {
+                return Err(invalid(FIELD_SECURITY_ANSWERS));
+            }
+            Some(_) => {}
         }
         let mut security_answers = Vec::with_capacity(credentials.security_answers.len());
         for (index, entry) in credentials.security_answers.iter().enumerate() {
@@ -290,14 +330,79 @@ mod tests {
         )
     }
 
+    fn bdv() -> &'static Provider {
+        provider_for_bank_code("0102").unwrap()
+    }
+
+    fn without_answers() -> SyncCredentials {
+        SyncCredentials {
+            security_answers: Vec::new(),
+            ..credentials()
+        }
+    }
+
     #[test]
-    fn the_catalog_offers_only_banesco_by_bank_code_or_id() {
-        assert_eq!(providers().len(), 1);
+    fn the_catalog_offers_banesco_and_bdv_by_bank_code_or_id() {
+        let ids: Vec<&str> = providers().iter().map(|p| p.id).collect();
+        assert_eq!(ids, vec!["banesco", "bdv"]);
         let provider = provider_for_bank_code("0134").unwrap();
         assert_eq!(provider.id, "banesco");
         assert_eq!(provider_by_id("banesco"), Some(provider));
-        assert!(provider_for_bank_code("0102").is_none());
-        assert!(provider_by_id("bdv").is_none());
+        let provider = provider_for_bank_code(" 0102 ").unwrap();
+        assert_eq!(provider.id, PROVIDER_BDV);
+        assert_eq!(provider.name, "Banco de Venezuela");
+        assert_eq!(provider_by_id("bdv"), Some(provider));
+        assert!(provider_for_bank_code("0105").is_none());
+        assert!(provider_by_id("mercantil").is_none());
+    }
+
+    #[test]
+    fn bdv_declares_no_security_answers() {
+        let fields: Vec<(&str, FieldKind, bool, Option<usize>)> = bdv()
+            .fields
+            .iter()
+            .map(|f| (f.key, f.kind, f.required, f.min))
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                ("username", FieldKind::Text, true, None),
+                ("password", FieldKind::Secret, true, None),
+                ("accountSuffix", FieldKind::Digits, true, Some(4)),
+            ]
+        );
+    }
+
+    #[test]
+    fn bdv_validates_without_answers_and_refuses_any() {
+        let validated = bdv().validate(&without_answers(), " 8348 ").unwrap();
+        assert_eq!(validated.provider, "bdv");
+        assert_eq!(validated.account_suffix, "8348");
+        assert_eq!(validated.credentials.username, "user1");
+        assert_eq!(validated.credentials.password, " p@ss word ");
+        assert!(validated.credentials.security_answers.is_empty());
+        assert_eq!(
+            field_of(&bdv().validate(&credentials(), "8348").unwrap_err()),
+            (ErrorCode::BankSyncFieldInvalid, "securityAnswers".into())
+        );
+        let mut c = without_answers();
+        c.password = String::new();
+        assert_eq!(
+            field_of(&bdv().validate(&c, "8348").unwrap_err()),
+            (ErrorCode::BankSyncFieldRequired, "password".into())
+        );
+        assert_eq!(
+            field_of(&bdv().validate(&without_answers(), "834").unwrap_err()),
+            (ErrorCode::BankSyncFieldInvalid, "accountSuffix".into())
+        );
+    }
+
+    #[test]
+    fn banesco_still_requires_at_least_one_answer() {
+        assert_eq!(
+            field_of(&banesco().validate(&without_answers(), "4508").unwrap_err()),
+            (ErrorCode::BankSyncFieldRequired, "securityAnswers".into())
+        );
     }
 
     #[test]

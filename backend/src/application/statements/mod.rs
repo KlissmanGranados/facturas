@@ -120,6 +120,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bank_sync_only_formats_have_no_parser() {
+        let registry = ParserRegistry::standard();
+        assert!(registry.for_format(StatementFormat::BanescoTxt).is_some());
+        assert!(registry.for_format(StatementFormat::BdvPdf).is_some());
+        assert!(registry.for_format(StatementFormat::BdvOnline).is_none());
+        let input = StatementInput {
+            file_name: "mov.tsv".into(),
+            text: "Fecha\tReferencia\n".into(),
+            is_pdf: false,
+        };
+        assert_eq!(
+            registry
+                .select(&input, Some(StatementFormat::BdvOnline))
+                .err()
+                .map(|failure| failure.code),
+            Some(ErrorCode::StatementUnsupportedFormat)
+        );
+    }
+
+    #[test]
     fn decoding_drops_the_bom_and_falls_back_to_latin_1() {
         assert_eq!(decode_text(b"\xEF\xBB\xBFabc"), "abc");
         assert_eq!(decode_text("Descripción".as_bytes()), "Descripción");

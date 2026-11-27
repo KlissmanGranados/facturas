@@ -504,12 +504,13 @@ async fn cycle_detail_lists_its_runs_without_secrets() {
 }
 
 #[tokio::test]
-async fn providers_are_offered_for_banesco_only() {
+async fn providers_are_offered_for_banesco_and_bdv_only() {
     let _lock = BANK_SYNC.lock().await;
     let Some(app) = queue_app().await else { return };
     let owner = owner(&app, "prov").await;
     let banesco = bank_account(&app, &owner, "0134", "Banesco").await;
-    let other = bank_account(&app, &owner, "0102", "Venezuela").await;
+    let bdv = bank_account(&app, &owner, "0102", "Venezuela").await;
+    let other = bank_account(&app, &owner, "0105", "Mercantil").await;
 
     let offer = send(
         &app,
@@ -535,6 +536,30 @@ async fn providers_are_offered_for_banesco_only() {
             { "key": "securityAnswers", "kind": "question_answer_list", "required": true, "min": 1 },
             { "key": "accountSuffix", "kind": "digits", "required": true, "min": 4 }
         ])
+    );
+
+    let bdv_offer = send(
+        &app,
+        Method::GET,
+        &sync_path(&owner, bdv, "/providers"),
+        &owner.token,
+        None,
+    )
+    .await;
+    assert_eq!(bdv_offer.status, StatusCode::OK, "{:?}", bdv_offer.json());
+    let providers = bdv_offer.json()["providers"].clone();
+    assert_eq!(
+        providers,
+        json!([{
+            "id": "bdv",
+            "bank_code": "0102",
+            "name": "Banco de Venezuela",
+            "fields": [
+                { "key": "username", "kind": "text", "required": true, "min": null },
+                { "key": "password", "kind": "secret", "required": true, "min": null },
+                { "key": "accountSuffix", "kind": "digits", "required": true, "min": 4 }
+            ]
+        }])
     );
 
     let none = send(
@@ -665,6 +690,58 @@ async fn config_never_returns_secrets_and_keeps_omitted_ones() {
             { "question": "Color favorito", "answer_set": true },
             { "question": "Color odiado", "answer_set": true }
         ])
+    );
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_bdv_config_is_saved_without_security_answers() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    let owner = owner(&app, "bdvcfg").await;
+    let account = bank_account(&app, &owner, "0102", "Venezuela").await;
+    let path = sync_path(&owner, account, "");
+
+    let saved = send(
+        &app,
+        Method::PUT,
+        &path,
+        &owner.token,
+        Some(json!({
+            "username": "cliente01",
+            "password": PASSWORD_SECRET,
+            "securityAnswers": [],
+            "accountSuffix": "8348",
+            "enabled": true
+        })),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+    assert_no_secrets(&saved);
+    assert_eq!(saved.json()["provider"], "bdv");
+    assert_eq!(saved.json()["password_set"], true);
+    assert_eq!(saved.json()["security_questions"], json!([]));
+
+    // Omitting the answers and the password keeps the password.
+    let kept = send(
+        &app,
+        Method::PUT,
+        &path,
+        &owner.token,
+        Some(json!({ "username": "cliente02", "accountSuffix": "8348" })),
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{:?}", kept.json());
+    assert_eq!(kept.json()["username"], "cliente02");
+    assert_eq!(kept.json()["password_set"], true);
+
+    let refused = send(&app, Method::PUT, &path, &owner.token, Some(config_body())).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "bank_sync.field_invalid");
+    assert!(
+        refused.message().contains("securityAnswers"),
+        "{}",
+        refused.message()
     );
     app.cleanup().await;
 }

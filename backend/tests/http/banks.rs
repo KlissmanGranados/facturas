@@ -834,3 +834,69 @@ async fn migration_0028_moves_ignored_movements_to_unmatched_and_forbids_the_sta
     .await
     .expect("drop database");
 }
+
+#[tokio::test]
+async fn bank_sync_imports_are_stored_and_listed_as_bdv_online() {
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "online").await;
+    let account = bank_account(&app, &owner, "0102", "BDV").await;
+    sqlx::query(
+        "INSERT INTO statement_imports (owner_id, bank_account_id, file_name, file_sha256, \
+         format, status) VALUES ($1, $2, 'movimientos.tsv', 'abc', 'BDV_ONLINE', 'COMPLETED')",
+    )
+    .bind(owner.id)
+    .bind(account)
+    .execute(&app.pool)
+    .await
+    .expect("BDV_ONLINE passes statement_imports_format_check");
+    let rejected = sqlx::query(
+        "INSERT INTO statement_imports (owner_id, bank_account_id, file_name, file_sha256, \
+         format, status) VALUES ($1, $2, 'x.ofx', 'def', 'OFX', 'COMPLETED')",
+    )
+    .bind(owner.id)
+    .bind(account)
+    .execute(&app.pool)
+    .await
+    .unwrap_err();
+    assert!(
+        rejected
+            .to_string()
+            .contains("statement_imports_format_check"),
+        "{rejected}"
+    );
+    // BDV_ONLINE only arrives from bank-sync: it is not an upload format.
+    let sync_only = upload(
+        &app,
+        &owner,
+        account,
+        "?format=BDV_ONLINE",
+        "mov.txt",
+        BANESCO,
+    )
+    .await;
+    assert_eq!(sync_only.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(sync_only.code(), "statement.unsupported_format");
+    assert_eq!(count(&app, "bank_movements", owner.id).await, 0);
+
+    let imports = app
+        .send(
+            Method::GET,
+            &statements_path(&owner, account, ""),
+            Some(&owner.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(imports.status, StatusCode::OK, "{:?}", imports.json());
+    let imports = imports.json();
+    let completed: Vec<&Value> = imports
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|import| import["status"] == "COMPLETED")
+        .collect();
+    assert_eq!(completed.len(), 1);
+    assert_eq!(completed[0]["format"], "BDV_ONLINE");
+    assert_eq!(completed[0]["file_name"], "movimientos.tsv");
+    app.cleanup().await;
+}

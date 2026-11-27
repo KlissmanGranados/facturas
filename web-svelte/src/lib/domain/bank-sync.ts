@@ -342,6 +342,10 @@ export function sameBankSyncDraft(a: BankSyncDraft, b: BankSyncDraft): boolean {
 	);
 }
 
+function untouchedAnswer(row: SecurityAnswerDraft): boolean {
+	return row.question.trim() === '' && row.answer.trim() === '' && !row.answerSet;
+}
+
 /** The i18n key and the form field of the first problem, or null. Required secrets only count while none is stored. */
 export function validateBankSyncDraft(
 	draft: BankSyncDraft,
@@ -350,7 +354,7 @@ export function validateBankSyncDraft(
 ): { field: string; key: string } | null {
 	for (const field of fields) {
 		if (field.kind === 'question_answer_list') {
-			const rows = draft.securityAnswers.filter((row) => row.question.trim() !== '' || row.answer.trim() !== '' || row.answerSet);
+			const rows = draft.securityAnswers.filter((row) => !untouchedAnswer(row));
 			if (field.required && rows.length === 0) return { field: field.key, key: 'bank_sync.err_questions_required' };
 			for (const [index, row] of draft.securityAnswers.entries()) {
 				if (row.question.trim() === '') return { field: `${field.key}[${index}].question`, key: 'bank_sync.err_question_required' };
@@ -367,7 +371,8 @@ export function validateBankSyncDraft(
 	return null;
 }
 
-/** Wire-ready body of the save: a blank password or answer is left out so the stored one is kept. */
+/** Wire-ready body of the save: a blank password or answer is left out so the stored one is kept, and an untouched
+ * row (no question, no answer, none stored) is dropped, so a provider without questions sends none. */
 export interface BankSyncSavePayload {
 	username: string;
 	password?: string;
@@ -379,7 +384,7 @@ export interface BankSyncSavePayload {
 export function buildBankSyncPayload(draft: BankSyncDraft): BankSyncSavePayload {
 	const payload: BankSyncSavePayload = {
 		username: draft.username.trim(),
-		securityAnswers: draft.securityAnswers.map((row) => {
+		securityAnswers: draft.securityAnswers.filter((row) => !untouchedAnswer(row)).map((row) => {
 			const question = row.question.trim();
 			return row.answer.trim() === '' ? { question } : { question, answer: row.answer };
 		}),

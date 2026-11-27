@@ -144,6 +144,18 @@ describe('bank sync form', () => {
 		expect(buildBankSyncPayload({ ...draft, password: 'nueva' }).password).toBe('nueva');
 	});
 
+	it('validates and saves a provider without security questions with no answers', () => {
+		const bdvFields = FIELDS.filter((field) => field.kind !== 'question_answer_list');
+		const draft = { ...emptyBankSyncDraft('8348'), username: ' ana ', password: 'secreta' };
+		expect(validateBankSyncDraft(draft, bdvFields, { passwordSet: false })).toBeNull();
+		expect(validateBankSyncDraft({ ...draft, password: '' }, bdvFields, { passwordSet: false })).toEqual({ field: 'password', key: 'bank_sync.err_password_required' });
+		expect(buildBankSyncPayload(draft)).toEqual({ username: 'ana', password: 'secreta', securityAnswers: [], accountSuffix: '8348', enabled: true });
+		// Editing a saved configuration without questions keeps the password.
+		const saved = draftFromConfig({ ...config, securityQuestions: [] });
+		expect(validateBankSyncDraft(saved, bdvFields, { passwordSet: true })).toBeNull();
+		expect(buildBankSyncPayload(saved)).toEqual({ username: 'ana', securityAnswers: [], accountSuffix: '4508', enabled: false });
+	});
+
 	it('detects changes, typed secrets included', () => {
 		const saved = draftFromConfig(config);
 		expect(sameBankSyncDraft(saved, structuredClone(saved))).toBe(true);

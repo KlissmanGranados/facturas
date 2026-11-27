@@ -15,21 +15,26 @@ pub const MAX_MOVEMENT_LIMIT: i64 = 500;
 const CENTS: i64 = 100;
 const FRACTION_DIGITS: usize = 2;
 
-/// The statement formats the importer understands. A new format adds a
-/// variant here and a `StatementParser` implementation.
+/// The statement formats the importer understands. A new upload format adds
+/// a variant here and a `StatementParser` implementation; a format only
+/// bank-sync produces (its rows arrive already parsed) has no parser, so a
+/// manual upload of it is refused as unsupported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StatementFormat {
     BanescoTxt,
     BdvPdf,
+    /// BDVenlínea's last-movements table, read by bank-sync. Sync only.
+    BdvOnline,
 }
 
 impl StatementFormat {
-    pub const ALL: [Self; 2] = [Self::BanescoTxt, Self::BdvPdf];
+    pub const ALL: [Self; 3] = [Self::BanescoTxt, Self::BdvPdf, Self::BdvOnline];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::BanescoTxt => "BANESCO_TXT",
             Self::BdvPdf => "BDV_PDF",
+            Self::BdvOnline => "BDV_ONLINE",
         }
     }
 
@@ -546,6 +551,23 @@ mod tests {
             declared: None,
             rows,
         }
+    }
+
+    #[test]
+    fn format_codes_round_trip() {
+        for (format, code) in [
+            (StatementFormat::BanescoTxt, "BANESCO_TXT"),
+            (StatementFormat::BdvPdf, "BDV_PDF"),
+            (StatementFormat::BdvOnline, "BDV_ONLINE"),
+        ] {
+            assert_eq!(format.as_str(), code);
+            assert_eq!(StatementFormat::from_code(code), Some(format));
+        }
+        assert_eq!(
+            StatementFormat::from_code(" bdv_online "),
+            Some(StatementFormat::BdvOnline)
+        );
+        assert_eq!(StatementFormat::from_code("OFX"), None);
     }
 
     #[test]
