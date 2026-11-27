@@ -246,6 +246,7 @@ async fn contract(repos: &Repos, seed: &Seed) {
         rows_inserted: 4,
         rows_duplicated: 1,
         statement_import_id: None,
+        imported_period: Some((day(3), day(9))),
     };
     assert!(
         !runs
@@ -273,6 +274,11 @@ async fn contract(repos: &Repos, seed: &Seed) {
             done.rows_duplicated
         ),
         (RunStatus::Succeeded, 5, 4, 1)
+    );
+    assert_eq!(
+        (done.period_from, done.period_to),
+        (Some(day(3)), Some(day(9))),
+        "the imported range replaces the requested one"
     );
     assert_eq!(done.finished_at, Some(at(10, 10, 12)));
     // A failed attempt after the success is ignored too.

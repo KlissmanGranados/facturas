@@ -235,6 +235,11 @@ impl BankSyncEngine {
                     .await;
             }
         };
+        let imported_period = rows
+            .iter()
+            .map(|row| row.booked_on)
+            .min()
+            .zip(rows.iter().map(|row| row.booked_on).max());
         let outcome = match self
             .imports
             .import_parsed(
@@ -264,6 +269,7 @@ impl BankSyncEngine {
             rows_inserted: outcome.rows_inserted,
             rows_duplicated: outcome.rows_duplicated,
             statement_import_id: outcome.import_id,
+            imported_period,
         };
         let applied = self
             .runs

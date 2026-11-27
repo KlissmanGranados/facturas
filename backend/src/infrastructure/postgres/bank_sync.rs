@@ -715,7 +715,8 @@ impl BankSyncRunRepository for PgBankSyncRepository {
         let updated = sqlx::query_scalar::<_, i64>(
             "UPDATE bank_sync_runs SET status = 'succeeded', rows_total = $3, rows_inserted = $4, \
              rows_duplicated = $5, statement_import_id = $6, error_code = NULL, \
-             error_detail = NULL, next_attempt_at = NULL, finished_at = $7 \
+             error_detail = NULL, next_attempt_at = NULL, finished_at = $7, \
+             period_from = COALESCE($8, period_from), period_to = COALESCE($9, period_to) \
              WHERE id = $1 AND attempt = $2 AND status = 'running' RETURNING config_id",
         )
         .bind(run_id)
@@ -725,6 +726,8 @@ impl BankSyncRunRepository for PgBankSyncRepository {
         .bind(import.rows_duplicated)
         .bind(import.statement_import_id)
         .bind(now)
+        .bind(import.imported_period.map(|(from, _)| from))
+        .bind(import.imported_period.map(|(_, to)| to))
         .fetch_optional(&mut *tx)
         .await
         .map_err(failure)?;

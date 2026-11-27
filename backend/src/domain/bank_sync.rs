@@ -542,6 +542,9 @@ pub struct RunImport {
     pub rows_inserted: i32,
     pub rows_duplicated: i32,
     pub statement_import_id: Option<i64>,
+    /// First and last booking date of the rows the result carried; it
+    /// replaces the run's requested period. `None` (no rows) keeps it.
+    pub imported_period: Option<(NaiveDate, NaiveDate)>,
 }
 
 /// The note that follows a failure message: which attempt it was and whether

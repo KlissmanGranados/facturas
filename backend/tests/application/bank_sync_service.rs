@@ -559,6 +559,11 @@ async fn a_success_result_imports_the_rows_once() {
         (run.rows_total, run.rows_inserted, run.rows_duplicated),
         (2, 2, 0)
     );
+    // The run shows the range of the rows it imported, not the one it asked for.
+    assert_eq!(
+        (run.period_from, run.period_to),
+        (Some(date(2026, 12, 9)), Some(date(2026, 12, 10)))
+    );
     let imports = s.statements.imports();
     assert_eq!(imports.len(), 1);
     assert_eq!(run.statement_import_id, Some(imports[0].id));
@@ -621,6 +626,11 @@ async fn an_empty_file_succeeds_without_an_import_record() {
     assert_eq!(
         (run.rows_total, run.rows_inserted, run.statement_import_id),
         (0, 0, None)
+    );
+    // Nothing imported: the run keeps the period it asked for.
+    assert_eq!(
+        (run.period_from, run.period_to),
+        (Some(date(2026, 12, 7)), Some(date(2026, 12, 10)))
     );
     assert!(s.statements.imports().is_empty());
 }
@@ -1346,4 +1356,8 @@ async fn the_next_job_carries_the_last_stored_reference() {
     let jobs = s.publisher.jobs();
     assert_eq!(jobs.len(), 2);
     assert_eq!(jobs[1].2["lastReference"], "222");
+}
+
+fn date(year: i32, month: u32, day: u32) -> chrono::NaiveDate {
+    chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap()
 }

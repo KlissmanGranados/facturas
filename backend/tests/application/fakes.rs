@@ -3365,6 +3365,10 @@ impl BankSyncRunRepository for FakeBankSync {
         run.rows_inserted = import.rows_inserted;
         run.rows_duplicated = import.rows_duplicated;
         run.statement_import_id = import.statement_import_id;
+        if let Some((from, to)) = import.imported_period {
+            run.period_from = Some(from);
+            run.period_to = Some(to);
+        }
         run.error_code = None;
         run.error_detail = None;
         run.next_attempt_at = None;
