@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use super::AppError;
 use crate::domain::bank::{
     BankAccount, BankMovement, ImportPreview, InvoiceLinks, LinkRequest, MovementFilter,
-    MovementStatus, StatementImport,
+    StatementImport,
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
@@ -227,7 +227,6 @@ pub trait BankPort {
         account_id: i64,
         bank_account_id: i64,
     ) -> AppResult<Vec<StatementImport>>;
-    fn delete_statement(&self, account_id: i64, statement_id: i64) -> AppResult<()>;
     /// Parses the file and reports what an import would do (`dry_run=true`);
     /// nothing is stored.
     fn preview_statement(
@@ -247,13 +246,6 @@ pub trait BankPort {
         account_id: i64,
         filter: &MovementFilter,
     ) -> AppResult<Vec<BankMovement>>;
-    /// Ignores (`Ignored`) or restores (`Unmatched`) a movement.
-    fn set_movement_status(
-        &self,
-        account_id: i64,
-        movement_id: i64,
-        status: MovementStatus,
-    ) -> AppResult<BankMovement>;
     fn invoice_links(&self, account_id: i64, invoice_id: i64) -> AppResult<InvoiceLinks>;
     /// Links a movement and answers the invoice's links after it.
     fn link_movement(

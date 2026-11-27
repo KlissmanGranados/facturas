@@ -62,11 +62,6 @@ impl BankService {
         self.port.list_statements(account.id(), bank_account_id)
     }
 
-    pub fn delete_statement(&self, account: &AccountAccess, statement_id: i64) -> AppResult<()> {
-        ensure_writable(account)?;
-        self.port.delete_statement(account.id(), statement_id)
-    }
-
     /// Dry run: what importing the file would do. Nothing is stored.
     pub fn preview(
         &self,
@@ -96,23 +91,6 @@ impl BankService {
         filter: &MovementFilter,
     ) -> AppResult<Vec<BankMovement>> {
         self.port.list_movements(account.id(), filter)
-    }
-
-    /// Ignores a movement, or restores an ignored one.
-    pub fn set_ignored(
-        &self,
-        account: &AccountAccess,
-        movement_id: i64,
-        ignored: bool,
-    ) -> AppResult<BankMovement> {
-        ensure_writable(account)?;
-        let status = if ignored {
-            MovementStatus::Ignored
-        } else {
-            MovementStatus::Unmatched
-        };
-        self.port
-            .set_movement_status(account.id(), movement_id, status)
     }
 
     pub fn links(&self, account: &AccountAccess, invoice_id: i64) -> AppResult<InvoiceLinks> {
@@ -382,15 +360,10 @@ mod tests {
             Err(AppError::ReadOnly)
         );
         assert_eq!(
-            service.delete_statement(&reader(), 4),
-            Err(AppError::ReadOnly)
-        );
-        assert_eq!(
             service.preview(&reader(), 3, Path::new("a.txt")),
             Err(AppError::ReadOnly)
         );
         assert!(service.import(&reader(), 3, Path::new("a.txt")).is_err());
-        assert!(service.set_ignored(&reader(), 9, true).is_err());
         assert!(
             service
                 .link(&reader(), 5, &movement, &links(None, 0), false)
@@ -399,21 +372,6 @@ mod tests {
         assert!(service.link_confirmed(&reader(), 5, 9, false).is_err());
         assert_eq!(service.unlink(&reader(), 5, 9), Err(AppError::ReadOnly));
         assert_eq!(api.calls().len(), before, "no write reached the server");
-    }
-
-    #[test]
-    fn ignoring_and_restoring_set_the_matching_status() {
-        let api = Rc::new(FakeApi::default());
-        let service = BankService::new(api.clone());
-        service.set_ignored(&owner(), 9, true).unwrap();
-        service.set_ignored(&owner(), 9, false).unwrap();
-        assert_eq!(
-            api.calls(),
-            vec![
-                Call::SetMovementStatus(1, 9, MovementStatus::Ignored),
-                Call::SetMovementStatus(1, 9, MovementStatus::Unmatched),
-            ]
-        );
     }
 
     #[test]

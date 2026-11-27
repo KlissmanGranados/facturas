@@ -79,11 +79,9 @@ pub enum Call {
     UpdateBankAccount(i64, BankAccount),
     DeleteBankAccount(i64, i64),
     ListStatements(i64, i64),
-    DeleteStatement(i64, i64),
     PreviewStatement(i64, i64, PathBuf),
     ImportStatement(i64, i64, PathBuf),
     ListMovements(i64, MovementFilter),
-    SetMovementStatus(i64, i64, MovementStatus),
     InvoiceLinks(i64, i64),
     LinkMovement(i64, i64, LinkRequest),
     UnlinkMovement(i64, i64, i64),
@@ -681,10 +679,6 @@ impl BankPort for FakeApi {
         Ok(Vec::new())
     }
 
-    fn delete_statement(&self, account_id: i64, statement_id: i64) -> AppResult<()> {
-        self.record(Call::DeleteStatement(account_id, statement_id))
-    }
-
     fn preview_statement(
         &self,
         account_id: i64,
@@ -725,16 +719,6 @@ impl BankPort for FakeApi {
     ) -> AppResult<Vec<BankMovement>> {
         self.record(Call::ListMovements(account_id, filter.clone()))?;
         Ok(self.movements.borrow().clone())
-    }
-
-    fn set_movement_status(
-        &self,
-        account_id: i64,
-        movement_id: i64,
-        status: MovementStatus,
-    ) -> AppResult<BankMovement> {
-        self.record(Call::SetMovementStatus(account_id, movement_id, status))?;
-        Ok(bank_movement(movement_id, "2026-11-30", 0, status))
     }
 
     fn invoice_links(&self, account_id: i64, invoice_id: i64) -> AppResult<InvoiceLinks> {

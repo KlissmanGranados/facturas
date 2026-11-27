@@ -62,12 +62,7 @@ enum AccountAction {
     Delete(i64, String),
 }
 
-enum StatementAction {
-    Delete(i64, String),
-}
-
 enum MovementAction {
-    SetIgnored(i64, bool),
     OpenInvoice(i64),
 }
 
@@ -75,7 +70,6 @@ fn status_label(status: MovementStatus) -> String {
     t(match status {
         MovementStatus::Unmatched => keys::BANKS_STATUS_UNMATCHED,
         MovementStatus::Matched => keys::BANKS_STATUS_MATCHED,
-        MovementStatus::Ignored => keys::BANKS_STATUS_IGNORED,
     })
 }
 
@@ -108,7 +102,6 @@ fn movement_status_badge(ui: &mut Ui, p: &Palette, status: MovementStatus) {
     let (fg, bg) = match status {
         MovementStatus::Unmatched => (p.warning, p.warning_soft),
         MovementStatus::Matched => (p.success, p.success_soft),
-        MovementStatus::Ignored => (p.text_muted, p.surface_alt),
     };
     widgets::badge(ui, &status_label(status), fg, bg);
 }
@@ -141,7 +134,7 @@ impl FacturadorApp {
         ui.add_space(SPACE_LG);
         self.bank_history_card(ui, writable);
         ui.add_space(SPACE_LG);
-        self.bank_movements_card(ui, writable);
+        self.bank_movements_card(ui);
     }
 
     fn bank_accounts_card(&mut self, ui: &mut Ui, writable: bool) {
@@ -208,14 +201,19 @@ impl FacturadorApp {
                             {
                                 action = Some(AccountAction::Edit(account.clone()));
                             }
-                            if widgets::danger_icon_button(
-                                ui,
-                                &p,
-                                icons::DELETE,
-                                &t(keys::BANKS_DELETE_ACCOUNT),
-                            )
-                            .clicked()
-                            {
+                            let deletable = account.can_delete();
+                            let tip = if deletable {
+                                t(keys::BANKS_DELETE_ACCOUNT)
+                            } else {
+                                t_with(
+                                    keys::BANKS_DELETE_BLOCKED,
+                                    &[(keys::P_COUNT, &account.movement_count.to_string())],
+                                )
+                            };
+                            let delete = ui.add_enabled_ui(deletable, |ui| {
+                                widgets::danger_icon_button(ui, &p, icons::DELETE, &tip)
+                            });
+                            if delete.inner.on_disabled_hover_text(&tip).clicked() {
                                 action = Some(AccountAction::Delete(id, account.alias.clone()));
                             }
                         });
@@ -263,7 +261,6 @@ impl FacturadorApp {
             return;
         };
         let mut import = false;
-        let mut action = None;
         widgets::card(&p).show(ui, |ui| {
             ui.set_width(ui.available_width());
             egui::Sides::new().show(
@@ -291,7 +288,7 @@ impl FacturadorApp {
                 return;
             }
             egui::Grid::new(ids::BANK_STATEMENTS_TABLE)
-                .num_columns(8)
+                .num_columns(7)
                 .striped(true)
                 .spacing([18.0, 10.0])
                 .show(ui, |ui| {
@@ -303,13 +300,12 @@ impl FacturadorApp {
                         keys::BANKS_COL_INSERTED,
                         keys::BANKS_COL_DUPLICATED,
                         keys::BANKS_COL_UPLOADED,
-                        keys::COL_ACTIONS,
                     ] {
                         widgets::th(ui, &p, &t(key));
                     }
                     ui.end_row();
                     for statement in &self.banks.statements {
-                        statement_row(ui, &p, statement, writable, &mut action);
+                        statement_row(ui, &p, statement);
                         ui.end_row();
                     }
                 });
@@ -317,20 +313,9 @@ impl FacturadorApp {
         if import {
             self.start_import(&account);
         }
-        if let Some(StatementAction::Delete(id, file)) = action {
-            self.confirm = Some(Confirm {
-                title: t(keys::BANKS_DELETE_STATEMENT),
-                message: t_with(
-                    keys::BANKS_CONFIRM_DELETE_STATEMENT,
-                    &[(keys::P_FILE, &file)],
-                ),
-                confirm_label: t(keys::BANKS_DELETE_STATEMENT),
-                action: ConfirmAction::DeleteStatement(id),
-            });
-        }
     }
 
-    fn bank_movements_card(&mut self, ui: &mut Ui, writable: bool) {
+    fn bank_movements_card(&mut self, ui: &mut Ui) {
         let p = self.palette;
         let mut search = false;
         let mut clear = false;
@@ -357,7 +342,7 @@ impl FacturadorApp {
                 return;
             }
             egui::Grid::new(ids::BANK_MOVEMENTS_TABLE)
-                .num_columns(8)
+                .num_columns(7)
                 .striped(true)
                 .spacing([18.0, 10.0])
                 .show(ui, |ui| {
@@ -369,7 +354,6 @@ impl FacturadorApp {
                         keys::COL_AMOUNT,
                         keys::COL_STATUS,
                         keys::BANKS_COL_INVOICE,
-                        keys::COL_ACTIONS,
                     ] {
                         widgets::th(ui, &p, &t(key));
                     }
@@ -404,7 +388,6 @@ impl FacturadorApp {
                                 ui.label(icons::EMPTY_CELL);
                             }
                         }
-                        movement_actions(ui, &p, movement, writable, &mut action);
                         ui.end_row();
                     }
                 });
@@ -456,7 +439,6 @@ impl FacturadorApp {
             self.load_movements();
         }
         match action {
-            Some(MovementAction::SetIgnored(id, ignored)) => self.set_movement_ignored(id, ignored),
             Some(MovementAction::OpenInvoice(id)) => self.open_detail(id),
             None => {}
         }
@@ -663,23 +645,6 @@ impl FacturadorApp {
         }
     }
 
-    fn set_movement_ignored(&mut self, movement_id: i64, ignored: bool) {
-        let Some(account) = self.account() else {
-            return;
-        };
-        let result = self
-            .bank_service
-            .set_ignored(&account, movement_id, ignored);
-        if self.take(result).is_some() {
-            self.toast_ok(t(if ignored {
-                keys::BANKS_TOAST_MOVEMENT_IGNORED
-            } else {
-                keys::BANKS_TOAST_MOVEMENT_RESTORED
-            }));
-        }
-        self.load_movements();
-    }
-
     pub(crate) fn delete_bank_account(&mut self, bank_account_id: i64) {
         let Some(account) = self.account() else {
             return;
@@ -689,18 +654,6 @@ impl FacturadorApp {
             self.toast_ok(t(keys::BANKS_TOAST_ACCOUNT_DELETED));
         }
         self.load_banks();
-    }
-
-    pub(crate) fn delete_statement(&mut self, statement_id: i64) {
-        let Some(account) = self.account() else {
-            return;
-        };
-        let result = self.bank_service.delete_statement(&account, statement_id);
-        if self.take(result).is_some() {
-            self.toast_ok(t(keys::BANKS_TOAST_STATEMENT_DELETED));
-        }
-        self.load_statements();
-        self.load_movements();
     }
 
     pub(crate) fn open_bank_account_form(&mut self, account: Option<BankAccount>) {
@@ -1004,13 +957,7 @@ impl FacturadorApp {
     }
 }
 
-fn statement_row(
-    ui: &mut Ui,
-    p: &Palette,
-    statement: &StatementImport,
-    writable: bool,
-    action: &mut Option<StatementAction>,
-) {
+fn statement_row(ui: &mut Ui, p: &Palette, statement: &StatementImport) {
     match statement.status {
         ImportStatus::Completed => widgets::badge(
             ui,
@@ -1046,39 +993,6 @@ fn statement_row(
     ui.label(statement.rows_inserted.to_string());
     ui.label(statement.rows_duplicated.to_string());
     ui.label(format::display_local_timestamp(&statement.uploaded_at));
-    if writable {
-        if widgets::danger_icon_button(ui, p, icons::DELETE, &t(keys::BANKS_DELETE_STATEMENT))
-            .clicked()
-        {
-            *action = Some(StatementAction::Delete(
-                statement.id,
-                statement.file_name.clone(),
-            ));
-        }
-    } else {
-        ui.label(icons::EMPTY_CELL);
-    }
-}
-
-fn movement_actions(
-    ui: &mut Ui,
-    p: &Palette,
-    movement: &BankMovement,
-    writable: bool,
-    action: &mut Option<MovementAction>,
-) {
-    if !writable || movement.status == MovementStatus::Matched {
-        ui.label(icons::EMPTY_CELL);
-        return;
-    }
-    let (icon, tip, ignored) = if movement.status == MovementStatus::Ignored {
-        (icons::RESET, t(keys::BANKS_RESTORE), false)
-    } else {
-        (icons::PAUSE, t(keys::BANKS_IGNORE), true)
-    };
-    if widgets::icon_button(ui, p, icon, &tip).clicked() {
-        *action = Some(MovementAction::SetIgnored(movement.id, ignored));
-    }
 }
 
 fn preview_summary(ui: &mut Ui, p: &Palette, preview: &ImportPreview, currency: &str) {

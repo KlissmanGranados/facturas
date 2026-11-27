@@ -17,7 +17,7 @@ use serde::de::DeserializeOwned;
 
 use self::bank_dto::{
     BankAccountDto, BankAccountRequest, BankLinkRequest, BankLinksDto, BankMovementDto,
-    ImportPreviewDto, MovementStatusRequest, StatementImportDto,
+    ImportPreviewDto, StatementImportDto,
 };
 use self::dto::{
     AccountDto, AttachmentDto, BackupDto, BackupSettingsDto, BackupSettingsRequest, ClientDto,
@@ -748,14 +748,6 @@ impl BankPort for HttpApi {
         Ok(items.into_iter().map(StatementImport::from).collect())
     }
 
-    fn delete_statement(&self, account_id: i64, statement_id: i64) -> AppResult<()> {
-        self.delete(&routes::account_item(
-            account_id,
-            routes::STATEMENTS,
-            statement_id,
-        ))
-    }
-
     fn preview_statement(
         &self,
         account_id: i64,
@@ -816,22 +808,6 @@ impl BankPort for HttpApi {
         let items: Vec<BankMovementDto> =
             self.get_with(&routes::account(account_id, routes::BANK_MOVEMENTS), &query)?;
         Ok(items.into_iter().map(BankMovement::from).collect())
-    }
-
-    fn set_movement_status(
-        &self,
-        account_id: i64,
-        movement_id: i64,
-        status: MovementStatus,
-    ) -> AppResult<BankMovement> {
-        self.write::<_, BankMovementDto>(
-            Method::PATCH,
-            &routes::account_item(account_id, routes::BANK_MOVEMENTS, movement_id),
-            &MovementStatusRequest {
-                status: status.as_str(),
-            },
-        )
-        .map(BankMovement::from)
     }
 
     fn invoice_links(&self, account_id: i64, invoice_id: i64) -> AppResult<InvoiceLinks> {

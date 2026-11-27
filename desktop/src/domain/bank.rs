@@ -39,11 +39,8 @@ pub fn error_key(code: &str) -> Option<&'static str> {
         "statement.already_imported" => keys::BANKS_ERR_ALREADY_IMPORTED,
         "statement.unsupported_format" => keys::BANKS_ERR_UNSUPPORTED_FORMAT,
         "statement.unreadable" => keys::BANKS_ERR_UNREADABLE,
-        "statement.has_matched_movements" => keys::BANKS_ERR_HAS_MATCHED,
         "bank_account.in_use" => keys::BANKS_ERR_ACCOUNT_IN_USE,
-        "bank_movement.matched" => keys::BANKS_ERR_MOVEMENT_MATCHED,
         "reconciliation.movement_already_linked" => keys::BANKS_ERR_ALREADY_LINKED,
-        "reconciliation.movement_not_available" => keys::BANKS_ERR_NOT_AVAILABLE,
         "reconciliation.invoice_annulled" => keys::BANKS_ERR_INVOICE_ANNULLED,
         "reconciliation.invoice_has_links" => keys::BANKS_ERR_INVOICE_HAS_LINKS,
         "reconciliation.direction_mismatch" => keys::BANKS_ERR_DIRECTION,
@@ -59,6 +56,8 @@ pub struct BankAccount {
     pub alias: String,
     pub account_mask: String,
     pub currency_code: String,
+    /// Movements already imported; an account with any cannot be deleted.
+    pub movement_count: i64,
 }
 
 /// A new account starts on the first known bank, in bolivars.
@@ -71,11 +70,17 @@ impl Default for BankAccount {
             alias: String::new(),
             account_mask: String::new(),
             currency_code: DEFAULT_BANK_CURRENCY.into(),
+            movement_count: 0,
         }
     }
 }
 
 impl BankAccount {
+    /// Whether the account may be deleted: only when it has no movements.
+    pub fn can_delete(&self) -> bool {
+        self.movement_count <= 0
+    }
+
     /// The first problem of the form as a catalog key.
     pub fn validate(&self) -> Result<(), &'static str> {
         let code = self.bank_code.trim();
@@ -169,17 +174,15 @@ pub struct ImportPreview {
 pub enum MovementStatus {
     Unmatched,
     Matched,
-    Ignored,
 }
 
 impl MovementStatus {
-    pub const ALL: [MovementStatus; 3] = [Self::Unmatched, Self::Matched, Self::Ignored];
+    pub const ALL: [MovementStatus; 2] = [Self::Unmatched, Self::Matched];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Unmatched => "UNMATCHED",
             Self::Matched => "MATCHED",
-            Self::Ignored => "IGNORED",
         }
     }
 
@@ -187,7 +190,6 @@ impl MovementStatus {
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_uppercase().as_str() {
             "MATCHED" => Self::Matched,
-            "IGNORED" => Self::Ignored,
             _ => Self::Unmatched,
         }
     }
@@ -434,6 +436,14 @@ mod tests {
     }
 
     #[test]
+    fn an_account_with_movements_cannot_be_deleted() {
+        let mut account = BankAccount::default();
+        assert!(account.can_delete());
+        account.movement_count = 1;
+        assert!(!account.can_delete());
+    }
+
+    #[test]
     fn money_uses_the_currency_symbol_or_the_code() {
         assert_eq!(money(123_456, "VES"), "Bs 1.234,56");
         assert_eq!(money(-5_000, "usd"), "-$50,00");
@@ -446,6 +456,14 @@ mod tests {
         assert_eq!(known_bank_name("9999"), None);
         assert_eq!(MovementStatus::parse("matched"), MovementStatus::Matched);
         assert_eq!(MovementStatus::parse("???"), MovementStatus::Unmatched);
+        assert_eq!(
+            MovementStatus::parse("UNMATCHED"),
+            MovementStatus::Unmatched
+        );
+        assert_eq!(MovementStatus::parse("MATCHED"), MovementStatus::Matched);
+        // Anything but the two known statuses reads as unmatched.
+        assert_eq!(MovementStatus::parse("OBSOLETE"), MovementStatus::Unmatched);
+        assert_eq!(MovementStatus::ALL.len(), 2);
         assert_eq!(ImportStatus::parse("FAILED"), ImportStatus::Failed);
         assert_eq!(ImportStatus::parse("COMPLETED"), ImportStatus::Completed);
         assert!(error_key("statement.already_imported").is_some());

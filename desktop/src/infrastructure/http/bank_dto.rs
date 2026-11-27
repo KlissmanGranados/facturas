@@ -18,6 +18,8 @@ pub struct BankAccountDto {
     pub account_mask: String,
     #[serde(default)]
     pub currency_code: String,
+    #[serde(default)]
+    pub movement_count: i64,
 }
 
 impl From<BankAccountDto> for BankAccount {
@@ -29,6 +31,7 @@ impl From<BankAccountDto> for BankAccount {
             alias: dto.alias,
             account_mask: dto.account_mask,
             currency_code: dto.currency_code,
+            movement_count: dto.movement_count,
         }
     }
 }
@@ -206,11 +209,6 @@ impl From<BankMovementDto> for BankMovement {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct MovementStatusRequest<'a> {
-    pub status: &'a str,
-}
-
 #[derive(Debug, Deserialize)]
 pub struct BankLinkDto {
     pub id: i64,
@@ -270,5 +268,18 @@ impl From<&LinkRequest> for BankLinkRequest {
             confirm_amount_mismatch: request.confirm_amount_mismatch,
             mark_paid: request.mark_paid,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn movement_count_is_read_and_defaults_to_zero_for_older_servers() {
+        let with: BankAccountDto = serde_json::from_str(r#"{"id":3,"movement_count":5}"#).unwrap();
+        assert_eq!(BankAccount::from(with).movement_count, 5);
+        let without: BankAccountDto = serde_json::from_str(r#"{"id":3}"#).unwrap();
+        assert_eq!(BankAccount::from(without).movement_count, 0);
     }
 }

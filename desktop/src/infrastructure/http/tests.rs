@@ -1293,7 +1293,7 @@ const MOVEMENT_JSON: &str = r#"{"id":9,"bank_account_id":3,"import_id":1,"booked
 fn bank_accounts_use_the_contract_paths_and_bodies() {
     use crate::application::ports::BankPort;
     use crate::domain::bank::BankAccount;
-    let account = r#"{"id":3,"bank_code":"0134","bank_name":"Banesco","alias":"Main","account_mask":"0134****1234","currency_code":"VES","created_at":"2026-11-20T10:00:00Z"}"#;
+    let account = r#"{"id":3,"bank_code":"0134","bank_name":"Banesco","alias":"Main","account_mask":"0134****1234","currency_code":"VES","movement_count":4,"created_at":"2026-11-20T10:00:00Z"}"#;
     let (address, requests) = serve(vec![
         json(200, &format!("[{account}]")),
         json(201, account),
@@ -1308,6 +1308,7 @@ fn bank_accounts_use_the_contract_paths_and_bodies() {
     let list = api.list_bank_accounts(2).unwrap();
     assert_eq!(list[0].id, Some(3));
     assert_eq!(list[0].bank_name.as_deref(), Some("Banesco"));
+    assert_eq!(list[0].movement_count, 4);
     let request = requests.recv().unwrap();
     assert_eq!(
         (request.method.as_str(), request.target.as_str()),
@@ -1412,19 +1413,12 @@ fn statement_preview_is_a_dry_run_multipart_and_import_is_not() {
 }
 
 #[test]
-fn statement_history_and_delete_use_their_paths() {
+fn statement_history_uses_its_path() {
     use crate::application::ports::BankPort;
-    let (address, requests) = serve(vec![
-        json(
-            200,
-            r#"[{"id":4,"bank_account_id":3,"format":null,"file_name":"a.pdf","file_sha256":"x","status":"FAILED","period_from":null,"period_to":null,"rows_total":0,"rows_inserted":0,"rows_duplicated":0,"error_code":"statement.validation_failed","error_line":7,"uploaded_at":"2026-11-30T10:00:00Z"}]"#,
-        ),
-        Canned {
-            status: 204,
-            content_type: "text/plain",
-            body: Vec::new(),
-        },
-    ]);
+    let (address, requests) = serve(vec![json(
+        200,
+        r#"[{"id":4,"bank_account_id":3,"format":null,"file_name":"a.pdf","file_sha256":"x","status":"FAILED","period_from":null,"period_to":null,"rows_total":0,"rows_inserted":0,"rows_duplicated":0,"error_code":"statement.validation_failed","error_line":7,"uploaded_at":"2026-11-30T10:00:00Z"}]"#,
+    )]);
     let api = api(&address, Some("t"), Locale::Es);
     let history = api.list_statements(2, 3).unwrap();
     assert_eq!(history[0].status, crate::domain::bank::ImportStatus::Failed);
@@ -1432,12 +1426,6 @@ fn statement_history_and_delete_use_their_paths() {
     assert_eq!(
         requests.recv().unwrap().target,
         "/api/v1/accounts/2/bank-accounts/3/statements"
-    );
-    api.delete_statement(2, 4).unwrap();
-    let request = requests.recv().unwrap();
-    assert_eq!(
-        (request.method.as_str(), request.target.as_str()),
-        ("DELETE", "/api/v1/accounts/2/statements/4")
     );
 }
 
@@ -1448,7 +1436,6 @@ fn movements_send_only_the_filters_that_are_set_and_parse_the_status() {
     let (address, requests) = serve(vec![
         json(200, &format!("[{MOVEMENT_JSON}]")),
         json(200, "[]"),
-        json(200, MOVEMENT_JSON),
     ]);
     let api = api(&address, Some("t"), Locale::Es);
     let filter = MovementFilter {
@@ -1489,16 +1476,6 @@ fn movements_send_only_the_filters_that_are_set_and_parse_the_status() {
         requests.recv().unwrap().target,
         "/api/v1/accounts/2/bank-movements"
     );
-
-    api.set_movement_status(2, 9, MovementStatus::Ignored)
-        .unwrap();
-    let request = requests.recv().unwrap();
-    assert_eq!(
-        (request.method.as_str(), request.target.as_str()),
-        ("PATCH", "/api/v1/accounts/2/bank-movements/9")
-    );
-    let sent: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
-    assert_eq!(sent["status"], "IGNORED");
 }
 
 #[test]

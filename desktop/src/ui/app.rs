@@ -81,7 +81,6 @@ pub(crate) enum ConfirmAction {
     DeleteExport(i64),
     DeleteBackup(i64),
     DeleteBankAccount(i64),
-    DeleteStatement(i64),
     /// An invoice and the movement to unlink from it.
     UnlinkMovement(i64, i64),
     RevokeReader(i64),
@@ -1263,7 +1262,6 @@ impl FacturadorApp {
                 self.load_backups();
             }
             ConfirmAction::DeleteBankAccount(id) => self.delete_bank_account(id),
-            ConfirmAction::DeleteStatement(id) => self.delete_statement(id),
             ConfirmAction::UnlinkMovement(invoice_id, movement_id) => {
                 self.unlink_movement(invoice_id, movement_id)
             }
