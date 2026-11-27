@@ -4,6 +4,15 @@ import type {
 	Attachment,
 	Backup,
 	BackupSettings,
+	BankSyncConfig,
+	BankSyncConfigSummary,
+	BankSyncCycle,
+	BankSyncCycleDetail,
+	BankSyncOffer,
+	BankSyncRun,
+	BankSyncSavePayload,
+	BankSyncSettings,
+	Paged,
 	MicrosoftConnectSession,
 	MicrosoftPollResult,
 	MailSender,
@@ -41,6 +50,7 @@ import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE, RATE_UNAVAILABLE, smtpTestBo
 import { AppError } from '#lib/application/errors';
 import type { Api, LoginResult, MfaChallenge, MfaEmailSent, MfaLoginResult, MfaSetup, SessionGrant } from '#lib/application/ports';
 import * as bank from './bank-dto';
+import * as bankSync from './bank-sync-dto';
 import * as dto from './dto';
 import * as recurring from './recurring-dto';
 import * as routes from './routes';
@@ -66,7 +76,8 @@ export function mapError(status: number, body: string): AppError {
 	}
 	const message = envelope?.error?.message ?? '';
 	if (status === UNAUTHORIZED) return new AppError({ kind: 'unauthorized', message, code: envelope?.error?.code });
-	if (message) return new AppError({ kind: 'server', status, code: envelope?.error?.code ?? '', message });
+	const params = envelope?.error?.params;
+	if (message) return new AppError({ kind: 'server', status, code: envelope?.error?.code ?? '', message, ...(params ? { params } : {}) });
 	return new AppError({ kind: 'unexpected_response', status });
 }
 
@@ -620,5 +631,63 @@ export class HttpApi implements Api {
 
 	deleteBackup(backupId: number): Promise<void> {
 		return this.remove(routes.backupItem(backupId));
+	}
+
+	async getBankSyncSettings(): Promise<BankSyncSettings> {
+		return bankSync.toBankSyncSettings(await this.get<bankSync.BankSyncSettingsDto>(routes.ADMIN_BANK_SYNC_SETTINGS));
+	}
+
+	async putBankSyncSettings(settings: BankSyncSettings): Promise<BankSyncSettings> {
+		const body = bankSync.fromBankSyncSettings(settings);
+		return bankSync.toBankSyncSettings(await this.write<bankSync.BankSyncSettingsDto>('PUT', routes.ADMIN_BANK_SYNC_SETTINGS, body));
+	}
+
+	async triggerBankSyncCycle(): Promise<BankSyncCycle> {
+		return bankSync.toCycle(await this.json<bankSync.CycleDto>(await this.send('POST', routes.ADMIN_BANK_SYNC_CYCLES)));
+	}
+
+	async listBankSyncCycles(limit: number, offset: number): Promise<Paged<BankSyncCycle>> {
+		const page = await this.get<bankSync.PagedDto<bankSync.CycleDto>>(routes.ADMIN_BANK_SYNC_CYCLES, { limit: String(limit), offset: String(offset) });
+		return bankSync.toPaged(page, bankSync.toCycle);
+	}
+
+	async activeBankSyncCycle(): Promise<BankSyncCycle | null> {
+		const active = await this.get<bankSync.CycleDto | null>(routes.ADMIN_BANK_SYNC_ACTIVE);
+		return active ? bankSync.toCycle(active) : null;
+	}
+
+	async getBankSyncCycle(cycleId: string): Promise<BankSyncCycleDetail> {
+		return bankSync.toCycleDetail(await this.get<{ cycle: bankSync.CycleDto; runs?: bankSync.CycleRunDto[] }>(routes.bankSyncCycle(cycleId)));
+	}
+
+	async listBankSyncConfigs(accountId: number): Promise<BankSyncConfigSummary[]> {
+		return (await this.get<bankSync.ConfigSummaryDto[]>(routes.bankSyncConfigs(accountId))).map(bankSync.toConfigSummary);
+	}
+
+	async getBankSyncOffer(accountId: number, bankAccountId: number): Promise<BankSyncOffer> {
+		return bankSync.toOffer(await this.get<bankSync.OfferDto>(routes.bankSyncOffer(accountId, bankAccountId)));
+	}
+
+	async getBankSyncConfig(accountId: number, bankAccountId: number): Promise<BankSyncConfig | null> {
+		const config = await this.get<bankSync.ConfigDto | null>(routes.bankSyncConfig(accountId, bankAccountId));
+		return config ? bankSync.toConfig(config) : null;
+	}
+
+	async putBankSyncConfig(accountId: number, bankAccountId: number, payload: BankSyncSavePayload): Promise<BankSyncConfig> {
+		const body = bankSync.fromConfigPayload(payload);
+		return bankSync.toConfig(await this.write<bankSync.ConfigDto>('PUT', routes.bankSyncConfig(accountId, bankAccountId), body));
+	}
+
+	async enableBankSync(accountId: number, bankAccountId: number): Promise<BankSyncConfig> {
+		return bankSync.toConfig(await this.json<bankSync.ConfigDto>(await this.send('POST', routes.bankSyncEnable(accountId, bankAccountId))));
+	}
+
+	async disableBankSync(accountId: number, bankAccountId: number): Promise<BankSyncConfig> {
+		return bankSync.toConfig(await this.json<bankSync.ConfigDto>(await this.send('POST', routes.bankSyncDisable(accountId, bankAccountId))));
+	}
+
+	async listBankSyncRuns(accountId: number, bankAccountId: number, limit: number, offset: number): Promise<Paged<BankSyncRun>> {
+		const page = await this.get<bankSync.PagedDto<bankSync.RunDto>>(routes.bankSyncRuns(accountId, bankAccountId), { limit: String(limit), offset: String(offset) });
+		return bankSync.toPaged(page, bankSync.toRun);
 	}
 }

@@ -12,13 +12,14 @@ describe('nav', () => {
 		}
 		expect(user).not.toContain(paths.users);
 		expect(user).not.toContain(paths.backups);
-		expect(hrefs(true)).toEqual(expect.arrayContaining([paths.users, paths.backups]));
+		expect(user).not.toContain(paths.bankSync);
+		expect(hrefs(true)).toEqual(expect.arrayContaining([paths.users, paths.backups, paths.bankSync]));
 	});
 
 	it('groups catalogs and administration', () => {
 		const groups = moreGroups(true);
 		expect(groups.find((g) => g.id === 'catalogs')?.links).toHaveLength(3);
-		expect(groups.find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing, paths.users, paths.backups]);
+		expect(groups.find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing, paths.users, paths.backups, paths.bankSync]);
 	});
 
 	it('maps routes to sections', () => {

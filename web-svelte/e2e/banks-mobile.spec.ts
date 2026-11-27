@@ -9,11 +9,11 @@ test.beforeEach(async ({ page }) => {
 	await expect(page.getByText('Banesco operaciones principales').first()).toBeVisible();
 });
 
-test('phones show the three sections as tabs, one panel at a time', async ({ page }) => {
+test('phones show the sections as tabs, one panel at a time', async ({ page }) => {
 	test.skip(!mobile(page), 'tabs are mobile only');
 	const tabs = page.getByRole('tablist');
 	await expect(tabs).toBeVisible();
-	const names = ['Cuentas', 'Importaciones', 'Movimientos'];
+	const names = ['Cuentas', 'Importaciones', 'Sincronización', 'Movimientos'];
 	for (const name of names) await expect(tabs.getByRole('tab', { name })).toBeVisible();
 	await expect(tabs.getByRole('tab', { name: 'Cuentas' })).toHaveAttribute('aria-selected', 'true');
 	await expect(page.getByRole('tabpanel')).toHaveCount(1);
@@ -26,8 +26,13 @@ test('phones show the three sections as tabs, one panel at a time', async ({ pag
 
 	await page.getByRole('tab', { name: 'Importaciones' }).focus();
 	await page.keyboard.press('ArrowRight');
+	await expect(page.getByRole('tab', { name: 'Sincronización' })).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByRole('tabpanel').getByRole('heading', { name: 'Sincronización automática' })).toBeVisible();
+	await page.keyboard.press('ArrowRight');
 	await expect(page.getByRole('tab', { name: 'Movimientos' })).toHaveAttribute('aria-selected', 'true');
 	await expect(page.getByRole('tabpanel').getByText('cliente número 1 por').first()).toBeVisible();
+	await page.keyboard.press('ArrowLeft');
+	await expect(page.getByRole('tab', { name: 'Sincronización' })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('ArrowLeft');
 	await expect(page.getByRole('tab', { name: 'Importaciones' })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('End');
@@ -36,11 +41,12 @@ test('phones show the three sections as tabs, one panel at a time', async ({ pag
 	await expect(page.getByRole('tab', { name: 'Cuentas' })).toHaveAttribute('aria-selected', 'true');
 });
 
-test('desktop keeps the three cards stacked without tabs', async ({ page }) => {
+test('desktop keeps the cards stacked without tabs', async ({ page }) => {
 	test.skip(mobile(page), 'desktop only');
 	await expect(page.getByRole('tablist')).toHaveCount(0);
 	await expect(page.getByRole('heading', { name: 'Cuentas bancarias' })).toBeVisible();
 	await expect(page.getByRole('heading', { name: /Historial de importaciones/ })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Sincronización automática' })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Movimientos' })).toBeVisible();
 });
 

@@ -1,7 +1,7 @@
 import type { Params } from '#lib/i18n/catalog';
 
 export type AppErrorKind =
-	| { kind: 'server'; status: number; code: string; message: string }
+	| { kind: 'server'; status: number; code: string; message: string; params?: Record<string, unknown> }
 	| { kind: 'unauthorized'; message: string; code?: string }
 	| { kind: 'transport'; detail: string }
 	| { kind: 'read_only' }
@@ -23,6 +23,17 @@ export class AppError extends Error {
 	/** True when the server answered with this error code. */
 	hasCode(code: string): boolean {
 		return (this.detail.kind === 'server' || this.detail.kind === 'unauthorized') && this.detail.code === code;
+	}
+
+	/** The server's `params.field` of a 422, when it names one. */
+	field(): string | null {
+		const field = this.detail.kind === 'server' ? this.detail.params?.field : undefined;
+		return typeof field === 'string' && field !== '' ? field : null;
+	}
+
+	/** The server's error parameters (empty when there are none). */
+	params(): Record<string, unknown> {
+		return this.detail.kind === 'server' ? (this.detail.params ?? {}) : {};
 	}
 
 	serverMessage(): string | null {

@@ -2,6 +2,7 @@ export * from './account';
 export * from './attachment';
 export * from './bank';
 export * from './backup';
+export * from './bank-sync';
 export * from './client';
 export * from './currency';
 export * from './exchange-rate';

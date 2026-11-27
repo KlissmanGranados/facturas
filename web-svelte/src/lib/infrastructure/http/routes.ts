@@ -80,3 +80,15 @@ export const recurringActive = (accountId: number, id: number) => `${recurringIt
 export const recurringAutoSend = (accountId: number, id: number) => `${recurringItem(accountId, id)}/auto-send`;
 export const recurringRuns = (accountId: number, id: number) => `${recurringItem(accountId, id)}/runs`;
 export const recurringGenerate = (accountId: number, id: number) => `${recurringItem(accountId, id)}/generate`;
+
+export const ADMIN_BANK_SYNC_SETTINGS = '/admin/bank-sync/settings';
+export const ADMIN_BANK_SYNC_CYCLES = '/admin/bank-sync/cycles';
+export const ADMIN_BANK_SYNC_ACTIVE = '/admin/bank-sync/cycles/active';
+export const bankSyncCycle = (cycleId: string) => `${ADMIN_BANK_SYNC_CYCLES}/${encodeURIComponent(cycleId)}`;
+export const bankSyncConfigs = (accountId: number) => account(accountId, '/bank-sync/configs');
+const bankSyncBase = (accountId: number, bankAccountId: number) => `${accountItem(accountId, BANK_ACCOUNTS, bankAccountId)}/sync`;
+export const bankSyncOffer = (accountId: number, bankAccountId: number) => `${bankSyncBase(accountId, bankAccountId)}/providers`;
+export const bankSyncConfig = (accountId: number, bankAccountId: number) => bankSyncBase(accountId, bankAccountId);
+export const bankSyncEnable = (accountId: number, bankAccountId: number) => `${bankSyncBase(accountId, bankAccountId)}/enable`;
+export const bankSyncDisable = (accountId: number, bankAccountId: number) => `${bankSyncBase(accountId, bankAccountId)}/disable`;
+export const bankSyncRuns = (accountId: number, bankAccountId: number) => `${bankSyncBase(accountId, bankAccountId)}/runs`;

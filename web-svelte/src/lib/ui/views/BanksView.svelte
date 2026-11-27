@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import type { BankAccount, StatementImport } from '#lib/domain';
+	import { providerFor, type BankAccount, type BankSyncAccountInfo, type StatementImport } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import PageHeader from '../components/PageHeader.svelte';
 	import BankAccountsCard from './banks/BankAccountsCard.svelte';
+	import BankSyncHistoryCard from './banks/BankSyncHistoryCard.svelte';
 	import MovementsCard from './banks/MovementsCard.svelte';
 	import Tabs from '../components/Tabs.svelte';
 	import StatementImportDialog from './banks/StatementImportDialog.svelte';
@@ -17,6 +18,9 @@
 	let selectedId = $state<number | null>(null);
 	let statements = $state<StatementImport[]>([]);
 	let importing = $state(false);
+	/** Automation state of the accounts the server offers it for; the rest do not show the feature. */
+	let sync = $state<Record<number, BankSyncAccountInfo>>({});
+	const syncOffered = $derived(Object.keys(sync).length > 0);
 	/** Bumped whenever accounts or imports change so the movements reload. */
 	let refreshKey = $state(0);
 	/** Phones show the three sections as tabs; wider screens stack them. */
@@ -25,6 +29,7 @@
 	const tabs = $derived([
 		{ id: 'accounts', label: t('banks.tab_accounts') },
 		{ id: 'imports', label: t('banks.tab_imports') },
+		...(syncOffered ? [{ id: 'sync', label: t('banks.tab_sync') }] : []),
 		{ id: 'movements', label: t('banks.tab_movements') }
 	]);
 
@@ -44,7 +49,45 @@
 		if (saved?.id != null) selectedId = saved.id;
 		else if (!loaded.some((item) => item.id === selectedId)) selectedId = loaded[0]?.id ?? null;
 		await loadStatements();
+		await loadSync();
 		refreshKey++;
+	}
+
+	/** Which accounts the server offers the automation for, and how each one is set up. */
+	async function loadSync() {
+		const account = store.account;
+		if (!account) return;
+		const [configs, offers] = await Promise.all([
+			store.attempt(store.bankSyncService.configs(account)),
+			Promise.all(accounts.map((item) => (item.id === null ? null : store.attempt(store.bankSyncService.offer(account, item.id)))))
+		]);
+		if (account !== store.account) return;
+		const summaries = 'value' in configs ? configs.value : [];
+		const next: Record<number, BankSyncAccountInfo> = {};
+		accounts.forEach((item, index) => {
+			const offer = offers[index];
+			if (item.id === null || !offer || !('value' in offer)) return;
+			const provider = providerFor(offer.value, item.bankCode);
+			if (!provider) return;
+			next[item.id] = {
+				provider,
+				defaultAccountSuffix: offer.value.defaultAccountSuffix,
+				config: summaries.find((summary) => summary.bankAccountId === item.id) ?? null
+			};
+		});
+		sync = next;
+	}
+
+	async function syncChanged() {
+		await loadSync();
+		refreshKey++;
+	}
+
+	/** Takes the person to the imports of the account of a sync run. */
+	function viewImport(id: number) {
+		select(id);
+		tab = 'imports';
+		document.getElementById('banks-panel-imports')?.firstElementChild?.scrollIntoView({ block: 'start' });
 	}
 
 	async function loadStatements() {
@@ -80,11 +123,16 @@
 	{/if}
 	<!-- Panels stay mounted so the filters and the loaded movements survive a tab switch. -->
 	<div class="panel" role={phone.current ? 'tabpanel' : undefined} id="banks-panel-accounts" aria-labelledby={phone.current ? 'banks-tab-accounts' : undefined} hidden={phone.current && tab !== 'accounts'}>
-		<BankAccountsCard {accounts} {selectedId} onselect={select} onchanged={loadAccounts} />
+		<BankAccountsCard {accounts} {selectedId} onselect={select} onchanged={loadAccounts} {sync} onsyncchanged={syncChanged} />
 	</div>
 	<div class="panel" role={phone.current ? 'tabpanel' : undefined} id="banks-panel-imports" aria-labelledby={phone.current ? 'banks-tab-imports' : undefined} hidden={phone.current && tab !== 'imports'}>
 		<StatementsCard bankAccount={selected} {statements} onimport={() => (importing = true)} />
 	</div>
+	{#if syncOffered}
+		<div class="panel" role={phone.current ? 'tabpanel' : undefined} id="banks-panel-sync" aria-labelledby={phone.current ? 'banks-tab-sync' : undefined} hidden={phone.current && tab !== 'sync'}>
+			<BankSyncHistoryCard {accounts} {sync} {refreshKey} onviewimport={viewImport} />
+		</div>
+	{/if}
 	<div class="panel" role={phone.current ? 'tabpanel' : undefined} id="banks-panel-movements" aria-labelledby={phone.current ? 'banks-tab-movements' : undefined} hidden={phone.current && tab !== 'movements'}>
 		<MovementsCard {accounts} {refreshKey} />
 	</div>

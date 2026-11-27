@@ -236,3 +236,75 @@ export const TEMPLATE_VARIABLES = {
 		{ name: 'sender_name', description: 'Nombre del remitente', example: 'Empresa' }
 	]
 };
+
+/* Automatic bank sync */
+
+export const BANK_SYNC_SETTINGS = {
+	enabled: true,
+	frequency: 'daily',
+	weekday: null,
+	day_of_month: null,
+	time: '02:00',
+	timezone: 'America/Caracas',
+	lookback_days: 5,
+	max_retries: 1,
+	retry_delay_minutes: 10,
+	suspend_after_failures: 4,
+	next_run_at: '2099-01-01T06:00:00Z',
+	available: true
+};
+
+export const BANK_SYNC_CYCLES = [
+	{ id: 'cycle-3', trigger: 'scheduled', triggered_by: null, status: 'completed', created_at: '2026-11-27T06:00:00Z', started_at: '2026-11-27T06:00:01Z', finished_at: '2026-11-27T06:03:00Z', runs_total: 2, runs_succeeded: 1, runs_failed: 1 },
+	{ id: 'cycle-2', trigger: 'manual', triggered_by: 1, status: 'completed', created_at: '2026-11-26T15:00:00Z', started_at: '2026-11-26T15:00:01Z', finished_at: '2026-11-26T15:01:00Z', runs_total: 1, runs_succeeded: 1, runs_failed: 0 },
+	{ id: 'cycle-1', trigger: 'scheduled', triggered_by: null, status: 'completed', created_at: '2026-11-25T06:00:00Z', started_at: '2026-11-25T06:00:01Z', finished_at: '2026-11-25T06:00:30Z', runs_total: 0, runs_succeeded: 0, runs_failed: 0 }
+];
+
+export const BANK_SYNC_CYCLE_RUNS = [
+	{ id: 'run-1', bank_account_id: 1, owner_id: 1, bank_account_alias: 'Banesco operaciones principales', bank_code: '0134', status: 'succeeded', attempt: 1, period_from: '2026-11-24', period_to: '2026-11-27', rows_total: 8, rows_inserted: 6, rows_duplicated: 2, statement_import_id: 11, failure: null, created_at: '2026-11-27T06:00:02Z', finished_at: '2026-11-27T06:01:00Z' },
+	{ id: 'run-2', bank_account_id: 3, owner_id: 2, bank_account_alias: 'Banesco nómina con un alias bastante largo para probar', bank_code: '0134', status: 'failed', attempt: 1, period_from: '2026-11-24', period_to: '2026-11-27', rows_total: 0, rows_inserted: 0, rows_duplicated: 0, statement_import_id: null, failure: { code: 'bank_sync.run.security_question_unknown', params: { detail: 'Nombre de su primera mascota' }, message: 'x' }, created_at: '2026-11-27T06:00:02Z', finished_at: '2026-11-27T06:02:00Z' }
+];
+
+export const BANK_SYNC_OFFER = {
+	providers: [
+		{
+			id: 'banesco',
+			bank_code: '0134',
+			name: 'Banesco',
+			fields: [
+				{ key: 'username', kind: 'text', required: true, min: null },
+				{ key: 'password', kind: 'secret', required: true, min: null },
+				{ key: 'securityAnswers', kind: 'question_answer_list', required: true, min: 1 },
+				{ key: 'accountSuffix', kind: 'digits', required: true, min: 4 }
+			]
+		}
+	],
+	default_account_suffix: '4508'
+};
+
+export const BANK_SYNC_CONFIG = {
+	bank_account_id: 1,
+	provider: 'banesco',
+	account_suffix: '4508',
+	enabled: true,
+	disabled_reason: null,
+	disabled_at: null,
+	consecutive_failures: 0,
+	username: 'ana.perez',
+	password_set: true,
+	security_questions: [{ question: 'Nombre de su primera mascota', answer_set: true }],
+	updated_at: '2026-11-26T10:00:00Z'
+};
+
+export const BANK_SYNC_CONFIG_SUMMARY = { bank_account_id: 1, provider: 'banesco', account_suffix: '4508', enabled: true, disabled_reason: null, disabled_at: null, last_run: { id: 'r-9', status: 'succeeded', created_at: '2026-11-27T06:00:02Z', finished_at: '2026-11-27T06:01:00Z', failure: null } };
+
+export const BANK_SYNC_RUNS = {
+	items: [
+		{ id: 'r-9', cycle_id: 'cycle-3', status: 'succeeded', attempt: 1, max_attempts: 3, period_from: '2026-11-24', period_to: '2026-11-27', rows_total: 8, rows_inserted: 6, rows_duplicated: 2, statement_import_id: 11, created_at: '2026-11-27T06:00:02Z', finished_at: '2026-11-27T06:01:00Z', next_attempt_at: null, failure: null, note: null, attempts: [{ attempt: 1, status: 'succeeded', started_at: '2026-11-27T06:00:03Z', finished_at: '2026-11-27T06:01:00Z', failure: null, note: null }] },
+		{ id: 'r-8', cycle_id: 'cycle-2', status: 'retry_scheduled', attempt: 2, max_attempts: 3, period_from: '2026-11-23', period_to: '2026-11-26', rows_total: 0, rows_inserted: 0, rows_duplicated: 0, statement_import_id: null, created_at: '2026-11-26T15:00:02Z', finished_at: null, next_attempt_at: '2026-11-26T18:15:00Z', failure: null, note: { code: 'bank_sync.retry_scheduled', params: { attempt: 2, attempts: 3, retry_at: '14:15' }, message: 'x' }, attempts: [{ attempt: 1, status: 'failed', started_at: '2026-11-26T15:00:03Z', finished_at: '2026-11-26T15:01:00Z', failure: { code: 'bank_sync.run.bank_unavailable', params: { detail: 'HTTP 503' }, message: 'x' }, note: null }] },
+		{ id: 'r-7', cycle_id: 'cycle-1', status: 'failed', attempt: 1, max_attempts: 3, period_from: '2026-11-22', period_to: '2026-11-25', rows_total: 0, rows_inserted: 0, rows_duplicated: 0, statement_import_id: null, created_at: '2026-11-25T06:00:02Z', finished_at: '2026-11-25T06:01:00Z', next_attempt_at: null, failure: { code: 'bank_sync.run.login_rejected', params: { detail: 'Clave incorrecta' }, message: 'x' }, note: null, attempts: [{ attempt: 1, status: 'failed', started_at: '2026-11-25T06:00:03Z', finished_at: '2026-11-25T06:01:00Z', failure: { code: 'bank_sync.run.login_rejected', params: { detail: 'Clave incorrecta' }, message: 'x' }, note: null }] }
+	],
+	total: 3,
+	limit: 10,
+	offset: 0
+};

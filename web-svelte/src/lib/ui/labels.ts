@@ -1,4 +1,4 @@
-import type { BackupKind, BackupStatus, ExportStatus, MovementDirection, MovementStatus, InvoiceDirection, InvoiceStatus, Locale, Role } from '#lib/domain';
+import type { BackupKind, BackupStatus, BankSyncCycleStatus, BankSyncIndicator, BankSyncRunStatus, ExportStatus, MovementDirection, MovementStatus, InvoiceDirection, InvoiceStatus, Locale, Role } from '#lib/domain';
 import { t } from '#lib/i18n/index.svelte';
 
 const CURRENCY_KEYS: Record<string, string> = {
@@ -51,6 +51,42 @@ export const BACKUP_STATUS_TONE: Record<BackupStatus, 'warning' | 'success' | 'd
 	running: 'warning',
 	succeeded: 'success',
 	failed: 'danger'
+};
+
+export function bankSyncStatusLabel(status: BankSyncRunStatus): string {
+	return t(`bank_sync.status_${status}`);
+}
+
+/** Badge tone class of each bank sync run status. */
+export const BANK_SYNC_STATUS_TONE: Record<BankSyncRunStatus, 'warning' | 'success' | 'danger'> = {
+	queued: 'warning',
+	running: 'warning',
+	retry_scheduled: 'warning',
+	succeeded: 'success',
+	failed: 'danger'
+};
+
+export function bankSyncCycleLabel(status: BankSyncCycleStatus): string {
+	return t(`bank_sync.cycle_${status}`);
+}
+
+export const BANK_SYNC_CYCLE_TONE: Record<BankSyncCycleStatus, 'warning' | 'success'> = {
+	queued: 'warning',
+	running: 'warning',
+	completed: 'success'
+};
+
+export function bankSyncIndicatorLabel(indicator: BankSyncIndicator): string {
+	return t(`bank_sync.indicator_${indicator}`);
+}
+
+/** Badge tone class of the automation indicator of a bank account; empty is the plain badge. */
+export const BANK_SYNC_INDICATOR_TONE: Record<BankSyncIndicator, 'success' | 'warning' | 'danger' | ''> = {
+	active: 'success',
+	paused: '',
+	login_rejected: 'danger',
+	suspended: 'warning',
+	not_configured: ''
 };
 
 export function currencyName(code: string): string {

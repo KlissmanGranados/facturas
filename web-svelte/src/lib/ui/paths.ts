@@ -17,6 +17,7 @@ export const paths = {
 	users: '/users',
 	banks: '/banks',
 	backups: '/backups',
+	bankSync: '/bank-sync',
 	settings: '/settings'
 } as const;
 

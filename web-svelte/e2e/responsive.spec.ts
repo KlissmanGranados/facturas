@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mockApi, mockSignedOut } from './fixtures/session';
 
-const ROUTES = ['/', '/invoices', '/payables', '/editor', '/clients', '/taxes', '/withholdings', '/banks', '/exports', '/sharing', '/users', '/backups', '/settings', '/login'];
+const ROUTES = ['/', '/invoices', '/payables', '/editor', '/clients', '/taxes', '/withholdings', '/banks', '/exports', '/sharing', '/users', '/backups', '/bank-sync', '/settings', '/login'];
 
 const shotName = (route: string) => (route === '/' ? 'home' : route.slice(1));
 

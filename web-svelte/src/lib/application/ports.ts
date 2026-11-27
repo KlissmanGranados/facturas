@@ -4,6 +4,15 @@ import type {
 	Attachment,
 	Backup,
 	BackupSettings,
+	BankSyncConfig,
+	BankSyncConfigSummary,
+	BankSyncCycle,
+	BankSyncCycleDetail,
+	BankSyncOffer,
+	BankSyncRun,
+	BankSyncSavePayload,
+	BankSyncSettings,
+	Paged,
 	BankAccount,
 	BankLinks,
 	BankMovement,
@@ -207,6 +216,25 @@ export interface BankPort {
 	unlinkBankMovement(accountId: number, invoiceId: number, movementId: number): Promise<void>;
 }
 
+/** Automatic bank sync: the admin schedule and cycles, and the per-account automation. */
+export interface BankSyncPort {
+	getBankSyncSettings(): Promise<BankSyncSettings>;
+	putBankSyncSettings(settings: BankSyncSettings): Promise<BankSyncSettings>;
+	/** Starts a cycle (fails with `bank_sync.already_running` when one is active). */
+	triggerBankSyncCycle(): Promise<BankSyncCycle>;
+	listBankSyncCycles(limit: number, offset: number): Promise<Paged<BankSyncCycle>>;
+	activeBankSyncCycle(): Promise<BankSyncCycle | null>;
+	getBankSyncCycle(cycleId: string): Promise<BankSyncCycleDetail>;
+	listBankSyncConfigs(accountId: number): Promise<BankSyncConfigSummary[]>;
+	/** What the server offers for the bank account; no providers means no automation. */
+	getBankSyncOffer(accountId: number, bankAccountId: number): Promise<BankSyncOffer>;
+	getBankSyncConfig(accountId: number, bankAccountId: number): Promise<BankSyncConfig | null>;
+	putBankSyncConfig(accountId: number, bankAccountId: number, payload: BankSyncSavePayload): Promise<BankSyncConfig>;
+	enableBankSync(accountId: number, bankAccountId: number): Promise<BankSyncConfig>;
+	disableBankSync(accountId: number, bankAccountId: number): Promise<BankSyncConfig>;
+	listBankSyncRuns(accountId: number, bankAccountId: number, limit: number, offset: number): Promise<Paged<BankSyncRun>>;
+}
+
 export interface AttachmentPort {
 	listAttachments(accountId: number, invoiceId: number): Promise<Attachment[]>;
 	uploadAttachments(accountId: number, invoiceId: number, files: File[]): Promise<Attachment[]>;
@@ -283,6 +311,7 @@ export type Api = ConnectionPort &
 	ExportPort &
 	BackupPort &
 	BankPort &
+	BankSyncPort &
 	AttachmentPort &
 	SettingsPort &
 	MailSenderPort &

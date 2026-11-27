@@ -1,13 +1,15 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { maskedAccountNumber, newBankAccount, type BankAccount } from '#lib/domain';
+	import { bankSyncIndicator, maskedAccountNumber, newBankAccount, type BankAccount, type BankSyncAccountInfo } from '#lib/domain';
 	import { bankErrorMessage } from '#lib/application/banks';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
 	import { icons } from '../../icons';
+	import { BANK_SYNC_INDICATOR_TONE, bankSyncIndicatorLabel } from '../../labels';
 	import DataList, { type Column } from '../../components/DataList.svelte';
 	import EmptyState from '../../components/EmptyState.svelte';
 	import BankAccountFormModal from './BankAccountFormModal.svelte';
+	import BankSyncConfigModal from './BankSyncConfigModal.svelte';
 
 	interface Props {
 		accounts: BankAccount[];
@@ -15,18 +17,25 @@
 		onselect: (id: number) => void;
 		/** Reloads the accounts after a save or delete; receives the saved account when there is one. */
 		onchanged: (saved?: BankAccount) => void;
+		/** Automation state of the accounts the server offers it for, by bank account id. */
+		sync: Record<number, BankSyncAccountInfo>;
+		/** The automation of an account changed: its status should reload. */
+		onsyncchanged: () => void;
 	}
 
-	let { accounts, selectedId, onselect, onchanged }: Props = $props();
+	let { accounts, selectedId, onselect, onchanged, sync, onsyncchanged }: Props = $props();
 
 	const store = app();
 	let editing = $state<BankAccount | null>(null);
+	let automating = $state<BankAccount | null>(null);
+	const automationInfo = $derived(automating?.id != null ? sync[automating.id] : undefined);
 
 	const columns: Column<BankAccount>[] = [
 		{ id: 'alias', label: t('banks.field_alias'), cell: aliasCell, primary: true },
 		{ id: 'bank', label: t('banks.col_bank'), cell: bankCell },
 		{ id: 'mask', label: t('banks.field_mask'), cell: maskCell, hideOnMobile: true },
-		{ id: 'currency', label: t('banks.field_currency'), cell: currencyCell }
+		{ id: 'currency', label: t('banks.field_currency'), cell: currencyCell },
+		{ id: 'automation', label: t('bank_sync.col_automation'), cell: automationCell }
 	];
 
 	function saved(account: BankAccount) {
@@ -61,6 +70,13 @@
 {#snippet bankCell(item: BankAccount)}{item.bankName ?? item.bankCode} <span class="muted">({item.bankCode})</span>{/snippet}
 {#snippet maskCell(item: BankAccount)}<span class="muted">{maskedAccountNumber(item.accountMask) || icons.emptyCell}</span>{/snippet}
 {#snippet currencyCell(item: BankAccount)}{item.currencyCode}{/snippet}
+{#snippet automationCell(item: BankAccount)}
+	{@const info = item.id === null ? undefined : sync[item.id]}
+	{#if info}
+		{@const indicator = bankSyncIndicator(info.config)}
+		<span class="badge {BANK_SYNC_INDICATOR_TONE[indicator]}" data-testid="bank-sync-indicator">{bankSyncIndicatorLabel(indicator)}</span>
+	{:else}<span class="muted">{icons.emptyCell}</span>{/if}
+{/snippet}
 
 <section class="card accounts-card">
 	<div class="row">
@@ -75,17 +91,23 @@
 	{:else}
 		<DataList rows={accounts} key={(item) => item.id ?? 0} {columns} onRowClick={(item) => item.id !== null && onselect(item.id)}>
 			{#snippet actions(item)}
-				{#if store.canWrite}
+				{@const offered = item.id !== null && sync[item.id] !== undefined}
+				{#if store.canWrite || offered}
 					{@const locked = item.movementCount > 0}
 					<div class="row actions">
-						<button type="button" class="btn" onclick={() => (editing = { ...item })}><Icon name="edit" /> {t('action.edit')}</button>
-						<button
-							type="button"
-							class="btn btn-icon danger"
-							aria-label={t('action.delete')}
-							disabled={locked}
-							title={locked ? t('banks.account_delete_blocked', { count: item.movementCount }) : undefined}
-							onclick={() => askDelete(item)}><Icon name="delete" /></button>
+						{#if offered}
+							<button type="button" class="btn" title={t('bank_sync.automation_tip')} onclick={() => (automating = item)}><Icon name="reset" /> {t('bank_sync.automation')}</button>
+						{/if}
+						{#if store.canWrite}
+							<button type="button" class="btn" onclick={() => (editing = { ...item })}><Icon name="edit" /> {t('action.edit')}</button>
+							<button
+								type="button"
+								class="btn btn-icon danger"
+								aria-label={t('action.delete')}
+								disabled={locked}
+								title={locked ? t('banks.account_delete_blocked', { count: item.movementCount }) : undefined}
+								onclick={() => askDelete(item)}><Icon name="delete" /></button>
+						{/if}
 					</div>
 				{/if}
 			{/snippet}
@@ -95,6 +117,15 @@
 
 {#if editing}
 	<BankAccountFormModal initial={editing} onsaved={saved} onclose={() => (editing = null)} />
+{/if}
+
+{#if automating && automationInfo}
+	<BankSyncConfigModal
+		bankAccount={automating}
+		provider={automationInfo.provider}
+		defaultSuffix={automationInfo.defaultAccountSuffix}
+		onchange={onsyncchanged}
+		onclose={() => (automating = null)} />
 {/if}
 
 <style>

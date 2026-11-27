@@ -49,10 +49,15 @@
 		display: flex;
 		gap: 2px;
 		border-bottom: 1px solid var(--border);
+		/* Many or long labels scroll inside the bar instead of widening the page. */
+		overflow-x: auto;
+		min-width: 0;
+		scrollbar-width: none;
 	}
 
 	.tab {
-		flex: 1;
+		flex: 1 0 auto;
+		white-space: nowrap;
 		min-height: 44px;
 		padding: 0 var(--space-sm);
 		border: 0;

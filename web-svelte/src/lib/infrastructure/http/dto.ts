@@ -48,7 +48,7 @@ import {
 /* Wire shapes of the backend REST contract (snake_case JSON). */
 
 export interface ErrorEnvelope {
-	error?: { code?: string; message?: string };
+	error?: { code?: string; message?: string; params?: Record<string, unknown> };
 }
 
 export interface UserSummaryDto {

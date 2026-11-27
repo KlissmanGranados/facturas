@@ -9,6 +9,9 @@ const API = '**/api/v1/**';
 const json = (route: Route, body: unknown, status = 200) =>
 	route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
+/** A 200 answer whose body is JSON `null` (`resolve` itself uses `null` for "no such endpoint"). */
+const EMPTY = Symbol('empty');
+
 /** Resolves a GET against the fixtures; `null` means "no such endpoint". */
 function resolve(path: string, params: URLSearchParams): unknown {
 	const own = path.replace(/^\/api\/v1/, '');
@@ -19,9 +22,21 @@ function resolve(path: string, params: URLSearchParams): unknown {
 		'/users': data.USERS,
 		'/admin/backups': data.BACKUPS,
 		'/admin/backups/settings': data.BACKUP_SETTINGS,
+		'/admin/bank-sync/settings': data.BANK_SYNC_SETTINGS,
+		'/admin/bank-sync/cycles/active': EMPTY,
+		'/admin/bank-sync/cycles/cycle-3': { cycle: data.BANK_SYNC_CYCLES[0], runs: data.BANK_SYNC_CYCLE_RUNS },
+		'/admin/bank-sync/cycles': { items: data.BANK_SYNC_CYCLES, total: data.BANK_SYNC_CYCLES.length, limit: 10, offset: 0 },
 		'/exchange-rates/suggestion': { available: false, reason: 'source_unavailable' }
 	};
 	if (own in table) return table[own];
+	// Automation of a bank account: only the Banesco account (1) is offered it.
+	const sync = own.match(/^\/accounts\/\d+\/bank-accounts\/(\d+)\/sync(?:\/([a-z]+))?$/);
+	if (sync) {
+		const [, bankAccount, part] = sync;
+		if (part === 'providers') return Number(bankAccount) === 1 ? data.BANK_SYNC_OFFER : { providers: [], default_account_suffix: null };
+		if (part === 'runs') return data.BANK_SYNC_RUNS;
+		return Number(bankAccount) === 1 ? data.BANK_SYNC_CONFIG : EMPTY;
+	}
 	const match = own.match(/^\/accounts\/\d+\/([a-z-]+)(?:\/(\d+))?(?:\/([a-z-]+))?$/);
 	if (!match) return null;
 	const [, resource, id, sub] = match;
@@ -42,6 +57,8 @@ function resolve(path: string, params: URLSearchParams): unknown {
 			return data.EXPORTS;
 		case 'recurring-invoices':
 			return id && sub === 'runs' ? data.RECURRING_RUNS : data.RECURRING;
+		case 'bank-sync':
+			return [data.BANK_SYNC_CONFIG_SUMMARY];
 		case 'bank-accounts':
 			return id && sub === 'statements' ? data.STATEMENTS : data.BANK_ACCOUNTS;
 		case 'bank-movements': {
@@ -90,6 +107,7 @@ export async function mockApi(page: Page): Promise<void> {
 		const url = new URL(request.url());
 		if (request.method() === 'GET') {
 			const body = resolve(url.pathname, url.searchParams);
+			if (body === EMPTY) return json(route, null);
 			return body === null ? json(route, { error: { code: 'not_found', message: 'not found' } }, 404) : json(route, body);
 		}
 		if (request.method() === 'PUT' && url.pathname.endsWith('/send-by-email')) {
