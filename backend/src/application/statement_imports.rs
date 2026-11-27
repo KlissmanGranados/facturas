@@ -45,6 +45,16 @@ pub enum ImportOutcome {
     Preview(ImportPreview),
 }
 
+/// What importing already-parsed rows did (bank-sync results).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ParsedImportOutcome {
+    /// The statement import, `None` for an empty file (nothing to record).
+    pub import_id: Option<i64>,
+    pub rows_total: i32,
+    pub rows_inserted: i32,
+    pub rows_duplicated: i32,
+}
+
 pub struct StatementImportService {
     access: Arc<AccessService>,
     accounts: Arc<dyn BankAccountRepository>,
@@ -190,6 +200,132 @@ impl StatementImportService {
             .await
         {
             Ok(import) => Ok(ImportOutcome::Imported(import)),
+            Err(failure) => {
+                self.discard_file(&storage_key).await;
+                Err(failure)
+            }
+        }
+    }
+
+    /// Imports rows a worker already parsed (bank-sync). There is no actor:
+    /// the sync run owns the authorization. Same immutability, fingerprints
+    /// and counters as a manual import, `uploaded_by` is the owner. An
+    /// empty file records nothing; a file already imported counts as a
+    /// success with 0 inserted. A rows validation failure is recorded as a
+    /// failed import and returned (it carries the offending line).
+    pub async fn import_parsed(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        file_name: &str,
+        raw_text: &str,
+        format: StatementFormat,
+        rows: Vec<ParsedRow>,
+    ) -> DomainResult<ParsedImportOutcome> {
+        self.require_bank_account(owner_id, bank_account_id).await?;
+        let rows_total = i32::try_from(rows.len()).map_err(Failure::internal)?;
+        if rows.is_empty() {
+            return Ok(ParsedImportOutcome::default());
+        }
+        let bytes = raw_text.as_bytes();
+        let file_sha256 = sha256_hex(bytes);
+        if self
+            .statements
+            .completed_import_exists(owner_id, bank_account_id, &file_sha256)
+            .await?
+        {
+            let import_id = self
+                .statements
+                .list_imports(owner_id, bank_account_id)
+                .await?
+                .into_iter()
+                .find(|import| {
+                    import.file_sha256 == file_sha256 && import.status == ImportStatus::Completed
+                })
+                .map(|import| import.id);
+            return Ok(ParsedImportOutcome {
+                import_id,
+                rows_total,
+                rows_inserted: 0,
+                rows_duplicated: rows_total,
+            });
+        }
+        let statement = ParsedStatement {
+            format,
+            period_from: rows.iter().map(|row| row.booked_on).min(),
+            period_to: rows.iter().map(|row| row.booked_on).max(),
+            opening_balance_cents: None,
+            closing_balance_cents: None,
+            declared: None,
+            rows,
+        };
+        if let Err(failure) = statement.validate() {
+            let attempt = NewImport {
+                bank_account_id,
+                format: Some(format),
+                file_name: file_name.to_string(),
+                file_sha256,
+                storage_key: None,
+                status: ImportStatus::Failed,
+                period_from: None,
+                period_to: None,
+                opening_balance_cents: None,
+                closing_balance_cents: None,
+                rows_total: 0,
+                error_code: Some(failure.code.as_str().to_string()),
+                error_line: failure
+                    .param(ErrorParam::Line)
+                    .and_then(|line| line.parse().ok()),
+                uploaded_by: owner_id,
+            };
+            self.statements.record_failed(owner_id, &attempt).await?;
+            return Err(failure);
+        }
+        let fingerprints = statement.fingerprints();
+        let storage_key = self.storage.save(bytes).await?;
+        let attempt = NewImport {
+            bank_account_id,
+            format: Some(format),
+            file_name: file_name.to_string(),
+            file_sha256,
+            storage_key: Some(storage_key.clone()),
+            status: ImportStatus::Completed,
+            period_from: statement.period_from,
+            period_to: statement.period_to,
+            opening_balance_cents: None,
+            closing_balance_cents: None,
+            rows_total,
+            error_code: None,
+            error_line: None,
+            uploaded_by: owner_id,
+        };
+        let movements: Vec<NewMovement> = statement
+            .rows
+            .into_iter()
+            .zip(fingerprints)
+            .map(|(row, fingerprint)| NewMovement { row, fingerprint })
+            .collect();
+        match self
+            .statements
+            .record_completed(owner_id, &attempt, &movements)
+            .await
+        {
+            Ok(import) => Ok(ParsedImportOutcome {
+                import_id: Some(import.id),
+                rows_total,
+                rows_inserted: import.rows_inserted,
+                rows_duplicated: import.rows_duplicated,
+            }),
+            Err(failure) if failure.code == ErrorCode::StatementAlreadyImported => {
+                // A concurrent import of the same bytes won the race.
+                self.discard_file(&storage_key).await;
+                Ok(ParsedImportOutcome {
+                    import_id: None,
+                    rows_total,
+                    rows_inserted: 0,
+                    rows_duplicated: rows_total,
+                })
+            }
             Err(failure) => {
                 self.discard_file(&storage_key).await;
                 Err(failure)

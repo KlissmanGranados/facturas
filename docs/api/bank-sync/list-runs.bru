@@ -1,0 +1,30 @@
+meta {
+  name: List sync runs
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-accounts/{{bankAccountId}}/sync/runs?limit=20&offset=0
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Run history of the bank account, newest first, each with its attempts. Readable by readers. Never carries credentials.
+
+  - Query: `limit` (1..100, default 20), `offset` (default 0).
+  - `200`: `{ items: [run], total, limit, offset }` where run is `{ id, cycle_id, status: queued | running | retry_scheduled | succeeded | failed, attempt, max_attempts, period_from, period_to, rows_total, rows_inserted, rows_duplicated, statement_import_id, created_at, finished_at, next_attempt_at, failure, note, attempts: [{ attempt, status: succeeded | failed, started_at, finished_at, failure, note }] }`.
+  - `failure` is null or `{ code, params, message }`: the machine-readable code (`bank_sync.run.*`) with its placeholders and the text localized by `Accept-Language`. `note` has the same shape: "attempt n of m, retry at ..." (`bank_sync.retry_scheduled`) or "no retries left" (`bank_sync.retries_exhausted`); null when it does not apply. Attempts are oldest first; only the latest carries the note.
+  - `404 bank_account.not_found`.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`); `params` carries the placeholders (e.g. `field`) when the error has any.
+}

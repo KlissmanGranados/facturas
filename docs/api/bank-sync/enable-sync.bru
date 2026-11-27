@@ -1,0 +1,30 @@
+meta {
+  name: Enable sync
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-accounts/{{bankAccountId}}/sync/enable
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Turns the automation on. Clears the disabled reason and the failure counter. Owner only.
+
+  - `200`: the configuration (same shape as Get sync configuration).
+  - `404 bank_sync.config_not_found` when nothing is saved.
+  - `503 bank_sync.unavailable`.
+  - `403 access.read_only` for readers.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`); `params` carries the placeholders (e.g. `field`) when the error has any.
+}

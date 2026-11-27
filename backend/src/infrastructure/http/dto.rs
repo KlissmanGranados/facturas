@@ -39,6 +39,10 @@ pub struct HealthDto {
 pub struct ErrorBodyDto {
     pub code: &'static str,
     pub message: String,
+    /// The message placeholders (e.g. the offending `field`); omitted when
+    /// the error has none.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub params: std::collections::BTreeMap<&'static str, String>,
 }
 
 #[derive(Serialize)]

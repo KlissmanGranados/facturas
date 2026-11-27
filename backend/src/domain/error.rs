@@ -189,6 +189,31 @@ pub enum ErrorCode {
     MfaCodeInvalid,
     MfaPasswordInvalid,
     MfaTokenInvalid,
+    BankSyncAlreadyRunning,
+    BankSyncProviderUnsupported,
+    BankSyncConfigNotFound,
+    BankSyncRunNotFound,
+    BankSyncCycleNotFound,
+    BankSyncUnavailable,
+    BankSyncFieldRequired,
+    BankSyncFieldInvalid,
+    BankSyncSecretKeyMissing,
+    BankSyncSettingsInvalid,
+    BankSyncRetryScheduled,
+    BankSyncRetriesExhausted,
+    BankSyncLoginRejected,
+    BankSyncSecurityQuestionUnknown,
+    BankSyncAccountNotFound,
+    BankSyncBankUnavailable,
+    BankSyncExportFailed,
+    BankSyncTimeout,
+    BankSyncSessionBusy,
+    BankSyncCapacityExceeded,
+    BankSyncParseFailed,
+    BankSyncInvalidInput,
+    BankSyncUnknownBank,
+    BankSyncWorkerUnresponsive,
+    BankSyncImportInvalid,
     InternalUnexpected,
 }
 
@@ -281,6 +306,31 @@ impl ErrorCode {
             Self::BackupTimeInvalid => "backup.time_invalid",
             Self::BackupTimezoneInvalid => "backup.timezone_invalid",
             Self::BackupRetentionInvalid => "backup.retention_invalid",
+            Self::BankSyncAlreadyRunning => "bank_sync.already_running",
+            Self::BankSyncProviderUnsupported => "bank_sync.provider_unsupported",
+            Self::BankSyncConfigNotFound => "bank_sync.config_not_found",
+            Self::BankSyncRunNotFound => "bank_sync.run_not_found",
+            Self::BankSyncCycleNotFound => "bank_sync.cycle_not_found",
+            Self::BankSyncUnavailable => "bank_sync.unavailable",
+            Self::BankSyncFieldRequired => "bank_sync.field_required",
+            Self::BankSyncFieldInvalid => "bank_sync.field_invalid",
+            Self::BankSyncSecretKeyMissing => "bank_sync.secret_key_missing",
+            Self::BankSyncSettingsInvalid => "bank_sync.settings_invalid",
+            Self::BankSyncRetryScheduled => "bank_sync.retry_scheduled",
+            Self::BankSyncRetriesExhausted => "bank_sync.retries_exhausted",
+            Self::BankSyncLoginRejected => "bank_sync.run.login_rejected",
+            Self::BankSyncSecurityQuestionUnknown => "bank_sync.run.security_question_unknown",
+            Self::BankSyncAccountNotFound => "bank_sync.run.account_not_found",
+            Self::BankSyncBankUnavailable => "bank_sync.run.bank_unavailable",
+            Self::BankSyncExportFailed => "bank_sync.run.export_failed",
+            Self::BankSyncTimeout => "bank_sync.run.timeout",
+            Self::BankSyncSessionBusy => "bank_sync.run.session_busy",
+            Self::BankSyncCapacityExceeded => "bank_sync.run.capacity_exceeded",
+            Self::BankSyncParseFailed => "bank_sync.run.parse_failed",
+            Self::BankSyncInvalidInput => "bank_sync.run.invalid_input",
+            Self::BankSyncUnknownBank => "bank_sync.run.unknown_bank",
+            Self::BankSyncWorkerUnresponsive => "bank_sync.run.worker_unresponsive",
+            Self::BankSyncImportInvalid => "bank_sync.run.import_invalid",
             Self::ExchangeRateCurrencyInvalid => "exchange_rate.currency_invalid",
             Self::ExchangeRateSameCurrency => "exchange_rate.same_currency",
             Self::BankAccountNotFound => "bank_account.not_found",
@@ -398,6 +448,9 @@ impl ErrorCode {
             | Self::AttachmentNotFound
             | Self::ExportNotFound
             | Self::BackupNotFound
+            | Self::BankSyncConfigNotFound
+            | Self::BankSyncRunNotFound
+            | Self::BankSyncCycleNotFound
             | Self::RecurringNotFound
             | Self::BankAccountNotFound
             | Self::StatementNotFound
@@ -419,6 +472,7 @@ impl ErrorCode {
             | Self::ExportFailed
             | Self::BackupAlreadyRunning
             | Self::BackupInProgress
+            | Self::BankSyncAlreadyRunning
             | Self::EmailTaken
             | Self::MfaAlreadyEnabled
             | Self::MfaNotEnabled
@@ -435,6 +489,14 @@ impl ErrorCode {
             | Self::EmailSendFailed
             | Self::SmtpNotConfigured
             | Self::SmtpSecretKeyMissing
+            | Self::BankSyncSecretKeyMissing
+            | Self::BankSyncUnavailable
+            | Self::BankSyncBankUnavailable
+            | Self::BankSyncExportFailed
+            | Self::BankSyncTimeout
+            | Self::BankSyncSessionBusy
+            | Self::BankSyncCapacityExceeded
+            | Self::BankSyncWorkerUnresponsive
             | Self::SmtpTestFailed
             | Self::SmtpMicrosoftUnavailable
             | Self::SmtpMicrosoftFailed => ErrorCategory::ServiceUnavailable,
@@ -442,6 +504,10 @@ impl ErrorCode {
             Self::InternalUnexpected
             | Self::ExportArchiveTooLarge
             | Self::ExportInvoicesMissing
+            | Self::BankSyncRetryScheduled
+            | Self::BankSyncRetriesExhausted
+            | Self::BankSyncInvalidInput
+            | Self::BankSyncUnknownBank
             | Self::ExportAttemptsExhausted => ErrorCategory::Internal,
             Self::UserUsernameInvalid
             | Self::UserDisplayNameRequired
@@ -486,6 +552,15 @@ impl ErrorCode {
             | Self::BackupTimeInvalid
             | Self::BackupTimezoneInvalid
             | Self::BackupRetentionInvalid
+            | Self::BankSyncProviderUnsupported
+            | Self::BankSyncFieldRequired
+            | Self::BankSyncFieldInvalid
+            | Self::BankSyncSettingsInvalid
+            | Self::BankSyncLoginRejected
+            | Self::BankSyncSecurityQuestionUnknown
+            | Self::BankSyncAccountNotFound
+            | Self::BankSyncParseFailed
+            | Self::BankSyncImportInvalid
             | Self::ExchangeRateCurrencyInvalid
             | Self::ExchangeRateSameCurrency
             | Self::ReconciliationDirectionMismatch
@@ -574,6 +649,11 @@ pub enum ErrorParam {
     Reason,
     Date,
     Names,
+    Field,
+    Detail,
+    Attempt,
+    Attempts,
+    RetryAt,
 }
 
 impl ErrorParam {
@@ -600,6 +680,11 @@ impl ErrorParam {
             Self::Reason => "reason",
             Self::Date => "date",
             Self::Names => "names",
+            Self::Field => "field",
+            Self::Detail => "detail",
+            Self::Attempt => "attempt",
+            Self::Attempts => "attempts",
+            Self::RetryAt => "retry_at",
         }
     }
 }

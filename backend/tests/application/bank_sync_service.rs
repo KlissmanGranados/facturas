@@ -1,0 +1,1206 @@
+//! The bank-sync services and the dispatcher / result handler / watchdog,
+//! against the in-memory repositories and a recording publisher.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use chrono::{DateTime, Duration, TimeZone, Utc};
+use facturas_backend::application::bank_sync::{
+    AnswerInput, BankSyncAdminService, BankSyncService, ConfigInput,
+};
+use facturas_backend::application::bank_sync_engine::{BankSyncEngine, ResultDisposition};
+use facturas_backend::application::ports::{
+    BankAccountRepository, BankSyncJobPublisher, BankSyncWake, Clock, SecretSealer,
+    StatementRepository,
+};
+use facturas_backend::application::statement_imports::StatementImportService;
+use facturas_backend::application::statements::ParserRegistry;
+use facturas_backend::domain::bank::{BankAccount, BankAccountDraft};
+use facturas_backend::domain::bank_sync::{
+    BankSyncSettingsInput, DisableReason, RunStatus, SyncFailureCode,
+};
+use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
+use facturas_backend::domain::statement::{
+    BankMovement, ImportStatus, MovementFilter, NewImport, NewMovement, StatementImport,
+};
+use facturas_backend::infrastructure::security::cipher::SecretCipher;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::fakes::{FakeBankSync, NoBank};
+use super::{World, code, shared_world};
+
+fn t0() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap()
+}
+
+struct FixedClock(DateTime<Utc>);
+
+impl Clock for FixedClock {
+    fn now(&self) -> DateTime<Utc> {
+        self.0
+    }
+}
+
+#[derive(Default)]
+struct CountingWake(Mutex<usize>);
+
+impl BankSyncWake for CountingWake {
+    fn wake(&self) {
+        *self.0.lock().unwrap() += 1;
+    }
+}
+
+#[derive(Default)]
+struct RecordingPublisher {
+    jobs: Mutex<Vec<(Uuid, i32, Value)>>,
+    fail: Mutex<bool>,
+    unavailable: bool,
+}
+
+impl RecordingPublisher {
+    fn jobs(&self) -> Vec<(Uuid, i32, Value)> {
+        self.jobs.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl BankSyncJobPublisher for RecordingPublisher {
+    fn available(&self) -> bool {
+        !self.unavailable
+    }
+
+    async fn publish(&self, run_id: Uuid, attempt: i32, job_json: &[u8]) -> DomainResult<()> {
+        if *self.fail.lock().unwrap() {
+            return Err(Failure::internal("redis is down"));
+        }
+        self.jobs.lock().unwrap().push((
+            run_id,
+            attempt,
+            serde_json::from_slice(job_json).unwrap(),
+        ));
+        Ok(())
+    }
+}
+
+struct Accounts(Vec<BankAccount>);
+
+#[async_trait]
+impl BankAccountRepository for Accounts {
+    async fn list(&self, _: i64) -> DomainResult<Vec<BankAccount>> {
+        Ok(self.0.clone())
+    }
+    async fn find(&self, _: i64, id: i64) -> DomainResult<Option<BankAccount>> {
+        Ok(self.0.iter().find(|account| account.id == id).cloned())
+    }
+    async fn create(&self, _: i64, _: &BankAccountDraft) -> DomainResult<BankAccount> {
+        unimplemented!()
+    }
+    async fn update(
+        &self,
+        _: i64,
+        _: i64,
+        _: &BankAccountDraft,
+    ) -> DomainResult<Option<BankAccount>> {
+        unimplemented!()
+    }
+    async fn delete(&self, _: i64, _: i64) -> DomainResult<bool> {
+        unimplemented!()
+    }
+}
+
+/// Statement imports with the fingerprint dedupe of the Postgres one.
+#[derive(Default)]
+struct Statements {
+    imports: Mutex<Vec<StatementImport>>,
+    fingerprints: Mutex<HashSet<String>>,
+}
+
+impl Statements {
+    fn imports(&self) -> Vec<StatementImport> {
+        self.imports.lock().unwrap().clone()
+    }
+}
+
+fn import_row(id: i64, new: &NewImport, inserted: i32, duplicated: i32) -> StatementImport {
+    StatementImport {
+        id,
+        bank_account_id: new.bank_account_id,
+        format: new.format,
+        file_name: new.file_name.clone(),
+        file_sha256: new.file_sha256.clone(),
+        status: new.status,
+        period_from: new.period_from,
+        period_to: new.period_to,
+        opening_balance_cents: None,
+        closing_balance_cents: None,
+        rows_total: new.rows_total,
+        rows_inserted: inserted,
+        rows_duplicated: duplicated,
+        error_code: new.error_code.clone(),
+        error_line: new.error_line,
+        uploaded_by: Some(new.uploaded_by),
+        uploaded_at: t0(),
+    }
+}
+
+#[async_trait]
+impl StatementRepository for Statements {
+    async fn completed_import_exists(&self, _: i64, _: i64, sha: &str) -> DomainResult<bool> {
+        Ok(self
+            .imports
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|import| import.file_sha256 == sha && import.status == ImportStatus::Completed))
+    }
+    async fn existing_fingerprints(
+        &self,
+        _: i64,
+        _: i64,
+        fingerprints: &[String],
+    ) -> DomainResult<HashSet<String>> {
+        let known = self.fingerprints.lock().unwrap();
+        Ok(fingerprints
+            .iter()
+            .filter(|fingerprint| known.contains(*fingerprint))
+            .cloned()
+            .collect())
+    }
+    async fn record_failed(&self, _: i64, new: &NewImport) -> DomainResult<StatementImport> {
+        let mut imports = self.imports.lock().unwrap();
+        let import = import_row(imports.len() as i64 + 1, new, 0, 0);
+        imports.push(import.clone());
+        Ok(import)
+    }
+    async fn record_completed(
+        &self,
+        _: i64,
+        new: &NewImport,
+        movements: &[NewMovement],
+    ) -> DomainResult<StatementImport> {
+        let mut known = self.fingerprints.lock().unwrap();
+        let mut inserted = 0;
+        for movement in movements {
+            if known.insert(movement.fingerprint.clone()) {
+                inserted += 1;
+            }
+        }
+        let mut imports = self.imports.lock().unwrap();
+        let duplicated = movements.len() as i32 - inserted;
+        let import = import_row(imports.len() as i64 + 1, new, inserted, duplicated);
+        imports.push(import.clone());
+        Ok(import)
+    }
+    async fn list_imports(&self, _: i64, account: i64) -> DomainResult<Vec<StatementImport>> {
+        Ok(self
+            .imports
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|import| import.bank_account_id == account)
+            .cloned()
+            .collect())
+    }
+    async fn find_import(&self, _: i64, _: i64) -> DomainResult<Option<StatementImport>> {
+        Ok(None)
+    }
+    async fn list_movements(&self, _: i64, _: &MovementFilter) -> DomainResult<Vec<BankMovement>> {
+        Ok(Vec::new())
+    }
+    async fn find_movement(&self, _: i64, _: i64) -> DomainResult<Option<BankMovement>> {
+        Ok(None)
+    }
+}
+
+const ACCOUNT: i64 = 7;
+const OTHER_BANK_ACCOUNT: i64 = 8;
+
+struct Sync {
+    w: World,
+    fake: FakeBankSync,
+    publisher: Arc<RecordingPublisher>,
+    statements: Arc<Statements>,
+    wake: Arc<CountingWake>,
+    admin: BankSyncAdminService,
+    client: BankSyncService,
+    engine: Arc<BankSyncEngine>,
+}
+
+fn account(id: i64, bank_code: &str) -> BankAccount {
+    BankAccount {
+        id,
+        bank_code: bank_code.into(),
+        alias: "Main".into(),
+        account_mask: "0134****4508".into(),
+        currency_code: "VES".into(),
+        movement_count: 0,
+        created_at: t0(),
+    }
+}
+
+async fn sync_with(
+    secrets: Arc<dyn SecretSealer>,
+    unavailable: bool,
+    suspend_after: i32,
+    max_retries: i32,
+) -> Sync {
+    let w = shared_world().await;
+    let fake = FakeBankSync::default();
+    let publisher = Arc::new(RecordingPublisher {
+        unavailable,
+        ..RecordingPublisher::default()
+    });
+    let statements = Arc::new(Statements::default());
+    let wake = Arc::new(CountingWake::default());
+    let accounts: Arc<dyn BankAccountRepository> = Arc::new(Accounts(vec![
+        account(ACCOUNT, "0134"),
+        account(OTHER_BANK_ACCOUNT, "0105"),
+    ]));
+    let imports = Arc::new(StatementImportService::new(
+        w.services.access.clone(),
+        accounts.clone(),
+        statements.clone(),
+        Arc::new(w.memory.clone()),
+        Arc::new(NoBank),
+        ParserRegistry::standard(),
+    ));
+    let admin = BankSyncAdminService::new(
+        fake.settings_repository(),
+        fake.cycles_repository(),
+        fake.runs_repository(),
+        publisher.clone(),
+        wake.clone(),
+    );
+    let client = BankSyncService::new(
+        w.services.access.clone(),
+        accounts,
+        fake.settings_repository(),
+        fake.configs_repository(),
+        fake.runs_repository(),
+        secrets.clone(),
+        publisher.clone(),
+        Arc::new(FixedClock(t0())),
+    );
+    let engine = Arc::new(BankSyncEngine::new(
+        fake.settings_repository(),
+        fake.cycles_repository(),
+        fake.configs_repository(),
+        fake.runs_repository(),
+        publisher.clone(),
+        secrets,
+        imports,
+    ));
+    let sync = Sync {
+        w,
+        fake,
+        publisher,
+        statements,
+        wake,
+        admin,
+        client,
+        engine,
+    };
+    sync.admin
+        .update_settings(
+            &sync.w.admin,
+            &settings(true, suspend_after, max_retries),
+            t0(),
+        )
+        .await
+        .unwrap();
+    sync
+}
+
+async fn sync() -> Sync {
+    sync_with(Arc::new(SecretCipher::new(Some([9; 32]))), false, 3, 2).await
+}
+
+fn settings(enabled: bool, suspend_after: i32, max_retries: i32) -> BankSyncSettingsInput {
+    BankSyncSettingsInput {
+        enabled,
+        frequency: "daily".into(),
+        weekday: None,
+        day_of_month: None,
+        time: "06:00".into(),
+        timezone: "America/Caracas".into(),
+        lookback_days: 3,
+        max_retries,
+        retry_delay_minutes: 15,
+        suspend_after_failures: suspend_after,
+    }
+}
+
+fn config_input(password: Option<&str>, answer: Option<&str>) -> ConfigInput {
+    ConfigInput {
+        username: "user1".into(),
+        password: password.map(str::to_string),
+        security_answers: vec![AnswerInput {
+            question: "Color favorito?".into(),
+            answer: answer.map(str::to_string),
+        }],
+        account_suffix: "4508".into(),
+        enabled: true,
+    }
+}
+
+impl Sync {
+    async fn configure(&self) {
+        self.client
+            .save_config(
+                &self.w.owner,
+                self.w.owner.id,
+                ACCOUNT,
+                config_input(Some("p4ssw0rd"), Some("azul")),
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn trigger_and_dispatch(&self, now: DateTime<Utc>) -> usize {
+        self.admin.trigger_manual(&self.w.admin, now).await.unwrap();
+        self.engine.dispatch_once(now).await.unwrap()
+    }
+
+    async fn run(&self) -> facturas_backend::domain::bank_sync::BankSyncRun {
+        let runs = self.fake.runs_repository();
+        let cycles = self.fake.cycles_repository();
+        let (cycles, _) = cycles.list_cycles(1, 0).await.unwrap();
+        runs.list_runs_for_cycle(cycles[0].id)
+            .await
+            .unwrap()
+            .remove(0)
+    }
+
+    async fn config(&self) -> facturas_backend::domain::bank_sync::BankSyncConfig {
+        self.client
+            .get_config(&self.w.owner, self.w.owner.id, ACCOUNT)
+            .await
+            .unwrap()
+            .unwrap()
+            .config
+    }
+
+    async fn result(
+        &self,
+        run: &facturas_backend::domain::bank_sync::BankSyncRun,
+        body: &Value,
+        now: DateTime<Utc>,
+    ) -> ResultDisposition {
+        self.engine
+            .handle_result(run.id, run.attempt, body.to_string().as_bytes(), now)
+            .await
+            .unwrap()
+    }
+}
+
+fn failure_body(code: &str, detail: Option<&str>) -> Value {
+    match detail {
+        Some(detail) => {
+            json!({"status":"failed","error":{"code":code,"message":"m","detail":detail}})
+        }
+        None => json!({"status":"failed","error":{"code":code,"message":"m"}}),
+    }
+}
+
+const RAW: &str = "HEADER\nL1 -10,00\nL2 +20,00\n";
+
+fn success_body(raw_text: &str, movements: Vec<Value>) -> Value {
+    json!({"status":"succeeded","format":"BANESCO_TXT","fileName":"V0.txt",
+        "period":{"from":"2026-12-07","to":"2026-12-10"},"movements":movements,"rawText":raw_text})
+}
+
+fn movements() -> Vec<Value> {
+    vec![
+        json!({"bookedOn":"2026-12-09","reference":"111","description":"COMPRA","amountCents":-1000,"balanceCents":5000,"rawLine":"L1 -10,00"}),
+        json!({"bookedOn":"2026-12-10","reference":"222","description":"ABONO","amountCents":2000,"balanceCents":7000,"rawLine":"L2 +20,00"}),
+    ]
+}
+
+#[tokio::test]
+async fn manual_trigger_twice_is_refused_and_wakes_the_dispatcher_once() {
+    let s = sync().await;
+    s.admin.trigger_manual(&s.w.admin, t0()).await.unwrap();
+    let second = s.admin.trigger_manual(&s.w.admin, t0()).await;
+    assert_eq!(code(second), ErrorCode::BankSyncAlreadyRunning);
+    assert_eq!(*s.wake.0.lock().unwrap(), 1);
+    assert_eq!(
+        code(s.admin.trigger_manual(&s.w.owner, t0()).await),
+        ErrorCode::AccessAdminRequired
+    );
+}
+
+#[tokio::test]
+async fn a_backend_without_queue_refuses_the_trigger_and_config_writes() {
+    let s = sync_with(Arc::new(SecretCipher::new(Some([9; 32]))), true, 3, 2).await;
+    assert_eq!(
+        code(s.admin.trigger_manual(&s.w.admin, t0()).await),
+        ErrorCode::BankSyncUnavailable
+    );
+    assert_eq!(
+        code(
+            s.client
+                .save_config(
+                    &s.w.owner,
+                    s.w.owner.id,
+                    ACCOUNT,
+                    config_input(Some("x"), Some("y"))
+                )
+                .await
+        ),
+        ErrorCode::BankSyncUnavailable
+    );
+    // Reads still work.
+    assert!(
+        s.client
+            .get_config(&s.w.owner, s.w.owner.id, ACCOUNT)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn scheduled_and_manual_cycles_collide_into_one() {
+    let s = sync().await;
+    // The schedule (06:00 Caracas = 10:00 UTC) is due at t0 + 1 day; the
+    // dispatcher claims it, so a manual trigger meanwhile is refused.
+    let due = t0() + Duration::days(1);
+    s.configure().await;
+    s.engine.dispatch_once(due).await.unwrap();
+    assert_eq!(
+        code(s.admin.trigger_manual(&s.w.admin, due).await),
+        ErrorCode::BankSyncAlreadyRunning
+    );
+    // And the other way round: a manual cycle makes the due schedule wait.
+    let s = sync().await;
+    s.configure().await;
+    s.admin.trigger_manual(&s.w.admin, t0()).await.unwrap();
+    s.engine.dispatch_once(due).await.unwrap();
+    let (_, total) = s.admin.list_cycles(&s.w.admin, 10, 0).await.unwrap();
+    assert_eq!(total, 1);
+}
+
+#[tokio::test]
+async fn the_dispatcher_publishes_one_job_per_enabled_config_with_the_period() {
+    let s = sync().await;
+    s.configure().await;
+    s.client
+        .save_config(
+            &s.w.owner,
+            s.w.owner.id,
+            OTHER_BANK_ACCOUNT,
+            config_input(Some("x"), Some("y")),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(s.trigger_and_dispatch(t0()).await, 1);
+    let jobs = s.publisher.jobs();
+    assert_eq!(jobs.len(), 1);
+    let (run_id, attempt, job) = &jobs[0];
+    assert_eq!(*attempt, 1);
+    assert_eq!(s.run().await.id, *run_id);
+    assert_eq!(
+        *job,
+        json!({"bank":"banesco","credentials":{"username":"user1","password":"p4ssw0rd",
+            "securityAnswers":[{"question":"Color favorito?","answer":"azul"}]},
+            "accountSuffix":"4508","from":"2026-12-07","to":"2026-12-10"})
+    );
+    // A later tick does not publish the same attempt again.
+    assert_eq!(
+        s.engine
+            .dispatch_once(t0() + Duration::minutes(1))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(s.publisher.jobs().len(), 1);
+}
+
+#[tokio::test]
+async fn a_success_result_imports_the_rows_once() {
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.run().await;
+    let body = success_body(RAW, movements());
+    let done = t0() + Duration::minutes(2);
+    assert_eq!(
+        s.result(&run, &body, done).await,
+        ResultDisposition::Applied
+    );
+    // The same message delivered again does not import again.
+    assert_eq!(
+        s.result(&run, &body, done).await,
+        ResultDisposition::Ignored
+    );
+    let run = s.run().await;
+    assert_eq!(run.status, RunStatus::Succeeded);
+    assert_eq!(
+        (run.rows_total, run.rows_inserted, run.rows_duplicated),
+        (2, 2, 0)
+    );
+    let imports = s.statements.imports();
+    assert_eq!(imports.len(), 1);
+    assert_eq!(run.statement_import_id, Some(imports[0].id));
+    assert_eq!(imports[0].uploaded_by, Some(s.w.owner.id));
+    let cycle = s
+        .fake
+        .cycles_repository()
+        .find_cycle(run.cycle_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((cycle.runs_succeeded, cycle.runs_failed), (1, 0));
+}
+
+#[tokio::test]
+async fn an_identical_file_is_a_success_with_nothing_inserted() {
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    let first = s.run().await;
+    s.result(&first, &success_body(RAW, movements()), t0())
+        .await;
+    let next = t0() + Duration::hours(1);
+    s.trigger_and_dispatch(next).await;
+    let cycles = s.fake.cycles_repository();
+    let (list, _) = cycles.list_cycles(1, 0).await.unwrap();
+    let run = s
+        .fake
+        .runs_repository()
+        .list_runs_for_cycle(list[0].id)
+        .await
+        .unwrap()
+        .remove(0);
+    s.result(&run, &success_body(RAW, movements()), next).await;
+    let run = s
+        .fake
+        .runs_repository()
+        .find_run(run.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.status, RunStatus::Succeeded);
+    assert_eq!(
+        (run.rows_total, run.rows_inserted, run.rows_duplicated),
+        (2, 0, 2)
+    );
+    assert_eq!(run.statement_import_id, Some(s.statements.imports()[0].id));
+    assert_eq!(s.statements.imports().len(), 1);
+}
+
+#[tokio::test]
+async fn an_empty_file_succeeds_without_an_import_record() {
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.run().await;
+    s.result(&run, &success_body("", vec![]), t0()).await;
+    let run = s.run().await;
+    assert_eq!(run.status, RunStatus::Succeeded);
+    assert_eq!(
+        (run.rows_total, run.rows_inserted, run.statement_import_id),
+        (0, 0, None)
+    );
+    assert!(s.statements.imports().is_empty());
+}
+
+#[tokio::test]
+async fn rows_that_fail_validation_fail_the_run_with_the_line() {
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.run().await;
+    let mut broken = movements();
+    broken[1]["balanceCents"] = json!(9999);
+    s.result(&run, &success_body(RAW, broken), t0()).await;
+    let run = s.run().await;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(run.error_code.as_deref(), Some("IMPORT_INVALID"));
+    assert_eq!(run.error_detail.as_deref(), Some("line 3"));
+    let imports = s.statements.imports();
+    assert_eq!(imports.len(), 1);
+    assert_eq!(imports[0].status, ImportStatus::Failed);
+}
+
+#[tokio::test]
+async fn login_rejected_disables_the_config_and_is_never_retried() {
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.run().await;
+    s.result(
+        &run,
+        &failure_body("LOGIN_REJECTED", Some("bad password")),
+        t0(),
+    )
+    .await;
+    let run = s.run().await;
+    assert_eq!(run.status, RunStatus::Failed);
+    let config = s.config().await;
+    assert!(!config.enabled);
+    assert_eq!(config.disabled_reason, Some(DisableReason::LoginRejected));
+    s.engine
+        .dispatch_once(t0() + Duration::hours(1))
+        .await
+        .unwrap();
+    assert_eq!(s.publisher.jobs().len(), 1);
+    // Enabling again clears the reason and the counter.
+    let enabled = s
+        .client
+        .set_enabled(&s.w.owner, s.w.owner.id, ACCOUNT, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        (enabled.disabled_reason, enabled.consecutive_failures),
+        (None, 0)
+    );
+}
+
+#[tokio::test]
+async fn a_retryable_failure_is_retried_as_the_next_attempt_after_the_delay() {
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.run().await;
+    // The detail may be absent from the worker's message.
+    s.result(&run, &failure_body("BANK_UNAVAILABLE", None), t0())
+        .await;
+    let run = s.run().await;
+    assert_eq!(run.status, RunStatus::RetryScheduled);
+    assert_eq!(run.next_attempt_at, Some(t0() + Duration::minutes(15)));
+    assert_eq!(
+        s.engine
+            .dispatch_once(t0() + Duration::minutes(14))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        s.engine
+            .dispatch_once(t0() + Duration::minutes(15))
+            .await
+            .unwrap(),
+        1
+    );
+    let jobs = s.publisher.jobs();
+    assert_eq!((jobs.len(), jobs[1].1, jobs[1].0), (2, 2, run.id));
+    assert_eq!(s.run().await.attempt, 2);
+}
+
+#[tokio::test]
+async fn exhausted_retries_fail_the_run_and_count_it() {
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    let mut now = t0();
+    for _ in 0..3 {
+        let run = s.run().await;
+        s.result(&run, &failure_body("TIMEOUT", Some("slow")), now)
+            .await;
+        now += Duration::minutes(15);
+        s.engine.dispatch_once(now).await.unwrap();
+    }
+    let run = s.run().await;
+    assert_eq!((run.status, run.attempt), (RunStatus::Failed, 3));
+    assert_eq!(s.config().await.consecutive_failures, 1);
+    assert_eq!(s.publisher.jobs().len(), 3);
+    let (views, _) = s
+        .client
+        .list_runs(&s.w.owner, s.w.owner.id, ACCOUNT, 10, 0)
+        .await
+        .unwrap();
+    assert_eq!(views[0].attempts.len(), 3);
+    assert_eq!(
+        views[0].note.as_ref().unwrap().code,
+        ErrorCode::BankSyncRetriesExhausted
+    );
+    assert_eq!(
+        views[0].failure.as_ref().unwrap().code,
+        ErrorCode::BankSyncTimeout
+    );
+}
+
+#[tokio::test]
+async fn consecutive_failures_suspend_and_a_success_resets_the_counter() {
+    let s = sync_with(Arc::new(SecretCipher::new(Some([9; 32]))), false, 3, 0).await;
+    s.configure().await;
+    let mut now = t0();
+    for _ in 0..2 {
+        s.trigger_and_dispatch(now).await;
+        let run = s.run().await;
+        s.result(&run, &failure_body("ACCOUNT_NOT_FOUND", Some("4508")), now)
+            .await;
+        now += Duration::hours(1);
+    }
+    assert_eq!(s.config().await.consecutive_failures, 2);
+    // A success resets the counter, so two more failures do not suspend.
+    s.trigger_and_dispatch(now).await;
+    let run = s.run().await;
+    s.result(&run, &success_body("", vec![]), now).await;
+    assert_eq!(s.config().await.consecutive_failures, 0);
+    now += Duration::hours(1);
+    for _ in 0..2 {
+        s.trigger_and_dispatch(now).await;
+        let run = s.run().await;
+        s.result(&run, &failure_body("ACCOUNT_NOT_FOUND", None), now)
+            .await;
+        now += Duration::hours(1);
+    }
+    assert!(s.config().await.enabled);
+    // The third consecutive failure suspends.
+    s.trigger_and_dispatch(now).await;
+    let run = s.run().await;
+    s.result(&run, &failure_body("ACCOUNT_NOT_FOUND", None), now)
+        .await;
+    let config = s.config().await;
+    assert!(!config.enabled);
+    assert_eq!(
+        config.disabled_reason,
+        Some(DisableReason::SuspendedAfterFailures)
+    );
+}
+
+#[tokio::test]
+async fn the_watchdog_fails_runs_the_worker_never_answered() {
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    assert_eq!(
+        s.engine
+            .watchdog_once(t0() + Duration::minutes(9))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        s.engine
+            .watchdog_once(t0() + Duration::minutes(11))
+            .await
+            .unwrap(),
+        1
+    );
+    let run = s.run().await;
+    assert_eq!(run.status, RunStatus::RetryScheduled);
+    assert_eq!(
+        run.error_code.as_deref(),
+        Some(SyncFailureCode::WorkerUnresponsive.as_str())
+    );
+    // A late result for the timed out attempt is ignored.
+    let late = success_body("", vec![]);
+    assert_eq!(
+        s.engine
+            .handle_result(
+                run.id,
+                1,
+                late.to_string().as_bytes(),
+                t0() + Duration::minutes(12)
+            )
+            .await
+            .unwrap(),
+        ResultDisposition::Ignored
+    );
+}
+
+#[tokio::test]
+async fn a_failed_publish_leaves_the_run_for_the_watchdog_without_republishing() {
+    let s = sync().await;
+    s.configure().await;
+    *s.publisher.fail.lock().unwrap() = true;
+    assert_eq!(s.trigger_and_dispatch(t0()).await, 0);
+    assert_eq!(s.run().await.status, RunStatus::Running);
+    *s.publisher.fail.lock().unwrap() = false;
+    assert_eq!(
+        s.engine
+            .dispatch_once(t0() + Duration::minutes(1))
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(s.publisher.jobs().is_empty());
+    s.engine
+        .watchdog_once(t0() + Duration::minutes(11))
+        .await
+        .unwrap();
+    s.engine
+        .dispatch_once(t0() + Duration::minutes(26))
+        .await
+        .unwrap();
+    let jobs = s.publisher.jobs();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].1, 2);
+}
+
+#[tokio::test]
+async fn saving_a_config_keeps_the_omitted_secrets_and_never_returns_them() {
+    let s = sync().await;
+    s.configure().await;
+    // Changes the username only: password and the answer are kept.
+    let mut input = config_input(None, None);
+    input.username = "user2".into();
+    let view = s
+        .client
+        .save_config(&s.w.owner, s.w.owner.id, ACCOUNT, input)
+        .await
+        .unwrap();
+    assert!(view.password_set);
+    assert!(view.security_questions[0].answer_set);
+    assert_eq!(view.username, "user2");
+    let debug = format!("{view:?}");
+    assert!(!debug.contains("p4ssw0rd") && !debug.contains("azul"));
+    s.trigger_and_dispatch(t0()).await;
+    let job = &s.publisher.jobs()[0].2;
+    assert_eq!(job["credentials"]["username"], "user2");
+    assert_eq!(job["credentials"]["password"], "p4ssw0rd");
+    assert_eq!(job["credentials"]["securityAnswers"][0]["answer"], "azul");
+    // A new question without its answer is refused.
+    let mut input = config_input(None, None);
+    input.security_answers.push(AnswerInput {
+        question: "Mascota?".into(),
+        answer: None,
+    });
+    assert_eq!(
+        code(
+            s.client
+                .save_config(&s.w.owner, s.w.owner.id, ACCOUNT, input)
+                .await
+        ),
+        ErrorCode::BankSyncFieldRequired
+    );
+    // A first save needs the password.
+    let s2 = sync().await;
+    assert_eq!(
+        code(
+            s2.client
+                .save_config(
+                    &s2.w.owner,
+                    s2.w.owner.id,
+                    ACCOUNT,
+                    config_input(None, Some("a"))
+                )
+                .await
+        ),
+        ErrorCode::BankSyncFieldRequired
+    );
+    let debug = format!("{:?}", config_input(Some("p4ssw0rd"), Some("azul")));
+    assert!(!debug.contains("p4ssw0rd") && !debug.contains("azul"));
+}
+
+#[tokio::test]
+async fn only_banesco_accounts_offer_the_feature_and_the_sealer_is_required() {
+    let s = sync().await;
+    let offer = s
+        .client
+        .providers(&s.w.owner, s.w.owner.id, ACCOUNT)
+        .await
+        .unwrap();
+    assert_eq!(offer.providers.len(), 1);
+    assert_eq!(offer.providers[0].id, "banesco");
+    assert_eq!(offer.default_account_suffix.as_deref(), Some("4508"));
+    let none = s
+        .client
+        .providers(&s.w.owner, s.w.owner.id, OTHER_BANK_ACCOUNT)
+        .await
+        .unwrap();
+    assert!(none.providers.is_empty());
+    assert_eq!(
+        code(
+            s.client
+                .save_config(
+                    &s.w.owner,
+                    s.w.owner.id,
+                    OTHER_BANK_ACCOUNT,
+                    config_input(Some("x"), Some("y"))
+                )
+                .await
+        ),
+        ErrorCode::BankSyncProviderUnsupported
+    );
+    let keyless = sync_with(Arc::new(SecretCipher::new(None)), false, 3, 2).await;
+    assert_eq!(
+        code(
+            keyless
+                .client
+                .save_config(
+                    &keyless.w.owner,
+                    keyless.w.owner.id,
+                    ACCOUNT,
+                    config_input(Some("x"), Some("y"))
+                )
+                .await
+        ),
+        ErrorCode::BankSyncSecretKeyMissing
+    );
+}
+
+#[tokio::test]
+async fn a_read_only_grantee_reads_the_history_but_cannot_change_anything() {
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.run().await;
+    s.result(&run, &failure_body("EXPORT_FAILED", Some("denied")), t0())
+        .await;
+    let owner = s.w.owner.id;
+    let (views, total) = s
+        .client
+        .list_runs(&s.w.reader, owner, ACCOUNT, 10, 0)
+        .await
+        .unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(
+        views[0].failure.as_ref().unwrap().code,
+        ErrorCode::BankSyncExportFailed
+    );
+    assert!(
+        s.client
+            .get_config(&s.w.reader, owner, ACCOUNT)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        code(
+            s.client
+                .save_config(
+                    &s.w.reader,
+                    owner,
+                    ACCOUNT,
+                    config_input(Some("x"), Some("y"))
+                )
+                .await
+        ),
+        ErrorCode::AccessReadOnly
+    );
+    assert_eq!(
+        code(
+            s.client
+                .set_enabled(&s.w.reader, owner, ACCOUNT, false)
+                .await
+        ),
+        ErrorCode::AccessReadOnly
+    );
+    assert_eq!(
+        code(
+            s.client
+                .list_runs(&s.w.stranger, owner, ACCOUNT, 10, 0)
+                .await
+        ),
+        ErrorCode::AccessDenied
+    );
+}
+
+/// The Redis tests flush the whole instance: they run one at a time.
+static REDIS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Needs a throwaway Redis: `REDIS_TEST_URL=redis://127.0.0.1:56398`.
+#[tokio::test]
+async fn redis_queue_publishes_encrypted_jobs_and_consumes_results() {
+    let _serial = REDIS_LOCK.lock().await;
+    use facturas_backend::infrastructure::bank_sync::crypto::{PayloadCipher, PayloadKind, aad};
+    use facturas_backend::infrastructure::bank_sync::redis_queue::{
+        self, JOBS_STREAM, RESULTS_GROUP, RESULTS_STREAM, RedisBankSyncPublisher, ResultConsumer,
+    };
+    use redis::AsyncCommands;
+    use redis::streams::{StreamPendingReply, StreamReadOptions, StreamReadReply};
+
+    let Ok(url) = std::env::var("REDIS_TEST_URL") else {
+        eprintln!("REDIS_TEST_URL is not set: skipping the Redis queue test");
+        return;
+    };
+    let cipher = PayloadCipher::new(&[0x42; 32]);
+    let (client, mut conn) = redis_queue::connect(&url).await.unwrap();
+    let _: () = redis::cmd("FLUSHALL").query_async(&mut conn).await.unwrap();
+    redis_queue::ensure_groups(&mut conn).await.unwrap();
+    // Creating the groups again (BUSYGROUP) is fine.
+    redis_queue::ensure_groups(&mut conn).await.unwrap();
+
+    // Publisher: one entry with the contract fields and a decryptable payload.
+    let publisher = RedisBankSyncPublisher::new(conn.clone(), cipher.clone());
+    let run_id = Uuid::new_v4();
+    publisher
+        .publish(run_id, 2, br#"{"bank":"banesco"}"#)
+        .await
+        .unwrap();
+    let read: StreamReadReply = conn
+        .xread_options(&[JOBS_STREAM], &["0"], &StreamReadOptions::default())
+        .await
+        .unwrap();
+    let entry = &read.keys[0].ids[0];
+    assert_eq!(entry.get::<String>("v").as_deref(), Some("1"));
+    assert_eq!(entry.get::<String>("runId"), Some(run_id.to_string()));
+    assert_eq!(entry.get::<String>("attempt").as_deref(), Some("2"));
+    let payload = entry.get::<String>("payload").unwrap();
+    assert!(!payload.contains("banesco"));
+    assert_eq!(
+        cipher
+            .decrypt(&payload, &aad(PayloadKind::Job, run_id, 2))
+            .unwrap(),
+        br#"{"bank":"banesco"}"#
+    );
+
+    // Consumer: a real run waiting for its result.
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.run().await;
+    let shared = conn.clone();
+    let consumer = |name: &str| {
+        ResultConsumer::new(
+            client.clone(),
+            shared.clone(),
+            cipher.clone(),
+            s.engine.clone(),
+            name.into(),
+        )
+        .with_timing(0, 200)
+    };
+    let send = |version: &str, id: Uuid, attempt: i32, aad_attempt: i32, body: &Value| {
+        let payload = cipher
+            .encrypt(
+                body.to_string().as_bytes(),
+                &aad(PayloadKind::Result, id, aad_attempt),
+            )
+            .unwrap();
+        let mut conn = shared.clone();
+        let version = version.to_string();
+        async move {
+            let _: Option<String> = conn
+                .xadd(
+                    RESULTS_STREAM,
+                    "*",
+                    &[
+                        ("v", version),
+                        ("runId", id.to_string()),
+                        ("attempt", attempt.to_string()),
+                        ("payload", payload),
+                    ],
+                )
+                .await
+                .unwrap();
+        }
+    };
+    let pending = |mut conn: redis::aio::ConnectionManager| async move {
+        let reply: StreamPendingReply = conn.xpending(RESULTS_STREAM, RESULTS_GROUP).await.unwrap();
+        match reply {
+            StreamPendingReply::Data(data) => data.count,
+            _ => 0,
+        }
+    };
+    // Bad messages are acknowledged and drop without touching the run.
+    let body = success_body(RAW, movements());
+    send("2", run.id, 1, 1, &body).await;
+    send("1", run.id, 1, 9, &body).await;
+    assert_eq!(consumer("c1").poll_once().await.unwrap(), 2);
+    assert_eq!(pending(conn.clone()).await, 0);
+    assert_eq!(s.run().await.status, RunStatus::Running);
+    // A good result, delivered twice, imports once.
+    send("1", run.id, 1, 1, &body).await;
+    send("1", run.id, 1, 1, &body).await;
+    assert_eq!(consumer("c1").poll_once().await.unwrap(), 2);
+    assert_eq!(pending(conn.clone()).await, 0);
+    assert_eq!(s.run().await.status, RunStatus::Succeeded);
+    assert_eq!(s.statements.imports().len(), 1);
+    // A message read by a consumer that died is reclaimed by another.
+    s.trigger_and_dispatch(t0() + Duration::hours(1)).await;
+    let run = s.run().await;
+    let late = failure_body("ACCOUNT_NOT_FOUND", Some("x"));
+    send("1", run.id, 1, 1, &late).await;
+    let options = StreamReadOptions::default()
+        .group(RESULTS_GROUP, "dead")
+        .count(5);
+    let taken: StreamReadReply = conn
+        .xread_options(&[RESULTS_STREAM], &[">"], &options)
+        .await
+        .unwrap();
+    assert_eq!(taken.keys[0].ids.len(), 1);
+    assert_eq!(pending(conn.clone()).await, 1);
+    assert_eq!(consumer("c2").poll_once().await.unwrap(), 1);
+    assert_eq!(pending(conn.clone()).await, 0);
+    assert_eq!(s.run().await.status, RunStatus::Failed);
+}
+
+/// An empty results stream must not make a blocking read fail, and the
+/// blocked read must not stall the commands of the shared connection.
+/// Needs a throwaway Redis: `REDIS_TEST_URL=redis://127.0.0.1:56397`.
+#[tokio::test]
+async fn redis_result_consumer_blocks_on_an_empty_stream_without_errors() {
+    use facturas_backend::infrastructure::bank_sync::crypto::{PayloadCipher, PayloadKind, aad};
+    use facturas_backend::infrastructure::bank_sync::redis_queue::{
+        self, RESULTS_STREAM, ResultConsumer,
+    };
+    use redis::AsyncCommands;
+
+    let _serial = REDIS_LOCK.lock().await;
+    let Ok(url) = std::env::var("REDIS_TEST_URL") else {
+        eprintln!("REDIS_TEST_URL is not set: skipping the Redis queue test");
+        return;
+    };
+    let cipher = PayloadCipher::new(&[0x42; 32]);
+    let (client, mut conn) = redis_queue::connect(&url).await.unwrap();
+    let _: () = redis::cmd("FLUSHALL").query_async(&mut conn).await.unwrap();
+    redis_queue::ensure_groups(&mut conn).await.unwrap();
+
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.run().await;
+    let consumer = std::sync::Arc::new(
+        ResultConsumer::new(
+            client.clone(),
+            conn.clone(),
+            cipher.clone(),
+            s.engine.clone(),
+            "c1".into(),
+        )
+        .with_timing(0, 1_500),
+    );
+
+    // Empty stream: the read blocks the whole period and returns no entry.
+    let blocked = tokio::spawn({
+        let consumer = consumer.clone();
+        async move {
+            let started = std::time::Instant::now();
+            (consumer.poll_once().await, started.elapsed())
+        }
+    });
+    // While it blocks, the shared connection keeps answering promptly.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
+    let _: Option<String> = conn.xadd(RESULTS_STREAM, "*", &[("v", "2")]).await.unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    let (outcome, elapsed) = blocked.await.unwrap();
+    assert_eq!(outcome.unwrap(), 1, "the unknown-version entry is dropped");
+    assert!(elapsed < std::time::Duration::from_millis(1_400));
+
+    // Nothing left: a full blocking period yields Ok(0), not an error.
+    let started = std::time::Instant::now();
+    assert_eq!(consumer.poll_once().await.unwrap(), 0);
+    assert!(started.elapsed() >= std::time::Duration::from_millis(1_000));
+
+    // A valid result published afterwards is processed.
+    let body = success_body(RAW, movements());
+    let payload = cipher
+        .encrypt(
+            body.to_string().as_bytes(),
+            &aad(PayloadKind::Result, run.id, 1),
+        )
+        .unwrap();
+    let _: Option<String> = conn
+        .xadd(
+            RESULTS_STREAM,
+            "*",
+            &[
+                ("v", "1".to_string()),
+                ("runId", run.id.to_string()),
+                ("attempt", "1".to_string()),
+                ("payload", payload),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(consumer.poll_once().await.unwrap(), 1);
+    assert_eq!(s.run().await.status, RunStatus::Succeeded);
+}

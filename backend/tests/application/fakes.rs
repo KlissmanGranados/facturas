@@ -2,20 +2,21 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 use facturas_backend::application::ports::{
     ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
-    BackupRepository, BankAccountRepository, ClientRepository, Clock, EmailCodeRepository,
-    EmailMessage, ExchangeRateRepository, ExportArchiver, ExportBundle, ExportQueue,
-    ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRepository, InvoiceView,
-    IssuedToken, LinkCheck, MailSenderRepository, Mailer, MailerFactory, MfaTokenClaims,
-    MicrosoftConnection, MicrosoftOAuth, NewEmailCode, NewSession, NewUserRecord, OAuthSession,
-    OAuthTokenLock, PasswordHasher, PdfTextExtractor, RateProvider, ReconciliationRepository,
-    RecurringInvoiceRepository, SecretSealer, SecurityRecord, SecurityRepository,
-    SessionRepository, SettingsRepository, SmtpOAuthRepository, StatementRepository,
-    StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService, UploadSource,
-    UserCredentials, UserRepository, WithholdingRepository,
+    BackupRepository, BankAccountRepository, BankSyncConfigRepository, BankSyncCycleRepository,
+    BankSyncRunRepository, BankSyncSettingsRepository, ClientRepository, Clock,
+    EmailCodeRepository, EmailMessage, ExchangeRateRepository, ExportArchiver, ExportBundle,
+    ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRepository,
+    InvoiceView, IssuedToken, LinkCheck, MailSenderRepository, Mailer, MailerFactory,
+    MfaTokenClaims, MicrosoftConnection, MicrosoftOAuth, NewEmailCode, NewSession, NewUserRecord,
+    OAuthSession, OAuthTokenLock, PasswordHasher, PdfTextExtractor, RateProvider,
+    ReconciliationRepository, RecurringInvoiceRepository, SecretSealer, SecurityRecord,
+    SecurityRepository, SessionRepository, SettingsRepository, SmtpOAuthRepository,
+    StatementRepository, StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService,
+    UploadSource, UserCredentials, UserRepository, WithholdingRepository,
 };
 use facturas_backend::application::ports::{
     MailTemplateRepository, SenderDeletion, TemplateDeletion,
@@ -29,6 +30,11 @@ use facturas_backend::domain::backup::{
     Backup, BackupKind, BackupSchedule, BackupSettings, BackupStatus,
 };
 use facturas_backend::domain::bank::{BankAccount, BankAccountDraft};
+use facturas_backend::domain::bank_sync::{
+    AttemptStatus, BankSyncAttempt, BankSyncConfig, BankSyncCycle, BankSyncRun, BankSyncSchedule,
+    BankSyncSettings, CycleStatus, CycleTrigger, DisableReason, NewBankSyncConfig, RunImport,
+    RunOutcome, RunStatus, StoredBankSyncConfig, SyncFailureCode,
+};
 use facturas_backend::domain::client::{Client, ClientDraft};
 use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
 use facturas_backend::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
@@ -48,6 +54,8 @@ use facturas_backend::domain::statement::{
 use facturas_backend::domain::tax::{Tax, TaxDraft};
 use facturas_backend::domain::user::{Role, User, UserSummary};
 use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
+use facturas_backend::infrastructure::bank_sync::redis_queue::UnavailableBankSyncPublisher;
+use facturas_backend::infrastructure::bank_sync::worker::BankSyncNotify;
 use facturas_backend::infrastructure::exchange_rates::SystemClock;
 use facturas_backend::infrastructure::mail::SmtpMailerFactory;
 use facturas_backend::infrastructure::microsoft::UnavailableMicrosoft;
@@ -657,6 +665,7 @@ impl Memory {
     ) -> Services {
         let shared = Arc::new(self.clone());
         let backups = FakeBackups::default();
+        let sync = FakeBankSync::default();
         Services::new(Ports {
             users: shared.clone(),
             grants: shared.clone(),
@@ -689,6 +698,13 @@ impl Memory {
             reconciliation: Arc::new(NoBank),
             recurring: Arc::new(NoRecurring),
             pdf_text: Arc::new(NoBank),
+            bank_sync_settings: sync.settings_repository(),
+            bank_sync_cycles: sync.cycles_repository(),
+            bank_sync_configs: sync.configs_repository(),
+            bank_sync_runs: sync.runs_repository(),
+            bank_sync_publisher: Arc::new(UnavailableBankSyncPublisher),
+            bank_sync_wake: Arc::new(BankSyncNotify::default()),
+            bank_sync_run_timeout_minutes: 10,
             bcv_rates: Arc::new(NoRates),
             frankfurter_rates: Arc::new(NoRates),
             clock: microsoft.clock,
@@ -2803,5 +2819,728 @@ impl MailTemplateRepository for Memory {
             .iter()
             .find(|(_, template)| template.id == id)
             .map(|(_, template)| template.clone()))
+    }
+}
+
+/// In-memory bank-sync repositories with the semantics of the Postgres ones:
+/// one active cycle, guarded result application, idempotent run creation.
+#[derive(Clone, Default)]
+pub struct FakeBankSync {
+    state: Arc<Mutex<BankSyncState>>,
+}
+
+#[derive(Default)]
+struct BankSyncState {
+    settings: BankSyncSettings,
+    cycles: Vec<BankSyncCycle>,
+    configs: Vec<StoredBankSyncConfig>,
+    runs: Vec<BankSyncRun>,
+    attempts: Vec<BankSyncAttempt>,
+    next_cycle_id: i64,
+    next_config_id: i64,
+}
+
+impl FakeBankSync {
+    pub fn settings_repository(&self) -> Arc<dyn BankSyncSettingsRepository> {
+        Arc::new(self.clone())
+    }
+
+    pub fn cycles_repository(&self) -> Arc<dyn BankSyncCycleRepository> {
+        Arc::new(self.clone())
+    }
+
+    pub fn configs_repository(&self) -> Arc<dyn BankSyncConfigRepository> {
+        Arc::new(self.clone())
+    }
+
+    pub fn runs_repository(&self) -> Arc<dyn BankSyncRunRepository> {
+        Arc::new(self.clone())
+    }
+}
+
+impl BankSyncState {
+    fn active(&self) -> bool {
+        self.cycles
+            .iter()
+            .any(|cycle| matches!(cycle.status, CycleStatus::Queued | CycleStatus::Running))
+    }
+
+    fn new_cycle(
+        &mut self,
+        trigger: CycleTrigger,
+        triggered_by: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> BankSyncCycle {
+        self.next_cycle_id += 1;
+        let cycle = BankSyncCycle {
+            id: self.next_cycle_id,
+            trigger,
+            triggered_by,
+            status: CycleStatus::Queued,
+            created_at: now,
+            started_at: None,
+            finished_at: None,
+            runs_total: 0,
+            runs_succeeded: 0,
+            runs_failed: 0,
+        };
+        self.cycles.push(cycle.clone());
+        cycle
+    }
+
+    fn cycle_mut(&mut self, id: i64) -> Option<&mut BankSyncCycle> {
+        self.cycles.iter_mut().find(|cycle| cycle.id == id)
+    }
+
+    fn config_mut(&mut self, id: i64) -> Option<&mut BankSyncConfig> {
+        self.configs
+            .iter_mut()
+            .map(|stored| &mut stored.config)
+            .find(|config| config.id == id)
+    }
+
+    fn append_attempt(
+        &mut self,
+        run: &BankSyncRun,
+        now: DateTime<Utc>,
+        status: AttemptStatus,
+        code: Option<&str>,
+        detail: Option<&str>,
+    ) {
+        self.attempts.push(BankSyncAttempt {
+            run_id: run.id,
+            cycle_id: run.cycle_id,
+            attempt: run.attempt,
+            status,
+            error_code: code.map(str::to_string),
+            error_detail: detail.map(str::to_string),
+            started_at: run.attempt_started_at.unwrap_or(now),
+            finished_at: now,
+            period_from: run.period_from,
+            period_to: run.period_to,
+            rows_total: 0,
+            rows_inserted: 0,
+            rows_duplicated: 0,
+            statement_import_id: None,
+        });
+    }
+
+    /// An attempt as listed: counters only for a succeeded one, read from its run.
+    fn listed_attempt(&self, attempt: &BankSyncAttempt) -> BankSyncAttempt {
+        let mut listed = attempt.clone();
+        if attempt.status == AttemptStatus::Succeeded
+            && let Some(run) = self.runs.iter().find(|run| run.id == attempt.run_id)
+        {
+            listed.rows_total = run.rows_total;
+            listed.rows_inserted = run.rows_inserted;
+            listed.rows_duplicated = run.rows_duplicated;
+            listed.statement_import_id = run.statement_import_id;
+        }
+        listed
+    }
+}
+
+fn page<T: Clone>(items: &[T], limit: i64, offset: i64) -> (Vec<T>, i64) {
+    let total = items.len() as i64;
+    let slice = items
+        .iter()
+        .skip(usize::try_from(offset).unwrap_or(0))
+        .take(usize::try_from(limit).unwrap_or(0))
+        .cloned()
+        .collect();
+    (slice, total)
+}
+
+#[async_trait]
+impl BankSyncSettingsRepository for FakeBankSync {
+    async fn settings(&self) -> DomainResult<BankSyncSettings> {
+        Ok(self.state.lock().unwrap().settings)
+    }
+
+    async fn update_settings(
+        &self,
+        schedule: &BankSyncSchedule,
+        updated_by: i64,
+        now: DateTime<Utc>,
+    ) -> DomainResult<BankSyncSettings> {
+        let mut state = self.state.lock().unwrap();
+        let next_run_at = schedule.next_run_when_saved(&state.settings, now);
+        state.settings = BankSyncSettings {
+            schedule: *schedule,
+            next_run_at,
+            updated_at: Some(now),
+            updated_by: Some(updated_by),
+        };
+        Ok(state.settings)
+    }
+}
+
+#[async_trait]
+impl BankSyncCycleRepository for FakeBankSync {
+    async fn create_cycle(
+        &self,
+        trigger: CycleTrigger,
+        triggered_by: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> DomainResult<BankSyncCycle> {
+        let mut state = self.state.lock().unwrap();
+        if state.active() {
+            return Err(ErrorCode::BankSyncAlreadyRunning.into());
+        }
+        Ok(state.new_cycle(trigger, triggered_by, now))
+    }
+
+    async fn claim_scheduled_cycle(
+        &self,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<BankSyncCycle>> {
+        let mut state = self.state.lock().unwrap();
+        let settings = state.settings;
+        if !settings.schedule.enabled() || settings.next_run_at.is_none_or(|at| at > now) {
+            return Ok(None);
+        }
+        if state.active() {
+            return Ok(None);
+        }
+        state.settings.next_run_at = settings.schedule.next_run_after(now);
+        Ok(Some(state.new_cycle(CycleTrigger::Scheduled, None, now)))
+    }
+
+    async fn claim_queued_cycle(&self, now: DateTime<Utc>) -> DomainResult<Option<BankSyncCycle>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(cycle) = state
+            .cycles
+            .iter_mut()
+            .find(|cycle| cycle.status == CycleStatus::Queued)
+        else {
+            return Ok(None);
+        };
+        cycle.status = CycleStatus::Running;
+        cycle.started_at = Some(now);
+        Ok(Some(cycle.clone()))
+    }
+
+    async fn start_cycle_runs(
+        &self,
+        cycle_id: i64,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<(BankSyncCycle, Vec<BankSyncRun>)>> {
+        let mut state = self.state.lock().unwrap();
+        if !state
+            .cycles
+            .iter()
+            .any(|cycle| cycle.id == cycle_id && cycle.status == CycleStatus::Running)
+        {
+            return Ok(None);
+        }
+        let enabled: Vec<BankSyncConfig> = state
+            .configs
+            .iter()
+            .map(|stored| stored.config.clone())
+            .filter(|config| config.enabled)
+            .collect();
+        for config in enabled {
+            if state
+                .runs
+                .iter()
+                .any(|run| run.cycle_id == cycle_id && run.config_id == config.id)
+            {
+                continue;
+            }
+            state.runs.push(BankSyncRun {
+                id: uuid::Uuid::new_v4(),
+                cycle_id,
+                config_id: config.id,
+                owner_id: config.owner_id,
+                bank_account_id: config.bank_account_id,
+                attempt: 1,
+                status: RunStatus::Queued,
+                attempt_started_at: None,
+                next_attempt_at: None,
+                period_from: None,
+                period_to: None,
+                rows_total: 0,
+                rows_inserted: 0,
+                rows_duplicated: 0,
+                statement_import_id: None,
+                error_code: None,
+                error_detail: None,
+                created_at: now,
+                finished_at: None,
+            });
+        }
+        let runs: Vec<BankSyncRun> = state
+            .runs
+            .iter()
+            .filter(|run| run.cycle_id == cycle_id)
+            .cloned()
+            .collect();
+        let cycle = state.cycle_mut(cycle_id).expect("cycle exists");
+        cycle.runs_total = runs.len() as i32;
+        if runs.is_empty() {
+            cycle.status = CycleStatus::Completed;
+            cycle.finished_at = Some(now);
+        }
+        Ok(Some((cycle.clone(), runs)))
+    }
+
+    async fn complete_cycle_if_finished(
+        &self,
+        cycle_id: i64,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<BankSyncCycle>> {
+        let mut state = self.state.lock().unwrap();
+        let runs: Vec<RunStatus> = state
+            .runs
+            .iter()
+            .filter(|run| run.cycle_id == cycle_id)
+            .map(|run| run.status)
+            .collect();
+        let succeeded = runs.iter().filter(|s| **s == RunStatus::Succeeded).count() as i32;
+        let failed = runs.iter().filter(|s| **s == RunStatus::Failed).count() as i32;
+        let all_terminal = runs.iter().all(|status| status.is_terminal());
+        let Some(cycle) = state.cycle_mut(cycle_id) else {
+            return Ok(None);
+        };
+        if cycle.status != CycleStatus::Running || cycle.runs_total == 0 || !all_terminal {
+            return Ok(None);
+        }
+        cycle.status = CycleStatus::Completed;
+        cycle.finished_at = Some(now);
+        cycle.runs_succeeded = succeeded;
+        cycle.runs_failed = failed;
+        Ok(Some(cycle.clone()))
+    }
+
+    async fn find_cycle(&self, id: i64) -> DomainResult<Option<BankSyncCycle>> {
+        let state = self.state.lock().unwrap();
+        Ok(state.cycles.iter().find(|cycle| cycle.id == id).cloned())
+    }
+
+    async fn active_cycle(&self) -> DomainResult<Option<BankSyncCycle>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .cycles
+            .iter()
+            .find(|cycle| matches!(cycle.status, CycleStatus::Queued | CycleStatus::Running))
+            .cloned())
+    }
+
+    async fn running_cycles(&self) -> DomainResult<Vec<BankSyncCycle>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .cycles
+            .iter()
+            .filter(|cycle| cycle.status == CycleStatus::Running)
+            .cloned()
+            .collect())
+    }
+
+    async fn list_cycles(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<(Vec<BankSyncCycle>, i64)> {
+        let state = self.state.lock().unwrap();
+        let mut cycles = state.cycles.clone();
+        cycles.sort_by_key(|cycle| std::cmp::Reverse((cycle.created_at, cycle.id)));
+        Ok(page(&cycles, limit, offset))
+    }
+}
+
+#[async_trait]
+impl BankSyncConfigRepository for FakeBankSync {
+    async fn upsert_config(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        config: &NewBankSyncConfig,
+        now: DateTime<Utc>,
+    ) -> DomainResult<BankSyncConfig> {
+        let mut state = self.state.lock().unwrap();
+        if let Some(stored) = state
+            .configs
+            .iter_mut()
+            .find(|stored| stored.config.bank_account_id == bank_account_id)
+        {
+            if stored.config.owner_id != owner_id {
+                return Err(ErrorCode::BankAccountNotFound.into());
+            }
+            let existing = &mut stored.config;
+            existing.provider = config.provider.clone();
+            existing.account_suffix = config.account_suffix.clone();
+            existing.enabled = config.enabled;
+            if config.enabled {
+                existing.consecutive_failures = 0;
+                existing.disabled_reason = None;
+                existing.disabled_at = None;
+            }
+            existing.updated_at = now;
+            stored.credentials_sealed = config.credentials_sealed.clone();
+            return Ok(stored.config.clone());
+        }
+        state.next_config_id += 1;
+        let created = BankSyncConfig {
+            id: state.next_config_id,
+            owner_id,
+            bank_account_id,
+            provider: config.provider.clone(),
+            account_suffix: config.account_suffix.clone(),
+            enabled: config.enabled,
+            consecutive_failures: 0,
+            disabled_reason: None,
+            disabled_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        state.configs.push(StoredBankSyncConfig {
+            config: created.clone(),
+            credentials_sealed: config.credentials_sealed.clone(),
+        });
+        Ok(created)
+    }
+
+    async fn find_config(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+    ) -> DomainResult<Option<BankSyncConfig>> {
+        Ok(self
+            .find_stored_config(owner_id, bank_account_id)
+            .await?
+            .map(|stored| stored.config))
+    }
+
+    async fn find_stored_config(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+    ) -> DomainResult<Option<StoredBankSyncConfig>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .configs
+            .iter()
+            .find(|stored| {
+                stored.config.owner_id == owner_id
+                    && stored.config.bank_account_id == bank_account_id
+            })
+            .cloned())
+    }
+
+    async fn find_stored_config_by_id(
+        &self,
+        config_id: i64,
+    ) -> DomainResult<Option<StoredBankSyncConfig>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .configs
+            .iter()
+            .find(|stored| stored.config.id == config_id)
+            .cloned())
+    }
+
+    async fn list_configs(&self, owner_id: i64) -> DomainResult<Vec<BankSyncConfig>> {
+        let state = self.state.lock().unwrap();
+        let mut configs: Vec<BankSyncConfig> = state
+            .configs
+            .iter()
+            .map(|stored| stored.config.clone())
+            .filter(|config| config.owner_id == owner_id)
+            .collect();
+        configs.sort_by_key(|config| config.bank_account_id);
+        Ok(configs)
+    }
+
+    async fn list_enabled_configs(&self) -> DomainResult<Vec<BankSyncConfig>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .configs
+            .iter()
+            .map(|stored| stored.config.clone())
+            .filter(|config| config.enabled)
+            .collect())
+    }
+
+    async fn set_config_enabled(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        enabled: bool,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<BankSyncConfig>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(stored) = state.configs.iter_mut().find(|stored| {
+            stored.config.owner_id == owner_id && stored.config.bank_account_id == bank_account_id
+        }) else {
+            return Ok(None);
+        };
+        let config = &mut stored.config;
+        config.enabled = enabled;
+        if enabled {
+            config.consecutive_failures = 0;
+            config.disabled_reason = None;
+            config.disabled_at = None;
+        }
+        config.updated_at = now;
+        Ok(Some(config.clone()))
+    }
+
+    async fn disable_config(
+        &self,
+        config_id: i64,
+        reason: DisableReason,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let Some(config) = state.config_mut(config_id) else {
+            return Ok(false);
+        };
+        config.enabled = false;
+        config.disabled_reason = Some(reason);
+        config.disabled_at = Some(now);
+        config.updated_at = now;
+        Ok(true)
+    }
+
+    async fn reset_failures(&self, config_id: i64, now: DateTime<Utc>) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let Some(config) = state.config_mut(config_id) else {
+            return Ok(false);
+        };
+        config.consecutive_failures = 0;
+        config.updated_at = now;
+        Ok(true)
+    }
+}
+
+#[async_trait]
+impl BankSyncRunRepository for FakeBankSync {
+    async fn begin_attempt(
+        &self,
+        run_id: uuid::Uuid,
+        now: DateTime<Utc>,
+        period_from: NaiveDate,
+        period_to: NaiveDate,
+    ) -> DomainResult<Option<BankSyncRun>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(run) = state.runs.iter_mut().find(|run| {
+            run.id == run_id && matches!(run.status, RunStatus::Queued | RunStatus::RetryScheduled)
+        }) else {
+            return Ok(None);
+        };
+        if run.status == RunStatus::RetryScheduled {
+            run.attempt += 1;
+        }
+        run.status = RunStatus::Running;
+        run.attempt_started_at = Some(now);
+        run.next_attempt_at = None;
+        run.period_from = Some(period_from);
+        run.period_to = Some(period_to);
+        Ok(Some(run.clone()))
+    }
+
+    async fn apply_success(
+        &self,
+        run_id: uuid::Uuid,
+        attempt: i32,
+        now: DateTime<Utc>,
+        import: &RunImport,
+    ) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let Some(index) = state.runs.iter().position(|run| {
+            run.id == run_id && run.attempt == attempt && run.status == RunStatus::Running
+        }) else {
+            return Ok(false);
+        };
+        let run = &mut state.runs[index];
+        run.status = RunStatus::Succeeded;
+        run.rows_total = import.rows_total;
+        run.rows_inserted = import.rows_inserted;
+        run.rows_duplicated = import.rows_duplicated;
+        run.statement_import_id = import.statement_import_id;
+        run.error_code = None;
+        run.error_detail = None;
+        run.next_attempt_at = None;
+        run.finished_at = Some(now);
+        let (run, config_id) = (run.clone(), run.config_id);
+        state.append_attempt(&run, now, AttemptStatus::Succeeded, None, None);
+        if let Some(config) = state.config_mut(config_id) {
+            config.consecutive_failures = 0;
+            config.updated_at = now;
+        }
+        Ok(true)
+    }
+
+    async fn apply_failure(
+        &self,
+        run_id: uuid::Uuid,
+        attempt: i32,
+        now: DateTime<Utc>,
+        code: SyncFailureCode,
+        detail: Option<&str>,
+        outcome: &RunOutcome,
+    ) -> DomainResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        let Some(index) = state.runs.iter().position(|run| {
+            run.id == run_id && run.attempt == attempt && run.status == RunStatus::Running
+        }) else {
+            return Ok(false);
+        };
+        let run = &mut state.runs[index];
+        match outcome {
+            RunOutcome::RetryAt(at) => {
+                run.status = RunStatus::RetryScheduled;
+                run.next_attempt_at = Some(*at);
+            }
+            RunOutcome::Failed { .. } => {
+                run.status = RunStatus::Failed;
+                run.next_attempt_at = None;
+                run.finished_at = Some(now);
+            }
+        }
+        run.error_code = Some(code.as_str().to_string());
+        run.error_detail = detail.map(str::to_string);
+        let (run, config_id) = (run.clone(), run.config_id);
+        state.append_attempt(
+            &run,
+            now,
+            AttemptStatus::Failed,
+            Some(code.as_str()),
+            detail,
+        );
+        if let RunOutcome::Failed { disable } = outcome
+            && let Some(config) = state.config_mut(config_id)
+        {
+            config.consecutive_failures += 1;
+            if let Some(reason) = disable {
+                config.enabled = false;
+                config.disabled_reason = Some(*reason);
+                config.disabled_at = Some(now);
+            }
+            config.updated_at = now;
+        }
+        Ok(true)
+    }
+
+    async fn list_due_retries(
+        &self,
+        now: DateTime<Utc>,
+        limit: i64,
+    ) -> DomainResult<Vec<BankSyncRun>> {
+        let state = self.state.lock().unwrap();
+        let mut due: Vec<BankSyncRun> = state
+            .runs
+            .iter()
+            .filter(|run| {
+                run.status == RunStatus::RetryScheduled
+                    && run.next_attempt_at.is_some_and(|at| at <= now)
+            })
+            .cloned()
+            .collect();
+        due.sort_by_key(|run| (run.next_attempt_at, run.id));
+        due.truncate(usize::try_from(limit).unwrap_or(0));
+        Ok(due)
+    }
+
+    async fn list_stale_running(
+        &self,
+        started_before: DateTime<Utc>,
+    ) -> DomainResult<Vec<BankSyncRun>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .runs
+            .iter()
+            .filter(|run| {
+                run.status == RunStatus::Running
+                    && run.attempt_started_at.is_some_and(|at| at < started_before)
+            })
+            .cloned()
+            .collect())
+    }
+
+    async fn find_run(&self, run_id: uuid::Uuid) -> DomainResult<Option<BankSyncRun>> {
+        let state = self.state.lock().unwrap();
+        Ok(state.runs.iter().find(|run| run.id == run_id).cloned())
+    }
+
+    async fn list_run_labels_for_cycle(
+        &self,
+        cycle_id: i64,
+    ) -> DomainResult<Vec<facturas_backend::application::ports::RunLabel>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .runs
+            .iter()
+            .filter(|run| run.cycle_id == cycle_id)
+            .map(|run| facturas_backend::application::ports::RunLabel {
+                run_id: run.id,
+                alias: format!("account {}", run.bank_account_id),
+                bank_code: "0134".to_string(),
+            })
+            .collect())
+    }
+
+    async fn list_runs_for_cycle(&self, cycle_id: i64) -> DomainResult<Vec<BankSyncRun>> {
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .runs
+            .iter()
+            .filter(|run| run.cycle_id == cycle_id)
+            .cloned()
+            .collect())
+    }
+
+    async fn list_runs_for_account(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<(Vec<BankSyncRun>, i64)> {
+        let state = self.state.lock().unwrap();
+        let mut runs: Vec<BankSyncRun> = state
+            .runs
+            .iter()
+            .filter(|run| run.owner_id == owner_id && run.bank_account_id == bank_account_id)
+            .cloned()
+            .collect();
+        runs.sort_by_key(|run| std::cmp::Reverse(run.created_at));
+        Ok(page(&runs, limit, offset))
+    }
+
+    async fn list_attempts_for_account(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<(Vec<BankSyncAttempt>, i64)> {
+        let state = self.state.lock().unwrap();
+        let mut attempts: Vec<BankSyncAttempt> = state
+            .attempts
+            .iter()
+            .filter(|attempt| {
+                state.runs.iter().any(|run| {
+                    run.id == attempt.run_id
+                        && run.owner_id == owner_id
+                        && run.bank_account_id == bank_account_id
+                })
+            })
+            .map(|attempt| state.listed_attempt(attempt))
+            .collect();
+        attempts.sort_by_key(|attempt| std::cmp::Reverse((attempt.finished_at, attempt.attempt)));
+        Ok(page(&attempts, limit, offset))
+    }
+
+    async fn list_run_attempts(&self, run_id: uuid::Uuid) -> DomainResult<Vec<BankSyncAttempt>> {
+        let state = self.state.lock().unwrap();
+        let mut attempts: Vec<BankSyncAttempt> = state
+            .attempts
+            .iter()
+            .filter(|attempt| attempt.run_id == run_id)
+            .map(|attempt| state.listed_attempt(attempt))
+            .collect();
+        attempts.sort_by_key(|attempt| attempt.attempt);
+        Ok(attempts)
     }
 }

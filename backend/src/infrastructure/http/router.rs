@@ -14,24 +14,27 @@ use tower_http::trace::TraceLayer;
 
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
-    accounts, attachments, auth, backups, banks, clients, exchange_rates, exports, health,
-    invoices, mail_senders, mail_templates, recurring, security, settings, taxes, users,
+    accounts, attachments, auth, backups, bank_sync, banks, clients, exchange_rates, exports,
+    health, invoices, mail_senders, mail_templates, recurring, security, settings, taxes, users,
     withholdings,
 };
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENT_SEND_BY_EMAIL, ATTACHMENTS, BACKUP,
     BACKUP_DOWNLOAD, BACKUPS, BACKUPS_SETTINGS, BANK_ACCOUNT, BANK_ACCOUNT_STATEMENTS,
-    BANK_ACCOUNTS, BANK_MOVEMENTS, CLIENT, CLIENTS, EXCHANGE_RATE_SUGGESTION, EXPORT,
-    EXPORT_DOWNLOAD, EXPORTS, HEALTH, INVOICE, INVOICE_BANK_LINK, INVOICE_BANK_LINKS,
-    INVOICE_EMAIL, INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS, INVOICES,
-    INVOICES_EXPORT, LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, MAIL_SENDER,
-    MAIL_SENDER_DEFAULT, MAIL_SENDER_MICROSOFT, MAIL_SENDER_MICROSOFT_CONNECT,
-    MAIL_SENDER_MICROSOFT_POLL, MAIL_SENDER_TEST, MAIL_SENDERS, MAIL_TEMPLATE,
-    MAIL_TEMPLATE_DEFAULT, MAIL_TEMPLATE_PREVIEW, MAIL_TEMPLATE_VARIABLES, MAIL_TEMPLATES, ME,
-    MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL,
-    MY_MFA_ENABLE, MY_MFA_SETUP, RECURRING_INVOICE, RECURRING_INVOICE_ACTIVE,
-    RECURRING_INVOICE_AUTO_SEND, RECURRING_INVOICE_GENERATE, RECURRING_INVOICE_RUNS,
-    RECURRING_INVOICES, REFRESH, SETTINGS, STATEMENT, TAX, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
+    BANK_ACCOUNT_SYNC, BANK_ACCOUNT_SYNC_DISABLE, BANK_ACCOUNT_SYNC_ENABLE,
+    BANK_ACCOUNT_SYNC_PROVIDERS, BANK_ACCOUNT_SYNC_RUNS, BANK_ACCOUNTS, BANK_MOVEMENTS,
+    BANK_SYNC_CONFIGS, BANK_SYNC_CYCLE, BANK_SYNC_CYCLE_ACTIVE, BANK_SYNC_CYCLES,
+    BANK_SYNC_SETTINGS, CLIENT, CLIENTS, EXCHANGE_RATE_SUGGESTION, EXPORT, EXPORT_DOWNLOAD,
+    EXPORTS, HEALTH, INVOICE, INVOICE_BANK_LINK, INVOICE_BANK_LINKS, INVOICE_EMAIL,
+    INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS, INVOICES, INVOICES_EXPORT,
+    LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, MAIL_SENDER, MAIL_SENDER_DEFAULT,
+    MAIL_SENDER_MICROSOFT, MAIL_SENDER_MICROSOFT_CONNECT, MAIL_SENDER_MICROSOFT_POLL,
+    MAIL_SENDER_TEST, MAIL_SENDERS, MAIL_TEMPLATE, MAIL_TEMPLATE_DEFAULT, MAIL_TEMPLATE_PREVIEW,
+    MAIL_TEMPLATE_VARIABLES, MAIL_TEMPLATES, ME, MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS,
+    MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP, RECURRING_INVOICE,
+    RECURRING_INVOICE_ACTIVE, RECURRING_INVOICE_AUTO_SEND, RECURRING_INVOICE_GENERATE,
+    RECURRING_INVOICE_RUNS, RECURRING_INVOICES, REFRESH, SETTINGS, STATEMENT, TAX, TAXES, USERS,
+    WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -96,6 +99,16 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
         .route(BACKUPS, get(backups::list).post(backups::trigger))
         .route(BACKUP, delete(backups::delete))
         .route(BACKUP_DOWNLOAD, get(backups::download))
+        .route(
+            BANK_SYNC_SETTINGS,
+            get(bank_sync::get_settings).put(bank_sync::save_settings),
+        )
+        .route(
+            BANK_SYNC_CYCLES,
+            get(bank_sync::list_cycles).post(bank_sync::trigger),
+        )
+        .route(BANK_SYNC_CYCLE_ACTIVE, get(bank_sync::active_cycle))
+        .route(BANK_SYNC_CYCLE, get(bank_sync::get_cycle))
         .route(EXCHANGE_RATE_SUGGESTION, get(exchange_rates::suggestion))
         .route(ACCOUNTS, get(accounts::list))
         .route(SETTINGS, get(settings::get).put(settings::save))
@@ -192,6 +205,15 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
                 .put(banks::update_account)
                 .delete(banks::delete_account),
         )
+        .route(
+            BANK_ACCOUNT_SYNC,
+            get(bank_sync::get_config).put(bank_sync::save_config),
+        )
+        .route(BANK_ACCOUNT_SYNC_PROVIDERS, get(bank_sync::providers))
+        .route(BANK_ACCOUNT_SYNC_ENABLE, post(bank_sync::enable))
+        .route(BANK_ACCOUNT_SYNC_DISABLE, post(bank_sync::disable))
+        .route(BANK_ACCOUNT_SYNC_RUNS, get(bank_sync::list_runs))
+        .route(BANK_SYNC_CONFIGS, get(bank_sync::list_configs))
         .route(STATEMENT, get(banks::get_statement))
         .route(
             INVOICE_BANK_LINKS,

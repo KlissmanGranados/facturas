@@ -1,4 +1,5 @@
 mod backups;
+mod bank_sync;
 mod banks;
 mod exchange_rates;
 mod invoice_email;

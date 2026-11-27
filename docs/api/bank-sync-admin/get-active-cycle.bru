@@ -1,0 +1,28 @@
+meta {
+  name: Get active bank sync cycle
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/admin/bank-sync/cycles/active
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  The queued or running cycle, for the progress display. Admin only.
+
+  - `200`: the cycle (same shape as List bank sync cycles items), or `null` when none is active.
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`); `params` carries the placeholders (e.g. `field`) when the error has any.
+}

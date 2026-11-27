@@ -1,0 +1,45 @@
+meta {
+  name: Save bank sync settings
+  type: http
+  seq: 2
+}
+
+put {
+  url: {{baseUrl}}/admin/bank-sync/settings
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "enabled": true,
+    "frequency": "daily",
+    "weekday": null,
+    "day_of_month": null,
+    "time": "06:00",
+    "timezone": "America/Caracas",
+    "lookback_days": 3,
+    "max_retries": 2,
+    "retry_delay_minutes": 15,
+    "suspend_after_failures": 3
+  }
+}
+
+docs {
+  Replaces the schedule and policy. Admin only.
+
+  - Body: `{ enabled, frequency, weekday, day_of_month, time, timezone, lookback_days, max_retries, retry_delay_minutes, suspend_after_failures }`. `weekday` is required when `frequency` is `weekly`, `day_of_month` (1..28) when `monthly`. `time` is the local `HH:MM` in `timezone` (IANA name). `lookback_days` 1..31 (each run asks the bank for [today - lookback, today]), `max_retries` 0..5, `retry_delay_minutes` 1..1440, `suspend_after_failures` 0..20 (0 never suspends).
+  - `200`: the same shape as Get bank sync settings. Enabling, or changing frequency, time or timezone while enabled, recomputes `next_run_at`; disabling clears it.
+  - `422 bank_sync.settings_invalid` with `error.params.field` naming the offending field.
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`); `params` carries the placeholders (e.g. `field`) when the error has any.
+}

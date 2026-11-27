@@ -4,6 +4,8 @@ pub mod auth;
 pub mod backups;
 pub mod bank_accounts;
 pub mod bank_movements;
+pub mod bank_sync;
+pub mod bank_sync_engine;
 pub mod clients;
 pub mod exchange_rates;
 pub mod exports;
@@ -34,6 +36,8 @@ use auth::AuthService;
 use backups::{BackupService, BackupWorker};
 use bank_accounts::BankAccountService;
 use bank_movements::BankMovementService;
+use bank_sync::{BankSyncAdminService, BankSyncService};
+use bank_sync_engine::BankSyncEngine;
 use clients::ClientService;
 use exchange_rates::ExchangeRateService;
 use exports::{ExportService, ExportWorker};
@@ -44,13 +48,15 @@ use mail_templates::MailTemplateService;
 use mfa::MfaService;
 use ports::{
     AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue, BackupRepository,
-    BankAccountRepository, ClientRepository, Clock, EmailCodeRepository, ExchangeRateRepository,
-    ExportArchiver, ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver,
-    InvoiceRenderer, InvoiceRepository, MailSenderRepository, MailTemplateRepository, Mailer, MailerFactory,
-    MicrosoftOAuth, PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider,
-    ReconciliationRepository, RecurringInvoiceRepository, SecretSealer, SecurityRepository,
-    SessionRepository, SettingsRepository, SmtpOAuthRepository, StatementRepository, TaxRepository,
-    TokenService, TotpEngine, UserRepository, WithholdingRepository,
+    BankAccountRepository, BankSyncConfigRepository, BankSyncCycleRepository, BankSyncJobPublisher,
+    BankSyncRunRepository, BankSyncSettingsRepository, BankSyncWake, ClientRepository, Clock,
+    EmailCodeRepository, ExchangeRateRepository, ExportArchiver, ExportQueue, ExportRepository,
+    FileStorage, GrantRepository, HostResolver, InvoiceRenderer, InvoiceRepository,
+    MailSenderRepository, MailTemplateRepository, Mailer, MailerFactory, MicrosoftOAuth,
+    PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider, ReconciliationRepository,
+    RecurringInvoiceRepository, SecretSealer, SecurityRepository, SessionRepository,
+    SettingsRepository, SmtpOAuthRepository, StatementRepository, TaxRepository, TokenService,
+    TotpEngine, UserRepository, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
 use recurring::RecurringInvoiceService;
@@ -98,6 +104,14 @@ pub struct Ports {
     pub reconciliation: Arc<dyn ReconciliationRepository>,
     pub recurring: Arc<dyn RecurringInvoiceRepository>,
     pub pdf_text: Arc<dyn PdfTextExtractor>,
+    pub bank_sync_settings: Arc<dyn BankSyncSettingsRepository>,
+    pub bank_sync_cycles: Arc<dyn BankSyncCycleRepository>,
+    pub bank_sync_configs: Arc<dyn BankSyncConfigRepository>,
+    pub bank_sync_runs: Arc<dyn BankSyncRunRepository>,
+    pub bank_sync_publisher: Arc<dyn BankSyncJobPublisher>,
+    pub bank_sync_wake: Arc<dyn BankSyncWake>,
+    /// Minutes a sync run may wait for its result.
+    pub bank_sync_run_timeout_minutes: i64,
     pub bcv_rates: Arc<dyn RateProvider>,
     pub frankfurter_rates: Arc<dyn RateProvider>,
     pub clock: Arc<dyn Clock>,
@@ -134,7 +148,10 @@ pub struct Services {
     pub backup_worker: Arc<BackupWorker>,
     pub exchange_rates: Arc<ExchangeRateService>,
     pub bank_accounts: BankAccountService,
-    pub statement_imports: StatementImportService,
+    pub statement_imports: Arc<StatementImportService>,
+    pub bank_sync_admin: BankSyncAdminService,
+    pub bank_sync: BankSyncService,
+    pub bank_sync_engine: Arc<BankSyncEngine>,
     pub bank_movements: BankMovementService,
     pub reconciliation: ReconciliationService,
     pub recurring: RecurringInvoiceService,
@@ -210,7 +227,48 @@ impl Services {
             exchange_rates.clone(),
             ports.clock.clone(),
         ));
+        let statement_imports = Arc::new(StatementImportService::new(
+            access.clone(),
+            ports.bank_accounts.clone(),
+            ports.statements.clone(),
+            ports.storage.clone(),
+            ports.pdf_text.clone(),
+            ParserRegistry::standard(),
+        ));
+        let bank_sync_engine = Arc::new(
+            BankSyncEngine::new(
+                ports.bank_sync_settings.clone(),
+                ports.bank_sync_cycles.clone(),
+                ports.bank_sync_configs.clone(),
+                ports.bank_sync_runs.clone(),
+                ports.bank_sync_publisher.clone(),
+                ports.secrets.clone(),
+                statement_imports.clone(),
+            )
+            .with_run_timeout(ports.bank_sync_run_timeout_minutes),
+        );
+        let bank_sync_admin = BankSyncAdminService::new(
+            ports.bank_sync_settings.clone(),
+            ports.bank_sync_cycles.clone(),
+            ports.bank_sync_runs.clone(),
+            ports.bank_sync_publisher.clone(),
+            ports.bank_sync_wake.clone(),
+        );
+        let bank_sync = BankSyncService::new(
+            access.clone(),
+            ports.bank_accounts.clone(),
+            ports.bank_sync_settings.clone(),
+            ports.bank_sync_configs.clone(),
+            ports.bank_sync_runs.clone(),
+            ports.secrets.clone(),
+            ports.bank_sync_publisher.clone(),
+            ports.clock.clone(),
+        );
         Self {
+            statement_imports,
+            bank_sync_engine,
+            bank_sync_admin,
+            bank_sync,
             mail_templates: MailTemplateService::new(
                 access.clone(),
                 ports.mail_templates.clone(),
@@ -273,14 +331,6 @@ impl Services {
             )),
             exchange_rates,
             bank_accounts: BankAccountService::new(access.clone(), ports.bank_accounts.clone()),
-            statement_imports: StatementImportService::new(
-                access.clone(),
-                ports.bank_accounts.clone(),
-                ports.statements.clone(),
-                ports.storage.clone(),
-                ports.pdf_text.clone(),
-                ParserRegistry::standard(),
-            ),
             bank_movements: BankMovementService::new(access.clone(), ports.statements.clone()),
             reconciliation: ReconciliationService::new(
                 access.clone(),

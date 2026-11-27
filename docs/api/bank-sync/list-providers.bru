@@ -1,0 +1,28 @@
+meta {
+  name: List sync providers
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-accounts/{{bankAccountId}}/sync/providers
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  What the bank account's bank can automate, to render the configuration form. Readable by readers.
+
+  - `200`: `{ providers: [{ id, bank_code, name, fields: [{ key, kind: text | secret | question_answer_list | digits, required, min }] }], default_account_suffix }`. `providers` is empty when the bank has no provider (only Banesco, `0134`, today). `min` is the minimum digits (`digits`) or entries (`question_answer_list`). `default_account_suffix` is the last four digits of the account mask, or null.
+  - `404 bank_account.not_found`.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`); `params` carries the placeholders (e.g. `field`) when the error has any.
+}

@@ -1,4 +1,5 @@
 pub mod backup;
+pub mod bank_sync;
 pub mod config;
 pub mod exchange_rates;
 pub mod export;

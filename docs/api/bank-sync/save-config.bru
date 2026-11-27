@@ -1,0 +1,43 @@
+meta {
+  name: Save sync configuration
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-accounts/{{bankAccountId}}/sync
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "username": "cliente01",
+    "password": "secret",
+    "security_answers": [
+      { "question": "Color favorito", "answer": "azul" }
+    ],
+    "account_suffix": "4508",
+    "enabled": true
+  }
+}
+
+docs {
+  Creates or replaces the configuration. Owner only.
+
+  - Body: `{ username, password?, security_answers: [{ question, answer? }], account_suffix, enabled }` (`enabled` defaults to true). `securityAnswers` and `accountSuffix` (the provider field keys) are accepted as aliases. An omitted or blank `password` keeps the stored one; an omitted or blank `answer` keeps the stored answer of the same question. Saving enabled clears the disabled reason and the failure counter.
+  - `200`: the same shape as Get sync configuration (no secrets).
+  - `422 bank_sync.field_required | bank_sync.field_invalid | bank_sync.provider_unsupported` with `error.params.field` naming the field (`username`, `password`, `securityAnswers`, `securityAnswers[0].answer`, `accountSuffix`).
+  - `503 bank_sync.unavailable` (no queue) or `bank_sync.secret_key_missing` (no encryption key): nothing is stored.
+  - `403 access.read_only` for readers, `access.denied` for strangers.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`); `params` carries the placeholders (e.g. `field`) when the error has any.
+}

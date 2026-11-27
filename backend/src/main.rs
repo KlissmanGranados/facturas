@@ -10,6 +10,7 @@ use facturas_backend::infrastructure::backup::pg_dump::PgDumpArchiver;
 use facturas_backend::infrastructure::backup::queue::{
     BackupNotifyQueue, POLL_INTERVAL as BACKUP_POLL_INTERVAL, spawn_backup_worker,
 };
+use facturas_backend::infrastructure::bank_sync::BankSyncRuntime;
 use facturas_backend::infrastructure::config::Config;
 use facturas_backend::infrastructure::exchange_rates::job::spawn_rate_refresh_worker;
 use facturas_backend::infrastructure::exchange_rates::{BcvRateProvider, FrankfurterRateProvider};
@@ -96,6 +97,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
         )?),
         None => Arc::new(UnavailableMicrosoft),
     };
+    let bank_sync = BankSyncRuntime::prepare(
+        config.redis_url.as_deref(),
+        config.bank_sync_payload_key,
+        i64::try_from(config.bank_sync_run_timeout_minutes).unwrap_or(i64::MAX),
+    )
+    .await;
+    let bank_sync_adapters = bank_sync.adapters.clone();
     let services = Arc::new(postgres_services(
         pool,
         storage,
@@ -118,6 +126,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         SecurityOptions {
             allow_private_smtp_hosts: config.smtp_allow_private_hosts,
             microsoft,
+            bank_sync: bank_sync_adapters,
             ..SecurityOptions::new(mailer, config.mfa_encryption_key)
         },
     )?);
@@ -141,6 +150,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         backup_queue,
         BACKUP_POLL_INTERVAL,
     );
+    bank_sync.spawn(&services.bank_sync_engine);
     spawn_recurring_worker(
         services.recurring_generator.clone(),
         RECURRING_POLL_INTERVAL,

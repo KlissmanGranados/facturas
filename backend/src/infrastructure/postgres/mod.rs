@@ -2,6 +2,7 @@ pub mod account_smtp;
 pub mod attachments;
 pub mod backups;
 pub mod bank_accounts;
+pub mod bank_sync;
 pub mod clients;
 pub mod email_codes;
 pub mod errors;
@@ -64,6 +65,7 @@ pub struct PostgresRepositories {
     pub statements: Arc<statements::PgStatementRepository>,
     pub reconciliation: Arc<reconciliation::PgReconciliationRepository>,
     pub recurring: Arc<recurring::PgRecurringInvoiceRepository>,
+    pub bank_sync: Arc<bank_sync::PgBankSyncRepository>,
 }
 
 impl PostgresRepositories {
@@ -81,9 +83,7 @@ impl PostgresRepositories {
             attachments: Arc::new(attachments::PgAttachmentRepository::new(pool.clone())),
             settings: Arc::new(settings::PgSettingsRepository::new(pool.clone())),
             mail_senders: Arc::new(account_smtp::PgMailSenderRepository::new(pool.clone())),
-            mail_templates: Arc::new(mail_templates::PgMailTemplateRepository::new(
-                pool.clone(),
-            )),
+            mail_templates: Arc::new(mail_templates::PgMailTemplateRepository::new(pool.clone())),
             smtp_oauth: Arc::new(smtp_oauth::PgSmtpOAuthRepository::new(pool.clone())),
             exports: Arc::new(exports::PgExportRepository::new(pool.clone())),
             backups: Arc::new(backups::PgBackupRepository::new(pool.clone())),
@@ -93,6 +93,7 @@ impl PostgresRepositories {
                 pool.clone(),
             )),
             recurring: Arc::new(recurring::PgRecurringInvoiceRepository::new(pool.clone())),
+            bank_sync: Arc::new(bank_sync::PgBankSyncRepository::new(pool.clone())),
             statements: Arc::new(statements::PgStatementRepository::new(pool)),
         }
     }

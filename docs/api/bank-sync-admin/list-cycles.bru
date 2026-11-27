@@ -1,0 +1,29 @@
+meta {
+  name: List bank sync cycles
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/admin/bank-sync/cycles?limit=20&offset=0
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Cycle history, newest first. Admin only.
+
+  - Query: `limit` (1..100, default 20), `offset` (default 0).
+  - `200`: `{ items: [cycle], total, limit, offset }` where cycle is `{ id, trigger: scheduled | manual, triggered_by, status: queued | running | completed, created_at, started_at, finished_at, runs_total, runs_succeeded, runs_failed }`.
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`); `params` carries the placeholders (e.g. `field`) when the error has any.
+}

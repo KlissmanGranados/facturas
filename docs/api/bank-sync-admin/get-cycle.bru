@@ -1,0 +1,29 @@
+meta {
+  name: Get bank sync cycle
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/admin/bank-sync/cycles/{{cycleId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  A cycle with its runs. Admin only. Never carries credentials.
+
+  - `200`: `{ cycle, runs: [{ id, bank_account_id, owner_id, bank_account_alias, bank_code, status: queued | running | retry_scheduled | succeeded | failed, attempt, period_from, period_to, rows_total, rows_inserted, rows_duplicated, statement_import_id, failure, created_at, finished_at }] }`. `failure` is null or `{ code, params, message }`: the machine-readable code (`bank_sync.run.*`) with its placeholders and the text localized by `Accept-Language`.
+  - `404 bank_sync.cycle_not_found`.
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`); `params` carries the placeholders (e.g. `field`) when the error has any.
+}

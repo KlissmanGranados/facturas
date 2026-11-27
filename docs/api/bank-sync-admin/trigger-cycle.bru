@@ -1,0 +1,36 @@
+meta {
+  name: Run bank sync now
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/admin/bank-sync/cycles
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+script:post-response {
+  if (res.status === 202) {
+    bru.setEnvVar("cycleId", res.body.id);
+  }
+}
+
+docs {
+  Queues a manual cycle (every enabled configuration gets a run) and wakes the dispatcher. Works while scheduling is disabled. Admin only.
+
+  - `202`: the cycle `{ id, trigger: "manual", triggered_by, status: "queued", created_at, started_at, finished_at, runs_total, runs_succeeded, runs_failed }`.
+  - `409 bank_sync.already_running` when a cycle is already queued or running.
+  - `503 bank_sync.unavailable` when the server has no queue or payload key.
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`); `params` carries the placeholders (e.g. `field`) when the error has any.
+}

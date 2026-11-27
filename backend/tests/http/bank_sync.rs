@@ -1,0 +1,1135 @@
+use axum::http::{Method, StatusCode};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use crate::support::{AppOptions, BANK_SYNC, Reply, TestApp, app, app_with};
+
+const PASSWORD_SECRET: &str = "S3cretPass!-zz";
+const ANSWER_SECRET: &str = "AZUL-secreto-zz";
+const ANSWER_SECRET_2: &str = "ROJO-secreto-zz";
+const NEW_PASSWORD_SECRET: &str = "N3wPass!-zz";
+
+struct Owner {
+    id: i64,
+    token: String,
+    admin_token: String,
+}
+
+async fn queue_app() -> Option<TestApp> {
+    app_with(AppOptions {
+        bank_sync_queue: true,
+        ..AppOptions::default()
+    })
+    .await
+}
+
+/// Starts every test from the same state: no cycles, default settings.
+async fn reset(pool: &PgPool) {
+    sqlx::query("DELETE FROM bank_sync_cycles")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE bank_sync_settings SET enabled = FALSE, frequency = 'daily', weekday = NULL, \
+         day_of_month = NULL, run_time = '06:00', timezone = 'America/Caracas', \
+         lookback_days = 3, max_retries = 2, retry_delay_minutes = 15, \
+         suspend_after_failures = 3, next_run_at = NULL",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn owner(app: &TestApp, name: &str) -> Owner {
+    let (_, admin_token) = app.admin().await;
+    let (id, token) = app.user(&admin_token, name).await;
+    Owner {
+        id,
+        token,
+        admin_token,
+    }
+}
+
+async fn grant_reader(app: &TestApp, owner: &Owner, name: &str) -> String {
+    let (_, token) = app.user(&owner.admin_token, name).await;
+    let reply = app
+        .send(
+            Method::POST,
+            "/me/grants",
+            Some(&owner.token),
+            None,
+            Some(json!({ "username": app.username(name) })),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    token
+}
+
+async fn bank_account(app: &TestApp, owner: &Owner, code: &str, alias: &str) -> i64 {
+    let reply = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{}/bank-accounts", owner.id),
+            Some(&owner.token),
+            None,
+            Some(json!({ "bank_code": code, "alias": alias, "account_mask": "0134****0001" })),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    reply.json()["id"].as_i64().unwrap()
+}
+
+fn sync_path(owner: &Owner, bank_account_id: i64, tail: &str) -> String {
+    format!(
+        "/accounts/{}/bank-accounts/{bank_account_id}/sync{tail}",
+        owner.id
+    )
+}
+
+fn config_body() -> Value {
+    json!({
+        "username": "cliente01",
+        "password": PASSWORD_SECRET,
+        "security_answers": [{ "question": "Color favorito", "answer": ANSWER_SECRET }],
+        "account_suffix": "4508",
+        "enabled": true
+    })
+}
+
+fn settings_body() -> Value {
+    json!({
+        "enabled": true, "frequency": "weekly", "weekday": "friday", "day_of_month": null,
+        "time": "23:30", "timezone": "America/New_York", "lookback_days": 5, "max_retries": 3,
+        "retry_delay_minutes": 20, "suspend_after_failures": 4
+    })
+}
+
+async fn send(
+    app: &TestApp,
+    method: Method,
+    path: &str,
+    token: &str,
+    body: Option<Value>,
+) -> Reply {
+    app.send(method, path, Some(token), None, body).await
+}
+
+fn assert_no_secrets(reply: &Reply) {
+    let text = String::from_utf8_lossy(&reply.bytes);
+    for secret in [
+        PASSWORD_SECRET,
+        ANSWER_SECRET,
+        ANSWER_SECRET_2,
+        NEW_PASSWORD_SECRET,
+    ] {
+        assert!(!text.contains(secret), "response leaks a secret: {text}");
+    }
+    for word in ["credentials", "sealed", "\"password\":\"", "\"answer\":\""] {
+        assert!(!text.contains(word), "response carries {word}: {text}");
+    }
+}
+
+/// Inserts a finished cycle with one run of `config_id` and its attempts;
+/// returns the run id.
+async fn seed_run(
+    pool: &PgPool,
+    owner_id: i64,
+    bank_account_id: i64,
+    status: &str,
+    attempt: i32,
+    error: Option<(&str, &str)>,
+) -> uuid::Uuid {
+    let config_id: i64 =
+        sqlx::query_scalar("SELECT id FROM bank_sync_configs WHERE bank_account_id = $1")
+            .bind(bank_account_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let cycle_id: i64 = sqlx::query_scalar(
+        "INSERT INTO bank_sync_cycles (trigger, status, runs_total, runs_failed, started_at, \
+         finished_at) VALUES ('scheduled', 'completed', 1, 1, now(), now()) RETURNING id",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let (code, detail) = error.unzip();
+    let run_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO bank_sync_runs (cycle_id, config_id, owner_id, bank_account_id, attempt, \
+         status, period_from, period_to, error_code, error_detail, finished_at, next_attempt_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, '2026-11-24', '2026-11-27', $7, $8, now(), \
+         CASE WHEN $6 = 'retry_scheduled' THEN now() + interval '15 minutes' END) RETURNING id",
+    )
+    .bind(cycle_id)
+    .bind(config_id)
+    .bind(owner_id)
+    .bind(bank_account_id)
+    .bind(attempt)
+    .bind(status)
+    .bind(code)
+    .bind(detail)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    for number in 1..=attempt {
+        let last = number == attempt;
+        sqlx::query(
+            "INSERT INTO bank_sync_run_attempts (run_id, attempt, status, error_code, \
+             error_detail, started_at, finished_at) VALUES ($1, $2, $3, $4, $5, now(), now())",
+        )
+        .bind(run_id)
+        .bind(number)
+        .bind(if last && status == "succeeded" {
+            "succeeded"
+        } else {
+            "failed"
+        })
+        .bind(code)
+        .bind(detail)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    run_id
+}
+
+#[tokio::test]
+async fn admin_endpoints_require_an_admin() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    reset(&app.pool).await;
+    let (_, admin) = app.admin().await;
+    let (_, user) = app.user(&admin, "plain").await;
+    let endpoints = [
+        (Method::GET, "/admin/bank-sync/settings", None),
+        (
+            Method::PUT,
+            "/admin/bank-sync/settings",
+            Some(settings_body()),
+        ),
+        (Method::POST, "/admin/bank-sync/cycles", None),
+        (Method::GET, "/admin/bank-sync/cycles", None),
+        (Method::GET, "/admin/bank-sync/cycles/active", None),
+        (Method::GET, "/admin/bank-sync/cycles/1", None),
+    ];
+    for (method, path, body) in endpoints {
+        let anonymous = app
+            .send(method.clone(), path, None, None, body.clone())
+            .await;
+        assert_eq!(
+            anonymous.status,
+            StatusCode::UNAUTHORIZED,
+            "{method} {path}"
+        );
+        let forbidden = send(&app, method.clone(), path, &user, body).await;
+        assert_eq!(forbidden.status, StatusCode::FORBIDDEN, "{method} {path}");
+        assert_eq!(forbidden.code(), "access.admin_required", "{method} {path}");
+    }
+    let cycles: i64 = sqlx::query_scalar("SELECT count(*) FROM bank_sync_cycles")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(cycles, 0, "a non-admin POST must not queue a cycle");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn settings_round_trip_with_validation_and_availability() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    reset(&app.pool).await;
+    let (_, admin) = app.admin().await;
+
+    let defaults = send(&app, Method::GET, "/admin/bank-sync/settings", &admin, None).await;
+    assert_eq!(defaults.status, StatusCode::OK, "{:?}", defaults.json());
+    assert_eq!(
+        defaults.json(),
+        json!({
+            "enabled": false, "frequency": "daily", "weekday": null, "day_of_month": null,
+            "time": "06:00", "timezone": "America/Caracas", "lookback_days": 3,
+            "max_retries": 2, "retry_delay_minutes": 15, "suspend_after_failures": 3,
+            "next_run_at": null, "available": true
+        })
+    );
+
+    let saved = send(
+        &app,
+        Method::PUT,
+        "/admin/bank-sync/settings",
+        &admin,
+        Some(settings_body()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+    let body = saved.json();
+    assert_eq!(body["frequency"], "weekly");
+    assert_eq!(body["weekday"], "friday");
+    assert_eq!(body["time"], "23:30");
+    assert_eq!(body["timezone"], "America/New_York");
+    assert_eq!(body["lookback_days"], 5);
+    assert_eq!(body["max_retries"], 3);
+    assert_eq!(body["retry_delay_minutes"], 20);
+    assert_eq!(body["suspend_after_failures"], 4);
+    assert_eq!(body["available"], true);
+    let next = body["next_run_at"].as_str().expect("next run when enabled");
+    assert!(next.ends_with('Z'));
+    let again = send(&app, Method::GET, "/admin/bank-sync/settings", &admin, None).await;
+    assert_eq!(again.json(), body);
+
+    let cases = [
+        ("lookback_days", json!(0)),
+        ("lookback_days", json!(32)),
+        ("max_retries", json!(6)),
+        ("retry_delay_minutes", json!(0)),
+        ("retry_delay_minutes", json!(1441)),
+        ("suspend_after_failures", json!(21)),
+        ("frequency", json!("hourly")),
+        ("time", json!("25:00")),
+        ("timezone", json!("Mars/Base")),
+    ];
+    for (field, value) in cases {
+        let mut invalid = settings_body();
+        invalid[field] = value.clone();
+        let reply = send(
+            &app,
+            Method::PUT,
+            "/admin/bank-sync/settings",
+            &admin,
+            Some(invalid),
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{field}={value}"
+        );
+        assert_eq!(reply.code(), "bank_sync.settings_invalid", "{field}");
+        assert_eq!(reply.json()["error"]["params"]["field"], field);
+        assert!(reply.message().contains(field), "{}", reply.message());
+    }
+    let unchanged = send(&app, Method::GET, "/admin/bank-sync/settings", &admin, None).await;
+    assert_eq!(unchanged.json(), body, "a rejected save changes nothing");
+
+    let disabled = send(
+        &app,
+        Method::PUT,
+        "/admin/bank-sync/settings",
+        &admin,
+        Some(json!({
+            "enabled": false, "frequency": "daily", "time": "06:00",
+            "timezone": "America/Caracas", "lookback_days": 3, "max_retries": 2,
+            "retry_delay_minutes": 15, "suspend_after_failures": 3
+        })),
+    )
+    .await;
+    assert_eq!(disabled.status, StatusCode::OK);
+    assert_eq!(disabled.json()["next_run_at"], Value::Null);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn manual_trigger_returns_202_then_409_and_lists_the_cycle() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    reset(&app.pool).await;
+    let (_, admin) = app.admin().await;
+
+    let none = send(
+        &app,
+        Method::GET,
+        "/admin/bank-sync/cycles/active",
+        &admin,
+        None,
+    )
+    .await;
+    assert_eq!(none.status, StatusCode::OK);
+    assert_eq!(none.json(), Value::Null);
+
+    let started = send(&app, Method::POST, "/admin/bank-sync/cycles", &admin, None).await;
+    assert_eq!(started.status, StatusCode::ACCEPTED, "{:?}", started.json());
+    let cycle = started.json();
+    assert_eq!(cycle["trigger"], "manual");
+    assert_eq!(cycle["status"], "queued");
+    assert_eq!(cycle["runs_total"], 0);
+    assert!(cycle["triggered_by"].as_i64().is_some());
+    assert!(cycle["created_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(cycle["started_at"], Value::Null);
+    let id = cycle["id"].as_i64().unwrap();
+
+    let again = send(&app, Method::POST, "/admin/bank-sync/cycles", &admin, None).await;
+    assert_eq!(again.status, StatusCode::CONFLICT);
+    assert_eq!(again.code(), "bank_sync.already_running");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bank_sync_cycles")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1, "the duplicate trigger created nothing");
+
+    let active = send(
+        &app,
+        Method::GET,
+        "/admin/bank-sync/cycles/active",
+        &admin,
+        None,
+    )
+    .await;
+    assert_eq!(active.status, StatusCode::OK);
+    assert_eq!(active.json()["id"], id);
+
+    let list = send(
+        &app,
+        Method::GET,
+        "/admin/bank-sync/cycles?limit=10&offset=0",
+        &admin,
+        None,
+    )
+    .await;
+    assert_eq!(list.status, StatusCode::OK);
+    let body = list.json();
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["limit"], 10);
+    assert_eq!(body["offset"], 0);
+    assert_eq!(body["items"][0]["id"], id);
+
+    // Finishing the cycle frees the slot for the next trigger.
+    sqlx::query("UPDATE bank_sync_cycles SET status = 'completed', finished_at = now()")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let next = send(&app, Method::POST, "/admin/bank-sync/cycles", &admin, None).await;
+    assert_eq!(next.status, StatusCode::ACCEPTED);
+    let page = send(
+        &app,
+        Method::GET,
+        "/admin/bank-sync/cycles?limit=1&offset=1",
+        &admin,
+        None,
+    )
+    .await;
+    assert_eq!(page.json()["total"], 2);
+    assert_eq!(page.json()["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page.json()["items"][0]["id"], id);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn manual_trigger_is_unavailable_without_a_queue() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = app().await else { return };
+    reset(&app.pool).await;
+    let (_, admin) = app.admin().await;
+    let reply = send(&app, Method::POST, "/admin/bank-sync/cycles", &admin, None).await;
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(reply.code(), "bank_sync.unavailable");
+    let settings = send(&app, Method::GET, "/admin/bank-sync/settings", &admin, None).await;
+    assert_eq!(settings.json()["available"], false);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bank_sync_cycles")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn cycle_detail_lists_its_runs_without_secrets() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    reset(&app.pool).await;
+    let owner = owner(&app, "cyc").await;
+    let account = bank_account(&app, &owner, "0134", "Cuenta nomina").await;
+    let saved = send(
+        &app,
+        Method::PUT,
+        &sync_path(&owner, account, ""),
+        &owner.token,
+        Some(config_body()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+    let run_id = seed_run(
+        &app.pool,
+        owner.id,
+        account,
+        "failed",
+        1,
+        Some(("LOGIN_REJECTED", "Usuario bloqueado")),
+    )
+    .await;
+    let cycle_id: i64 = sqlx::query_scalar("SELECT cycle_id FROM bank_sync_runs WHERE id = $1")
+        .bind(run_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    let detail = send(
+        &app,
+        Method::GET,
+        &format!("/admin/bank-sync/cycles/{cycle_id}"),
+        &owner.admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(detail.status, StatusCode::OK, "{:?}", detail.json());
+    assert_no_secrets(&detail);
+    let body = detail.json();
+    assert_eq!(body["cycle"]["id"], cycle_id);
+    assert_eq!(body["cycle"]["status"], "completed");
+    let runs = body["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["id"], run_id.to_string());
+    assert_eq!(runs[0]["bank_account_id"], account);
+    assert_eq!(runs[0]["bank_account_alias"], "Cuenta nomina");
+    assert_eq!(runs[0]["status"], "failed");
+    assert_eq!(runs[0]["attempt"], 1);
+    assert_eq!(runs[0]["failure"]["code"], "bank_sync.run.login_rejected");
+    assert_eq!(runs[0]["failure"]["params"]["detail"], "Usuario bloqueado");
+    assert!(
+        runs[0]["failure"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Usuario bloqueado")
+    );
+
+    let missing = send(
+        &app,
+        Method::GET,
+        "/admin/bank-sync/cycles/999999999",
+        &owner.admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.code(), "bank_sync.cycle_not_found");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn providers_are_offered_for_banesco_only() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    let owner = owner(&app, "prov").await;
+    let banesco = bank_account(&app, &owner, "0134", "Banesco").await;
+    let other = bank_account(&app, &owner, "0102", "Venezuela").await;
+
+    let offer = send(
+        &app,
+        Method::GET,
+        &sync_path(&owner, banesco, "/providers"),
+        &owner.token,
+        None,
+    )
+    .await;
+    assert_eq!(offer.status, StatusCode::OK, "{:?}", offer.json());
+    let body = offer.json();
+    assert_eq!(body["default_account_suffix"], "0001");
+    let providers = body["providers"].as_array().unwrap();
+    assert_eq!(providers.len(), 1);
+    assert_eq!(providers[0]["id"], "banesco");
+    assert_eq!(providers[0]["bank_code"], "0134");
+    assert_eq!(providers[0]["name"], "Banesco");
+    assert_eq!(
+        providers[0]["fields"],
+        json!([
+            { "key": "username", "kind": "text", "required": true, "min": null },
+            { "key": "password", "kind": "secret", "required": true, "min": null },
+            { "key": "securityAnswers", "kind": "question_answer_list", "required": true, "min": 1 },
+            { "key": "accountSuffix", "kind": "digits", "required": true, "min": 4 }
+        ])
+    );
+
+    let none = send(
+        &app,
+        Method::GET,
+        &sync_path(&owner, other, "/providers"),
+        &owner.token,
+        None,
+    )
+    .await;
+    assert_eq!(none.status, StatusCode::OK);
+    assert_eq!(none.json()["providers"], json!([]));
+
+    let unsupported = send(
+        &app,
+        Method::PUT,
+        &sync_path(&owner, other, ""),
+        &owner.token,
+        Some(config_body()),
+    )
+    .await;
+    assert_eq!(unsupported.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(unsupported.code(), "bank_sync.provider_unsupported");
+
+    let unknown = send(
+        &app,
+        Method::GET,
+        &sync_path(&owner, 999_999_999, "/providers"),
+        &owner.token,
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn config_never_returns_secrets_and_keeps_omitted_ones() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    let owner = owner(&app, "cfg").await;
+    let account = bank_account(&app, &owner, "0134", "Banesco").await;
+    let path = sync_path(&owner, account, "");
+
+    let empty = send(&app, Method::GET, &path, &owner.token, None).await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert_eq!(empty.json(), Value::Null);
+
+    let saved = send(&app, Method::PUT, &path, &owner.token, Some(config_body())).await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+    assert_no_secrets(&saved);
+    let expected = json!({
+        "bank_account_id": account,
+        "provider": "banesco",
+        "account_suffix": "4508",
+        "enabled": true,
+        "disabled_reason": null,
+        "disabled_at": null,
+        "consecutive_failures": 0,
+        "username": "cliente01",
+        "password_set": true,
+        "security_questions": [{ "question": "Color favorito", "answer_set": true }]
+    });
+    let body = saved.json();
+    for (key, value) in expected.as_object().unwrap() {
+        assert_eq!(&body[key], value, "{key}");
+    }
+    let stored = send(&app, Method::GET, &path, &owner.token, None).await;
+    assert_eq!(stored.status, StatusCode::OK);
+    assert_no_secrets(&stored);
+    assert_eq!(stored.json(), body);
+
+    // Omitting the password and the answer keeps both; the sealed row is
+    // the only place they live, and it must not be plaintext.
+    let kept = send(
+        &app,
+        Method::PUT,
+        &path,
+        &owner.token,
+        Some(json!({
+            "username": "cliente02",
+            "security_answers": [{ "question": "Color favorito" }],
+            "account_suffix": "9999",
+            "enabled": true
+        })),
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{:?}", kept.json());
+    assert_no_secrets(&kept);
+    assert_eq!(kept.json()["username"], "cliente02");
+    assert_eq!(kept.json()["account_suffix"], "9999");
+    assert_eq!(kept.json()["password_set"], true);
+    assert_eq!(kept.json()["security_questions"][0]["answer_set"], true);
+    let sealed: Vec<u8> = sqlx::query_scalar(
+        "SELECT credentials_sealed FROM bank_sync_configs WHERE bank_account_id = $1",
+    )
+    .bind(account)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let raw = String::from_utf8_lossy(&sealed);
+    assert!(!raw.contains(PASSWORD_SECRET) && !raw.contains(ANSWER_SECRET));
+
+    // Replacing the secrets and adding a second question.
+    let replaced = send(
+        &app,
+        Method::PUT,
+        &path,
+        &owner.token,
+        Some(json!({
+            "username": "cliente02",
+            "password": NEW_PASSWORD_SECRET,
+            "securityAnswers": [
+                { "question": "Color favorito", "answer": ANSWER_SECRET },
+                { "question": "Color odiado", "answer": ANSWER_SECRET_2 }
+            ],
+            "accountSuffix": "4508",
+            "enabled": false
+        })),
+    )
+    .await;
+    assert_eq!(replaced.status, StatusCode::OK, "{:?}", replaced.json());
+    assert_no_secrets(&replaced);
+    assert_eq!(replaced.json()["enabled"], false);
+    assert_eq!(
+        replaced.json()["security_questions"],
+        json!([
+            { "question": "Color favorito", "answer_set": true },
+            { "question": "Color odiado", "answer_set": true }
+        ])
+    );
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn config_validation_names_the_field() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    let owner = owner(&app, "val").await;
+    let account = bank_account(&app, &owner, "0134", "Banesco").await;
+    let path = sync_path(&owner, account, "");
+
+    let cases: [(&str, Value, &str); 5] = [
+        ("password", json!({ "password": "" }), "password"),
+        ("username", json!({ "username": " " }), "username"),
+        (
+            "answers",
+            json!({ "security_answers": [] }),
+            "securityAnswers",
+        ),
+        (
+            "answer",
+            json!({ "security_answers": [{ "question": "Color favorito", "answer": "" }] }),
+            "securityAnswers[0].answer",
+        ),
+        ("suffix", json!({ "account_suffix": "12" }), "accountSuffix"),
+    ];
+    for (name, patch, field) in cases {
+        let mut body = config_body();
+        for (key, value) in patch.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        let reply = send(&app, Method::PUT, &path, &owner.token, Some(body)).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+        assert!(reply.code().starts_with("bank_sync.field_"), "{name}");
+        assert_eq!(reply.json()["error"]["params"]["field"], field, "{name}");
+        assert!(
+            reply.message().contains(field),
+            "{name}: {}",
+            reply.message()
+        );
+        assert_no_secrets(&reply);
+    }
+    let stored = send(&app, Method::GET, &path, &owner.token, None).await;
+    assert_eq!(stored.json(), Value::Null, "invalid saves store nothing");
+
+    // A new answer cannot be omitted for a question that was never stored.
+    send(&app, Method::PUT, &path, &owner.token, Some(config_body())).await;
+    let unknown_question = send(
+        &app,
+        Method::PUT,
+        &path,
+        &owner.token,
+        Some(json!({
+            "username": "cliente01",
+            "security_answers": [{ "question": "Pregunta nueva" }],
+            "account_suffix": "4508"
+        })),
+    )
+    .await;
+    assert_eq!(unknown_question.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        unknown_question.json()["error"]["params"]["field"],
+        "securityAnswers[0].answer"
+    );
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn enable_and_disable_toggle_the_automation() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    let owner = owner(&app, "tog").await;
+    let account = bank_account(&app, &owner, "0134", "Banesco").await;
+
+    let missing = send(
+        &app,
+        Method::POST,
+        &sync_path(&owner, account, "/disable"),
+        &owner.token,
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.code(), "bank_sync.config_not_found");
+
+    send(
+        &app,
+        Method::PUT,
+        &sync_path(&owner, account, ""),
+        &owner.token,
+        Some(config_body()),
+    )
+    .await;
+    let off = send(
+        &app,
+        Method::POST,
+        &sync_path(&owner, account, "/disable"),
+        &owner.token,
+        None,
+    )
+    .await;
+    assert_eq!(off.status, StatusCode::OK, "{:?}", off.json());
+    assert_no_secrets(&off);
+    assert_eq!(off.json()["enabled"], false);
+    assert_eq!(off.json()["password_set"], true);
+
+    // A suspended account stays off, with its reason, until re-enabled.
+    sqlx::query(
+        "UPDATE bank_sync_configs SET disabled_reason = 'login_rejected', disabled_at = now(), \
+         consecutive_failures = 3 WHERE bank_account_id = $1",
+    )
+    .bind(account)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let suspended = send(
+        &app,
+        Method::GET,
+        &sync_path(&owner, account, ""),
+        &owner.token,
+        None,
+    )
+    .await;
+    assert_eq!(suspended.json()["disabled_reason"], "login_rejected");
+    assert_eq!(suspended.json()["consecutive_failures"], 3);
+    assert!(suspended.json()["disabled_at"].as_str().is_some());
+
+    let on = send(
+        &app,
+        Method::POST,
+        &sync_path(&owner, account, "/enable"),
+        &owner.token,
+        None,
+    )
+    .await;
+    assert_eq!(on.status, StatusCode::OK, "{:?}", on.json());
+    assert_eq!(on.json()["enabled"], true);
+    assert_eq!(on.json()["disabled_reason"], Value::Null);
+    assert_eq!(on.json()["consecutive_failures"], 0);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn runs_list_carries_failures_notes_and_attempts() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    reset(&app.pool).await;
+    let owner = owner(&app, "runs").await;
+    let account = bank_account(&app, &owner, "0134", "Banesco").await;
+    send(
+        &app,
+        Method::PUT,
+        &sync_path(&owner, account, ""),
+        &owner.token,
+        Some(config_body()),
+    )
+    .await;
+    let path = sync_path(&owner, account, "/runs");
+
+    let empty = send(&app, Method::GET, &path, &owner.token, None).await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert_eq!(empty.json()["items"], json!([]));
+    assert_eq!(empty.json()["total"], 0);
+
+    seed_run(&app.pool, owner.id, account, "succeeded", 1, None).await;
+    seed_run(
+        &app.pool,
+        owner.id,
+        account,
+        "retry_scheduled",
+        2,
+        Some(("BANK_UNAVAILABLE", "503 del banco")),
+    )
+    .await;
+    seed_run(
+        &app.pool,
+        owner.id,
+        account,
+        "failed",
+        1,
+        Some((
+            "SECURITY_QUESTION_UNKNOWN",
+            "¿Nombre de su primera mascota?",
+        )),
+    )
+    .await;
+
+    let list = app
+        .send(
+            Method::GET,
+            &format!("{path}?limit=2&offset=0"),
+            Some(&owner.token),
+            Some("en"),
+            None,
+        )
+        .await;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.json());
+    assert_no_secrets(&list);
+    let body = list.json();
+    assert_eq!(body["total"], 3);
+    assert_eq!(body["limit"], 2);
+    assert_eq!(body["items"].as_array().unwrap().len(), 2);
+
+    let all = app
+        .send(Method::GET, &path, Some(&owner.token), Some("en"), None)
+        .await;
+    let items = all.json()["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 3);
+    let by_status = |status: &str| {
+        items
+            .iter()
+            .find(|item| item["status"] == status)
+            .unwrap_or_else(|| panic!("no {status} run"))
+            .clone()
+    };
+
+    let failed = by_status("failed");
+    assert_eq!(
+        failed["failure"]["code"],
+        "bank_sync.run.security_question_unknown"
+    );
+    assert_eq!(
+        failed["failure"]["params"]["detail"],
+        "¿Nombre de su primera mascota?"
+    );
+    assert!(
+        failed["failure"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("¿Nombre de su primera mascota?")
+    );
+    assert!(
+        failed["failure"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("security question")
+    );
+    assert_eq!(failed["note"], Value::Null);
+    assert_eq!(failed["max_attempts"], 3);
+    assert_eq!(failed["period_from"], "2026-11-24");
+    assert_eq!(failed["period_to"], "2026-11-27");
+    assert_eq!(failed["statement_import_id"], Value::Null);
+    assert!(failed["cycle_id"].as_i64().is_some());
+    assert!(failed["created_at"].as_str().unwrap().ends_with('Z'));
+    assert!(failed["finished_at"].as_str().is_some());
+    assert_eq!(failed["attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(failed["attempts"][0]["attempt"], 1);
+    assert_eq!(failed["attempts"][0]["status"], "failed");
+    assert_eq!(
+        failed["attempts"][0]["failure"]["code"],
+        "bank_sync.run.security_question_unknown"
+    );
+
+    let retry = by_status("retry_scheduled");
+    assert_eq!(retry["failure"]["code"], "bank_sync.run.bank_unavailable");
+    assert_eq!(retry["note"]["code"], "bank_sync.retry_scheduled");
+    assert_eq!(retry["note"]["params"]["attempt"], "2");
+    assert_eq!(retry["note"]["params"]["attempts"], "3");
+    assert!(retry["note"]["params"]["retry_at"].as_str().is_some());
+    assert!(
+        retry["note"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Attempt 2 of 3")
+    );
+    assert!(retry["next_attempt_at"].as_str().is_some());
+    assert_eq!(retry["attempts"].as_array().unwrap().len(), 2);
+
+    let succeeded = by_status("succeeded");
+    assert_eq!(succeeded["failure"], Value::Null);
+    assert_eq!(succeeded["note"], Value::Null);
+    assert_eq!(succeeded["attempts"][0]["status"], "succeeded");
+    assert_eq!(succeeded["attempts"][0]["failure"], Value::Null);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn configs_summarize_every_bank_account_with_its_last_run() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    reset(&app.pool).await;
+    let owner = owner(&app, "sum").await;
+    let with_runs = bank_account(&app, &owner, "0134", "Con corridas").await;
+    let without_runs = bank_account(&app, &owner, "0134", "Sin corridas").await;
+    let _unconfigured = bank_account(&app, &owner, "0134", "Sin config").await;
+    let path = format!("/accounts/{}/bank-sync/configs", owner.id);
+
+    let empty = send(&app, Method::GET, &path, &owner.token, None).await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert_eq!(empty.json(), json!([]));
+
+    for account in [with_runs, without_runs] {
+        let saved = send(
+            &app,
+            Method::PUT,
+            &sync_path(&owner, account, ""),
+            &owner.token,
+            Some(config_body()),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+    }
+    sqlx::query(
+        "UPDATE bank_sync_configs SET enabled = FALSE, disabled_reason = 'login_rejected', \
+         disabled_at = now() WHERE bank_account_id = $1",
+    )
+    .bind(without_runs)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let run = seed_run(
+        &app.pool,
+        owner.id,
+        with_runs,
+        "failed",
+        1,
+        Some(("ACCOUNT_NOT_FOUND", "0000")),
+    )
+    .await;
+
+    let list = send(&app, Method::GET, &path, &owner.token, None).await;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.json());
+    assert_no_secrets(&list);
+    let items = list.json().as_array().unwrap().clone();
+    assert_eq!(items.len(), 2);
+    let first = items
+        .iter()
+        .find(|item| item["bank_account_id"] == with_runs)
+        .unwrap();
+    assert_eq!(first["provider"], "banesco");
+    assert_eq!(first["enabled"], true);
+    assert_eq!(first["last_run"]["id"], run.to_string());
+    assert_eq!(first["last_run"]["status"], "failed");
+    assert_eq!(
+        first["last_run"]["failure"]["code"],
+        "bank_sync.run.account_not_found"
+    );
+    assert!(first["last_run"]["finished_at"].as_str().is_some());
+    let second = items
+        .iter()
+        .find(|item| item["bank_account_id"] == without_runs)
+        .unwrap();
+    assert_eq!(second["enabled"], false);
+    assert_eq!(second["disabled_reason"], "login_rejected");
+    assert_eq!(second["last_run"], Value::Null);
+
+    let stranger = app.user(&owner.admin_token, "sumstranger").await.1;
+    let denied = send(&app, Method::GET, &path, &stranger, None).await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    assert_eq!(denied.code(), "access.denied");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn readers_can_read_but_not_change_and_strangers_are_refused() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    reset(&app.pool).await;
+    let owner = owner(&app, "acl").await;
+    let reader = grant_reader(&app, &owner, "aclreader").await;
+    let stranger = app.user(&owner.admin_token, "aclstranger").await.1;
+    let account = bank_account(&app, &owner, "0134", "Banesco").await;
+    send(
+        &app,
+        Method::PUT,
+        &sync_path(&owner, account, ""),
+        &owner.token,
+        Some(config_body()),
+    )
+    .await;
+
+    for tail in ["", "/providers", "/runs"] {
+        let path = sync_path(&owner, account, tail);
+        let read = send(&app, Method::GET, &path, &reader, None).await;
+        assert_eq!(read.status, StatusCode::OK, "reader GET {tail}");
+        assert_no_secrets(&read);
+        let denied = send(&app, Method::GET, &path, &stranger, None).await;
+        assert_eq!(denied.status, StatusCode::FORBIDDEN, "stranger GET {tail}");
+        assert_eq!(denied.code(), "access.denied");
+    }
+    let configs = format!("/accounts/{}/bank-sync/configs", owner.id);
+    assert_eq!(
+        send(&app, Method::GET, &configs, &reader, None)
+            .await
+            .status,
+        StatusCode::OK
+    );
+
+    let writes = [
+        (Method::PUT, "", Some(config_body())),
+        (Method::POST, "/enable", None),
+        (Method::POST, "/disable", None),
+    ];
+    for (method, tail, body) in writes {
+        let path = sync_path(&owner, account, tail);
+        let refused = send(&app, method.clone(), &path, &reader, body.clone()).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::FORBIDDEN,
+            "reader {method} {tail}"
+        );
+        assert_eq!(refused.code(), "access.read_only");
+        let denied = send(&app, method.clone(), &path, &stranger, body).await;
+        assert_eq!(
+            denied.status,
+            StatusCode::FORBIDDEN,
+            "stranger {method} {tail}"
+        );
+    }
+    let unchanged = send(
+        &app,
+        Method::GET,
+        &sync_path(&owner, account, ""),
+        &owner.token,
+        None,
+    )
+    .await;
+    assert_eq!(
+        unchanged.json()["enabled"],
+        true,
+        "a refused write changed nothing"
+    );
+
+    // The owner's own path never reaches another owner's bank account.
+    let other = app.user(&owner.admin_token, "aclother").await;
+    let foreign = send(
+        &app,
+        Method::GET,
+        &format!("/accounts/{}/bank-accounts/{account}/sync", other.0),
+        &other.1,
+        None,
+    )
+    .await;
+    assert_eq!(foreign.status, StatusCode::NOT_FOUND);
+    assert_eq!(foreign.code(), "bank_account.not_found");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn saving_is_unavailable_without_a_queue() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "noq").await;
+    let account = bank_account(&app, &owner, "0134", "Banesco").await;
+    let saved = send(
+        &app,
+        Method::PUT,
+        &sync_path(&owner, account, ""),
+        &owner.token,
+        Some(config_body()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(saved.code(), "bank_sync.unavailable");
+    assert_no_secrets(&saved);
+    let read = send(
+        &app,
+        Method::GET,
+        &sync_path(&owner, account, ""),
+        &owner.token,
+        None,
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.json(), Value::Null);
+    app.cleanup().await;
+}

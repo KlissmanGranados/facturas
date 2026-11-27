@@ -1,0 +1,28 @@
+meta {
+  name: Get sync configuration
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-accounts/{{bankAccountId}}/sync
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  The saved configuration, without secrets. Readable by readers.
+
+  - `200`: `{ bank_account_id, provider, account_suffix, enabled, disabled_reason: null | login_rejected | suspended_after_failures, disabled_at, consecutive_failures, username, password_set, security_questions: [{ question, answer_set }], updated_at }`, or `null` when nothing is saved. The password and the answers are write-only: only `password_set` and `answer_set` are returned.
+  - `404 bank_account.not_found`.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`); `params` carries the placeholders (e.g. `field`) when the error has any.
+}

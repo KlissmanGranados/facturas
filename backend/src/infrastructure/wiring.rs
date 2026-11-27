@@ -4,11 +4,14 @@ use sqlx::PgPool;
 
 use crate::application::backups::BackupWorker;
 use crate::application::ports::{
-    BackupArchiver, BackupFiles, BackupQueue, ExportArchiver, ExportQueue, FileStorage,
-    HostResolver, Mailer, MailerFactory, MicrosoftOAuth, PdfTextExtractor, RateProvider,
+    BackupArchiver, BackupFiles, BackupQueue, BankSyncJobPublisher, BankSyncWake, ExportArchiver,
+    ExportQueue, FileStorage, HostResolver, Mailer, MailerFactory, MicrosoftOAuth,
+    PdfTextExtractor, RateProvider,
 };
 use crate::application::{Ports, Services};
 
+use super::bank_sync::redis_queue::UnavailableBankSyncPublisher;
+use super::bank_sync::worker::BankSyncNotify;
 use super::exchange_rates::SystemClock;
 use super::mail::{SmtpMailerFactory, SystemHostResolver};
 use super::microsoft::UnavailableMicrosoft;
@@ -20,7 +23,29 @@ use super::security::jwt::JwtTokenService;
 use super::security::rate_limit::InMemoryRateLimiter;
 use super::security::totp::{Aes256GcmTotp, KEY_BYTES};
 
+/// The adapters behind the bank-sync queue. The default is the unavailable
+/// publisher: the automation then refuses to start or configure.
+#[derive(Clone)]
+pub struct BankSyncAdapters {
+    pub publisher: Arc<dyn BankSyncJobPublisher>,
+    pub wake: Arc<dyn BankSyncWake>,
+    /// Minutes a run may wait for its result before the watchdog fails it.
+    pub run_timeout_minutes: i64,
+}
+
+impl Default for BankSyncAdapters {
+    fn default() -> Self {
+        Self {
+            publisher: Arc::new(UnavailableBankSyncPublisher),
+            wake: Arc::new(BankSyncNotify::default()),
+            run_timeout_minutes: crate::application::bank_sync_engine::DEFAULT_RUN_TIMEOUT_MINUTES,
+        }
+    }
+}
+
 pub struct SecurityOptions {
+    /// Bank-sync queue adapters.
+    pub bank_sync: BankSyncAdapters,
     pub mailer: Arc<dyn Mailer>,
     pub mfa_key: Option<[u8; KEY_BYTES]>,
     /// Builds the per-account mailers; the server one in production.
@@ -37,6 +62,7 @@ pub struct SecurityOptions {
 impl SecurityOptions {
     pub fn new(mailer: Arc<dyn Mailer>, mfa_key: Option<[u8; KEY_BYTES]>) -> Self {
         Self {
+            bank_sync: BankSyncAdapters::default(),
             mailer,
             mfa_key,
             mailer_factory: Arc::new(SmtpMailerFactory),
@@ -116,6 +142,13 @@ pub fn postgres_services(
         reconciliation: repositories.reconciliation,
         recurring: repositories.recurring,
         pdf_text,
+        bank_sync_settings: repositories.bank_sync.clone(),
+        bank_sync_cycles: repositories.bank_sync.clone(),
+        bank_sync_configs: repositories.bank_sync.clone(),
+        bank_sync_runs: repositories.bank_sync,
+        bank_sync_publisher: security.bank_sync.publisher,
+        bank_sync_wake: security.bank_sync.wake,
+        bank_sync_run_timeout_minutes: security.bank_sync.run_timeout_minutes,
         bcv_rates: rates.bcv,
         frankfurter_rates: rates.frankfurter,
         clock: Arc::new(SystemClock),

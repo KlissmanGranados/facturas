@@ -47,10 +47,14 @@ pub const ENV_SMTP_TLS: &str = "SMTP_TLS";
 pub const ENV_SMTP_ALLOW_PRIVATE_HOSTS: &str = "SMTP_ALLOW_PRIVATE_HOSTS";
 pub const ENV_MS_OAUTH_CLIENT_ID: &str = "MS_OAUTH_CLIENT_ID";
 pub const ENV_MS_OAUTH_AUTHORITY: &str = "MS_OAUTH_AUTHORITY";
+pub const ENV_REDIS_URL: &str = "REDIS_URL";
+pub const ENV_BANK_SYNC_PAYLOAD_KEY: &str = "BANK_SYNC_PAYLOAD_KEY";
+pub const ENV_BANK_SYNC_RUN_TIMEOUT_MINUTES: &str = "BANK_SYNC_RUN_TIMEOUT_MINUTES";
 pub const ENV_ADMIN_USERNAME: &str = "ADMIN_USERNAME";
 pub const ENV_ADMIN_PASSWORD: &str = "ADMIN_PASSWORD";
 pub const ENV_ADMIN_DISPLAY_NAME: &str = "ADMIN_DISPLAY_NAME";
 
+pub const DEFAULT_BANK_SYNC_RUN_TIMEOUT_MINUTES: u64 = 10;
 pub const DEFAULT_JWT_TTL_MINUTES: i64 = 60;
 pub const DEFAULT_SESSION_MAX_DAYS: i64 = 30;
 pub const DEFAULT_BIND_ADDRESS: &str = "0.0.0.0:8080";
@@ -116,6 +120,13 @@ pub struct Config {
     /// mailboxes (device code flow). Without it that option is unavailable.
     pub ms_oauth_client_id: Option<String>,
     pub ms_oauth_authority: String,
+    /// Redis the bank-sync queue lives in; without it (and the payload key)
+    /// the automation is unavailable.
+    pub redis_url: Option<String>,
+    /// AES-256 key of the bank-sync queue payloads (contract C2).
+    pub bank_sync_payload_key: Option<[u8; KEY_BYTES]>,
+    /// Minutes a run may wait for its result before it is failed.
+    pub bank_sync_run_timeout_minutes: u64,
 }
 
 impl std::fmt::Debug for Config {
@@ -154,6 +165,15 @@ impl std::fmt::Debug for Config {
             .field("smtp_allow_private_hosts", &self.smtp_allow_private_hosts)
             .field("ms_oauth_client_id", &self.ms_oauth_client_id)
             .field("ms_oauth_authority", &self.ms_oauth_authority)
+            .field("redis_url", &self.redis_url.as_ref().map(|_| REDACTED))
+            .field(
+                "bank_sync_payload_key",
+                &self.bank_sync_payload_key.map(|_| REDACTED),
+            )
+            .field(
+                "bank_sync_run_timeout_minutes",
+                &self.bank_sync_run_timeout_minutes,
+            )
             .finish()
     }
 }
@@ -287,6 +307,24 @@ impl Config {
             ),
             None => None,
         };
+        let bank_sync_payload_key = match get(ENV_BANK_SYNC_PAYLOAD_KEY) {
+            Some(value) => Some(
+                STANDARD
+                    .decode(value)
+                    .ok()
+                    .and_then(|bytes| <[u8; KEY_BYTES]>::try_from(bytes).ok())
+                    .ok_or(ConfigError::Invalid(ENV_BANK_SYNC_PAYLOAD_KEY))?,
+            ),
+            None => None,
+        };
+        let bank_sync_run_timeout_minutes = match get(ENV_BANK_SYNC_RUN_TIMEOUT_MINUTES) {
+            Some(value) => value
+                .parse::<u64>()
+                .ok()
+                .filter(|minutes| *minutes > 0)
+                .ok_or(ConfigError::Invalid(ENV_BANK_SYNC_RUN_TIMEOUT_MINUTES))?,
+            None => DEFAULT_BANK_SYNC_RUN_TIMEOUT_MINUTES,
+        };
         let smtp = match get(ENV_SMTP_HOST) {
             Some(host) => {
                 let tls = match get(ENV_SMTP_TLS) {
@@ -353,6 +391,9 @@ impl Config {
                 .unwrap_or(DEFAULT_AUTHORITY)
                 .trim_end_matches('/')
                 .to_string(),
+            redis_url: get(ENV_REDIS_URL).map(str::to_string),
+            bank_sync_payload_key,
+            bank_sync_run_timeout_minutes,
         })
     }
 }
@@ -668,5 +709,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn bank_sync_settings_are_optional_and_validated() {
+        let base = [(ENV_DATABASE_URL, "postgres://x"), (ENV_JWT_SECRET, SECRET)];
+        let config = Config::from_map(&vars(&base)).unwrap();
+        assert_eq!(config.redis_url, None);
+        assert_eq!(config.bank_sync_payload_key, None);
+        assert_eq!(config.bank_sync_run_timeout_minutes, 10);
+        let key = STANDARD.encode([7u8; 32]);
+        let mut pairs = base.to_vec();
+        pairs.extend([
+            (ENV_REDIS_URL, "redis://:pw@redis:6379"),
+            (ENV_BANK_SYNC_PAYLOAD_KEY, key.as_str()),
+            (ENV_BANK_SYNC_RUN_TIMEOUT_MINUTES, "20"),
+        ]);
+        let config = Config::from_map(&vars(&pairs)).unwrap();
+        assert_eq!(config.bank_sync_payload_key, Some([7u8; 32]));
+        assert_eq!(config.bank_sync_run_timeout_minutes, 20);
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("pw@") && !debug.contains(&key));
+        let short = STANDARD.encode([1u8; 16]);
+        let mut bad = base.to_vec();
+        bad.push((ENV_BANK_SYNC_PAYLOAD_KEY, short.as_str()));
+        assert_eq!(
+            Config::from_map(&vars(&bad)).unwrap_err(),
+            ConfigError::Invalid(ENV_BANK_SYNC_PAYLOAD_KEY)
+        );
     }
 }

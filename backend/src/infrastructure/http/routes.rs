@@ -74,3 +74,15 @@ pub const STATEMENT: &str = "/accounts/{account_id}/statements/{id}";
 pub const BANK_MOVEMENTS: &str = "/accounts/{account_id}/bank-movements";
 pub const INVOICE_BANK_LINKS: &str = "/accounts/{account_id}/invoices/{id}/bank-links";
 pub const INVOICE_BANK_LINK: &str = "/accounts/{account_id}/invoices/{id}/bank-links/{movement_id}";
+pub const BANK_SYNC_SETTINGS: &str = "/admin/bank-sync/settings";
+pub const BANK_SYNC_CYCLES: &str = "/admin/bank-sync/cycles";
+pub const BANK_SYNC_CYCLE_ACTIVE: &str = "/admin/bank-sync/cycles/active";
+pub const BANK_SYNC_CYCLE: &str = "/admin/bank-sync/cycles/{id}";
+pub const BANK_SYNC_CONFIGS: &str = "/accounts/{account_id}/bank-sync/configs";
+pub const BANK_ACCOUNT_SYNC: &str = "/accounts/{account_id}/bank-accounts/{id}/sync";
+pub const BANK_ACCOUNT_SYNC_PROVIDERS: &str =
+    "/accounts/{account_id}/bank-accounts/{id}/sync/providers";
+pub const BANK_ACCOUNT_SYNC_ENABLE: &str = "/accounts/{account_id}/bank-accounts/{id}/sync/enable";
+pub const BANK_ACCOUNT_SYNC_DISABLE: &str =
+    "/accounts/{account_id}/bank-accounts/{id}/sync/disable";
+pub const BANK_ACCOUNT_SYNC_RUNS: &str = "/accounts/{account_id}/bank-accounts/{id}/sync/runs";

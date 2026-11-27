@@ -3,12 +3,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 
 use crate::domain::access::Grant;
 use crate::domain::attachment::{Attachment, NewAttachment, StoredAttachment, UploadedFile};
 use crate::domain::backup::{Backup, BackupSchedule, BackupSettings};
 use crate::domain::bank::{BankAccount, BankAccountDraft};
+use crate::domain::bank_sync::{
+    BankSyncAttempt, BankSyncConfig, BankSyncCycle, BankSyncRun, BankSyncSchedule,
+    BankSyncSettings, CycleTrigger, DisableReason, NewBankSyncConfig, RunImport, RunOutcome,
+    StoredBankSyncConfig, SyncFailureCode,
+};
 use crate::domain::client::{Client, ClientDraft};
 use crate::domain::error::{DomainResult, ErrorCode};
 use crate::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
@@ -1213,4 +1218,220 @@ pub trait ReconciliationRepository: Send + Sync {
 pub trait PdfTextExtractor: Send + Sync {
     /// A file that is not a readable PDF fails with `statement.unreadable`.
     async fn extract(&self, pdf: &[u8]) -> DomainResult<String>;
+}
+
+/// Global bank-sync settings (a single row).
+#[async_trait]
+pub trait BankSyncSettingsRepository: Send + Sync {
+    async fn settings(&self) -> DomainResult<BankSyncSettings>;
+    /// Saves the schedule and computes the next run in one transaction that
+    /// locks the settings row (see `BankSyncSchedule::next_run_when_saved`).
+    async fn update_settings(
+        &self,
+        schedule: &BankSyncSchedule,
+        updated_by: i64,
+        now: DateTime<Utc>,
+    ) -> DomainResult<BankSyncSettings>;
+}
+
+/// Sync cycles. At most one cycle is queued or running at a time (partial
+/// unique index), so concurrent triggers cannot both start one.
+#[async_trait]
+pub trait BankSyncCycleRepository: Send + Sync {
+    /// Inserts a queued cycle; `bank_sync.already_running` when one is
+    /// already queued or running.
+    async fn create_cycle(
+        &self,
+        trigger: CycleTrigger,
+        triggered_by: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> DomainResult<BankSyncCycle>;
+    /// Atomically, when scheduling is enabled and `next_run_at <= now` and
+    /// no cycle is active: moves `next_run_at` to the schedule's next run
+    /// after `now` (one catch-up run, whatever slots were missed) and inserts
+    /// a queued scheduled cycle. `None` when nothing is due or a cycle is
+    /// active (the due run stays due).
+    async fn claim_scheduled_cycle(
+        &self,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<BankSyncCycle>>;
+    /// Takes the oldest queued cycle (`FOR UPDATE SKIP LOCKED`) and marks it
+    /// running.
+    async fn claim_queued_cycle(&self, now: DateTime<Utc>) -> DomainResult<Option<BankSyncCycle>>;
+    /// For a running cycle: creates one queued run per enabled configuration,
+    /// idempotently (`UNIQUE (cycle_id, config_id)`), sets `runs_total` and
+    /// returns every run of the cycle. A cycle without enabled
+    /// configurations completes at once. `None` when the cycle is not
+    /// running.
+    async fn start_cycle_runs(
+        &self,
+        cycle_id: i64,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<(BankSyncCycle, Vec<BankSyncRun>)>>;
+    /// Completes a running cycle whose runs are all terminal, writing the
+    /// succeeded / failed counters. `Some` only on the call that completed
+    /// it.
+    async fn complete_cycle_if_finished(
+        &self,
+        cycle_id: i64,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<BankSyncCycle>>;
+    async fn find_cycle(&self, id: i64) -> DomainResult<Option<BankSyncCycle>>;
+    /// The queued or running cycle, if any.
+    async fn active_cycle(&self) -> DomainResult<Option<BankSyncCycle>>;
+    /// Running cycles (to resume their runs and detect completion).
+    async fn running_cycles(&self) -> DomainResult<Vec<BankSyncCycle>>;
+    /// Newest first, with the total count.
+    async fn list_cycles(&self, limit: i64, offset: i64)
+    -> DomainResult<(Vec<BankSyncCycle>, i64)>;
+}
+
+/// Per-bank-account sync configurations. Every method taking an `owner_id`
+/// is scoped to that billing account.
+#[async_trait]
+pub trait BankSyncConfigRepository: Send + Sync {
+    /// Creates or replaces the configuration of a bank account. Saving it
+    /// enabled clears the disabled reason and the failure counter; saving it
+    /// disabled by the client leaves them as they are (NULL reason on create).
+    async fn upsert_config(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        config: &NewBankSyncConfig,
+        now: DateTime<Utc>,
+    ) -> DomainResult<BankSyncConfig>;
+    async fn find_config(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+    ) -> DomainResult<Option<BankSyncConfig>>;
+    /// With the sealed credentials, for the worker side only.
+    async fn find_stored_config(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+    ) -> DomainResult<Option<StoredBankSyncConfig>>;
+    async fn find_stored_config_by_id(
+        &self,
+        config_id: i64,
+    ) -> DomainResult<Option<StoredBankSyncConfig>>;
+    async fn list_configs(&self, owner_id: i64) -> DomainResult<Vec<BankSyncConfig>>;
+    /// Every enabled configuration of every account.
+    async fn list_enabled_configs(&self) -> DomainResult<Vec<BankSyncConfig>>;
+    /// The client switches the automation on or off. Enabling clears the
+    /// disabled reason and the failure counter; disabling leaves the reason
+    /// as it is. `None` when the account has no configuration.
+    async fn set_config_enabled(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        enabled: bool,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<BankSyncConfig>>;
+    /// Switches the automation off automatically with a reason.
+    async fn disable_config(
+        &self,
+        config_id: i64,
+        reason: DisableReason,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool>;
+    async fn reset_failures(&self, config_id: i64, now: DateTime<Utc>) -> DomainResult<bool>;
+}
+
+/// The bank account a run belongs to (alias and bank code).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunLabel {
+    pub run_id: uuid::Uuid,
+    pub alias: String,
+    pub bank_code: String,
+}
+
+/// Runs (one per cycle and configuration) and their attempt history.
+#[async_trait]
+pub trait BankSyncRunRepository: Send + Sync {
+    /// Starts the next attempt of a queued or retry-scheduled run: marks it
+    /// running (incrementing `attempt` after a retry) with the period asked
+    /// of the bank, and returns it. `None` when the run is not startable.
+    async fn begin_attempt(
+        &self,
+        run_id: uuid::Uuid,
+        now: DateTime<Utc>,
+        period_from: NaiveDate,
+        period_to: NaiveDate,
+    ) -> DomainResult<Option<BankSyncRun>>;
+    /// Applies a success in one transaction guarded by
+    /// `id = run_id AND attempt = attempt AND status = 'running'`: marks the
+    /// run succeeded, appends the attempt and resets the configuration's
+    /// failure counter. `false` when the guard did not match (a duplicate or
+    /// stale result): nothing was written.
+    async fn apply_success(
+        &self,
+        run_id: uuid::Uuid,
+        attempt: i32,
+        now: DateTime<Utc>,
+        import: &RunImport,
+    ) -> DomainResult<bool>;
+    /// Applies a failed attempt under the same guard as `apply_success`:
+    /// appends the attempt; on `RetryAt` the run becomes `retry_scheduled`;
+    /// on `Failed` it ends failed, the configuration's failure counter is
+    /// incremented and, when the outcome says so, the automation is disabled.
+    async fn apply_failure(
+        &self,
+        run_id: uuid::Uuid,
+        attempt: i32,
+        now: DateTime<Utc>,
+        code: SyncFailureCode,
+        detail: Option<&str>,
+        outcome: &RunOutcome,
+    ) -> DomainResult<bool>;
+    /// Runs whose retry is due (`next_attempt_at <= now`), oldest first.
+    async fn list_due_retries(
+        &self,
+        now: DateTime<Utc>,
+        limit: i64,
+    ) -> DomainResult<Vec<BankSyncRun>>;
+    /// Running runs whose current attempt started before `started_before`.
+    async fn list_stale_running(
+        &self,
+        started_before: DateTime<Utc>,
+    ) -> DomainResult<Vec<BankSyncRun>>;
+    async fn find_run(&self, run_id: uuid::Uuid) -> DomainResult<Option<BankSyncRun>>;
+    async fn list_runs_for_cycle(&self, cycle_id: i64) -> DomainResult<Vec<BankSyncRun>>;
+    /// The bank account each run of the cycle belongs to, for the admin view.
+    async fn list_run_labels_for_cycle(&self, cycle_id: i64) -> DomainResult<Vec<RunLabel>>;
+    /// A bank account's runs, newest first, with the total count.
+    async fn list_runs_for_account(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<(Vec<BankSyncRun>, i64)>;
+    /// A bank account's attempts (the append-only history), newest first,
+    /// with the total count.
+    async fn list_attempts_for_account(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<(Vec<BankSyncAttempt>, i64)>;
+    /// The attempts of one run, oldest first.
+    async fn list_run_attempts(&self, run_id: uuid::Uuid) -> DomainResult<Vec<BankSyncAttempt>>;
+}
+
+/// Publishes sync jobs to the queue the bank-sync service consumes. The
+/// adapter encrypts the plaintext job (contract C2) and never logs it.
+#[async_trait]
+pub trait BankSyncJobPublisher: Send + Sync {
+    /// False when the queue or the payload key is not configured; the
+    /// feature is then unavailable.
+    fn available(&self) -> bool;
+    /// Publishes the job of one (run, attempt).
+    async fn publish(&self, run_id: uuid::Uuid, attempt: i32, job_json: &[u8]) -> DomainResult<()>;
+}
+
+/// Wakes the bank-sync dispatcher when a cycle is queued.
+pub trait BankSyncWake: Send + Sync {
+    fn wake(&self);
 }

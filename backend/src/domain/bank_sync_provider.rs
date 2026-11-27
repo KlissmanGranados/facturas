@@ -1,0 +1,455 @@
+//! Bank-sync providers: which banks can be synced automatically, the fields
+//! each one needs from the client and the credentials that get sealed.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
+
+pub const PROVIDER_BANESCO: &str = "banesco";
+pub const MIN_ACCOUNT_SUFFIX_DIGITS: usize = 4;
+const MAX_ACCOUNT_SUFFIX_DIGITS: usize = 20;
+const MAX_USERNAME_CHARS: usize = 128;
+const MAX_SECRET_CHARS: usize = 256;
+const MAX_QUESTION_CHARS: usize = 300;
+const MAX_SECURITY_ANSWERS: usize = 10;
+const SECRET_MASK: &str = "[redacted]";
+
+pub const FIELD_USERNAME: &str = "username";
+pub const FIELD_PASSWORD: &str = "password";
+pub const FIELD_SECURITY_ANSWERS: &str = "securityAnswers";
+pub const FIELD_ACCOUNT_SUFFIX: &str = "accountSuffix";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    Text,
+    /// Write-only: stored sealed, never returned.
+    Secret,
+    /// A list of {question text, secret answer} entries.
+    QuestionAnswerList,
+    /// Digits only.
+    Digits,
+}
+
+impl FieldKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Secret => "secret",
+            Self::QuestionAnswerList => "question_answer_list",
+            Self::Digits => "digits",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldDescriptor {
+    pub key: &'static str,
+    pub kind: FieldKind,
+    pub required: bool,
+    /// Minimum number of digits (`Digits`) or entries (`QuestionAnswerList`).
+    pub min: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Provider {
+    pub id: &'static str,
+    /// Four-digit SUDEBAN code of the bank it syncs.
+    pub bank_code: &'static str,
+    pub name: &'static str,
+    pub fields: &'static [FieldDescriptor],
+}
+
+const BANESCO: Provider = Provider {
+    id: PROVIDER_BANESCO,
+    bank_code: "0134",
+    name: "Banesco",
+    fields: &[
+        FieldDescriptor {
+            key: FIELD_USERNAME,
+            kind: FieldKind::Text,
+            required: true,
+            min: None,
+        },
+        FieldDescriptor {
+            key: FIELD_PASSWORD,
+            kind: FieldKind::Secret,
+            required: true,
+            min: None,
+        },
+        FieldDescriptor {
+            key: FIELD_SECURITY_ANSWERS,
+            kind: FieldKind::QuestionAnswerList,
+            required: true,
+            min: Some(1),
+        },
+        FieldDescriptor {
+            key: FIELD_ACCOUNT_SUFFIX,
+            kind: FieldKind::Digits,
+            required: true,
+            min: Some(MIN_ACCOUNT_SUFFIX_DIGITS),
+        },
+    ],
+};
+
+const CATALOG: &[Provider] = &[BANESCO];
+
+pub fn providers() -> &'static [Provider] {
+    CATALOG
+}
+
+pub fn provider_by_id(id: &str) -> Option<&'static Provider> {
+    CATALOG.iter().find(|provider| provider.id == id)
+}
+
+pub fn provider_for_bank_code(bank_code: &str) -> Option<&'static Provider> {
+    CATALOG
+        .iter()
+        .find(|provider| provider.bank_code == bank_code.trim())
+}
+
+/// The account suffix to prefill from a masked account number such as
+/// `****4508` or `0134-****-4508`: the last four digits of its trailing digit
+/// run, `None` when that run is shorter than four digits.
+pub fn default_account_suffix(account_mask: &str) -> Option<String> {
+    let trailing: Vec<char> = account_mask
+        .trim()
+        .chars()
+        .rev()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    if trailing.len() < MIN_ACCOUNT_SUFFIX_DIGITS {
+        return None;
+    }
+    Some(trailing[..MIN_ACCOUNT_SUFFIX_DIGITS].iter().rev().collect())
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityAnswer {
+    pub question: String,
+    pub answer: String,
+}
+
+impl fmt::Debug for SecurityAnswer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SecurityAnswer")
+            .field("question", &self.question)
+            .field("answer", &SECRET_MASK)
+            .finish()
+    }
+}
+
+/// A client's bank credentials, in the shape of the job's `credentials`
+/// object (contract C3). Serialized to JSON before sealing; `Debug` never
+/// prints a secret.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncCredentials {
+    pub username: String,
+    pub password: String,
+    pub security_answers: Vec<SecurityAnswer>,
+}
+
+impl fmt::Debug for SyncCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SyncCredentials")
+            .field("username", &self.username)
+            .field("password", &SECRET_MASK)
+            .field("security_answers", &self.security_answers)
+            .finish()
+    }
+}
+
+impl SyncCredentials {
+    /// The JSON that gets sealed.
+    pub fn to_json(&self) -> DomainResult<Vec<u8>> {
+        serde_json::to_vec(self).map_err(Failure::internal)
+    }
+
+    pub fn from_json(bytes: &[u8]) -> DomainResult<Self> {
+        serde_json::from_slice(bytes).map_err(Failure::internal)
+    }
+}
+
+/// Credentials and account suffix after validation against a provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedSync {
+    pub provider: &'static str,
+    pub credentials: SyncCredentials,
+    pub account_suffix: String,
+}
+
+fn required(field: impl fmt::Display) -> Failure {
+    Failure::new(ErrorCode::BankSyncFieldRequired).with(ErrorParam::Field, field)
+}
+
+fn invalid(field: impl fmt::Display) -> Failure {
+    Failure::new(ErrorCode::BankSyncFieldInvalid).with(ErrorParam::Field, field)
+}
+
+fn text_field(value: &str, field: &str, max_chars: usize, trim: bool) -> DomainResult<String> {
+    let value = if trim { value.trim() } else { value };
+    if value.trim().is_empty() {
+        return Err(required(field));
+    }
+    if value.chars().count() > max_chars {
+        return Err(invalid(field));
+    }
+    Ok(value.to_string())
+}
+
+impl Provider {
+    /// Checks what the client submitted against the provider's descriptors:
+    /// every required field present, bounded, with at least one security
+    /// answer and an account suffix of four or more digits.
+    pub fn validate(
+        &self,
+        credentials: &SyncCredentials,
+        account_suffix: &str,
+    ) -> DomainResult<ValidatedSync> {
+        let username = text_field(
+            &credentials.username,
+            FIELD_USERNAME,
+            MAX_USERNAME_CHARS,
+            true,
+        )?;
+        // Passwords are kept exactly as typed.
+        let password = text_field(
+            &credentials.password,
+            FIELD_PASSWORD,
+            MAX_SECRET_CHARS,
+            false,
+        )?;
+        if credentials.security_answers.is_empty() {
+            return Err(required(FIELD_SECURITY_ANSWERS));
+        }
+        if credentials.security_answers.len() > MAX_SECURITY_ANSWERS {
+            return Err(invalid(FIELD_SECURITY_ANSWERS));
+        }
+        let mut security_answers = Vec::with_capacity(credentials.security_answers.len());
+        for (index, entry) in credentials.security_answers.iter().enumerate() {
+            let question = text_field(
+                &entry.question,
+                &format!("{FIELD_SECURITY_ANSWERS}[{index}].question"),
+                MAX_QUESTION_CHARS,
+                true,
+            )?;
+            let answer = text_field(
+                &entry.answer,
+                &format!("{FIELD_SECURITY_ANSWERS}[{index}].answer"),
+                MAX_SECRET_CHARS,
+                true,
+            )?;
+            security_answers.push(SecurityAnswer { question, answer });
+        }
+        let suffix = account_suffix.trim();
+        if suffix.is_empty() {
+            return Err(required(FIELD_ACCOUNT_SUFFIX));
+        }
+        if !suffix.chars().all(|c| c.is_ascii_digit())
+            || !(MIN_ACCOUNT_SUFFIX_DIGITS..=MAX_ACCOUNT_SUFFIX_DIGITS).contains(&suffix.len())
+        {
+            return Err(invalid(FIELD_ACCOUNT_SUFFIX));
+        }
+        Ok(ValidatedSync {
+            provider: self.id,
+            credentials: SyncCredentials {
+                username,
+                password,
+                security_answers,
+            },
+            account_suffix: suffix.to_string(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn credentials() -> SyncCredentials {
+        SyncCredentials {
+            username: " user1 ".into(),
+            password: " p@ss word ".into(),
+            security_answers: vec![SecurityAnswer {
+                question: " Color favorito? ".into(),
+                answer: " azul ".into(),
+            }],
+        }
+    }
+
+    fn banesco() -> &'static Provider {
+        provider_for_bank_code("0134").unwrap()
+    }
+
+    fn field_of(failure: &Failure) -> (ErrorCode, String) {
+        (
+            failure.code,
+            failure.param(ErrorParam::Field).unwrap().to_string(),
+        )
+    }
+
+    #[test]
+    fn the_catalog_offers_only_banesco_by_bank_code_or_id() {
+        assert_eq!(providers().len(), 1);
+        let provider = provider_for_bank_code("0134").unwrap();
+        assert_eq!(provider.id, "banesco");
+        assert_eq!(provider_by_id("banesco"), Some(provider));
+        assert!(provider_for_bank_code("0102").is_none());
+        assert!(provider_by_id("bdv").is_none());
+    }
+
+    #[test]
+    fn banesco_declares_its_four_fields() {
+        let fields: Vec<(&str, FieldKind, bool, Option<usize>)> = banesco()
+            .fields
+            .iter()
+            .map(|f| (f.key, f.kind, f.required, f.min))
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                ("username", FieldKind::Text, true, None),
+                ("password", FieldKind::Secret, true, None),
+                (
+                    "securityAnswers",
+                    FieldKind::QuestionAnswerList,
+                    true,
+                    Some(1)
+                ),
+                ("accountSuffix", FieldKind::Digits, true, Some(4)),
+            ]
+        );
+    }
+
+    #[test]
+    fn valid_credentials_are_normalized_but_the_password_is_kept_as_typed() {
+        let validated = banesco().validate(&credentials(), " 4508 ").unwrap();
+        assert_eq!(validated.provider, "banesco");
+        assert_eq!(validated.account_suffix, "4508");
+        assert_eq!(validated.credentials.username, "user1");
+        assert_eq!(validated.credentials.password, " p@ss word ");
+        assert_eq!(
+            validated.credentials.security_answers[0].question,
+            "Color favorito?"
+        );
+        assert_eq!(validated.credentials.security_answers[0].answer, "azul");
+    }
+
+    #[test]
+    fn missing_fields_are_reported_by_name() {
+        let mut c = credentials();
+        c.username = "  ".into();
+        assert_eq!(
+            field_of(&banesco().validate(&c, "4508").unwrap_err()),
+            (ErrorCode::BankSyncFieldRequired, "username".into())
+        );
+        let mut c = credentials();
+        c.password = String::new();
+        assert_eq!(
+            field_of(&banesco().validate(&c, "4508").unwrap_err()),
+            (ErrorCode::BankSyncFieldRequired, "password".into())
+        );
+        let mut c = credentials();
+        c.security_answers.clear();
+        assert_eq!(
+            field_of(&banesco().validate(&c, "4508").unwrap_err()),
+            (ErrorCode::BankSyncFieldRequired, "securityAnswers".into())
+        );
+        let mut c = credentials();
+        c.security_answers[0].answer = " ".into();
+        assert_eq!(
+            field_of(&banesco().validate(&c, "4508").unwrap_err()),
+            (
+                ErrorCode::BankSyncFieldRequired,
+                "securityAnswers[0].answer".into()
+            )
+        );
+        let mut c = credentials();
+        c.security_answers[0].question = String::new();
+        assert_eq!(
+            field_of(&banesco().validate(&c, "4508").unwrap_err()),
+            (
+                ErrorCode::BankSyncFieldRequired,
+                "securityAnswers[0].question".into()
+            )
+        );
+        assert_eq!(
+            field_of(&banesco().validate(&credentials(), "").unwrap_err()),
+            (ErrorCode::BankSyncFieldRequired, "accountSuffix".into())
+        );
+    }
+
+    #[test]
+    fn the_account_suffix_needs_four_to_twenty_digits() {
+        for bad in ["123", "12a45", "4508 1", &"1".repeat(21)] {
+            assert_eq!(
+                field_of(&banesco().validate(&credentials(), bad).unwrap_err()),
+                (ErrorCode::BankSyncFieldInvalid, "accountSuffix".into()),
+                "{bad}"
+            );
+        }
+        for good in ["1234", &"1".repeat(20)] {
+            assert!(banesco().validate(&credentials(), good).is_ok(), "{good}");
+        }
+    }
+
+    #[test]
+    fn oversized_values_are_invalid() {
+        let mut c = credentials();
+        c.username = "u".repeat(129);
+        assert_eq!(
+            field_of(&banesco().validate(&c, "4508").unwrap_err()),
+            (ErrorCode::BankSyncFieldInvalid, "username".into())
+        );
+        let mut c = credentials();
+        c.security_answers = (0..11)
+            .map(|n| SecurityAnswer {
+                question: format!("q{n}"),
+                answer: "a".into(),
+            })
+            .collect();
+        assert_eq!(
+            field_of(&banesco().validate(&c, "4508").unwrap_err()),
+            (ErrorCode::BankSyncFieldInvalid, "securityAnswers".into())
+        );
+    }
+
+    #[test]
+    fn the_default_suffix_comes_from_the_masks_trailing_digits() {
+        assert_eq!(default_account_suffix("****4508").as_deref(), Some("4508"));
+        assert_eq!(
+            default_account_suffix("0134-****-**-*1234567").as_deref(),
+            Some("4567")
+        );
+        assert_eq!(
+            default_account_suffix("  ****-4508 ").as_deref(),
+            Some("4508")
+        );
+        assert_eq!(default_account_suffix("**-45").as_deref(), None);
+        assert_eq!(default_account_suffix("4508-****").as_deref(), None);
+        assert_eq!(default_account_suffix("").as_deref(), None);
+    }
+
+    #[test]
+    fn credentials_serialize_as_the_job_object_and_round_trip() {
+        let json = credentials().to_json().unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(value["username"], " user1 ");
+        assert_eq!(value["securityAnswers"][0]["question"], " Color favorito? ");
+        assert_eq!(SyncCredentials::from_json(&json).unwrap(), credentials());
+        assert!(SyncCredentials::from_json(b"not json").is_err());
+    }
+
+    #[test]
+    fn debug_output_never_contains_a_secret() {
+        let printed = format!("{:?}", credentials());
+        assert!(!printed.contains("p@ss"));
+        assert!(!printed.contains("azul"));
+        assert!(printed.contains("user1"));
+        let validated = banesco().validate(&credentials(), "4508").unwrap();
+        let printed = format!("{validated:?}");
+        assert!(!printed.contains("p@ss") && !printed.contains("azul"));
+    }
+}

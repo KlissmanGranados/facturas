@@ -1,0 +1,27 @@
+meta {
+  name: List sync configurations
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/bank-sync/configs
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  The sync configuration of every bank account of the billing account that has one, to badge the banks list. Readable by readers.
+
+  - `200`: `[{ bank_account_id, provider, account_suffix, enabled, disabled_reason, disabled_at, last_run }]` where `last_run` is null or `{ id, status, created_at, finished_at, failure }` (`failure` as in List sync runs).
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`); `params` carries the placeholders (e.g. `field`) when the error has any.
+}

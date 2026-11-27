@@ -83,6 +83,11 @@ pub async fn localize_errors(
             message: state
                 .catalog
                 .message(language, failure.code, &failure.params),
+            params: failure
+                .params
+                .iter()
+                .map(|(param, value)| (param.as_str(), value.clone()))
+                .collect(),
         },
     };
     let mut rebuilt = (status_of(failure.category()), Json(envelope)).into_response();

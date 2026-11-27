@@ -15,8 +15,9 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use facturas_backend::application::Services;
 use facturas_backend::application::ports::{
-    ArchiveSummary, BackupArchiver, EmailMessage, HostResolver, Mailer, MailerFactory,
-    MicrosoftOAuth, NewUserRecord, PasswordHasher, PdfTextExtractor, RateProvider, UserRepository,
+    ArchiveSummary, BackupArchiver, BankSyncJobPublisher, EmailMessage, HostResolver, Mailer,
+    MailerFactory, MicrosoftOAuth, NewUserRecord, PasswordHasher, PdfTextExtractor, RateProvider,
+    UserRepository,
 };
 use facturas_backend::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use facturas_backend::domain::exchange_rate::{RateError, RateQuote};
@@ -36,7 +37,7 @@ use facturas_backend::infrastructure::postgres::{connect, migrate};
 use facturas_backend::infrastructure::security::argon::Argon2Hasher;
 use facturas_backend::infrastructure::storage::local::LocalFileStorage;
 use facturas_backend::infrastructure::wiring::{
-    BackupAdapters, RateAdapters, SecurityOptions, postgres_services,
+    BackupAdapters, BankSyncAdapters, RateAdapters, SecurityOptions, postgres_services,
 };
 
 pub const TEST_DATABASE_URL: &str = "TEST_DATABASE_URL";
@@ -209,7 +210,27 @@ pub struct AppOptions {
     pub mfa_key: bool,
     /// `SMTP_ALLOW_PRIVATE_HOSTS`.
     pub allow_private_smtp_hosts: bool,
+    /// A bank-sync queue that accepts jobs (the default is unavailable).
+    pub bank_sync_queue: bool,
 }
+
+/// A queue that accepts and drops every job.
+pub struct AcceptingBankSyncQueue;
+
+#[async_trait]
+impl BankSyncJobPublisher for AcceptingBankSyncQueue {
+    fn available(&self) -> bool {
+        true
+    }
+
+    async fn publish(&self, _: Uuid, _: i32, _: &[u8]) -> DomainResult<()> {
+        Ok(())
+    }
+}
+
+/// Tests that touch bank-sync cycles share one table and one settings row;
+/// each holds this lock for its whole run.
+pub static BANK_SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 impl Default for AppOptions {
     fn default() -> Self {
@@ -218,6 +239,7 @@ impl Default for AppOptions {
             mailer: true,
             mfa_key: true,
             allow_private_smtp_hosts: false,
+            bank_sync_queue: false,
         }
     }
 }
@@ -426,6 +448,14 @@ pub async fn app_on_pool(
                 host_resolver: resolver.clone(),
                 allow_private_smtp_hosts: options.allow_private_smtp_hosts,
                 microsoft,
+                bank_sync: if options.bank_sync_queue {
+                    BankSyncAdapters {
+                        publisher: Arc::new(AcceptingBankSyncQueue),
+                        ..Default::default()
+                    }
+                } else {
+                    Default::default()
+                },
             },
         )
         .expect("services"),
