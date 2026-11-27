@@ -16,6 +16,26 @@ services:
       retries: 12
     restart: unless-stopped
 
+  redis:
+    image: redis:7.4-alpine
+    # Job/result streams between backend and bank-sync. Password stays out of argv.
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-56379}:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - bank
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
   backend:
     build:
       context: ./backend
@@ -26,15 +46,47 @@ services:
       ATTACHMENTS_DIR: /data/attachments
       EXPORTS_DIR: /data/exports
       BACKUPS_DIR: /data/backups
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      BANK_SYNC_PAYLOAD_KEY: ${BANK_SYNC_PAYLOAD_KEY:?set BANK_SYNC_PAYLOAD_KEY in .env}
     ports:
       - "${BACKEND_PORT:-8080}:8080"
     volumes:
       - attachments:/data/attachments
       - exports:/data/exports
       - backups:/data/backups
+    networks:
+      - default
+      - bank
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Downloads bank movements by driving each bank's website. It consumes the
+  # Redis job stream and publishes results back to it; it publishes no port and
+  # has no HTTP API besides /health.
+  bank-sync:
+    build:
+      context: ./bank-sync
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      BANK_SYNC_PAYLOAD_KEY: ${BANK_SYNC_PAYLOAD_KEY:?set BANK_SYNC_PAYLOAD_KEY in .env}
+      MAX_BROWSERS: ${BANK_SYNC_MAX_BROWSERS:-2}
+    volumes:
+      - bank-profiles:/data/profiles
+    # Downloaded statements wait in /tmp until the browser closes; keep them in memory.
+    tmpfs:
+      - /tmp
+    networks:
+      - bank
+    depends_on:
+      redis:
+        condition: service_healthy
+    # Chromium needs more shared memory than Docker's 64 MB default.
+    shm_size: 1gb
+    init: true
     restart: unless-stopped
 
   web:
@@ -46,8 +98,17 @@ services:
       - backend
     restart: unless-stopped
 
+networks:
+  default:
+  # Backend <-> bank-sync only. Not internal: bank-sync needs internet access.
+  bank:
+
 volumes:
   pgdata:
   attachments:
   exports:
   backups:
+  # Browser profiles keep each bank user's device recognized between runs.
+  bank-profiles:
+  # Redis AOF: queued bank-sync jobs/results survive restarts.
+  redis-data:

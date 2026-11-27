@@ -1,0 +1,169 @@
+# bank-sync
+
+Microservice that downloads bank movements by driving each bank's website with
+Playwright and returns them parsed. It runs apart from the Rust backend: a browser crash, a slow bank
+or a leaked Chromium process never touches the main service. Banks such as
+BanescOnline have no API, so a real Chromium logs in and uses the site's own
+export page.
+
+## How it works
+
+The backend and this service talk through Redis Streams; there is no HTTP
+job API. The backend publishes one encrypted job per bank account to
+`bank-sync:jobs`; this service logs into the bank, downloads the statement,
+**parses it into JSON movements** and publishes an encrypted result to
+`bank-sync:results`. Credentials travel only inside the encrypted job and
+live in memory for the length of one export.
+
+The contract (streams, message fields, encryption, JSON shapes, idempotency
+keys, error codes, parsing parity) is binding and is specified in
+`odd/tasks/bank-sync-automation.md` at the repository root, items C1 to C6.
+Summary:
+
+- C1: group `bank-sync` reads `bank-sync:jobs` (created with `MKSTREAM`);
+  stale pending jobs are taken over with `XAUTOCLAIM` after
+  `EXPORT_TIMEOUT_MS + 60 s`; streams are trimmed to about 10000 entries.
+- C2: messages carry `v=1`, `runId`, `attempt`, `payload` =
+  base64(nonce12 || AES-256-GCM ciphertext || tag16), AAD `job:{runId}:{attempt}`
+  or `result:{runId}:{attempt}`. Unknown version, bad base64, wrong key or AAD:
+  the message is acknowledged and dropped with a warning, nothing is published.
+- C3: the job is `{bank, credentials, accountSuffix, from, to}`; the result is
+  `{status:"succeeded", format, fileName, period, movements[], rawText}` or
+  `{status:"failed", error:{code, message, detail?}}`. A decryptable job with an
+  invalid body fails with `INVALID_INPUT`. Codes: `INVALID_INPUT`,
+  `UNKNOWN_BANK`, `SESSION_BUSY`, `CAPACITY_EXCEEDED`, `LOGIN_REJECTED`,
+  `SECURITY_QUESTION_UNKNOWN`, `ACCOUNT_NOT_FOUND`, `BANK_UNAVAILABLE`,
+  `EXPORT_FAILED`, `TIMEOUT`, `PARSE_FAILED` (`detail` is `line N`). `detail`
+  is safe to show the account owner (e.g. the security question that had no
+  answer).
+- C4: before working, `SET bank-sync:run:{runId}:{attempt} processing NX EX
+  <timeout+120>`. A duplicate delivery never logs into the bank again: with a
+  cached result it republishes it, without one it acknowledges and leaves the
+  job to its owner. A result is cached (`bank-sync:result:...`, 7 days), then
+  published, then the job is acknowledged; if Redis is down the job stays
+  pending. One bank session per user across replicas:
+  `bank-sync:lock:{bank}:{sha256(username)}` (owner-checked release).
+- C6: the Banesco parser (`src/infrastructure/banks/banesco/banesco-parser.ts`)
+  is a port of the backend's `BanescoTxtParser` and `parse_ves_amount`; the
+  same cases are tested in `banesco-parser.test.ts`. An empty file yields
+  `movements: []`.
+
+### `GET /health`
+
+No auth. `200 {"status":"ok","banks":["banesco"]}` when Redis answers and the
+consumer loop is alive, `503 {"status":"unavailable",...}` otherwise. It is
+the only HTTP route; Docker's `HEALTHCHECK` uses it.
+
+## Configuration
+
+| Variable | Default | |
+| --- | --- | --- |
+| `REDIS_URL` | — | Required. Streams, locks and idempotency keys live here. |
+| `BANK_SYNC_PAYLOAD_KEY` | — | Required. Base64 of exactly 32 bytes (`openssl rand -base64 32`); the same value as the backend's. The service refuses to start otherwise. |
+| `PORT` | `8090` | `/health` only |
+| `PROFILES_DIR` | `/data/profiles` | One browser profile per bank user (volume `bank-profiles`) |
+| `MAX_BROWSERS` | `2` | Concurrent exports; also how many jobs are read at once |
+| `STEP_TIMEOUT_MS` | `20000` | Per page step |
+| `EXPORT_TIMEOUT_MS` | `150000` | Whole export, login included |
+| `HEADLESS` | `true` | |
+
+Keep the `bank-profiles` volume: it lets the bank recognize the device and skip
+the security questions. Losing it only means questions come back.
+
+## Security notes
+
+- Credentials live only in memory for one job. Logs carry run ids, outcomes
+  and error classes, never payloads, credentials, answers or statement text;
+  Redis keys never contain usernames in clear.
+- Chromium would store typed form values (username, security answers) in the
+  profile. `BrowserProfiles` turns autofill off before every launch and deletes
+  session-restore state before and after each run; profiles keep only what
+  lets the bank recognize the device (cookies, storage).
+- `detail` in errors carries bank text: the shown security question, the
+  bank's alert, or the masked account list for `ACCOUNT_NOT_FOUND`. Show it
+  only to the account owner.
+- Payloads are sealed with AES-256-GCM and bound to their run and attempt
+  through the AAD, so a job cannot be replayed as another run's job. Anyone
+  who can write to `bank-sync:jobs` without the key is ignored. No port is
+  published; `/health` is the only route and carries no data.
+- Cancelling an export (deadline, client gone, shutdown) closes the browser
+  without logging out of the bank; that bank session stays open until it
+  expires, so an immediate retry may get `LOGIN_REJECTED`.
+
+## Architecture (hexagonal)
+
+```
+src/
+  domain/            ExportRequest (+ job parsing), SyncError codes, movements, security-question matching
+  application/
+    ports.ts         BankGateway, StatementParser, KeyedLock, SlotPool, PayloadCipher
+    export-movements.ts   use case: gateway, one session per bank user, bounded browsers, parse
+    process-job.ts   use case: one job message end to end, with the C4 idempotency
+  infrastructure/
+    banks/banesco/   BanescoGateway (Playwright), BanescoTxtParser, pure format helpers
+    browser/         persistent profile per bank user (hashed, no usernames on disk)
+    crypto/          AES-256-GCM payload cipher
+    locking/         in-memory lock (tests, CLI) and Redis lock (shared by replicas)
+    queue/           Redis stream consumer (driving), run store and result publisher (driven)
+    http/            driving adapter: GET /health
+    cli/             driving adapter: manual runs
+  composition.ts     wires adapters; the only file that lists the banks and parsers
+  main.ts            service entry point
+```
+
+### Adding a bank
+
+1. Create `src/infrastructure/banks/<bank>/<bank>-gateway.ts` implementing
+   `BankGateway` (`bank` is the job's `bank` value, e.g. `mercantil`). Throw
+   `SyncError` with the existing codes; reuse `findAnswer` for questions and
+   `BrowserProfiles` for the browser profile.
+2. Return a `format` code for which a `StatementParser` exists, or add one
+   (`<bank>-parser.ts`) that mirrors the backend's parser for that format.
+3. Add the gateway and the parser to the lists in `src/composition.ts`.
+
+Locking, idempotency and error mapping then work unchanged.
+
+### Banesco login map
+
+All inside the iframe `#ctl00_cp_frmAplicacion`:
+
+1. `LoginDNA.aspx`: `#txtUsuario`.
+2. `AU_ValDNA.aspx`, only for an unrecognized device: two random questions
+   (`#txtPrimeraR`, `#txtSegundaR`).
+3. `ContrasenaDNA.aspx`: `#txtClave`, plus the frequent-use box `CBMachine`,
+   which the service ticks so later runs skip step 2.
+
+Export: `MovimientosCuenta.aspx` (range query) → `Exportar.aspx` with the
+predefined format → `.txt`, decoded like the backend does (UTF-8 without BOM,
+Latin-1 fallback) and parsed. Up to 3000 movements per export.
+
+## Development
+
+```bash
+pnpm install
+pnpm test          # unit tests, no browser, no Redis
+pnpm typecheck
+```
+
+Redis integration tests (lock, idempotency keys, stream round trip, reclaim)
+run only when `REDIS_TEST_URL` is set; use a throwaway container:
+
+```bash
+docker run -d --rm --name bank-sync-test-redis -p 127.0.0.1:56399:6379 redis:7.4-alpine
+REDIS_TEST_URL=redis://127.0.0.1:56399 pnpm test
+docker stop bank-sync-test-redis
+```
+
+Run the service (needs a Redis):
+
+```bash
+REDIS_URL=redis://127.0.0.1:6379 BANK_SYNC_PAYLOAD_KEY=$(openssl rand -base64 32) \
+  PROFILES_DIR=/tmp/bank-profiles pnpm start
+```
+
+Manual run against the real bank, without Redis (prompts without echoing
+secrets, prints the parsed `succeeded` / `failed` JSON into the file):
+
+```bash
+scripts/try-banesco.sh 4508 2026-11-01 2026-11-27 /path/outside/repo/out.json
+```

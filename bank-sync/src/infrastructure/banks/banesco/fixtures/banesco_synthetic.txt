@@ -1,0 +1,6 @@
+﻿Fecha      Referencia  Descripción                                                                                 Monto               Saldo 
+02/09/2026 100000000001 COMPRA POS CTACTE                                             -10.200,00                    264.118,08 
+03/09/2026 100000000002 TRFMB 0134 V000000001 JOHN DOE  4508                         +101.181,00                    365.299,08 
+03/09/2026 100000000002 COMISION TRF MOVIL                                                -50,00                    365.249,08 
+05/09/2026 100000000003 PAGO SERVICIOS                                               -380.000,00                    -14.750,92 
+07/09/2026 100000000004 DEPOSITO EFECTIVO                                             +20.000,00                      5.249,08 

@@ -1,0 +1,24 @@
+{
+	"name": "bank-sync",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Microservice that downloads bank movements by driving each bank's website with Playwright.",
+	"engines": {
+		"node": ">=24"
+	},
+	"scripts": {
+		"start": "node src/main.ts",
+		"cli": "node src/infrastructure/cli/cli.ts",
+		"test": "node --test 'src/**/*.test.ts'",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"playwright": "1.65.1",
+		"redis": "6.4.0"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.6",
+		"typescript": "^6.0.3"
+	}
+}
