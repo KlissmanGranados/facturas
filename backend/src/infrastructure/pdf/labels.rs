@@ -15,8 +15,14 @@ const PERCENT_MAX_DECIMALS: usize = 2;
 #[derive(Clone, Copy)]
 pub struct DirectionTexts {
     pub title: &'static str,
-    pub supplier: Option<&'static str>,
+    /// Caption of the counterparty block.
     pub recipient: &'static str,
+    /// Line under the number carrying the supplier's reference.
+    pub reference_line: Option<&'static str>,
+    /// Footer variant that names the supplier's reference.
+    pub footer_referenced: &'static str,
+    /// Word of the paid stamp.
+    pub paid: &'static str,
     pub unknown_counterparty: &'static str,
     pub footer: &'static str,
     pub file_name: &'static str,
@@ -31,6 +37,12 @@ pub struct Labels {
     pub issue_date: &'static str,
     pub issuer_missing: &'static str,
     pub bill_to: &'static str,
+    /// Word of the diagonal watermark of voided notes.
+    pub voided: &'static str,
+    /// Word of the paid stamp on collection notes.
+    pub issued_paid: &'static str,
+    /// Second line of the paid stamp: the bank movement's reference.
+    pub payment_reference: &'static str,
     pub unknown_client: &'static str,
     pub currency: &'static str,
     pub exchange_rate: &'static str,
@@ -67,7 +79,10 @@ const SPANISH: Labels = Labels {
     no_number: "Sin número",
     issue_date: "Fecha de emisión",
     issuer_missing: "Datos del emisor sin configurar",
-    bill_to: "FACTURAR A",
+    bill_to: "COBRADO A",
+    voided: "ANULADA",
+    issued_paid: "COBRADA",
+    payment_reference: "Ref. {reference}",
     unknown_client: "Cliente #{id}",
     currency: "DIVISA",
     exchange_rate: "Tasa de cambio",
@@ -93,8 +108,10 @@ const SPANISH: Labels = Labels {
     file_name: "nota-de-cobro-{number}.pdf",
     received: DirectionTexts {
         title: "Nota de pago",
-        supplier: Some("PROVEEDOR"),
-        recipient: "FACTURADO A",
+        recipient: "PAGADO A",
+        reference_line: Some("REF. PROVEEDOR {reference}"),
+        footer_referenced: "Nota de pago {number} · Ref. proveedor {reference} · Generado con Facturador",
+        paid: "PAGADA",
         unknown_counterparty: "Proveedor #{id}",
         footer: "Nota de pago {number} · Generado con Facturador",
         file_name: "nota-de-pago-{number}.pdf",
@@ -111,7 +128,10 @@ const ENGLISH: Labels = Labels {
     no_number: "No number",
     issue_date: "Issue date",
     issuer_missing: "Issuer details not configured",
-    bill_to: "BILL TO",
+    bill_to: "COLLECTED FROM",
+    voided: "VOID",
+    issued_paid: "COLLECTED",
+    payment_reference: "Ref. {reference}",
     unknown_client: "Client #{id}",
     currency: "CURRENCY",
     exchange_rate: "Exchange rate",
@@ -137,8 +157,10 @@ const ENGLISH: Labels = Labels {
     file_name: "collection-note-{number}.pdf",
     received: DirectionTexts {
         title: "Payment note",
-        supplier: Some("SUPPLIER"),
-        recipient: "BILLED TO",
+        recipient: "PAID TO",
+        reference_line: Some("SUPPLIER REF. {reference}"),
+        footer_referenced: "Payment note {number} · Supplier ref. {reference} · Generated with Facturador",
+        paid: "PAID",
         unknown_counterparty: "Supplier #{id}",
         footer: "Payment note {number} · Generated with Facturador",
         file_name: "payment-note-{number}.pdf",
@@ -168,8 +190,10 @@ impl Labels {
         match direction {
             InvoiceDirection::Issued => DirectionTexts {
                 title: self.title,
-                supplier: None,
                 recipient: self.bill_to,
+                reference_line: None,
+                footer_referenced: self.footer,
+                paid: self.issued_paid,
                 unknown_counterparty: self.unknown_client,
                 footer: self.footer,
                 file_name: self.file_name,
@@ -239,6 +263,37 @@ mod tests {
         let date = NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
         assert_eq!(es.date(date), "05/11/2026");
         assert_eq!(en.date(date), "11/05/2026");
+    }
+
+    #[test]
+    fn direction_texts_follow_the_language() {
+        use InvoiceDirection::{Issued, Received};
+        let es = Labels::of(Language::Es);
+        let en = Labels::of(Language::En);
+        assert_eq!(es.direction(Issued).recipient, "COBRADO A");
+        assert_eq!(es.direction(Received).recipient, "PAGADO A");
+        assert_eq!(en.direction(Issued).recipient, "COLLECTED FROM");
+        assert_eq!(en.direction(Received).recipient, "PAID TO");
+        assert_eq!(es.direction(Issued).paid, "COBRADA");
+        assert_eq!(es.direction(Received).paid, "PAGADA");
+        assert_eq!(en.direction(Issued).paid, "COLLECTED");
+        assert_eq!(en.direction(Received).paid, "PAID");
+        assert_eq!((es.voided, en.voided), ("ANULADA", "VOID"));
+        assert!(es.direction(Issued).reference_line.is_none());
+        assert_eq!(
+            fill(
+                es.direction(Received).reference_line.unwrap(),
+                &[("reference", "F-7781")]
+            ),
+            "REF. PROVEEDOR F-7781"
+        );
+        assert_eq!(
+            fill(
+                en.direction(Received).footer_referenced,
+                &[("number", "000012"), ("reference", "F-7781")]
+            ),
+            "Payment note 000012 · Supplier ref. F-7781 · Generated with Facturador"
+        );
     }
 
     #[test]

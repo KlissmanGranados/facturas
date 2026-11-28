@@ -88,6 +88,51 @@ impl Page {
         );
     }
 
+    /// Strokes the outline of a rectangle.
+    pub fn stroke_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        line: f32,
+        color: Color,
+    ) {
+        let Color(r, g, b) = color;
+        let _ = writeln!(
+            self.content,
+            "{} {} {} RG {} w {} {} {} {} re S",
+            num(r),
+            num(g),
+            num(b),
+            num(line),
+            num(x),
+            num(y),
+            num(width),
+            num(height)
+        );
+    }
+
+    /// Starts a block whose coordinates are rotated by `degrees` (counter
+    /// clockwise) around `center`; close it with `restore`.
+    pub fn rotate_around(&mut self, center: (f32, f32), degrees: f32) {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let _ = writeln!(
+            self.content,
+            "q {:.4} {:.4} {:.4} {:.4} {} {} cm",
+            cos,
+            sin,
+            -sin,
+            cos,
+            num(center.0),
+            num(center.1)
+        );
+    }
+
+    pub fn restore(&mut self) {
+        self.content.extend_from_slice(b"Q\n");
+    }
+
     pub fn line(&mut self, from: (f32, f32), to: (f32, f32), width: f32, color: Color) {
         let Color(r, g, b) = color;
         let _ = writeln!(

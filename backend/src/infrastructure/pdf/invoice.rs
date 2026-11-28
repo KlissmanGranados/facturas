@@ -2,7 +2,9 @@
 //! items table that continues on new pages, totals, notes and page footers.
 
 use crate::application::invoices::InvoiceDocument;
-use crate::domain::invoice::{Invoice, InvoiceDirection, InvoiceItem, InvoiceWithholding};
+use crate::domain::invoice::{
+    Invoice, InvoiceDirection, InvoiceItem, InvoiceStatus, InvoiceWithholding,
+};
 use crate::domain::withholding::{WithholdingBase, prefixed_name};
 
 use super::document::{Color, Page, PdfDocument};
@@ -27,6 +29,8 @@ const ACCENT: Color = Color::rgb(30, 58, 138);
 const RULE: Color = Color::rgb(226, 232, 240);
 const ZEBRA: Color = Color::rgb(248, 250, 252);
 const WHITE: Color = Color::rgb(255, 255, 255);
+const PAID_GREEN: Color = Color::rgb(21, 128, 61);
+const VOID_RED: Color = Color::rgb(248, 180, 180);
 
 const TITLE_SIZE: f32 = 26.0;
 const ISSUER_SIZE: f32 = 15.0;
@@ -53,6 +57,15 @@ const TOTALS_ROW: f32 = 18.0;
 const LONG_LABEL_GAP: f32 = 14.0;
 const TOTAL_BAND: f32 = 28.0;
 const SECTION_GAP: f32 = 22.0;
+const WATERMARK_SIZE: f32 = 84.0;
+const WATERMARK_ANGLE: f32 = 30.0;
+const WATERMARK_PADDING: f32 = 22.0;
+const WATERMARK_LINE: f32 = 5.0;
+const STAMP_BIG_SIZE: f32 = 20.0;
+const STAMP_PADDING: f32 = 7.0;
+const STAMP_MAX_WIDTH: f32 = 210.0;
+const STAMP_MIN_WIDTH: f32 = 100.0;
+const STAMP_GAP: f32 = 16.0;
 const ELLIPSIS: &str = "…";
 /// Fewer description lines than this are not worth splitting a row for.
 const MIN_SPLIT_LINES: usize = 3;
@@ -128,10 +141,39 @@ fn non_blank(values: impl IntoIterator<Item = String>) -> Vec<String> {
         .collect()
 }
 
+/// A rotated, bordered word across the middle of the page. It is drawn before
+/// anything else so the content paints over it and stays readable.
+fn draw_watermark(page: &mut Page, word: &str) {
+    let font = Font::Bold;
+    let width = font.width(word, WATERMARK_SIZE) + 2.0 * WATERMARK_PADDING;
+    let height = WATERMARK_SIZE + 2.0 * WATERMARK_PADDING;
+    page.rotate_around((PAGE_WIDTH / 2.0, PAGE_HEIGHT / 2.0), WATERMARK_ANGLE);
+    page.stroke_rect(
+        -width / 2.0,
+        -height / 2.0,
+        width,
+        height,
+        WATERMARK_LINE,
+        VOID_RED,
+    );
+    let text_width = font.width(word, WATERMARK_SIZE);
+    page.text(
+        -text_width / 2.0,
+        -WATERMARK_SIZE * BASELINE_RATIO / 2.0 - 4.0,
+        font,
+        WATERMARK_SIZE,
+        VOID_RED,
+        word,
+    );
+    page.restore();
+}
+
 /// Page cursor using top-down coordinates (points from the top edge).
 struct Writer {
     document: PdfDocument,
     top: f32,
+    /// Word drawn diagonally under the content of every page of a voided note.
+    watermark: Option<&'static str>,
 }
 
 impl Writer {
@@ -143,6 +185,9 @@ impl Writer {
 
     fn new_page(&mut self) {
         let page = self.document.add_page();
+        if let Some(word) = self.watermark {
+            draw_watermark(page, word);
+        }
         page.fill_rect(
             0.0,
             PAGE_HEIGHT - ACCENT_BAR,
@@ -197,6 +242,24 @@ impl Writer {
     fn rule(&mut self, from: f32, to: f32, top: f32, width: f32, color: Color) {
         let y = PAGE_HEIGHT - top;
         self.page().line((from, y), (to, y), width, color);
+    }
+}
+
+/// What the paid stamp says: the status word and, for notes reconciled with
+/// the bank, the date and reference of the movement.
+struct PaidStamp {
+    word: &'static str,
+    detail: Option<String>,
+}
+
+impl PaidStamp {
+    fn height(&self) -> f32 {
+        let detail = if self.detail.is_some() {
+            4.0 + SMALL_SIZE
+        } else {
+            0.0
+        };
+        2.0 * STAMP_PADDING + 4.0 + STAMP_BIG_SIZE + detail
     }
 }
 
@@ -276,15 +339,7 @@ impl InvoiceLayout<'_> {
         let top = self.writer.top;
 
         let mut left = top;
-        let party = match self.invoice().direction {
-            InvoiceDirection::Issued => self.account_party(),
-            InvoiceDirection::Received => Some(self.client_lines()),
-        };
-        if let Some(label) = texts.supplier {
-            self.writer
-                .text(MARGIN, left, Font::Bold, CAPTION_SIZE, MUTED, label);
-            left += CAPTION_SIZE + 8.0;
-        }
+        let party = self.account_party();
         match party {
             None => {
                 self.writer.text(
@@ -316,11 +371,6 @@ impl InvoiceLayout<'_> {
         self.writer
             .text_right(RIGHT, right, Font::Bold, TITLE_SIZE, ACCENT, texts.title);
         right += TITLE_SIZE + 6.0;
-        if self.invoice().direction == InvoiceDirection::Issued && !self.invoice().fiscal {
-            self.writer
-                .text_right(RIGHT, right, Font::Bold, 10.0, ACCENT, labels.non_fiscal);
-            right += 16.0;
-        }
         let number = self.invoice().invoice_number.trim().to_string();
         let number = if number.is_empty() {
             labels.no_number.to_string()
@@ -330,6 +380,19 @@ impl InvoiceLayout<'_> {
         self.writer
             .text_right(RIGHT, right, Font::Bold, 11.0, INK, &number);
         right += 18.0;
+        if self.invoice().direction == InvoiceDirection::Issued && !self.invoice().fiscal {
+            self.writer
+                .text_right(RIGHT, right, Font::Bold, 10.0, ACCENT, labels.non_fiscal);
+            right += 16.0;
+        }
+        if let (Some(template), Some(reference)) = (texts.reference_line, self.supplier_reference())
+        {
+            let line = fill(template, &[("reference", &reference)]);
+            let line = fit(&line, Font::Bold, 10.0, CONTENT_WIDTH - PARTY_WIDTH - 40.0);
+            self.writer
+                .text_right(RIGHT, right, Font::Bold, 10.0, ACCENT, &line);
+            right += 16.0;
+        }
         let date = self.labels.date(self.invoice().date);
         let date_width = Font::Bold.width(&date, BODY_SIZE);
         self.writer.text_right(
@@ -348,6 +411,16 @@ impl InvoiceLayout<'_> {
         let top = self.writer.top;
         self.writer.rule(MARGIN, RIGHT, top, 1.0, RULE);
         self.writer.top += SECTION_GAP;
+    }
+
+    /// The supplier's own number of a payment note, when it has one.
+    fn supplier_reference(&self) -> Option<String> {
+        self.invoice()
+            .supplier_reference
+            .as_deref()
+            .map(str::trim)
+            .filter(|reference| !reference.is_empty())
+            .map(str::to_string)
     }
 
     /// The account's own details; `None` while the issuer is not configured.
@@ -460,12 +533,7 @@ impl InvoiceLayout<'_> {
             texts.recipient,
         );
         left += CAPTION_SIZE + 8.0;
-        let (name, details) = match self.invoice().direction {
-            InvoiceDirection::Issued => self.client_lines(),
-            InvoiceDirection::Received => self
-                .account_party()
-                .unwrap_or_else(|| (labels.issuer_missing.to_string(), Vec::new())),
-        };
+        let (name, details) = self.client_lines();
         for line in wrap(&name, Font::Bold, 11.0, PARTY_WIDTH) {
             self.writer.text(MARGIN, left, Font::Bold, 11.0, INK, &line);
             left += 15.0;
@@ -684,20 +752,6 @@ impl InvoiceLayout<'_> {
                 bold_rows.push((label, format!("-{}", self.money(amount))));
             }
         }
-        let withheld_by = has_withholdings.then(|| self.withheld_by());
-        let converts = invoice.needs_exchange_rate();
-        let height = (rows.len() + bold_rows.len() + usize::from(has_withholdings)) as f32
-            * TOTALS_ROW
-            + TOTAL_BAND
-            + if converts {
-                TOTALS_ROW + SMALL_LINE + 6.0
-            } else {
-                0.0
-            };
-        if !self.writer.fits(height) {
-            self.writer.new_page();
-        }
-
         // Long withholding labels widen the whole block to the left, so every
         // label keeps the same left edge instead of jutting out on its own.
         let bold_font = |index: usize| {
@@ -720,6 +774,34 @@ impl InvoiceLayout<'_> {
             .clamp(MARGIN, TOTALS_X);
         let block_width = RIGHT - block_x;
         let label_x = block_x + CELL_PADDING;
+        let withheld_by = has_withholdings.then(|| self.withheld_by());
+        let stamp = self.paid_stamp();
+        let stamp_height = stamp.as_ref().map_or(0.0, PaidStamp::height);
+        let beside = stamp.is_some() && block_x - MARGIN - STAMP_GAP >= STAMP_MIN_WIDTH;
+        let converts = invoice.needs_exchange_rate();
+        let mut height = (rows.len() + bold_rows.len() + usize::from(has_withholdings)) as f32
+            * TOTALS_ROW
+            + TOTAL_BAND
+            + if converts {
+                TOTALS_ROW + SMALL_LINE + 6.0
+            } else {
+                0.0
+            };
+        // The stamp lives in the empty space left of the totals; when long
+        // labels leave no room it takes its own row below them instead.
+        if beside {
+            height = height.max(stamp_height + 4.0);
+        } else if stamp.is_some() {
+            height += stamp_height + 8.0;
+        }
+        if !self.writer.fits(height) {
+            self.writer.new_page();
+        }
+        if let (Some(stamp), true) = (&stamp, beside) {
+            let top = self.writer.top + 4.0;
+            self.draw_stamp(stamp, MARGIN, block_x - STAMP_GAP, top);
+        }
+
         for (label, value) in rows {
             let top = self.writer.top + 4.0;
             let label = fit(&label, Font::Regular, BODY_SIZE, block_width - 110.0);
@@ -803,7 +885,79 @@ impl InvoiceLayout<'_> {
                 .text_right(AMOUNT_RIGHT, top, Font::Regular, SMALL_SIZE, MUTED, &rate);
             self.writer.top += SMALL_LINE;
         }
+        if let (Some(stamp), false) = (&stamp, beside) {
+            let top = self.writer.top + 8.0;
+            self.draw_stamp(stamp, MARGIN, RIGHT, top);
+            self.writer.top += stamp_height + 8.0;
+        }
         self.writer.top += SECTION_GAP;
+    }
+
+    /// The stamp of a paid note, `None` for any other status.
+    fn paid_stamp(&self) -> Option<PaidStamp> {
+        if self.invoice().status != InvoiceStatus::Paid {
+            return None;
+        }
+        let detail = self.document.view.payment.as_ref().map(|payment| {
+            let date = self.labels.date(payment.date);
+            match payment
+                .reference
+                .as_deref()
+                .map(str::trim)
+                .filter(|reference| !reference.is_empty())
+            {
+                Some(reference) => format!(
+                    "{date} · {}",
+                    fill(self.labels.payment_reference, &[("reference", reference)])
+                ),
+                None => date,
+            }
+        });
+        Some(PaidStamp {
+            word: self.texts().paid,
+            detail,
+        })
+    }
+
+    /// Draws the stamp centered in the free span `from..to`, its box starting
+    /// `top` points below the page top.
+    fn draw_stamp(&mut self, stamp: &PaidStamp, from: f32, to: f32, top: f32) {
+        let room = (to - from).min(STAMP_MAX_WIDTH);
+        let inner = room - 2.0 * STAMP_PADDING;
+        let word = fit(stamp.word, Font::Bold, STAMP_BIG_SIZE, inner);
+        let detail = stamp
+            .detail
+            .as_deref()
+            .map(|detail| fit(detail, Font::Bold, SMALL_SIZE, inner));
+        let content = detail
+            .iter()
+            .map(|detail| Font::Bold.width(detail, SMALL_SIZE))
+            .fold(Font::Bold.width(&word, STAMP_BIG_SIZE), f32::max);
+        let width = (content + 2.0 * STAMP_PADDING + 8.0).min(room);
+        let height = stamp.height();
+        let left = from + ((to - from) - width) / 2.0;
+        let page_top = PAGE_HEIGHT - top - height;
+        let page = self.writer.page();
+        page.stroke_rect(left, page_top, width, height, 2.0, PAID_GREEN);
+        page.stroke_rect(
+            left + 3.5,
+            page_top + 3.5,
+            width - 7.0,
+            height - 7.0,
+            0.75,
+            PAID_GREEN,
+        );
+        let center = left + width / 2.0;
+        let mut line_top = top + STAMP_PADDING + 2.0;
+        let x = center - Font::Bold.width(&word, STAMP_BIG_SIZE) / 2.0;
+        self.writer
+            .text(x, line_top, Font::Bold, STAMP_BIG_SIZE, PAID_GREEN, &word);
+        line_top += STAMP_BIG_SIZE + 4.0;
+        if let Some(detail) = detail {
+            let x = center - Font::Bold.width(&detail, SMALL_SIZE) / 2.0;
+            self.writer
+                .text(x, line_top, Font::Bold, SMALL_SIZE, PAID_GREEN, &detail);
+        }
     }
 
     fn notes(&mut self) {
@@ -837,10 +991,14 @@ impl InvoiceLayout<'_> {
 
     fn footers(&mut self) {
         let number = self.invoice().invoice_number.trim().to_string();
-        let footer = if number.is_empty() {
-            self.labels.footer_unnumbered.to_string()
-        } else {
-            fill(self.texts().footer, &[("number", &number)])
+        let texts = self.texts();
+        let footer = match (number.is_empty(), self.supplier_reference()) {
+            (true, _) => self.labels.footer_unnumbered.to_string(),
+            (false, Some(reference)) if texts.reference_line.is_some() => fill(
+                texts.footer_referenced,
+                &[("number", &number), ("reference", &reference)],
+            ),
+            (false, _) => fill(texts.footer, &[("number", &number)]),
         };
         let pages = self.writer.document.pages_mut().len();
         for index in 0..pages {
@@ -903,6 +1061,8 @@ pub fn render(document: &InvoiceDocument) -> Vec<u8> {
         writer: Writer {
             document: PdfDocument::new(PAGE_WIDTH, PAGE_HEIGHT, title.trim()),
             top: CONTENT_TOP,
+            watermark: (document.view.invoice.status == InvoiceStatus::Voided)
+                .then_some(labels.voided),
         },
     };
     layout.writer.new_page();
@@ -1021,7 +1181,7 @@ mod tests {
             "(N.º 000123)",
             "(20/11/2026)",
             "(Mi Empresa, C.A.)",
-            "(FACTURAR A)",
+            "(COBRADO A)",
             "(Acme, C.A.)",
             "(RIF J-12345678-9)",
             "(Av. Principal, Caracas)",
@@ -1447,34 +1607,58 @@ mod tests {
         document
     }
 
+    fn with_reference(mut document: InvoiceDocument) -> InvoiceDocument {
+        document.view.invoice.supplier_reference = Some("F-7781".into());
+        document
+    }
+
     #[test]
-    fn received_invoices_are_titled_and_labelled_as_from_a_supplier() {
-        let es = text(&render(&received(Language::Es)));
+    fn received_invoices_are_titled_and_labelled_as_paid_to_a_supplier() {
+        let es = text(&render(&with_reference(received(Language::Es))));
         for expected in [
             "(Nota de pago)",
-            "(PROVEEDOR)",
-            "(FACTURADO A)",
+            "(PAGADO A)",
             "(Acme, C.A.)",
             "(Mi Empresa, C.A.)",
-            "(Nota de pago F-77 · Generado con Facturador)",
+            "(N.º F-77)",
+            "(REF. PROVEEDOR F-7781)",
+            "(Nota de pago F-77 · Ref. proveedor F-7781 · Generado con Facturador)",
         ] {
             assert!(es.contains(expected), "missing {expected}");
         }
-        for unexpected in ["(Nota de cobro)", "(FACTURAR A)", "(Nota de cobro F-77"] {
+        for unexpected in [
+            "(Nota de cobro)",
+            "(FACTURAR A)",
+            "(FACTURADO A)",
+            "(PROVEEDOR)",
+            "(COBRADO A)",
+        ] {
             assert!(!es.contains(unexpected), "unexpected {unexpected}");
         }
-        let en = text(&render(&received(Language::En)));
+        let en = text(&render(&with_reference(received(Language::En))));
         for expected in [
             "(Payment note)",
-            "(SUPPLIER)",
-            "(BILLED TO)",
-            "(Payment note F-77 · Generated with Facturador)",
+            "(PAID TO)",
+            "(SUPPLIER REF. F-7781)",
+            "(Payment note F-77 · Supplier ref. F-7781 · Generated with Facturador)",
         ] {
             assert!(en.contains(expected), "missing {expected}");
         }
-        for unexpected in ["(Collection note)", "(BILL TO)"] {
+        for unexpected in [
+            "(Collection note)",
+            "(BILL TO)",
+            "(BILLED TO)",
+            "(SUPPLIER)",
+        ] {
             assert!(!en.contains(unexpected), "unexpected {unexpected}");
         }
+    }
+
+    #[test]
+    fn received_invoices_without_a_reference_keep_the_plain_footer() {
+        let es = text(&render(&received(Language::Es)));
+        assert!(es.contains("(Nota de pago F-77 · Generado con Facturador)"));
+        assert!(!es.contains("REF. PROVEEDOR"));
     }
 
     fn first_at(content: &str, needle: &str) -> usize {
@@ -1484,21 +1668,175 @@ mod tests {
     }
 
     #[test]
-    fn received_invoices_put_the_supplier_first_and_bill_the_account() {
-        for (locale, supplier, billed) in [
-            (Language::Es, "(PROVEEDOR)", "(FACTURADO A)"),
-            (Language::En, "(SUPPLIER)", "(BILLED TO)"),
-        ] {
+    fn received_invoices_put_the_account_in_the_header_and_the_supplier_under_paid_to() {
+        for (locale, paid_to) in [(Language::Es, "(PAGADO A)"), (Language::En, "(PAID TO)")] {
             let content = text(&render(&received(locale)));
-            let supplier_label = first_at(&content, supplier);
-            let billed_label = first_at(&content, billed);
-            let supplier_name = first_at(&content, "(Acme, C.A.)");
             let account_name = first_at(&content, "(Mi Empresa, C.A.)");
-            assert!(supplier_label < supplier_name && supplier_name < billed_label);
-            assert!(billed_label < account_name);
+            let paid_label = first_at(&content, paid_to);
+            let supplier_name = first_at(&content, "(Acme, C.A.)");
+            assert!(account_name < paid_label && paid_label < supplier_name);
             assert!(content.contains("(RIF J-12345678-9)"));
             assert!(content.contains("(J-98765432-1)"));
         }
+    }
+
+    #[test]
+    fn the_reference_line_sits_right_below_the_number() {
+        let content = text(&render(&with_reference(received(Language::Es))));
+        let number = first_at(&content, "(N.º F-77)");
+        let reference = first_at(&content, "(REF. PROVEEDOR F-7781)");
+        let date = first_at(&content, "(Fecha de emisión)");
+        assert!(number < reference && reference < date);
+    }
+
+    #[test]
+    fn non_fiscal_mark_sits_below_the_number() {
+        let mut document = sample(1, Language::Es);
+        document.view.invoice.fiscal = false;
+        document.view.invoice.invoice_number = "NF-000001".into();
+        let content = text(&render(&document));
+        assert!(first_at(&content, "(N.º NF-000001)") < first_at(&content, "(NO FISCAL)"));
+    }
+
+    #[test]
+    fn counterparty_labels_follow_the_direction_and_language() {
+        for (locale, issued, received_label) in [
+            (Language::Es, "(COBRADO A)", "(PAGADO A)"),
+            (Language::En, "(COLLECTED FROM)", "(PAID TO)"),
+        ] {
+            let content = text(&render(&sample(1, locale)));
+            assert!(content.contains(issued));
+            assert!(!content.contains(received_label));
+            let content = text(&render(&received(locale)));
+            assert!(content.contains(received_label));
+            assert!(!content.contains(issued));
+        }
+    }
+
+    fn with_status(mut document: InvoiceDocument, status: InvoiceStatus) -> InvoiceDocument {
+        document.view.invoice.status = status;
+        document
+    }
+
+    fn paid_with_payment(
+        mut document: InvoiceDocument,
+        reference: Option<&str>,
+    ) -> InvoiceDocument {
+        document.view.invoice.status = InvoiceStatus::Paid;
+        document.view.payment = Some(crate::domain::invoice::InvoicePayment {
+            date: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
+            reference: reference.map(str::to_string),
+        });
+        document
+    }
+
+    #[test]
+    fn the_paid_stamp_names_the_direction_and_only_shows_when_paid() {
+        for (document, word) in [
+            (sample(1, Language::Es), "(COBRADA)"),
+            (sample(1, Language::En), "(COLLECTED)"),
+            (received(Language::Es), "(PAGADA)"),
+            (received(Language::En), "(PAID)"),
+        ] {
+            let pending = text(&render(&document));
+            assert!(!pending.contains(word), "pending shows {word}");
+            assert!(!pending.contains("(ANULADA)") && !pending.contains("(VOID)"));
+            let paid = text(&render(&with_status(document.clone(), InvoiceStatus::Paid)));
+            assert!(paid.contains(word), "paid misses {word}");
+            assert!(!paid.contains("(ANULADA)") && !paid.contains("(VOID)"));
+            let voided = text(&render(&with_status(document, InvoiceStatus::Voided)));
+            assert!(!voided.contains(word), "voided shows {word}");
+        }
+    }
+
+    #[test]
+    fn the_paid_stamp_adds_the_bank_movement_when_linked() {
+        let es = text(&render(&paid_with_payment(
+            sample(1, Language::Es),
+            Some("001234567890"),
+        )));
+        assert!(es.contains("(20/11/2026 · Ref. 001234567890)"));
+        let en = text(&render(&paid_with_payment(
+            received(Language::En),
+            Some("001234567890"),
+        )));
+        assert!(en.contains("(11/20/2026 · Ref. 001234567890)"));
+        let no_reference = text(&render(&paid_with_payment(sample(1, Language::Es), None)));
+        assert!(no_reference.contains("(20/11/2026)") && !no_reference.contains("Ref. 0"));
+        let unlinked = text(&render(&with_status(
+            sample(1, Language::Es),
+            InvoiceStatus::Paid,
+        )));
+        assert!(unlinked.contains("(COBRADA)") && !unlinked.contains("(20/11/2026 ·"));
+    }
+
+    /// Baseline of the first text drawn with `needle`, in PDF coordinates.
+    fn baseline_of(content: &str, needle: &str) -> f32 {
+        let at = first_at(content, needle);
+        let before = &content[..at];
+        let td = before.rfind(" Td").expect("text position");
+        let mut numbers = before[..td].split_whitespace().rev();
+        numbers.next().unwrap().parse().unwrap()
+    }
+
+    #[test]
+    fn the_paid_stamp_sits_left_of_the_totals_without_touching_them() {
+        let document = with_status(sample(1, Language::Es), InvoiceStatus::Paid);
+        let content = text(&render(&document));
+        let stamp_x = x_of(&content, "COBRADA");
+        let totals_x = x_of(&content, "Subtotal");
+        assert!(stamp_x < totals_x, "stamp {stamp_x} totals {totals_x}");
+        let stamp_width = Font::Bold.width("COBRADA", 20.0);
+        assert!(stamp_x + stamp_width < totals_x);
+        let stamp_y = baseline_of(&content, "(COBRADA)");
+        let subtotal_y = baseline_of(&content, "(Subtotal)");
+        let total_y = baseline_of(&content, "(TOTAL VES)");
+        assert!(stamp_y <= subtotal_y + 1.0 && stamp_y >= total_y - 40.0);
+    }
+
+    #[test]
+    fn the_voided_watermark_is_drawn_first_on_every_page_and_rotated() {
+        for (document, word) in [
+            (sample(60, Language::Es), "(ANULADA)"),
+            (sample(60, Language::En), "(VOID)"),
+            (received(Language::Es), "(ANULADA)"),
+        ] {
+            let pending = text(&render(&document));
+            assert!(!pending.contains(word));
+            let content = text(&render(&with_status(document, InvoiceStatus::Voided)));
+            let pages = content.matches("/Type /Page ").count();
+            assert_eq!(
+                content.matches(word).count(),
+                pages.max(1),
+                "{word} per page"
+            );
+            let first_text = &content[first_at(&content, "BT")..];
+            let first_text = first_text.split(" Tj").next().unwrap();
+            assert!(first_text.ends_with(word), "first text is {first_text}");
+            assert!(content.contains(" cm"), "watermark is rotated");
+        }
+    }
+
+    #[test]
+    fn pending_notes_carry_no_status_mark() {
+        let content = text(&render(&sample(1, Language::Es)));
+        for unexpected in ["COBRADA", "ANULADA", " cm"] {
+            assert!(!content.contains(unexpected), "unexpected {unexpected}");
+        }
+    }
+
+    #[test]
+    fn issued_fiscal_pending_notes_render_as_before_but_for_the_label() {
+        let content = text(&render(&sample(1, Language::Es)));
+        for expected in [
+            "(Nota de cobro)",
+            "(COBRADO A)",
+            "(N.º 000123)",
+            "(Nota de cobro 000123 · Generado con Facturador)",
+        ] {
+            assert!(content.contains(expected), "missing {expected}");
+        }
+        assert!(!content.contains("NO FISCAL") && !content.contains("REF. PROVEEDOR"));
     }
 
     #[test]
@@ -1514,7 +1852,7 @@ mod tests {
     #[test]
     fn issued_invoices_keep_their_labels() {
         let content = text(&render(&sample(1, Language::Es)));
-        assert!(content.contains("(Nota de cobro)") && content.contains("(FACTURAR A)"));
+        assert!(content.contains("(Nota de cobro)") && content.contains("(COBRADO A)"));
         assert!(!content.contains("PROVEEDOR") && !content.contains("Nota de pago"));
     }
 
