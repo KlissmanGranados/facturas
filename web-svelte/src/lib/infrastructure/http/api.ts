@@ -329,8 +329,9 @@ export class HttpApi implements Api {
 		return dto.toInvoice(await this.get<dto.InvoiceDto>(routes.accountItem(accountId, routes.INVOICES, invoiceId)));
 	}
 
-	async nextInvoiceNumber(accountId: number): Promise<string> {
-		return (await this.get<{ invoice_number: string }>(routes.invoiceAction(accountId, '/next-number'))).invoice_number;
+	async nextInvoiceNumber(accountId: number, fiscal = true): Promise<string> {
+		const query = { fiscal: String(fiscal) };
+		return (await this.get<{ invoice_number: string }>(routes.invoiceAction(accountId, '/next-number'), query)).invoice_number;
 	}
 
 	/** Never throws: any failure (network, HTTP, bad body) means "no suggestion". */

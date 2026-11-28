@@ -121,6 +121,11 @@ export function withholdingAgent(
 	return { name, document };
 }
 
+/** Only payment notes carry a number typed by the user; collection notes get theirs from the server. */
+export function numberEditable(invoice: Invoice): boolean {
+	return invoice.direction === 'received';
+}
+
 /** A received invoice needs the number its supplier gave it; issued ones keep the server's rule. */
 export function numberMissing(invoice: Invoice): boolean {
 	return invoice.direction === 'received' && invoice.invoiceNumber.trim() === '';

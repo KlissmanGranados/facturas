@@ -14,6 +14,7 @@ import {
 	suggestionShown,
 	locationLine,
 	nextLine,
+	numberEditable,
 	numberMissing,
 	sheetParties,
 	withholdingAgent,
@@ -191,6 +192,12 @@ describe('draftInvoice (new invoice by direction)', () => {
 	it('received: the number starts empty even when a suggestion exists', () => {
 		const draft = draftInvoice('received', settings, taxes, '000008');
 		expect(draft).toMatchObject({ direction: 'received', invoiceNumber: '', status: 'PENDIENTE' });
+	});
+
+	it('lets the user type the number only on payment notes, never on collection notes', () => {
+		expect(numberEditable(invoice({ direction: 'received' }))).toBe(true);
+		expect(numberEditable(invoice({ direction: 'issued' }))).toBe(false);
+		expect(numberEditable(invoice({ direction: 'issued', fiscal: false }))).toBe(false);
 	});
 
 	it('requires a typed number only for received invoices', () => {

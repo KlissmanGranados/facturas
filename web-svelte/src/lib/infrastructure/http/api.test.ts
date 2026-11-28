@@ -211,6 +211,24 @@ describe('HttpApi', () => {
 			expect((await plain.api.getExport(2, 1)).direction).toBe('issued');
 		});
 
+		it('asks the preview of the fiscal or non-fiscal sequence', async () => {
+			const { calls, api } = fakeServer(200, { invoice_number: 'NF-000001' });
+			expect(await api.nextInvoiceNumber(2, false)).toBe('NF-000001');
+			await api.nextInvoiceNumber(2, true);
+			expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/2/invoices/next-number?fiscal=false');
+			expect(calls[1].url).toBe('http://h:8080/api/v1/accounts/2/invoices/next-number?fiscal=true');
+		});
+
+		it('reads fiscal (missing means fiscal) and sends it without a number for issued notes', async () => {
+			const plain = fakeServer(200, wire);
+			expect((await plain.api.getInvoice(2, 1)).fiscal).toBe(true);
+			const nonFiscal = fakeServer(200, { ...wire, fiscal: false });
+			expect((await nonFiscal.api.getInvoice(2, 1)).fiscal).toBe(false);
+			await nonFiscal.api.createInvoice(2, { ...newInvoice(), invoiceNumber: '000042', fiscal: false });
+			expect(nonFiscal.calls[1].body).toMatchObject({ direction: 'issued', fiscal: false });
+			expect(nonFiscal.calls[1].body).not.toHaveProperty('invoice_number');
+		});
+
 		it('writes the direction of a new invoice', async () => {
 			const { calls, api } = fakeServer(200, { ...wire, direction: 'received' });
 			await api.createInvoice(2, { ...newInvoice('received'), invoiceNumber: 'F-9' });

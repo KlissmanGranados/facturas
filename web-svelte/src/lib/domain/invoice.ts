@@ -49,7 +49,10 @@ export interface Invoice {
 	id: number | null;
 	/** Immutable once saved; the counterparty (`clientId`) is the supplier when received. */
 	direction: InvoiceDirection;
+	/** Assigned by the server for issued notes (read-only in the UI); typed by the user for received ones. */
 	invoiceNumber: string;
+	/** Issued only: fiscal notes and non-fiscal ones (`NF-` prefix) have separate number sequences; fixed once saved. */
+	fiscal: boolean;
 	date: string;
 	clientId: number;
 	notes: string;
@@ -123,6 +126,7 @@ export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTI
 		id: null,
 		direction,
 		invoiceNumber: '',
+		fiscal: true,
 		date: isoDate(new Date()),
 		clientId: 0,
 		notes: '',

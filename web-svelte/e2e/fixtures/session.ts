@@ -70,7 +70,7 @@ function resolve(path: string, params: URLSearchParams): unknown {
 			if (id && sub === 'bank-links') return { currency_code: 'VES', links: [], applied: 0, applied_cents: 0 };
 			if (id && sub === 'attachments') return Number(id) === 1 ? [data.ATTACHMENT] : [];
 			if (id) return data.INVOICES.find((invoice) => invoice.id === Number(id)) ?? null;
-			if (sub === 'next-number') return { invoice_number: 'F-000009' };
+			if (sub === 'next-number') return { invoice_number: params.get('fiscal') === 'false' ? 'NF-000002' : 'F-000009' };
 			const direction = params.get('direction') ?? 'issued';
 			return data.INVOICES.filter((invoice) => invoice.direction === direction);
 		}

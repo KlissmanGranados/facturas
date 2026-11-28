@@ -154,8 +154,8 @@ export interface InvoicePort {
 	/** `direction` defaults to issued, like the server. */
 	searchInvoices(accountId: number, filter: InvoiceFilter, direction?: InvoiceDirection): Promise<Invoice[]>;
 	getInvoice(accountId: number, invoiceId: number): Promise<Invoice>;
-	/** Issued invoices only: received numbers are typed by the user. */
-	nextInvoiceNumber(accountId: number): Promise<string>;
+	/** Read-only preview of the next number of an issued note's sequence; received numbers are typed by the user. */
+	nextInvoiceNumber(accountId: number, fiscal?: boolean): Promise<string>;
 	createInvoice(accountId: number, invoice: Invoice): Promise<Invoice>;
 	updateInvoice(accountId: number, invoice: Invoice): Promise<Invoice>;
 	deleteInvoice(accountId: number, invoiceId: number): Promise<void>;

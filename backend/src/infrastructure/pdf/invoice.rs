@@ -316,6 +316,11 @@ impl InvoiceLayout<'_> {
         self.writer
             .text_right(RIGHT, right, Font::Bold, TITLE_SIZE, ACCENT, texts.title);
         right += TITLE_SIZE + 6.0;
+        if self.invoice().direction == InvoiceDirection::Issued && !self.invoice().fiscal {
+            self.writer
+                .text_right(RIGHT, right, Font::Bold, 10.0, ACCENT, labels.non_fiscal);
+            right += 16.0;
+        }
         let number = self.invoice().invoice_number.trim().to_string();
         let number = if number.is_empty() {
             labels.no_number.to_string()
@@ -986,6 +991,21 @@ mod tests {
 
     fn text(pdf: &[u8]) -> String {
         pdf.iter().map(|byte| char::from(*byte)).collect()
+    }
+
+    #[test]
+    fn non_fiscal_collection_notes_carry_the_mark_and_fiscal_ones_do_not() {
+        for (locale, mark) in [
+            (Language::Es, "(NO FISCAL)"),
+            (Language::En, "(NON-FISCAL)"),
+        ] {
+            let fiscal = sample(1, locale);
+            assert!(!text(&render(&fiscal)).contains(mark));
+            let mut non_fiscal = sample(1, locale);
+            non_fiscal.view.invoice.fiscal = false;
+            non_fiscal.view.invoice.invoice_number = "NF-000001".into();
+            assert!(text(&render(&non_fiscal)).contains(mark), "missing {mark}");
+        }
     }
 
     #[test]

@@ -29,6 +29,9 @@
 	<Modal title={t(invoice.direction === 'received' ? 'editor.title_edit_received' : 'editor.title_edit', { number: invoice.invoiceNumber })} width={820} onclose={close}>
 		{#snippet header()}
 			<InvoiceStatusBadge status={invoice.status} direction={invoice.direction} />
+			{#if invoice.direction === 'issued' && !invoice.fiscal}
+				<span class="badge" title={t('invoice.non_fiscal_title')} data-testid="invoice-non-fiscal-badge">{t('invoice.non_fiscal')}</span>
+			{/if}
 			{#if invoice.recurringInvoiceId !== null}
 				<span class="badge" title={t('recurring.badge_title')} data-testid="invoice-recurring-badge">{t('recurring.badge')}</span>
 			{/if}

@@ -241,7 +241,9 @@ export class AppStore {
 	receivedInvoices = $state<Invoice[]>([]);
 	taxes = $state<Tax[]>([]);
 	withholdings = $state<Withholding[]>([]);
+	/** Previews of the next fiscal / non-fiscal collection-note number; the server assigns the final one. */
 	nextNumber = $state('');
+	nextNonFiscalNumber = $state('');
 
 	/** The direction the history list (filters, results, selection, exports) is showing. */
 	listDirection = $state<InvoiceDirection>(DEFAULT_INVOICE_DIRECTION);
@@ -640,6 +642,7 @@ export class AppStore {
 		this.taxes = [];
 		this.withholdings = [];
 		this.nextNumber = '';
+		this.nextNonFiscalNumber = '';
 		this.invoiceFilter = emptyFilter();
 		this.invoiceResults = [];
 		this.invoicePage = 0;
@@ -698,13 +701,14 @@ export class AppStore {
 		const account = this.account;
 		if (!account) return;
 		try {
-			const [clients, invoices, received, taxes, withholdings, next] = await Promise.all([
+			const [clients, invoices, received, taxes, withholdings, next, nextNonFiscal] = await Promise.all([
 				this.clientService.all(account),
 				this.invoiceService.all(account, 'issued'),
 				this.invoiceService.all(account, 'received'),
 				this.taxService.all(account),
 				this.withholdingService.all(account),
-				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account) : Promise.resolve('')
+				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account, true) : Promise.resolve(''),
+				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account, false) : Promise.resolve('')
 			]);
 			if (this.account !== account) return;
 			this.clients = clients;
@@ -713,6 +717,7 @@ export class AppStore {
 			this.taxes = taxes;
 			this.withholdings = withholdings;
 			this.nextNumber = next;
+			this.nextNonFiscalNumber = nextNonFiscal;
 		} catch (error) {
 			this.report(error);
 			return;

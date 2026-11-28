@@ -62,10 +62,13 @@ export const WITHHOLDINGS = [
 
 export const INVOICES = Array.from({ length: 8 }, (_, index) => {
 	const received = index >= 4;
+	const nonFiscal = index === 2;
 	return {
 		id: index + 1,
 		direction: received ? 'received' : 'issued',
-		invoice_number: `${received ? 'R' : 'F'}-00000${index + 1}`,
+		// The third invoice is a non-fiscal collection note, numbered in its own NF- sequence.
+		invoice_number: nonFiscal ? 'NF-000001' : `${received ? 'R' : 'F'}-00000${index + 1}`,
+		fiscal: !nonFiscal,
 		date: `2026-0${(index % 9) + 1}-1${index}`,
 		client_id: index + 1,
 		notes: 'Pago a 30 días. Favor depositar en la cuenta indicada y enviar el comprobante por correo electrónico.',

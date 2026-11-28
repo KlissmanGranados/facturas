@@ -78,6 +78,9 @@
 {#snippet statusCell(invoice: Invoice)}
 	<div class="row status">
 		<InvoiceStatusBadge status={invoice.status} {direction} />
+		{#if invoice.direction === 'issued' && !invoice.fiscal}
+			<span class="badge" title={t('invoice.non_fiscal_title')} data-testid="invoice-non-fiscal-badge">{t('invoice.non_fiscal')}</span>
+		{/if}
 		{#if isUnsent(invoice)}
 			<span class="badge" data-testid="invoice-unsent-badge">{t('invoice_email.unsent')}</span>
 		{/if}
@@ -174,7 +177,7 @@
 	}
 
 	.status {
-		flex-wrap: nowrap;
+		flex-wrap: wrap;
 	}
 
 	.actions {
@@ -200,6 +203,7 @@
 
 	@media (max-width: 639px) {
 		.status {
+			flex-wrap: nowrap;
 			justify-content: flex-end;
 		}
 

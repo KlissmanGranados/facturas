@@ -3,12 +3,12 @@
 	import { RATE_AGE_TICK_MS, displayLocalTimestamp, formatRateAge, needsExchangeRate } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
-	import Icon from '#lib/ui/components/Icon.svelte';
 	import { currencyName } from '#lib/ui/labels';
 	import AmountInput from './AmountInput.svelte';
 	import { currencyOptions, exchangeRateFor, sameCurrency, suggestionShown } from './rules';
 
-	const NUMBER_HINT = '000001';
+	let previewRequest = 0;
+
 	const MAX_RATE = 1_000_000_000;
 
 	const store = app();
@@ -16,8 +16,6 @@
 	const invoice = $derived(editor.invoice);
 	const options = $derived(currencyOptions(invoice, store.settings, currencyName));
 	const received = $derived(invoice.direction === 'received');
-	/** Received numbers are typed by the user: nothing is suggested. */
-	const canReset = $derived(!received && !editor.isEditing && invoice.invoiceNumber !== editor.suggestedNumber);
 
 	type Lookup =
 		| { state: 'loading' }
@@ -48,6 +46,26 @@
 		const timer = setInterval(() => (now = performance.now()), RATE_AGE_TICK_MS);
 		return () => clearInterval(timer);
 	});
+
+	/**
+	 * Switches the sequence of a new collection note and shows that sequence's next
+	 * number as a preview (the server assigns the final one on save).
+	 */
+	async function pickFiscal(fiscal: boolean) {
+		const target = editor;
+		if (target.isEditing || target.invoice.fiscal === fiscal) return;
+		const mine = ++previewRequest;
+		target.invoice.fiscal = fiscal;
+		target.invoice.invoiceNumber = fiscal ? store.nextNumber : store.nextNonFiscalNumber;
+		const account = store.account;
+		if (!account) return;
+		try {
+			const next = await store.invoiceService.nextInvoiceNumber(account, fiscal);
+			if (store.editor === target && previewRequest === mine) target.invoice.invoiceNumber = next;
+		} catch {
+			// The preview is informational: keep the last known one.
+		}
+	}
 
 	/**
 	 * A new currency takes rate 1 when it is the reference one; otherwise the rate is
@@ -95,30 +113,35 @@
 	<h2 class="section-title">{t('editor.details')}</h2>
 	<div class="fields">
 		<div class="field">
-			<label class="field-label" for="editor-number">{t('field.invoice_number')}<span class="required" aria-hidden="true">*</span></label>
-			<div class="row number">
+			<label class="field-label" for="editor-number">{t('field.invoice_number')}{#if received}<span class="required" aria-hidden="true">*</span>{/if}</label>
+			{#if received}
 				<input
 					id="editor-number"
 					class="input"
 					bind:value={invoice.invoiceNumber}
-					placeholder={received ? '' : NUMBER_HINT}
-					title={received ? t('editor.number_supplier_hint') : undefined}
+					title={t('editor.number_supplier_hint')}
 					required
 				/>
-				{#if !received}
-					<button
-						type="button"
-						class="btn btn-icon reset"
-						disabled={!canReset}
-						title={t('editor.use_suggested', { number: editor.suggestedNumber })}
-						aria-label={t('editor.use_suggested', { number: editor.suggestedNumber })}
-						onclick={() => (invoice.invoiceNumber = editor.suggestedNumber)}
-					>
-						<Icon name="reset" />
-					</button>
+			{:else}
+				<input id="editor-number" class="input" value={invoice.invoiceNumber} readonly aria-readonly="true" />
+				{#if !editor.isEditing}
+					<p class="hint muted" data-testid="editor-number-hint">{t('editor.number_assigned_hint')}</p>
+				{/if}
+			{/if}
+		</div>
+		{#if !received}
+			<div class="field">
+				<label class="field-label" for="editor-fiscal">{t('editor.fiscal_label')}</label>
+				{#if editor.isEditing}
+					<input id="editor-fiscal" class="input" value={invoice.fiscal ? t('editor.fiscal_option') : t('editor.non_fiscal_option')} readonly aria-readonly="true" title={t('editor.fiscal_fixed_hint')} />
+				{:else}
+					<select id="editor-fiscal" class="select" value={invoice.fiscal ? 'fiscal' : 'non-fiscal'} onchange={(event) => void pickFiscal(event.currentTarget.value === 'fiscal')}>
+						<option value="fiscal">{t('editor.fiscal_option')}</option>
+						<option value="non-fiscal">{t('editor.non_fiscal_option')}</option>
+					</select>
 				{/if}
 			</div>
-		</div>
+		{/if}
 		<div class="field">
 			<label class="field-label" for="editor-date">{t('sheet.issue_date')}<span class="required" aria-hidden="true">*</span></label>
 			<DateField id="editor-date" bind:value={invoice.date} required />
@@ -185,21 +208,6 @@
 
 	.currency {
 		grid-column: 1 / -1;
-	}
-
-	.number {
-		flex-wrap: nowrap;
-		gap: 4px;
-		min-width: 0;
-	}
-
-	.number .input {
-		min-width: 0;
-	}
-
-	.reset {
-		flex: none;
-		border-color: var(--border);
 	}
 
 	.rate {

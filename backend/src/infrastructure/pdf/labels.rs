@@ -24,6 +24,8 @@ pub struct DirectionTexts {
 
 pub struct Labels {
     pub title: &'static str,
+    /// Mark drawn under the title of non-fiscal collection notes.
+    pub non_fiscal: &'static str,
     pub number: &'static str,
     pub no_number: &'static str,
     pub issue_date: &'static str,
@@ -60,6 +62,7 @@ pub struct Labels {
 
 const SPANISH: Labels = Labels {
     title: "Nota de cobro",
+    non_fiscal: "NO FISCAL",
     number: "N.º {number}",
     no_number: "Sin número",
     issue_date: "Fecha de emisión",
@@ -103,6 +106,7 @@ const SPANISH: Labels = Labels {
 
 const ENGLISH: Labels = Labels {
     title: "Collection note",
+    non_fiscal: "NON-FISCAL",
     number: "No. {number}",
     no_number: "No number",
     issue_date: "Issue date",

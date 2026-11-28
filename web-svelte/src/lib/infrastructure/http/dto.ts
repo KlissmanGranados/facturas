@@ -206,6 +206,7 @@ export interface InvoiceDto {
 	id: number;
 	direction?: string;
 	invoice_number: string;
+	fiscal?: boolean;
 	date: string;
 	client_id: number;
 	notes?: string;
@@ -507,6 +508,7 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 	id: dto.id,
 	direction: parseInvoiceDirection(dto.direction ?? ''),
 	invoiceNumber: dto.invoice_number,
+	fiscal: dto.fiscal ?? true,
 	date: dto.date,
 	clientId: dto.client_id,
 	notes: dto.notes ?? '',
@@ -536,7 +538,9 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 
 export const fromInvoice = (invoice: Invoice) => ({
 	direction: invoice.direction,
-	invoice_number: invoice.invoiceNumber,
+	// The server assigns the number of issued notes and ignores a sent one: only received numbers are written.
+	...(invoice.direction === 'received' ? { invoice_number: invoice.invoiceNumber } : {}),
+	fiscal: invoice.fiscal,
 	date: invoice.date,
 	client_id: invoice.clientId,
 	notes: invoice.notes,

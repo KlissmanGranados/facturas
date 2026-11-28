@@ -157,7 +157,6 @@
   "editor.title_edit": "Nota de cobro {number}",
   "editor.title_edit_received": "Nota de pago {number}",
   "editor.title_new": "Nueva nota de cobro",
-  "editor.use_suggested": "Usar el número sugerido ({number})",
   "empty.no_results": "Sin resultados",
   "err.connection": "No se pudo conectar con el servidor: {detail}",
   "err.local_file": "No se pudo usar el archivo: {detail}",
@@ -1138,5 +1137,13 @@
   "bank_sync.run.invalid_input": "El servicio de sincronización rechazó los datos de la solicitud ({detail}).",
   "bank_sync.run.unknown_bank": "El servicio de sincronización no soporta este banco ({detail}).",
   "bank_sync.run.worker_unresponsive": "El servicio de sincronización no respondió a tiempo ({detail}).",
-  "bank_sync.run.import_invalid": "Los movimientos recibidos del banco no pasaron la validación y no se importaron ({detail})."
+  "bank_sync.run.import_invalid": "Los movimientos recibidos del banco no pasaron la validación y no se importaron ({detail}).",
+  "sheet.non_fiscal": "NO FISCAL",
+  "invoice.non_fiscal": "No fiscal",
+  "invoice.non_fiscal_title": "Nota de cobro no fiscal: tiene su propia numeración (NF-)",
+  "editor.number_assigned_hint": "Se asignará al guardar",
+  "editor.fiscal_label": "Tipo",
+  "editor.fiscal_option": "Fiscal",
+  "editor.non_fiscal_option": "No fiscal",
+  "editor.fiscal_fixed_hint": "El tipo no se puede cambiar después de crear la nota"
 }

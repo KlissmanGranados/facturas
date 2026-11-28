@@ -157,7 +157,6 @@
   "editor.title_edit": "Collection note {number}",
   "editor.title_edit_received": "Payment note {number}",
   "editor.title_new": "New collection note",
-  "editor.use_suggested": "Use the suggested number ({number})",
   "empty.no_results": "No results",
   "err.connection": "Could not connect to the server: {detail}",
   "err.local_file": "Could not use the file: {detail}",
@@ -1138,5 +1137,13 @@
   "bank_sync.run.invalid_input": "The sync service rejected the request data ({detail}).",
   "bank_sync.run.unknown_bank": "The sync service does not support this bank ({detail}).",
   "bank_sync.run.worker_unresponsive": "The sync service did not answer in time ({detail}).",
-  "bank_sync.run.import_invalid": "The movements received from the bank failed validation and were not imported ({detail})."
+  "bank_sync.run.import_invalid": "The movements received from the bank failed validation and were not imported ({detail}).",
+  "sheet.non_fiscal": "NON-FISCAL",
+  "invoice.non_fiscal": "Non-fiscal",
+  "invoice.non_fiscal_title": "Non-fiscal collection note: it has its own numbering (NF-)",
+  "editor.number_assigned_hint": "Assigned when saved",
+  "editor.fiscal_label": "Type",
+  "editor.fiscal_option": "Fiscal",
+  "editor.non_fiscal_option": "Non-fiscal",
+  "editor.fiscal_fixed_hint": "The type cannot be changed once the note is created"
 }

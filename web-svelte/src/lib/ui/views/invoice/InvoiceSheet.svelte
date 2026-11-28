@@ -36,6 +36,7 @@
 	const taxesBase = $derived(taxesTotal(invoice));
 	const withheld = $derived(invoice.withholdings.length > 0);
 	const received = $derived(invoice.direction === 'received');
+	const nonFiscal = $derived(!received && !invoice.fiscal);
 	const number = $derived(invoice.invoiceNumber.trim());
 	const notes = $derived(invoice.notes.trim());
 	const withRate = $derived(needsExchangeRate(invoice));
@@ -59,6 +60,9 @@
 		</div>
 		<div class="end">
 			<div class="title">{received ? t('sheet.title_received') : t('sheet.title')}</div>
+			{#if nonFiscal}
+				<div class="non-fiscal" data-testid="sheet-non-fiscal">{t('sheet.non_fiscal')}</div>
+			{/if}
 			{#if number}
 				<strong>{t('sheet.number', { number })}</strong>
 			{:else}
@@ -215,6 +219,17 @@
 		font-size: 24px;
 		font-weight: 700;
 		color: var(--paper-accent);
+	}
+
+	.non-fiscal {
+		align-self: flex-end;
+		padding: 1px 8px;
+		border: 1.5px solid var(--paper-accent);
+		border-radius: 4px;
+		color: var(--paper-accent);
+		font-size: 12px;
+		font-weight: 700;
+		letter-spacing: 0.08em;
 	}
 
 	.paper-muted,
