@@ -7,6 +7,7 @@
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
+	import Skeleton from '../components/Skeleton.svelte';
 	import TextField from '../components/TextField.svelte';
 	import { shortDate } from './parts/forms';
 
@@ -100,9 +101,11 @@
 	<section class="card">
 		<div class="row">
 			<h2 class="section-title">{t('sharing.readers_title')}</h2>
-			<span class="badge accent">{store.sharing.grants.length}</span>
+			{#if store.sharingLoaded}<span class="badge accent">{store.sharing.grants.length}</span>{/if}
 		</div>
-		{#if store.sharing.grants.length === 0}
+		{#if !store.sharingLoaded}
+			<Skeleton rows={2} height="2.4em" />
+		{:else if store.sharing.grants.length === 0}
 			<EmptyState icon="readOnly" title={t('sharing.readers_empty_title')} message={t('sharing.readers_empty_message')} />
 		{:else}
 			<DataList rows={store.sharing.grants} key={(item) => item.reader.id} columns={grantColumns} actions={grantActions} />

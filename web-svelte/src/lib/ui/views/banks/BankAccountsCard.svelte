@@ -141,6 +141,15 @@
 		flex-wrap: nowrap;
 	}
 
+	/* On a phone card the buttons wrap inside it instead of sticking out to the left. */
+	@media (max-width: 899px) {
+		.actions {
+			flex-wrap: wrap;
+			justify-content: flex-end;
+			min-width: 0;
+		}
+	}
+
 	/* The selected account: tinted row with an accent bar on its left edge (aria-current sits on its alias). */
 	.accounts-card :global(tr:has([aria-current='true'])),
 	.accounts-card :global(li:has([aria-current='true'])) {

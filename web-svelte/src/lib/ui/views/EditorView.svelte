@@ -17,7 +17,7 @@
 	import EditorTaxesCard from './invoice/EditorTaxesCard.svelte';
 	import EditorWithholdingsCard from './invoice/EditorWithholdingsCard.svelte';
 	import InvoiceSheet from './invoice/InvoiceSheet.svelte';
-	import { contactLine, editorDocument, supplierReferenceMissing, saveBlockedReason } from './invoice/rules';
+	import { contactLine, editorDocument, supplierReferenceMissing, saveBlockedReason, saveBlockedReasonShown, subtrahendAlertVisible } from './invoice/rules';
 
 	const store = app();
 	const editor = $derived(store.editor);
@@ -36,7 +36,11 @@
 
 	const blockedBySubtrahend = $derived(withholdingsWithUnavailableCurrency(editor.invoice).length > 0);
 	let saving = $state(false);
-	const blockedReason = $derived(saveBlockedReason(editor.invoice, saving));
+	const rawReason = $derived(saveBlockedReason(editor.invoice, saving));
+	// A save attempted on this very editor; a fresh editor (after saving or discarding) starts quiet again.
+	let attemptedOn = $state<unknown>(null);
+	const touched = $derived(editor.isDirty || subtrahendAlertVisible(editor.items, editor.invoice.currencyCode, editor.initialCurrencyCode));
+	const blockedReason = $derived(saveBlockedReasonShown(rawReason, touched, attemptedOn === editor) ? rawReason : null);
 
 	// Read-only accounts cannot edit invoices.
 	$effect(() => {
@@ -74,7 +78,10 @@
 			store.toastError(text);
 			return;
 		}
-		if (blockedBySubtrahend) return;
+		if (blockedBySubtrahend) {
+			attemptedOn = target;
+			return;
+		}
 		saving = true;
 		let outcome;
 		try {
@@ -129,10 +136,13 @@
 		type="button"
 		class="btn btn-primary"
 		title={blockedReason ? t(blockedReason) : t('editor.save_shortcut')}
-		disabled={saving || blockedBySubtrahend}
+		disabled={saving || (blockedBySubtrahend && blockedReason !== null)}
 		aria-describedby={blockedReason ? `save-blocked-${where}` : undefined}
 		onclick={save}>{t('editor.save')}</button
 	>
+{/snippet}
+
+{#snippet blockedNote(where: string)}
 	{#if blockedReason}<span id="save-blocked-{where}" class="save-blocked" data-testid="save-blocked-reason">{t(blockedReason)}</span>{/if}
 {/snippet}
 
@@ -149,7 +159,7 @@
 	<PageHeader {title} {subtitle}>
 		{#snippet badge()}<EditorStatusBadge status={editor.status} direction={editor.invoice.direction} />{/snippet}
 		{#snippet actions()}
-			<span class="header-save">{@render saveButton('header')}</span>
+			<span class="header-save">{@render saveButton('header')}{@render blockedNote('header')}</span>
 			<button type="button" class="btn" onclick={cancel}>{t('action.cancel')}</button>
 			<span class="header-toggle">{@render paneToggle()}</span>
 		{/snippet}
@@ -192,8 +202,11 @@
 	</div>
 
 	<div class="action-bar">
-		{@render saveButton('bar')}
-		{@render paneToggle()}
+		{#if blockedReason}<p class="bar-reason">{@render blockedNote('bar')}</p>{/if}
+		<div class="bar-row">
+			{@render saveButton('bar')}
+			{@render paneToggle()}
+		</div>
 	</div>
 </div>
 
@@ -292,19 +305,43 @@
 			bottom: env(safe-area-inset-bottom);
 			z-index: 20;
 			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			gap: var(--space-sm);
+			flex-direction: column;
+			gap: 4px;
 			padding: 8px var(--space-md);
 			background: var(--surface);
 			border-top: 1px solid var(--border);
 			box-shadow: var(--shadow-lg);
 		}
 
+		.bar-row {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: var(--space-sm);
+		}
+
+		/* The reason sits on its own row above the buttons, clamped to two lines, so it never covers them. */
+		.bar-reason {
+			margin: 0;
+			display: -webkit-box;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			-webkit-box-orient: vertical;
+			overflow: hidden;
+		}
+
+		.bar-reason .save-blocked {
+			max-width: none;
+			font-size: 12px;
+			line-height: 1.3;
+		}
+
 		.action-bar :global(.btn-primary) {
 			flex: 1;
-			min-width: 0;
+			min-width: 120px;
+			min-height: 44px;
 			padding-inline: 10px;
+			white-space: nowrap;
 		}
 
 		.action-bar .segmented {
@@ -317,7 +354,7 @@
 		}
 
 		.panes {
-			padding-bottom: 64px;
+			padding-bottom: 120px;
 		}
 	}
 

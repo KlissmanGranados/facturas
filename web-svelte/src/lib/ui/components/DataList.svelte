@@ -314,19 +314,23 @@
 	}
 
 	.meta {
-		flex: 1;
+		flex: 0 1 auto;
 		min-width: 0;
 		font-size: 13px;
 		color: var(--text-muted);
 	}
 
+	/* The amount takes the free space to the right of the date and keeps clear of it, wrapping the actions before touching it. */
 	.amounts {
+		flex: 1 1 auto;
+		min-width: 0;
 		font-weight: 700;
 		text-align: right;
 	}
 
 	.foot-actions {
 		flex: none;
+		margin-left: auto;
 	}
 
 	/* Labelled actions (text buttons) take their own row instead of squeezing the meta line. */

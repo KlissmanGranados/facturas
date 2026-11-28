@@ -8,6 +8,7 @@
 	import InvoiceStatusBadge from '#lib/ui/components/InvoiceStatusBadge.svelte';
 	import InvoiceStatusMenu from '#lib/ui/components/InvoiceStatusMenu.svelte';
 	import DataList, { type Column } from '#lib/ui/components/DataList.svelte';
+	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import Pagination from '#lib/ui/components/Pagination.svelte';
 	import ActionMenu from './ActionMenu.svelte';
 	import { rowStatus, sameCurrency } from './rules';
@@ -131,15 +132,19 @@
 	<div class="head">
 		<div class="row">
 			<h2 class="section-title">{t(filtered ? 'invoices.results' : 'invoices.all')}</h2>
-			<span class="badge accent">{results.length}</span>
+			{#if store.invoicesLoaded}<span class="badge accent">{results.length}</span>{/if}
 		</div>
-		<div class="row">
-			<span class="muted">{t('invoices.sum')}</span>
-			<strong class="num">{sum}</strong>
-		</div>
+		{#if store.invoicesLoaded}
+			<div class="row">
+				<span class="muted">{t('invoices.sum')}</span>
+				<strong class="num">{sum}</strong>
+			</div>
+		{/if}
 	</div>
 
-	{#if results.length === 0}
+	{#if !store.invoicesLoaded}
+		<Skeleton rows={4} height="3em" />
+	{:else if results.length === 0}
 		{#if filtered}
 			<EmptyState icon="noResults" title={t('empty.no_results')} message={t('invoices.empty_filtered')} />
 		{:else}

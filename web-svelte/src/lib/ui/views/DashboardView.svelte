@@ -9,6 +9,7 @@
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
+	import Skeleton from '../components/Skeleton.svelte';
 	import StatCard from '../components/StatCard.svelte';
 	import {
 		amountsCaptionKey,
@@ -31,6 +32,7 @@
 	const today = new Date();
 	const prefix = monthPrefix(today);
 
+	const loading = $derived(!store.dataLoaded);
 	const code = $derived(store.settings.currencyCode);
 	const receivable = $derived(summarizeDirection(store.invoices, prefix, code));
 	const payable = $derived(summarizeDirection(store.receivedInvoices, prefix, code));
@@ -86,13 +88,15 @@
 	<h2 class="section-title">{t('dashboard.receivable_title')}</h2>
 	<div class="stats">
 		<StatCard
+			{loading}
 			icon="money"
 			label={t('dashboard.month_billed')}
 			value={store.money(receivable.month.converted)}
 			note={store.othersText(receivable.month, LINE_SEPARATOR)}
 		/>
-		<StatCard icon="document" label={t('dashboard.month_count')} value={String(receivable.monthCount)} tone="success" />
+		<StatCard {loading} icon="document" label={t('dashboard.month_count')} value={String(receivable.monthCount)} tone="success" />
 		<StatCard
+			{loading}
 			icon="chart"
 			label={t('dashboard.total_billed')}
 			value={store.money(receivable.total.converted)}
@@ -100,6 +104,7 @@
 			tone="warning"
 		/>
 		<StatCard
+			{loading}
 			icon="money"
 			label={t('dashboard.pending_receivable')}
 			value={store.money(receivable.pending.converted)}
@@ -110,14 +115,16 @@
 	<h2 class="section-title">{t('dashboard.payable_title')}</h2>
 	<div class="stats">
 		<StatCard
+			{loading}
 			icon="money"
 			label={t('dashboard.month_paid_out')}
 			value={store.money(payable.month.converted)}
 			note={store.othersText(payable.month, LINE_SEPARATOR)}
 			tone="danger"
 		/>
-		<StatCard icon="document" label={t('dashboard.month_count')} value={String(payable.monthCount)} tone="success" />
+		<StatCard {loading} icon="document" label={t('dashboard.month_count')} value={String(payable.monthCount)} tone="success" />
 		<StatCard
+			{loading}
 			icon="chart"
 			label={t('dashboard.total_received')}
 			value={store.money(payable.total.converted)}
@@ -125,6 +132,7 @@
 			tone="warning"
 		/>
 		<StatCard
+			{loading}
 			icon="money"
 			label={t('dashboard.pending_payable')}
 			value={store.money(payable.pending.converted)}
@@ -135,13 +143,14 @@
 
 	<div class="stats">
 		<StatCard
+			{loading}
 			icon="chart"
 			label={t('dashboard.net_balance')}
 			value={store.money(net)}
 			note={t('dashboard.net_hint')}
 			tone={net < 0 ? 'danger' : 'success'}
 		/>
-		<StatCard icon="people" label={t('nav.clients')} value={String(store.clients.length)} />
+		<StatCard {loading} icon="people" label={t('nav.clients')} value={String(store.clients.length)} />
 	</div>
 
 	<div class="panels">
@@ -185,7 +194,9 @@
 				<button type="button" class="btn-link" onclick={() => goto(paths.invoices)}>{t('dashboard.see_all')}</button>
 				<button type="button" class="btn-link" onclick={() => goto(paths.payables)}>{t('dashboard.see_all_payables')}</button>
 			</div>
-			{#if recent.length === 0}
+			{#if loading}
+				<Skeleton rows={4} height="2.4em" />
+			{:else if recent.length === 0}
 				<EmptyState icon="document" title={t('invoices.empty_title')} message={t('invoices.empty_message')} />
 			{:else}
 				<div class="recent">

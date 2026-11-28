@@ -333,3 +333,12 @@ export function saveBlockedReason(invoice: Invoice, saving: boolean): SaveBlocke
 	if (withholdingsWithUnavailableCurrency(invoice).length > 0) return 'editor.save_blocked_subtrahend';
 	return null;
 }
+
+/**
+ * Whether the save-blocked reason may be shown: a pristine form stays quiet until the user touched the
+ * invoice or tried to save; a save in flight is always shown.
+ */
+export function saveBlockedReasonShown(reason: SaveBlockedReason | null, touched: boolean, attempted: boolean): boolean {
+	if (reason === null) return false;
+	return reason === 'editor.save_blocked_saving' || touched || attempted;
+}

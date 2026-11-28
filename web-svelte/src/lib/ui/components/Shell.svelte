@@ -137,7 +137,7 @@
 			<a href={paths.home} class="tab" class:active={section === 'home'} aria-current={section === 'home' ? 'page' : undefined}>{t('nav.home')}</a>
 			<a href={invoicesHref} class="tab" class:active={section === 'invoices'} aria-current={section === 'invoices' ? 'page' : undefined}>{t('nav.invoices')}</a>
 			{#if draft && showsDraftTab(pathname, true)}
-				<a href={draft.href} class="tab">{draft.label}</a>
+				<a href={draft.href} class="tab draft-tab" title={draft.label}>{draft.label}</a>
 			{/if}
 			<a href={paths.banks} class="tab" class:active={section === 'banks'} aria-current={section === 'banks' ? 'page' : undefined}>{t('nav.banks')}</a>
 			<a href={paths.exports} class="tab" class:active={isLinkActive(pathname, paths.exports)} aria-current={isLinkActive(pathname, paths.exports) ? 'page' : undefined}>{t('nav.exports')}</a>
@@ -147,7 +147,7 @@
 		</nav>
 		<div class="spacer"></div>
 		{#if store.canWrite}
-			{#if !createHidden}<button type="button" class="btn btn-primary" title={t('action.create_invoice_tip')} onclick={() => store.newInvoice()}><Icon name="add" /> {t('action.create_invoice')}</button>{/if}
+			{#if !createHidden}<button type="button" class="btn btn-primary create" aria-label={t('action.create_invoice')} title={t('action.create_invoice_tip')} onclick={() => store.newInvoice()}><Icon name="add" /> <span class="create-label">{t('action.create_invoice')}</span></button>{/if}
 		{:else if store.account}
 			<span class="badge warning" title={t('account.read_only_by', { name: store.account.owner.displayName })}><Icon name="readOnly" /></span>
 		{/if}
@@ -340,11 +340,47 @@
 		}
 
 		.nav-inner {
-			padding: 0 12px;
+			padding: 0 10px;
+			gap: 4px;
+		}
+
+		.title {
+			margin-right: 0;
 		}
 
 		.tab {
-			padding: 8px 9px;
+			padding: 8px 8px;
+		}
+
+		/* The draft's title is long: it gives way with an ellipsis (the full text stays in the tooltip). */
+		.draft-tab {
+			max-width: 96px;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+
+		/* Icon-only "create": its name stays in aria-label and title, and every nav item keeps its room. */
+		.create-label {
+			display: none;
+		}
+	}
+
+	/* Narrowest desktop widths: a little tighter still, so the draft tab and a wider font keep fitting. */
+	@media (min-width: 900px) and (max-width: 999px) {
+		.nav-inner {
+			gap: 2px;
+		}
+
+		.tab {
+			padding: 8px 6px;
+		}
+
+		.draft-tab {
+			max-width: 72px;
+		}
+
+		.nav-inner > :global(.btn) {
+			padding-inline: 10px;
 		}
 	}
 

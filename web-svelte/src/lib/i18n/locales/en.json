@@ -158,6 +158,7 @@
   "editor.title_edit_received": "Payment note {number}",
   "editor.title_new": "New collection note",
   "empty.no_results": "No results",
+  "state.loading": "Loading…",
   "err.connection": "Could not connect to the server: {detail}",
   "err.local_file": "Could not use the file: {detail}",
   "err.no_session": "You are not signed in",

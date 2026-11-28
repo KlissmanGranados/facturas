@@ -158,6 +158,7 @@
   "editor.title_edit_received": "Nota de pago {number}",
   "editor.title_new": "Nueva nota de cobro",
   "empty.no_results": "Sin resultados",
+  "state.loading": "Cargando…",
   "err.connection": "No se pudo conectar con el servidor: {detail}",
   "err.local_file": "No se pudo usar el archivo: {detail}",
   "err.no_session": "No hay una sesión iniciada",

@@ -10,6 +10,7 @@ import {
 	editorDocument,
 	exchangeRateFor,
 	saveBlockedReason,
+	saveBlockedReasonShown,
 	subtrahendAlertVisible,
 	suggestionShown,
 	locationLine,
@@ -339,5 +340,24 @@ describe('saveBlockedReason', () => {
 	it('explains a save already in flight, ahead of the other reasons', () => {
 		expect(saveBlockedReason(invoice(), true)).toBe('editor.save_blocked_saving');
 		expect(saveBlockedReason(blocked, true)).toBe('editor.save_blocked_saving');
+	});
+});
+
+describe('saveBlockedReasonShown', () => {
+	it('stays quiet on an untouched form that was not attempted', () => {
+		expect(saveBlockedReasonShown('editor.save_blocked_subtrahend', false, false)).toBe(false);
+	});
+
+	it('shows once the user touched the invoice', () => {
+		expect(saveBlockedReasonShown('editor.save_blocked_subtrahend', true, false)).toBe(true);
+	});
+
+	it('shows once a save was attempted', () => {
+		expect(saveBlockedReasonShown('editor.save_blocked_subtrahend', false, true)).toBe(true);
+	});
+
+	it('always shows a save in flight, and nothing without a reason', () => {
+		expect(saveBlockedReasonShown('editor.save_blocked_saving', false, false)).toBe(true);
+		expect(saveBlockedReasonShown(null, true, true)).toBe(false);
 	});
 });

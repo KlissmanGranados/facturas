@@ -239,6 +239,12 @@ export class AppStore {
 	invoices = $state<Invoice[]>([]);
 	/** Pagar: every received invoice of the account. */
 	receivedInvoices = $state<Invoice[]>([]);
+	/** True once the account's clients and invoices were fetched; until then views show a skeleton, not "empty" or zero. */
+	dataLoaded = $state(false);
+	/** True once the history list's search resolved for the current direction. */
+	invoicesLoaded = $state(false);
+	/** True once the readers of the account were fetched. */
+	sharingLoaded = $state(false);
 	taxes = $state<Tax[]>([]);
 	withholdings = $state<Withholding[]>([]);
 	/** Previews of the next fiscal / non-fiscal collection-note number; the server assigns the final one. */
@@ -631,6 +637,7 @@ export class AppStore {
 		this.syncSession();
 		this.clearAccountState();
 		this.sharing = { grants: [], username: '', error: null };
+		this.sharingLoaded = false;
 		this.users = { list: [], form: newUser(), error: null };
 		this.confirmRequest = null;
 		this.editor = new EditorState(draftInvoice('issued', defaultSettings(), [], ''));
@@ -639,6 +646,8 @@ export class AppStore {
 
 	private clearAccountState(): void {
 		this.clients = [];
+		this.dataLoaded = false;
+		this.invoicesLoaded = false;
 		this.invoices = [];
 		this.receivedInvoices = [];
 		this.taxes = [];
@@ -723,7 +732,10 @@ export class AppStore {
 			this.nextNumber = next;
 			this.nextNonFiscalNumber = nextNonFiscal;
 			this.nextPaymentNumber = nextPayment;
+			this.dataLoaded = true;
 		} catch (error) {
+			this.dataLoaded = true;
+			this.invoicesLoaded = true;
 			this.report(error);
 			return;
 		}
@@ -751,6 +763,7 @@ export class AppStore {
 			const text = this.fail(error);
 			if (text) this.invoiceFilterError = text;
 		}
+		this.invoicesLoaded = true;
 		this.invoiceSelection.sync(this.invoiceResults.flatMap((invoice) => (invoice.id === null ? [] : [invoice.id])));
 		const pages = Math.max(Math.ceil(this.invoiceResults.length / PAGE_SIZE), 1);
 		this.invoicePage = Math.min(this.invoicePage, pages - 1);
@@ -762,6 +775,7 @@ export class AppStore {
 		this.listDirection = direction;
 		this.invoiceFilter = emptyFilter();
 		this.invoiceResults = [];
+		this.invoicesLoaded = false;
 		await this.searchInvoicesAnew();
 	}
 
@@ -1327,6 +1341,7 @@ export class AppStore {
 	async loadSharing(): Promise<void> {
 		const grants = await this.take(this.accountService.grants());
 		if (grants) this.sharing.grants = grants;
+		this.sharingLoaded = true;
 		await this.refreshAccounts();
 	}
 

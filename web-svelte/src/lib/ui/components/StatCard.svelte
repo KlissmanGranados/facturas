@@ -1,23 +1,30 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import type { IconName } from './icon-paths';
+	import Skeleton from './Skeleton.svelte';
 	interface Props {
 		icon: IconName;
 		label: string;
 		value: string;
 		note?: string | null;
 		tone?: 'accent' | 'success' | 'warning' | 'danger';
+		/** While the data is being fetched: a placeholder instead of the value (never a misleading zero). */
+		loading?: boolean;
 	}
 
-	let { icon, label, value, note = null, tone = 'accent' }: Props = $props();
+	let { icon, label, value, note = null, tone = 'accent', loading = false }: Props = $props();
 </script>
 
 <div class="card stat {tone}">
 	<span class="icon" aria-hidden="true"><Icon name={icon} /></span>
 	<div>
 		<div class="label">{label}</div>
-		<div class="value">{value}</div>
-		{#if note}<div class="note">{note}</div>{/if}
+		{#if loading}
+			<div class="value"><Skeleton width="7ch" height="1.1em" /></div>
+		{:else}
+			<div class="value">{value}</div>
+			{#if note}<div class="note">{note}</div>{/if}
+		{/if}
 	</div>
 </div>
 
