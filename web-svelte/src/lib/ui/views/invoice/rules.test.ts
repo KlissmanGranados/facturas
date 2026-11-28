@@ -15,7 +15,7 @@ import {
 	locationLine,
 	nextLine,
 	numberEditable,
-	numberMissing,
+	supplierReferenceMissing,
 	sheetParties,
 	withholdingAgent,
 	rowStatus,
@@ -189,21 +189,21 @@ describe('draftInvoice (new invoice by direction)', () => {
 		expect(draft.taxes.map((item) => item.taxId)).toEqual([1]);
 	});
 
-	it('received: the number starts empty even when a suggestion exists', () => {
+	it('received: takes the suggested payment-note number and starts without supplier reference', () => {
 		const draft = draftInvoice('received', settings, taxes, '000008');
-		expect(draft).toMatchObject({ direction: 'received', invoiceNumber: '', status: 'PENDIENTE' });
+		expect(draft).toMatchObject({ direction: 'received', invoiceNumber: '000008', supplierReference: '', payment: null, status: 'PENDIENTE' });
 	});
 
-	it('lets the user type the number only on payment notes, never on collection notes', () => {
-		expect(numberEditable(invoice({ direction: 'received' }))).toBe(true);
+	it('never lets the user type the number: the server assigns it for both directions', () => {
+		expect(numberEditable(invoice({ direction: 'received' }))).toBe(false);
 		expect(numberEditable(invoice({ direction: 'issued' }))).toBe(false);
 		expect(numberEditable(invoice({ direction: 'issued', fiscal: false }))).toBe(false);
 	});
 
-	it('requires a typed number only for received invoices', () => {
-		expect(numberMissing(invoice({ direction: 'received', invoiceNumber: '   ' }))).toBe(true);
-		expect(numberMissing(invoice({ direction: 'received', invoiceNumber: 'F-1' }))).toBe(false);
-		expect(numberMissing(invoice({ direction: 'issued', invoiceNumber: '' }))).toBe(false);
+	it('requires the supplier reference only for payment notes', () => {
+		expect(supplierReferenceMissing(invoice({ direction: 'received', supplierReference: '   ' }))).toBe(true);
+		expect(supplierReferenceMissing(invoice({ direction: 'received', supplierReference: 'F-1' }))).toBe(false);
+		expect(supplierReferenceMissing(invoice({ direction: 'issued', supplierReference: '' }))).toBe(false);
 	});
 });
 
@@ -218,16 +218,16 @@ describe('sheetParties (who is in the header and who is billed)', () => {
 		expect(billTo).toEqual({ name: 'Proveedor SA', lines: ['RIF J-9', 'Calle 1, Caracas', 'a@b.c'] });
 	});
 
-	it('received: the supplier is in the header and the account is billed', () => {
+	it('received: the account pays from the header and the supplier is paid', () => {
 		const { header, billTo } = sheetParties('received', settings, supplier);
-		expect(header).toEqual({ name: 'Proveedor SA', lines: ['RIF J-9', 'Calle 1, Caracas', 'a@b.c'] });
-		expect(billTo).toEqual({ name: 'Mi Empresa', lines: ['J-1', '555'] });
+		expect(header).toEqual({ name: 'Mi Empresa', lines: ['J-1', '555'] });
+		expect(billTo).toEqual({ name: 'Proveedor SA', lines: ['RIF J-9', 'Calle 1, Caracas', 'a@b.c'] });
 	});
 
 	it('leaves a party without name when it is missing', () => {
 		expect(sheetParties('received', { ...settings, issuerName: ' ' }, undefined)).toEqual({
-			header: { name: null, lines: [] },
-			billTo: { name: null, lines: ['J-1', '555'] }
+			header: { name: null, lines: ['J-1', '555'] },
+			billTo: { name: null, lines: [] }
 		});
 		expect(sheetParties('issued', { ...settings, issuerName: '' }, undefined).header.name).toBeNull();
 	});

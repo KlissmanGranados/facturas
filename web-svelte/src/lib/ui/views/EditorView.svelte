@@ -17,7 +17,7 @@
 	import EditorTaxesCard from './invoice/EditorTaxesCard.svelte';
 	import EditorWithholdingsCard from './invoice/EditorWithholdingsCard.svelte';
 	import InvoiceSheet from './invoice/InvoiceSheet.svelte';
-	import { contactLine, editorDocument, numberMissing, saveBlockedReason } from './invoice/rules';
+	import { contactLine, editorDocument, supplierReferenceMissing, saveBlockedReason } from './invoice/rules';
 
 	const store = app();
 	const editor = $derived(store.editor);
@@ -68,8 +68,8 @@
 		if (saving || !account) return;
 		const target = editor;
 		const editing = target.isEditing;
-		if (numberMissing(target.invoice)) {
-			const text = t('editor.number_required');
+		if (supplierReferenceMissing(target.invoice)) {
+			const text = t('editor.supplier_reference_required');
 			target.error = text;
 			store.toastError(text);
 			return;

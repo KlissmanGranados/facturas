@@ -176,8 +176,8 @@ export class InvoiceService {
 		return this.invoices.getInvoice(accountId(account), invoiceId);
 	}
 
-	nextInvoiceNumber(account: AccountAccess, fiscal = true): Promise<string> {
-		return this.invoices.nextInvoiceNumber(accountId(account), fiscal);
+	nextInvoiceNumber(account: AccountAccess, fiscal = true, direction: InvoiceDirection = 'issued'): Promise<string> {
+		return this.invoices.nextInvoiceNumber(accountId(account), fiscal, direction);
 	}
 
 	async delete(account: AccountAccess, invoiceId: number): Promise<void> {

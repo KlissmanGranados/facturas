@@ -45,12 +45,22 @@ export function itemSubtotal(item: InvoiceItem): number {
 	return roundMoney(item.quantity * item.unitPrice);
 }
 
+/** Date and reference of the bank movement that paid a note. */
+export interface InvoicePayment {
+	date: string;
+	reference: string | null;
+}
+
 export interface Invoice {
 	id: number | null;
 	/** Immutable once saved; the counterparty (`clientId`) is the supplier when received. */
 	direction: InvoiceDirection;
-	/** Assigned by the server for issued notes (read-only in the UI); typed by the user for received ones. */
+	/** Assigned by the server for both directions (read-only in the UI), from a sequence of its own per kind. */
 	invoiceNumber: string;
+	/** Payment notes only: the number the supplier gave its invoice, typed by the user (required). */
+	supplierReference: string;
+	/** Bank movement that settled a paid note (latest linked one); null while pending, voided or unreconciled. */
+	payment: InvoicePayment | null;
 	/** Issued only: fiscal notes and non-fiscal ones (`NF-` prefix) have separate number sequences; fixed once saved. */
 	fiscal: boolean;
 	date: string;
@@ -126,6 +136,8 @@ export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTI
 		id: null,
 		direction,
 		invoiceNumber: '',
+		supplierReference: '',
+		payment: null,
 		fiscal: true,
 		date: isoDate(new Date()),
 		clientId: 0,

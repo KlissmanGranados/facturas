@@ -67,7 +67,11 @@ export const INVOICES = Array.from({ length: 8 }, (_, index) => {
 		id: index + 1,
 		direction: received ? 'received' : 'issued',
 		// The third invoice is a non-fiscal collection note, numbered in its own NF- sequence.
-		invoice_number: nonFiscal ? 'NF-000001' : `${received ? 'R' : 'F'}-00000${index + 1}`,
+		invoice_number: nonFiscal ? 'NF-000001' : received ? `00000${index - 3}` : `F-00000${index + 1}`,
+		// Payment notes carry the supplier's own number apart from the system one.
+		supplier_reference: received ? `SUP-77${index}` : null,
+		// Paid notes reconciled with the bank carry the movement's date and reference (the second note only).
+		payment: index === 1 ? { date: '2026-11-20', reference: '001234567890' } : null,
 		fiscal: !nonFiscal,
 		date: `2026-0${(index % 9) + 1}-1${index}`,
 		client_id: index + 1,

@@ -38,9 +38,9 @@ export function rowStatus(invoice: Invoice, editor: { invoice: Invoice; isDirty:
 }
 
 /**
- * A blank invoice of the direction: the account currency and the default
- * taxes; issued ones start with the suggested number, received ones with an
- * empty number because the supplier's number is typed by the user.
+ * A blank invoice of the direction: the account currency, the default taxes
+ * and the suggested number of its sequence (a preview; the server assigns the
+ * final one).
  */
 export function draftInvoice(
 	direction: InvoiceDirection,
@@ -51,7 +51,7 @@ export function draftInvoice(
 ): Invoice {
 	return {
 		...newInvoice(direction),
-		invoiceNumber: direction === 'issued' ? suggestedNumber : '',
+		invoiceNumber: suggestedNumber,
 		currencyCode: settings.currencyCode,
 		currencySymbol: settings.currencySymbol,
 		exchangeRate: 1,
@@ -87,9 +87,9 @@ function counterparty(client: Client | undefined): PartyBlock {
 }
 
 /**
- * The two party blocks of the sheet. Issued: the account is the issuer
- * (header) and the client is billed. Received: the supplier (client row)
- * heads the sheet and the account is billed, as in the server's PDF.
+ * The two party blocks of the sheet: the account in the header issuer position
+ * and the counterparty under the label (collected from / paid to), for both
+ * directions, as in the server's PDF.
  */
 export function sheetParties(
 	direction: InvoiceDirection,
@@ -98,7 +98,7 @@ export function sheetParties(
 ): { header: PartyBlock; billTo: PartyBlock } {
 	const account = accountParty(settings);
 	const other = counterparty(client);
-	return direction === 'received' ? { header: other, billTo: account } : { header: account, billTo: other };
+	return { header: account, billTo: other };
 }
 
 /**
@@ -121,14 +121,14 @@ export function withholdingAgent(
 	return { name, document };
 }
 
-/** Only payment notes carry a number typed by the user; collection notes get theirs from the server. */
-export function numberEditable(invoice: Invoice): boolean {
-	return invoice.direction === 'received';
+/** The server assigns every note number (collection and payment notes); nobody types it. */
+export function numberEditable(_invoice: Invoice): boolean {
+	return false;
 }
 
-/** A received invoice needs the number its supplier gave it; issued ones keep the server's rule. */
-export function numberMissing(invoice: Invoice): boolean {
-	return invoice.direction === 'received' && invoice.invoiceNumber.trim() === '';
+/** A payment note needs the reference its supplier gave it; collection notes have none. */
+export function supplierReferenceMissing(invoice: Invoice): boolean {
+	return invoice.direction === 'received' && invoice.supplierReference.trim() === '';
 }
 
 /** The draft as it would be saved: only the lines with a description. */

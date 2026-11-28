@@ -215,8 +215,28 @@ describe('HttpApi', () => {
 			const { calls, api } = fakeServer(200, { invoice_number: 'NF-000001' });
 			expect(await api.nextInvoiceNumber(2, false)).toBe('NF-000001');
 			await api.nextInvoiceNumber(2, true);
-			expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/2/invoices/next-number?fiscal=false');
-			expect(calls[1].url).toBe('http://h:8080/api/v1/accounts/2/invoices/next-number?fiscal=true');
+			expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/2/invoices/next-number?direction=issued&fiscal=false');
+			expect(calls[1].url).toBe('http://h:8080/api/v1/accounts/2/invoices/next-number?direction=issued&fiscal=true');
+		});
+
+		it('asks the payment-note preview without a fiscal choice', async () => {
+			const { calls, api } = fakeServer(200, { invoice_number: '000001' });
+			expect(await api.nextInvoiceNumber(2, true, 'received')).toBe('000001');
+			expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/2/invoices/next-number?direction=received');
+		});
+
+		it('reads the supplier reference and the payment, and writes the reference without a number', async () => {
+			const paid = fakeServer(200, { ...wire, direction: 'received', supplier_reference: 'F-7781', payment: { date: '2026-11-20', reference: '001234' } });
+			const read = await paid.api.getInvoice(2, 1);
+			expect(read.supplierReference).toBe('F-7781');
+			expect(read.payment).toEqual({ date: '2026-11-20', reference: '001234' });
+			const plain = fakeServer(200, wire);
+			const legacy = await plain.api.getInvoice(2, 1);
+			expect(legacy.supplierReference).toBe('');
+			expect(legacy.payment).toBeNull();
+			await paid.api.createInvoice(2, { ...newInvoice('received'), invoiceNumber: '000003', supplierReference: ' F-7781 ' });
+			expect(paid.calls[1].body).toMatchObject({ direction: 'received', supplier_reference: 'F-7781' });
+			expect(paid.calls[1].body).not.toHaveProperty('invoice_number');
 		});
 
 		it('reads fiscal (missing means fiscal) and sends it without a number for issued notes', async () => {
@@ -231,8 +251,8 @@ describe('HttpApi', () => {
 
 		it('writes the direction of a new invoice', async () => {
 			const { calls, api } = fakeServer(200, { ...wire, direction: 'received' });
-			await api.createInvoice(2, { ...newInvoice('received'), invoiceNumber: 'F-9' });
-			expect(calls[0].body).toMatchObject({ direction: 'received', invoice_number: 'F-9' });
+			await api.createInvoice(2, { ...newInvoice('received'), supplierReference: 'F-9' });
+			expect(calls[0].body).toMatchObject({ direction: 'received', supplier_reference: 'F-9' });
 			await api.createInvoice(2, newInvoice());
 			expect(calls[1].body).toMatchObject({ direction: 'issued' });
 		});

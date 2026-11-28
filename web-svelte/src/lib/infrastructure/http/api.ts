@@ -329,8 +329,9 @@ export class HttpApi implements Api {
 		return dto.toInvoice(await this.get<dto.InvoiceDto>(routes.accountItem(accountId, routes.INVOICES, invoiceId)));
 	}
 
-	async nextInvoiceNumber(accountId: number, fiscal = true): Promise<string> {
-		const query = { fiscal: String(fiscal) };
+	async nextInvoiceNumber(accountId: number, fiscal = true, direction: InvoiceDirection = 'issued'): Promise<string> {
+		// Payment notes have no fiscal choice: the server ignores it for them.
+		const query: Record<string, string> = direction === 'received' ? { direction } : { direction, fiscal: String(fiscal) };
 		return (await this.get<{ invoice_number: string }>(routes.invoiceAction(accountId, '/next-number'), query)).invoice_number;
 	}
 

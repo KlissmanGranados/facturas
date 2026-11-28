@@ -38,6 +38,15 @@
 	const received = $derived(invoice.direction === 'received');
 	const nonFiscal = $derived(!received && !invoice.fiscal);
 	const number = $derived(invoice.invoiceNumber.trim());
+	const supplierRef = $derived(received ? invoice.supplierReference.trim() : '');
+	const paid = $derived(invoice.status === 'PAGADA');
+	const voided = $derived(invoice.status === 'ANULADA');
+	const stampWord = $derived(t(received ? 'sheet.stamp_paid' : 'sheet.stamp_collected'));
+	const stampDetail = $derived(
+		invoice.payment
+			? [displayDate(invoice.payment.date), invoice.payment.reference ? t('sheet.stamp_ref', { reference: invoice.payment.reference }) : ''].filter(Boolean).join(' · ')
+			: ''
+	);
 	const notes = $derived(invoice.notes.trim());
 	const withRate = $derived(needsExchangeRate(invoice));
 	const parties = $derived(sheetParties(invoice.direction, settings, client));
@@ -45,14 +54,14 @@
 </script>
 
 <article class="sheet">
+	{#if voided}
+		<div class="watermark" aria-hidden="true" data-testid="sheet-void"><span>{t('sheet.stamp_void')}</span></div>
+	{/if}
 	<div class="columns">
 		<div>
-			{#if received}<div class="caption">{t('sheet.supplier').toUpperCase()}</div>{/if}
 			{#if parties.header.name}
 				<div class="issuer">{parties.header.name}</div>
 				{#each parties.header.lines as line, i (i)}<div class="muted-line">{line}</div>{/each}
-			{:else if received}
-				<em class="paper-muted">{t('sheet.select_supplier')}</em>
 			{:else}
 				<div class="issuer paper-muted">{t('sheet.issuer_missing')}</div>
 				<div class="hint">{t('sheet.issuer_hint')}</div>
@@ -68,20 +77,20 @@
 			{:else}
 				<em class="paper-muted">{t('sheet.no_number')}</em>
 			{/if}
+			{#if received}
+				<div class="supplier-ref" data-testid="sheet-supplier-ref">{#if supplierRef}{t('sheet.supplier_ref', { reference: supplierRef })}{:else}<em class="paper-muted">{t('sheet.supplier_ref', { reference: '—' })}</em>{/if}</div>
+			{/if}
 		</div>
 	</div>
 
 	<div class="columns">
 		<div>
-			<div class="caption">{(received ? t('sheet.billed_to') : t('sheet.bill_to')).toUpperCase()}</div>
+			<div class="caption">{t(received ? 'sheet.paid_to' : 'sheet.collected_from')}</div>
 			{#if parties.billTo.name}
 				<strong>{parties.billTo.name}</strong>
 				{#each parties.billTo.lines as line, i (i)}<div class="muted-line">{line}</div>{/each}
-			{:else if received}
-				<em class="paper-muted">{t('sheet.issuer_missing')}</em>
-				<div class="hint">{t('sheet.issuer_hint')}</div>
 			{:else}
-				<em class="paper-muted">{t('sheet.select_client')}</em>
+				<em class="paper-muted">{t(received ? 'sheet.select_supplier' : 'sheet.select_client')}</em>
 			{/if}
 		</div>
 		<div>
@@ -125,6 +134,15 @@
 		</tbody>
 	</table>
 </div>
+	<div class="bottom">
+	<div class="stamp-slot">
+		{#if paid}
+			<div class="stamp" data-testid="sheet-stamp">
+				<div class="big">{stampWord}</div>
+				{#if stampDetail}<div class="small">{stampDetail}</div>{/if}
+			</div>
+		{/if}
+	</div>
 	<div class="totals">
 		<div class="total-row">
 			<span class="paper-muted">{t('totals.subtotal')}</span>
@@ -170,6 +188,7 @@
 			</div>
 		{/if}
 	</div>
+	</div>
 
 	{#if notes}
 		<div class="notes">
@@ -195,6 +214,75 @@
 		flex-direction: column;
 		gap: var(--space-lg);
 		font-size: 14px;
+		position: relative;
+		overflow: hidden;
+	}
+
+	/* Voided: diagonal mark across the whole sheet, over the content but faint so text stays readable. */
+	.watermark {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		pointer-events: none;
+		z-index: 1;
+	}
+
+	.watermark span {
+		transform: rotate(-30deg);
+		font-size: clamp(36px, 12vw, 84px);
+		font-weight: 900;
+		letter-spacing: 0.14em;
+		color: var(--paper-void, #b91c1c);
+		opacity: 0.18;
+		border: 6px solid var(--paper-void, #b91c1c);
+		border-radius: 10px;
+		padding: 0 18px;
+	}
+
+	.supplier-ref {
+		margin-top: 2px;
+		font-size: 12px;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		overflow-wrap: anywhere;
+	}
+
+	/* Totals on the right; the empty space on their left holds the paid stamp, in flow. */
+	.bottom {
+		display: flex;
+		align-items: center;
+		gap: var(--space-md);
+	}
+
+	.stamp-slot {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		justify-content: center;
+	}
+
+	.stamp {
+		transform: rotate(-6deg);
+		border: 3px double var(--paper-ok, #15803d);
+		border-radius: 6px;
+		color: var(--paper-ok, #15803d);
+		padding: 4px 12px;
+		text-align: center;
+		max-width: 100%;
+	}
+
+	.stamp .big {
+		font-size: 20px;
+		font-weight: 900;
+		letter-spacing: 0.12em;
+	}
+
+	.stamp .small {
+		font-size: 11px;
+		font-weight: 600;
+		overflow-wrap: anywhere;
 	}
 
 	.columns {
@@ -321,7 +409,7 @@
 	}
 
 	.totals {
-		align-self: flex-end;
+		flex: none;
 		width: min(320px, 100%);
 		display: flex;
 		flex-direction: column;
@@ -359,6 +447,16 @@
 	@media (max-width: 639px) {
 		.columns {
 			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.bottom {
+			flex-direction: column;
+			align-items: stretch;
+		}
+
+		.stamp-slot:empty,
+		.stamp-slot:not(:has(*)) {
+			display: none;
 		}
 
 		.end {

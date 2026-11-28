@@ -244,6 +244,8 @@ export class AppStore {
 	/** Previews of the next fiscal / non-fiscal collection-note number; the server assigns the final one. */
 	nextNumber = $state('');
 	nextNonFiscalNumber = $state('');
+	/** Preview of the next payment-note number (own sequence); the server assigns the final one. */
+	nextPaymentNumber = $state('');
 
 	/** The direction the history list (filters, results, selection, exports) is showing. */
 	listDirection = $state<InvoiceDirection>(DEFAULT_INVOICE_DIRECTION);
@@ -643,6 +645,7 @@ export class AppStore {
 		this.withholdings = [];
 		this.nextNumber = '';
 		this.nextNonFiscalNumber = '';
+		this.nextPaymentNumber = '';
 		this.invoiceFilter = emptyFilter();
 		this.invoiceResults = [];
 		this.invoicePage = 0;
@@ -701,14 +704,15 @@ export class AppStore {
 		const account = this.account;
 		if (!account) return;
 		try {
-			const [clients, invoices, received, taxes, withholdings, next, nextNonFiscal] = await Promise.all([
+			const [clients, invoices, received, taxes, withholdings, next, nextNonFiscal, nextPayment] = await Promise.all([
 				this.clientService.all(account),
 				this.invoiceService.all(account, 'issued'),
 				this.invoiceService.all(account, 'received'),
 				this.taxService.all(account),
 				this.withholdingService.all(account),
 				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account, true) : Promise.resolve(''),
-				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account, false) : Promise.resolve('')
+				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account, false) : Promise.resolve(''),
+				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account, true, 'received') : Promise.resolve('')
 			]);
 			if (this.account !== account) return;
 			this.clients = clients;
@@ -718,6 +722,7 @@ export class AppStore {
 			this.withholdings = withholdings;
 			this.nextNumber = next;
 			this.nextNonFiscalNumber = nextNonFiscal;
+			this.nextPaymentNumber = nextPayment;
 		} catch (error) {
 			this.report(error);
 			return;
@@ -728,9 +733,9 @@ export class AppStore {
 		}
 	}
 
-	/** A new invoice of the direction; only issued ones start with the suggested number. */
+	/** A new invoice of the direction, starting with the suggested number of its sequence. */
 	blankInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): Invoice {
-		return draftInvoice(direction, this.settings, this.taxes, this.nextNumber, this.withholdings);
+		return draftInvoice(direction, this.settings, this.taxes, direction === 'received' ? this.nextPaymentNumber : this.nextNumber, this.withholdings);
 	}
 
 	async runInvoiceSearch(): Promise<void> {
@@ -1094,7 +1099,7 @@ export class AppStore {
 		if (!invoice) return;
 		const attachments = (await this.take(this.invoiceService.attachments(account, id))) ?? [];
 		if (!this.signedIn) return;
-		this.editor = new EditorState(invoice, attachments, invoice.direction === 'issued' ? this.nextNumber : '');
+		this.editor = new EditorState(invoice, attachments, invoice.direction === 'received' ? this.nextPaymentNumber : this.nextNumber);
 		this.detail = null;
 		void goto(editorPath(invoice.direction));
 	}

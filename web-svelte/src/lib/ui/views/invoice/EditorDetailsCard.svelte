@@ -113,22 +113,24 @@
 	<h2 class="section-title">{t('editor.details')}</h2>
 	<div class="fields">
 		<div class="field">
-			<label class="field-label" for="editor-number">{t('field.invoice_number')}{#if received}<span class="required" aria-hidden="true">*</span>{/if}</label>
-			{#if received}
-				<input
-					id="editor-number"
-					class="input"
-					bind:value={invoice.invoiceNumber}
-					title={t('editor.number_supplier_hint')}
-					required
-				/>
-			{:else}
-				<input id="editor-number" class="input" value={invoice.invoiceNumber} readonly aria-readonly="true" />
-				{#if !editor.isEditing}
-					<p class="hint muted" data-testid="editor-number-hint">{t('editor.number_assigned_hint')}</p>
-				{/if}
+			<label class="field-label" for="editor-number">{t('field.invoice_number')}</label>
+			<input id="editor-number" class="input" value={invoice.invoiceNumber} readonly aria-readonly="true" />
+			{#if !editor.isEditing}
+				<p class="hint muted" data-testid="editor-number-hint">{t('editor.number_assigned_hint')}</p>
 			{/if}
 		</div>
+		{#if received}
+			<div class="field">
+				<label class="field-label" for="editor-supplier-ref">{t('field.supplier_reference')}<span class="required" aria-hidden="true">*</span></label>
+				<input
+					id="editor-supplier-ref"
+					class="input"
+					bind:value={invoice.supplierReference}
+					title={t('editor.supplier_reference_hint')}
+					required
+				/>
+			</div>
+		{/if}
 		{#if !received}
 			<div class="field">
 				<label class="field-label" for="editor-fiscal">{t('editor.fiscal_label')}</label>
