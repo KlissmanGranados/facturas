@@ -24,8 +24,8 @@ pub use exchange_rate::{RateAge, RateFill, RateSuggestion};
 pub use export::{Export, ExportStatus};
 pub use filter::InvoiceFilter;
 pub use invoice::{
-    DirectionSummary, DisplayTotals, Invoice, InvoiceDirection, InvoiceStatus, monthly_totals,
-    net_balance, recent,
+    DirectionSummary, DisplayTotals, Invoice, InvoiceDirection, InvoicePayment, InvoiceStatus,
+    monthly_totals, net_balance, recent,
 };
 pub use invoice_item::InvoiceItem;
 pub use locale::Locale;

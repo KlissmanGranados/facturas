@@ -259,33 +259,37 @@ impl FacturadorApp {
                 ui.vertical(|ui| {
                     ui.set_width(field);
                     widgets::field_label(ui, &p, &t(keys::FIELD_INVOICE_NUMBER), true);
-                    if self.editor.invoice.direction.number_is_typed() {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.editor.invoice.invoice_number)
-                                .hint_text(t(keys::EDITOR_NUMBER_SUPPLIER_HINT))
-                                .desired_width(field - 20.0)
-                                .margin(Margin::symmetric(10, 7)),
+                    // The server assigns the number of every note.
+                    let mut shown = self.editor.invoice.invoice_number.as_str();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut shown)
+                            .hint_text(NUMBER_HINT)
+                            .desired_width(field - 20.0)
+                            .margin(Margin::symmetric(10, 7)),
+                    );
+                    if !self.editor.is_editing() {
+                        ui.label(
+                            RichText::new(t(keys::EDITOR_NUMBER_ASSIGNED_HINT))
+                                .size(11.5)
+                                .color(p.text_muted),
                         );
-                    } else {
-                        // The server assigns a collection note's number.
-                        let mut shown = self.editor.invoice.invoice_number.as_str();
-                        ui.add(
-                            egui::TextEdit::singleline(&mut shown)
-                                .hint_text(NUMBER_HINT)
-                                .desired_width(field - 20.0)
-                                .margin(Margin::symmetric(10, 7)),
-                        );
-                        if !self.editor.is_editing() {
-                            ui.label(
-                                RichText::new(t(keys::EDITOR_NUMBER_ASSIGNED_HINT))
-                                    .size(11.5)
-                                    .color(p.text_muted),
-                            );
-                        }
                     }
                 });
 
-                if !self.editor.invoice.direction.number_is_typed() {
+                if self.editor.invoice.direction.has_supplier_reference() {
+                    ui.vertical(|ui| {
+                        ui.set_width(field);
+                        widgets::field_label(ui, &p, &t(keys::FIELD_SUPPLIER_REFERENCE), true);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.editor.invoice.supplier_reference)
+                                .hint_text(t(keys::EDITOR_SUPPLIER_REFERENCE_HINT))
+                                .desired_width(field - 20.0)
+                                .margin(Margin::symmetric(10, 7)),
+                        );
+                    });
+                }
+
+                if self.editor.invoice.direction.has_fiscal_choice() {
                     ui.vertical(|ui| {
                         ui.set_width(field);
                         widgets::field_label(ui, &p, &t(keys::EDITOR_FISCAL_KIND), false);

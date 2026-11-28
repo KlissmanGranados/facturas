@@ -56,7 +56,7 @@ pub enum Call {
     DeleteWithholding(i64, i64),
     SearchInvoices(i64, InvoiceFilter),
     GetInvoice(i64, i64),
-    NextNumber(i64, bool),
+    NextNumber(i64, InvoiceDirection, bool),
     SuggestRate(String, String),
     CreateInvoice(i64, Invoice),
     UpdateInvoice(i64, Invoice),
@@ -518,8 +518,13 @@ impl InvoicePort for FakeApi {
         })
     }
 
-    fn next_invoice_number(&self, account_id: i64, fiscal: bool) -> AppResult<String> {
-        self.record(Call::NextNumber(account_id, fiscal))?;
+    fn next_invoice_number(
+        &self,
+        account_id: i64,
+        direction: InvoiceDirection,
+        fiscal: bool,
+    ) -> AppResult<String> {
+        self.record(Call::NextNumber(account_id, direction, fiscal))?;
         Ok(String::new())
     }
 

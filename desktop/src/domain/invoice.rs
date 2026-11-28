@@ -81,17 +81,24 @@ impl InvoiceDirection {
         self.is_received().then(|| self.as_str())
     }
 
-    /// Only issued invoices follow the account sequence: received numbers are
-    /// the supplier's and are typed by the user.
-    pub fn suggests_number(self) -> bool {
-        !self.is_received()
-    }
-
-    /// Whether the user types the number: only payment notes do (the
-    /// supplier's). A collection note's number is assigned by the server.
-    pub fn number_is_typed(self) -> bool {
+    /// Payment notes carry the supplier's own invoice number, typed by the
+    /// user, apart from the system number.
+    pub fn has_supplier_reference(self) -> bool {
         self.is_received()
     }
+
+    /// Whether the fiscal / non-fiscal choice applies: collection notes only
+    /// (payment notes are always fiscal).
+    pub fn has_fiscal_choice(self) -> bool {
+        !self.is_received()
+    }
+}
+
+/// Bank movement that settled a paid note: date and optional reference.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvoicePayment {
+    pub date: String,
+    pub reference: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -99,6 +106,10 @@ pub struct Invoice {
     pub id: Option<i64>,
     pub direction: InvoiceDirection,
     pub invoice_number: String,
+    /// Payment notes only: the supplier's own invoice number, typed by the user.
+    pub supplier_reference: String,
+    /// Latest bank movement linked to a paid note, when reconciled.
+    pub payment: Option<InvoicePayment>,
     /// Collection notes only: non-fiscal notes have their own `NF-` sequence.
     /// Payment notes are always fiscal.
     pub fiscal: bool,
@@ -122,6 +133,8 @@ impl Invoice {
             id: None,
             direction: InvoiceDirection::default(),
             invoice_number: String::new(),
+            supplier_reference: String::new(),
+            payment: None,
             fiscal: true,
             date: chrono::Local::now().format(ISO_DATE_FORMAT).to_string(),
             client_id: 0,
@@ -375,8 +388,10 @@ mod tests {
             InvoiceDirection::Received.wire_unless_default(),
             Some("received")
         );
-        assert!(InvoiceDirection::Issued.suggests_number());
-        assert!(!InvoiceDirection::Received.suggests_number());
+        assert!(!InvoiceDirection::Issued.has_supplier_reference());
+        assert!(InvoiceDirection::Received.has_supplier_reference());
+        assert!(InvoiceDirection::Issued.has_fiscal_choice());
+        assert!(!InvoiceDirection::Received.has_fiscal_choice());
     }
 
     #[test]

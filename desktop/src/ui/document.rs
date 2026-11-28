@@ -1,7 +1,12 @@
-use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
+use egui::{
+    Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, Shape, Stroke,
+    Ui, Vec2, epaint::TextShape,
+};
 
 use crate::domain::format;
-use crate::domain::{AppSettings, Client, Invoice, InvoiceDirection};
+use crate::domain::{
+    AppSettings, Client, Invoice, InvoiceDirection, InvoicePayment, InvoiceStatus,
+};
 use crate::i18n::{keys, t, t_with};
 use crate::ui::theme::{Palette, SPACE_LG, SPACE_MD, SPACE_SM};
 use crate::ui::{labels, widgets};
@@ -14,6 +19,15 @@ const QTY_WIDTH: f32 = 56.0;
 const PRICE_WIDTH: f32 = 104.0;
 const AMOUNT_WIDTH: f32 = 112.0;
 const TOTALS_WIDTH: f32 = 320.0;
+
+const STAMP_GREEN: Color32 = Color32::from_rgb(22, 128, 60);
+const VOID_RED: Color32 = Color32::from_rgb(185, 28, 28);
+const WATERMARK_ALPHA: u8 = 46;
+const WATERMARK_ANGLE: f32 = -0.52;
+/// Glyph width of the bold watermark word relative to its font size, used to
+/// fit it inside the sheet.
+const WATERMARK_EM_PER_CHAR: f32 = 0.78;
+const PAYMENT_SEPARATOR: &str = " · ";
 
 pub(crate) fn invoice_sheet(
     ui: &mut Ui,
@@ -59,11 +73,10 @@ fn sheet_contents(
     width: f32,
 ) {
     let parties = sheet_parties(invoice.direction, client, settings);
+    // Reserved first so the watermark paints under the content.
+    let watermark_slot = ui.painter().add(Shape::Noop);
     ui.columns(2, |columns| {
         columns[0].with_layout(Layout::top_down(Align::Min), |ui| {
-            if let Some(caption_key) = parties.header_caption {
-                caption(ui, p, &t(caption_key).to_uppercase());
-            }
             party_block(ui, p, &parties.header);
         });
         columns[1].with_layout(Layout::top_down(Align::Max), |ui| {
@@ -85,13 +98,8 @@ fn sheet_contents(
                 .strong()
             };
             ui.label(number);
-            if !invoice.fiscal {
-                ui.label(
-                    RichText::new(t(keys::SHEET_NON_FISCAL_MARK))
-                        .size(11.0)
-                        .strong()
-                        .color(p.paper_muted),
-                );
+            for note in number_notes(invoice) {
+                ui.label(RichText::new(note).size(11.0).strong().color(p.paper_muted));
             }
         });
     });
@@ -116,6 +124,101 @@ fn sheet_contents(
         caption(ui, p, &t(keys::SHEET_NOTES).to_uppercase());
         ui.add(egui::Label::new(RichText::new(invoice.notes.trim()).color(p.paper_muted)).wrap());
     }
+
+    if let Some(StatusMark::Watermark { word }) = status_mark(invoice) {
+        let rect = ui.min_rect();
+        ui.painter()
+            .set(watermark_slot, watermark_shape(ui, rect, &t(word)));
+    }
+}
+
+/// How a note's status shows on the sheet: paid notes carry a stamp beside
+/// the totals, voided ones a watermark under the content, pending ones nothing.
+#[derive(Debug, PartialEq)]
+enum StatusMark {
+    Stamp {
+        word: &'static str,
+        detail: Option<String>,
+    },
+    Watermark {
+        word: &'static str,
+    },
+}
+
+fn status_mark(invoice: &Invoice) -> Option<StatusMark> {
+    match invoice.status {
+        InvoiceStatus::Pending => None,
+        InvoiceStatus::Void => Some(StatusMark::Watermark {
+            word: keys::SHEET_WATERMARK_VOID,
+        }),
+        InvoiceStatus::Paid => Some(StatusMark::Stamp {
+            word: if invoice.direction.is_received() {
+                keys::SHEET_STAMP_PAID
+            } else {
+                keys::SHEET_STAMP_COLLECTED
+            },
+            detail: invoice.payment.as_ref().map(payment_line),
+        }),
+    }
+}
+
+/// "{date} · Ref. {reference}", or only the date when the movement has no
+/// reference.
+fn payment_line(payment: &InvoicePayment) -> String {
+    let date = format::display_date(&payment.date);
+    match payment.reference.as_deref().map(str::trim) {
+        Some(reference) if !reference.is_empty() => format!(
+            "{date}{PAYMENT_SEPARATOR}{}",
+            t_with(keys::SHEET_PAYMENT_REF, &[(keys::P_REFERENCE, reference)])
+        ),
+        _ => date,
+    }
+}
+
+/// Lines under the number: NON-FISCAL for issued non-fiscal notes (payment
+/// notes are always fiscal) and the supplier reference of payment notes.
+fn number_notes(invoice: &Invoice) -> Vec<String> {
+    let mut notes = Vec::new();
+    if invoice.direction.has_fiscal_choice() && !invoice.fiscal {
+        notes.push(t(keys::SHEET_NON_FISCAL_MARK));
+    }
+    let reference = invoice.supplier_reference.trim();
+    if invoice.direction.has_supplier_reference() && !reference.is_empty() {
+        notes.push(labels::supplier_reference_line(reference));
+    }
+    notes
+}
+
+fn watermark_shape(ui: &Ui, rect: egui::Rect, word: &str) -> Shape {
+    let chars = word.chars().count().max(1) as f32;
+    let size = (rect.width() * 0.9 / (chars * WATERMARK_EM_PER_CHAR))
+        .min(rect.height() / 3.2)
+        .clamp(24.0, 120.0);
+    let color =
+        Color32::from_rgba_unmultiplied(VOID_RED.r(), VOID_RED.g(), VOID_RED.b(), WATERMARK_ALPHA);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(word.to_string(), FontId::proportional(size), color);
+    Shape::Text(
+        TextShape::new(rect.center(), galley, color)
+            .with_angle_and_anchor(WATERMARK_ANGLE, Align2::CENTER_CENTER),
+    )
+}
+
+fn stamp(ui: &mut Ui, word: &str, detail: Option<&str>, max_width: f32) {
+    Frame::new()
+        .stroke(Stroke::new(2.0_f32, STAMP_GREEN))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_max_width((max_width - 28.0).max(60.0));
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(word).size(22.0).strong().color(STAMP_GREEN));
+                if let Some(detail) = detail {
+                    ui.label(RichText::new(detail).size(11.5).color(STAMP_GREEN));
+                }
+            });
+        });
 }
 
 /// Who a block of the sheet shows: the account (from its settings) or the
@@ -130,13 +233,13 @@ enum Party<'a> {
     },
 }
 
-/// What goes where on the sheet. Received invoices invert the parties, as
-/// the server PDF does: the supplier heads the sheet and the account is billed.
+/// What goes where on the sheet. Both directions share the layout: the
+/// account heads the sheet and the counterparty sits under a caption that
+/// says which way the money goes.
 #[derive(Debug, PartialEq)]
 struct SheetParties<'a> {
     title: &'static str,
     header: Party<'a>,
-    header_caption: Option<&'static str>,
     bill_to: Party<'a>,
     bill_to_caption: &'static str,
 }
@@ -146,27 +249,23 @@ fn sheet_parties<'a>(
     client: Option<&'a Client>,
     settings: &'a AppSettings,
 ) -> SheetParties<'a> {
-    match direction {
-        InvoiceDirection::Issued => SheetParties {
-            title: keys::SHEET_TITLE,
-            header: Party::Account(settings),
-            header_caption: None,
-            bill_to: Party::Counterparty {
-                client,
-                missing: keys::SHEET_SELECT_CLIENT,
-            },
-            bill_to_caption: keys::SHEET_BILL_TO,
-        },
-        InvoiceDirection::Received => SheetParties {
-            title: keys::SHEET_TITLE_RECEIVED,
-            header: Party::Counterparty {
-                client,
-                missing: keys::SHEET_SELECT_SUPPLIER,
-            },
-            header_caption: Some(keys::SHEET_SUPPLIER),
-            bill_to: Party::Account(settings),
-            bill_to_caption: keys::SHEET_BILLED_TO,
-        },
+    let (title, missing, bill_to_caption) = match direction {
+        InvoiceDirection::Issued => (
+            keys::SHEET_TITLE,
+            keys::SHEET_SELECT_CLIENT,
+            keys::SHEET_COLLECTED_FROM,
+        ),
+        InvoiceDirection::Received => (
+            keys::SHEET_TITLE_RECEIVED,
+            keys::SHEET_SELECT_SUPPLIER,
+            keys::SHEET_PAID_TO,
+        ),
+    };
+    SheetParties {
+        title,
+        header: Party::Account(settings),
+        bill_to: Party::Counterparty { client, missing },
+        bill_to_caption,
     }
 }
 
@@ -361,8 +460,19 @@ fn totals(ui: &mut Ui, p: &Palette, invoice: &Invoice, width: f32) {
     let taxes_total = invoice.taxes_total();
     let has_withholdings = !invoice.withholdings.is_empty();
     let block = TOTALS_WIDTH.min(width);
-    ui.horizontal(|ui| {
-        ui.add_space(width - block);
+    let left = width - block;
+    ui.horizontal_top(|ui| {
+        // The stamp lives in the free space left of the totals, in the flow,
+        // so it never covers other content.
+        ui.allocate_ui_with_layout(
+            Vec2::new(left.max(0.0), 0.0),
+            Layout::top_down(Align::Min),
+            |ui| {
+                if let Some(StatusMark::Stamp { word, detail }) = status_mark(invoice) {
+                    stamp(ui, &t(word), detail.as_deref(), left);
+                }
+            },
+        );
         ui.vertical(|ui| {
             ui.set_width(block);
             total_row(
@@ -482,37 +592,150 @@ mod tests {
         }
     }
 
+    fn note(direction: InvoiceDirection, status: InvoiceStatus) -> Invoice {
+        Invoice {
+            direction,
+            status,
+            ..Invoice::new()
+        }
+    }
+
     #[test]
-    fn issued_sheet_keeps_the_account_as_header_and_the_client_as_bill_to() {
+    fn both_directions_head_the_sheet_with_the_account_and_label_the_counterparty() {
         let (account, client) = (settings(), Client::new());
-        let parties = sheet_parties(InvoiceDirection::Issued, Some(&client), &account);
-        assert_eq!(parties.title, keys::SHEET_TITLE);
-        assert_eq!(parties.header, Party::Account(&account));
-        assert_eq!(parties.header_caption, None);
+        let issued = sheet_parties(InvoiceDirection::Issued, Some(&client), &account);
+        assert_eq!(issued.title, keys::SHEET_TITLE);
+        assert_eq!(issued.header, Party::Account(&account));
         assert_eq!(
-            parties.bill_to,
+            issued.bill_to,
             Party::Counterparty {
                 client: Some(&client),
                 missing: keys::SHEET_SELECT_CLIENT
             }
         );
-        assert_eq!(parties.bill_to_caption, keys::SHEET_BILL_TO);
-    }
-
-    #[test]
-    fn received_sheet_inverts_the_parties() {
-        let (account, supplier) = (settings(), Client::new());
-        let parties = sheet_parties(InvoiceDirection::Received, Some(&supplier), &account);
-        assert_eq!(parties.title, keys::SHEET_TITLE_RECEIVED);
+        assert_eq!(issued.bill_to_caption, keys::SHEET_COLLECTED_FROM);
+        let received = sheet_parties(InvoiceDirection::Received, Some(&client), &account);
+        assert_eq!(received.title, keys::SHEET_TITLE_RECEIVED);
+        assert_eq!(received.header, Party::Account(&account));
         assert_eq!(
-            parties.header,
+            received.bill_to,
             Party::Counterparty {
-                client: Some(&supplier),
+                client: Some(&client),
                 missing: keys::SHEET_SELECT_SUPPLIER
             }
         );
-        assert_eq!(parties.header_caption, Some(keys::SHEET_SUPPLIER));
-        assert_eq!(parties.bill_to, Party::Account(&account));
-        assert_eq!(parties.bill_to_caption, keys::SHEET_BILLED_TO);
+        assert_eq!(received.bill_to_caption, keys::SHEET_PAID_TO);
+    }
+
+    #[test]
+    fn counterparty_captions_read_in_both_languages() {
+        crate::i18n::set_locale(crate::domain::Locale::Es);
+        assert_eq!(t(keys::SHEET_COLLECTED_FROM), "COBRADO A");
+        assert_eq!(t(keys::SHEET_PAID_TO), "PAGADO A");
+        crate::i18n::set_locale(crate::domain::Locale::En);
+        assert_eq!(t(keys::SHEET_COLLECTED_FROM), "COLLECTED FROM");
+        assert_eq!(t(keys::SHEET_PAID_TO), "PAID TO");
+        crate::i18n::set_locale(crate::domain::Locale::Es);
+    }
+
+    #[test]
+    fn status_mark_is_a_stamp_when_paid_a_watermark_when_void_and_nothing_when_pending() {
+        use InvoiceDirection::{Issued, Received};
+        assert_eq!(status_mark(&note(Issued, InvoiceStatus::Pending)), None);
+        assert_eq!(status_mark(&note(Received, InvoiceStatus::Pending)), None);
+        assert_eq!(
+            status_mark(&note(Issued, InvoiceStatus::Paid)),
+            Some(StatusMark::Stamp {
+                word: keys::SHEET_STAMP_COLLECTED,
+                detail: None
+            })
+        );
+        assert_eq!(
+            status_mark(&note(Received, InvoiceStatus::Paid)),
+            Some(StatusMark::Stamp {
+                word: keys::SHEET_STAMP_PAID,
+                detail: None
+            })
+        );
+        for direction in [Issued, Received] {
+            assert_eq!(
+                status_mark(&note(direction, InvoiceStatus::Void)),
+                Some(StatusMark::Watermark {
+                    word: keys::SHEET_WATERMARK_VOID
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn stamp_words_read_in_both_languages() {
+        crate::i18n::set_locale(crate::domain::Locale::Es);
+        assert_eq!(t(keys::SHEET_STAMP_COLLECTED), "COBRADA");
+        assert_eq!(t(keys::SHEET_STAMP_PAID), "PAGADA");
+        assert_eq!(t(keys::SHEET_WATERMARK_VOID), "ANULADA");
+        crate::i18n::set_locale(crate::domain::Locale::En);
+        assert_eq!(t(keys::SHEET_STAMP_COLLECTED), "COLLECTED");
+        assert_eq!(t(keys::SHEET_STAMP_PAID), "PAID");
+        assert_eq!(t(keys::SHEET_WATERMARK_VOID), "VOID");
+        crate::i18n::set_locale(crate::domain::Locale::Es);
+    }
+
+    #[test]
+    fn paid_stamp_adds_the_bank_movement_when_the_note_is_reconciled() {
+        crate::i18n::set_locale(crate::domain::Locale::Es);
+        let mut paid = note(InvoiceDirection::Issued, InvoiceStatus::Paid);
+        paid.payment = Some(InvoicePayment {
+            date: "2026-11-20".into(),
+            reference: Some("001234567890".into()),
+        });
+        assert_eq!(
+            status_mark(&paid),
+            Some(StatusMark::Stamp {
+                word: keys::SHEET_STAMP_COLLECTED,
+                detail: Some("20/11/2026 · Ref. 001234567890".into())
+            })
+        );
+        paid.payment = Some(InvoicePayment {
+            date: "2026-11-20".into(),
+            reference: None,
+        });
+        assert_eq!(
+            status_mark(&paid),
+            Some(StatusMark::Stamp {
+                word: keys::SHEET_STAMP_COLLECTED,
+                detail: Some("20/11/2026".into())
+            })
+        );
+    }
+
+    #[test]
+    fn non_fiscal_mark_is_for_issued_notes_only() {
+        crate::i18n::set_locale(crate::domain::Locale::Es);
+        let mut issued = note(InvoiceDirection::Issued, InvoiceStatus::Pending);
+        assert!(number_notes(&issued).is_empty());
+        issued.fiscal = false;
+        assert_eq!(number_notes(&issued), vec!["NO FISCAL".to_string()]);
+        let mut received = note(InvoiceDirection::Received, InvoiceStatus::Pending);
+        received.fiscal = false;
+        assert!(number_notes(&received).is_empty());
+    }
+
+    #[test]
+    fn payment_notes_show_the_supplier_reference_under_the_number() {
+        crate::i18n::set_locale(crate::domain::Locale::Es);
+        let mut received = note(InvoiceDirection::Received, InvoiceStatus::Pending);
+        received.supplier_reference = " F-7781 ".into();
+        assert_eq!(
+            number_notes(&received),
+            vec!["REF. PROVEEDOR F-7781".to_string()]
+        );
+        crate::i18n::set_locale(crate::domain::Locale::En);
+        assert_eq!(
+            number_notes(&received),
+            vec!["SUPPLIER REF. F-7781".to_string()]
+        );
+        crate::i18n::set_locale(crate::domain::Locale::Es);
+        received.supplier_reference = "  ".into();
+        assert!(number_notes(&received).is_empty());
     }
 }

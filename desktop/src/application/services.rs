@@ -228,21 +228,17 @@ impl InvoiceService {
         self.invoices.get_invoice(account.id(), invoice_id)
     }
 
-    /// Preview of the number the server will assign to a new collection
-    /// note of the chosen sequence. Received invoices carry the supplier's
-    /// number, typed by the user: nothing is previewed and the server is not
-    /// asked.
+    /// Preview of the number the server will assign to a new note of the
+    /// chosen sequence (collection notes by fiscal kind, payment notes have
+    /// their own).
     pub fn next_invoice_number(
         &self,
         account: &AccountAccess,
         direction: InvoiceDirection,
         fiscal: bool,
     ) -> AppResult<String> {
-        if direction.suggests_number() {
-            self.invoices.next_invoice_number(account.id(), fiscal)
-        } else {
-            Ok(String::new())
-        }
+        self.invoices
+            .next_invoice_number(account.id(), direction, fiscal)
     }
 
     /// Rate to fill when the invoice currency becomes `currency_code`.
@@ -283,7 +279,9 @@ impl InvoiceService {
         removed: &[Attachment],
     ) -> AppResult<SaveOutcome> {
         ensure_writable(account)?;
-        if invoice.direction.is_received() && invoice.invoice_number.trim().is_empty() {
+        if invoice.direction.has_supplier_reference()
+            && invoice.supplier_reference.trim().is_empty()
+        {
             return Err(AppError::NumberRequired);
         }
         let mut document = Invoice {
@@ -844,11 +842,11 @@ mod tests {
     }
 
     #[test]
-    fn received_invoices_need_the_suppliers_number_before_reaching_the_server() {
+    fn received_invoices_need_the_supplier_reference_before_reaching_the_server() {
         let api = Rc::new(FakeApi::default());
         let service = invoice_service(&api);
         let blank = Invoice {
-            invoice_number: "   ".into(),
+            supplier_reference: "   ".into(),
             ..received()
         };
         assert_eq!(
@@ -857,7 +855,7 @@ mod tests {
         );
         assert!(api.calls().is_empty(), "{:?}", api.calls());
         let typed = Invoice {
-            invoice_number: "A-77".into(),
+            supplier_reference: "A-77".into(),
             ..received()
         };
         let outcome = service
@@ -877,20 +875,22 @@ mod tests {
     }
 
     #[test]
-    fn next_number_is_asked_for_issued_only() {
+    fn next_number_is_asked_for_both_directions() {
         let api = Rc::new(FakeApi::default());
         let service = invoice_service(&api);
-        assert_eq!(
-            service
-                .next_invoice_number(&owner(), InvoiceDirection::Received, true)
-                .unwrap(),
-            ""
-        );
-        assert!(api.calls().is_empty(), "{:?}", api.calls());
+        service
+            .next_invoice_number(&owner(), InvoiceDirection::Received, true)
+            .unwrap();
         service
             .next_invoice_number(&owner(), InvoiceDirection::Issued, false)
             .unwrap();
-        assert_eq!(api.calls(), vec![Call::NextNumber(1, false)]);
+        assert_eq!(
+            api.calls(),
+            vec![
+                Call::NextNumber(1, InvoiceDirection::Received, true),
+                Call::NextNumber(1, InvoiceDirection::Issued, false)
+            ]
+        );
     }
 
     #[test]

@@ -307,20 +307,20 @@ impl FacturadorApp {
                                     RichText::new(format::display_date(&invoice.date))
                                         .color(p.text_muted),
                                 );
-                                if ui
-                                    .link(RichText::new(&invoice.invoice_number).strong())
-                                    .on_hover_text(t(keys::ACTION_VIEW_DETAIL))
-                                    .clicked()
-                                {
-                                    action = Some(RowAction::View(id));
-                                }
-                                if !invoice.fiscal {
-                                    ui.label(
-                                        RichText::new(labels::fiscal_kind(false))
-                                            .size(11.0)
-                                            .color(p.text_muted),
-                                    );
-                                }
+                                ui.vertical(|ui| {
+                                    if ui
+                                        .link(RichText::new(&invoice.invoice_number).strong())
+                                        .on_hover_text(t(keys::ACTION_VIEW_DETAIL))
+                                        .clicked()
+                                    {
+                                        action = Some(RowAction::View(id));
+                                    }
+                                    if let Some(reference) = labels::list_number_note(invoice) {
+                                        ui.label(
+                                            RichText::new(reference).size(11.0).color(p.text_muted),
+                                        );
+                                    }
+                                });
                                 ui.vertical(|ui| {
                                     ui.set_width(client_column);
                                     match self.client(invoice.client_id) {

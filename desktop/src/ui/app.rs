@@ -339,6 +339,7 @@ pub struct FacturadorApp {
     pub(crate) withholdings: Vec<Withholding>,
     pub(crate) withholding_usage: HashMap<i64, i64>,
     next_number: String,
+    next_payment_number: String,
 
     pub(crate) invoice_filter: InvoiceFilter,
     pub(crate) invoice_results: Vec<Invoice>,
@@ -443,6 +444,7 @@ impl FacturadorApp {
             withholdings: Vec::new(),
             withholding_usage: HashMap::new(),
             next_number: String::new(),
+            next_payment_number: String::new(),
             invoice_filter: InvoiceFilter::default(),
             invoice_results: Vec::new(),
             invoice_page: 0,
@@ -774,6 +776,7 @@ impl FacturadorApp {
         self.withholdings.clear();
         self.withholding_usage.clear();
         self.next_number.clear();
+        self.next_payment_number.clear();
         self.invoice_filter = InvoiceFilter::default();
         self.invoice_results.clear();
         self.invoice_page = 0;
@@ -886,6 +889,15 @@ impl FacturadorApp {
                 return;
             };
             self.next_number = next;
+            let next = self.invoice_service.next_invoice_number(
+                &account,
+                InvoiceDirection::Received,
+                true,
+            );
+            let Some(next) = self.take(next) else {
+                return;
+            };
+            self.next_payment_number = next;
         }
         self.run_invoice_search();
         if self.session.is_some() && !self.editor.is_editing() && !self.editor.is_dirty() {
@@ -964,10 +976,10 @@ impl FacturadorApp {
     pub(crate) fn blank_invoice(&self, direction: InvoiceDirection) -> Invoice {
         Invoice {
             direction,
-            invoice_number: if direction.suggests_number() {
-                self.next_number.clone()
+            invoice_number: if direction.is_received() {
+                self.next_payment_number.clone()
             } else {
-                String::new()
+                self.next_number.clone()
             },
             currency_code: self.settings.currency_code.clone(),
             currency_symbol: self.settings.currency_symbol.clone(),

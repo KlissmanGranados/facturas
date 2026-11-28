@@ -3,7 +3,7 @@ use crate::domain::client::{
     DOCUMENT_TYPE_ID_CARD, DOCUMENT_TYPE_NIT, DOCUMENT_TYPE_PASSPORT, DOCUMENT_TYPE_RIF,
 };
 use crate::domain::{
-    ExportStatus, InvoiceDirection, InvoiceStatus, InvoiceWithholding, Locale, RateAge,
+    ExportStatus, Invoice, InvoiceDirection, InvoiceStatus, InvoiceWithholding, Locale, RateAge,
     RateContext, Role, WithholdingBase, format, prefixed_name,
 };
 use crate::i18n::{keys, t, t_with};
@@ -127,6 +127,22 @@ pub fn invoice_status_in(direction: InvoiceDirection, status: InvoiceStatus) -> 
     }
 }
 
+/// Small line under a note's number in the list: the supplier reference of
+/// a payment note, or the non-fiscal mark of a collection note.
+pub fn list_number_note(invoice: &Invoice) -> Option<String> {
+    if invoice.direction.has_supplier_reference() {
+        let reference = invoice.supplier_reference.trim();
+        (!reference.is_empty()).then(|| supplier_reference_line(reference))
+    } else {
+        (!invoice.fiscal).then(|| fiscal_kind(false))
+    }
+}
+
+/// "REF. PROVEEDOR {ref}" under the number of a payment note.
+pub fn supplier_reference_line(reference: &str) -> String {
+    t_with(keys::SHEET_SUPPLIER_REF, &[(keys::P_REFERENCE, reference)])
+}
+
 pub fn fiscal_kind(fiscal: bool) -> String {
     t(if fiscal {
         keys::FISCAL_FISCAL
@@ -243,6 +259,26 @@ fn rate_age_count(key: &str, count: u64) -> String {
 mod tests {
     use super::*;
     use crate::domain::{PRESET_CURRENCIES, RateContext};
+
+    #[test]
+    fn list_shows_the_supplier_reference_of_payment_notes_and_the_mark_of_non_fiscal_ones() {
+        crate::i18n::set_locale(Locale::Es);
+        let payment = Invoice {
+            direction: InvoiceDirection::Received,
+            supplier_reference: "F-7781".into(),
+            ..Invoice::new()
+        };
+        assert_eq!(
+            list_number_note(&payment).as_deref(),
+            Some("REF. PROVEEDOR F-7781")
+        );
+        let non_fiscal = Invoice {
+            fiscal: false,
+            ..Invoice::new()
+        };
+        assert_eq!(list_number_note(&non_fiscal), Some(fiscal_kind(false)));
+        assert_eq!(list_number_note(&Invoice::new()), None);
+    }
 
     #[test]
     fn edit_title_follows_the_direction() {

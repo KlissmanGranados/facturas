@@ -232,17 +232,35 @@ fn next_number_preview_asks_for_the_chosen_sequence() {
     let (address, requests) = serve(vec![
         json(200, r#"{"invoice_number":"NF-000001"}"#),
         json(200, r#"{"invoice_number":"000043"}"#),
+        json(200, r#"{"invoice_number":"000007"}"#),
     ]);
     let client = api(&address, Some("t"), Locale::Es);
-    assert_eq!(client.next_invoice_number(9, false).unwrap(), "NF-000001");
-    assert_eq!(client.next_invoice_number(9, true).unwrap(), "000043");
+    let issued = InvoiceDirection::Issued;
     assert_eq!(
-        requests.recv().unwrap().target,
-        "/api/v1/accounts/9/invoices/next-number?fiscal=false"
+        client.next_invoice_number(9, issued, false).unwrap(),
+        "NF-000001"
+    );
+    assert_eq!(
+        client.next_invoice_number(9, issued, true).unwrap(),
+        "000043"
+    );
+    assert_eq!(
+        client
+            .next_invoice_number(9, InvoiceDirection::Received, true)
+            .unwrap(),
+        "000007"
     );
     assert_eq!(
         requests.recv().unwrap().target,
-        "/api/v1/accounts/9/invoices/next-number?fiscal=true"
+        "/api/v1/accounts/9/invoices/next-number?direction=issued&fiscal=false"
+    );
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/accounts/9/invoices/next-number?direction=issued&fiscal=true"
+    );
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/accounts/9/invoices/next-number?direction=received"
     );
 }
 

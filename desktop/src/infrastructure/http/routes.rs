@@ -1,3 +1,5 @@
+use crate::domain::InvoiceDirection;
+
 pub const API_PREFIX: &str = "/api/v1";
 pub const AUTH_LOGIN: &str = "/auth/login";
 pub const AUTH_REFRESH: &str = "/auth/refresh";
@@ -126,6 +128,19 @@ pub fn fiscal_value(fiscal: bool) -> &'static str {
     if fiscal { "true" } else { "false" }
 }
 
+/// Query of the next-number preview: the sequence is chosen by direction,
+/// and the fiscal flag only applies to collection notes (issued).
+pub fn next_number_query(
+    direction: InvoiceDirection,
+    fiscal: bool,
+) -> Vec<(&'static str, &'static str)> {
+    let mut query = vec![(QUERY_DIRECTION, direction.as_str())];
+    if direction.has_fiscal_choice() {
+        query.push((QUERY_FISCAL, fiscal_value(fiscal)));
+    }
+    query
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +161,14 @@ mod tests {
         assert_eq!(QUERY_FISCAL, "fiscal");
         assert_eq!(fiscal_value(true), "true");
         assert_eq!(fiscal_value(false), "false");
+        assert_eq!(
+            next_number_query(InvoiceDirection::Issued, false),
+            vec![("direction", "issued"), ("fiscal", "false")]
+        );
+        assert_eq!(
+            next_number_query(InvoiceDirection::Received, false),
+            vec![("direction", "received")]
+        );
         assert_eq!(attachment(2, 5, 7), "/accounts/2/invoices/5/attachments/7");
         assert_eq!(invoice_status(2, 5), "/accounts/2/invoices/5/status");
         assert_eq!(invoice_action(2, EXPORT), "/accounts/2/invoices/export");

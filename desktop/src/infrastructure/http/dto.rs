@@ -5,9 +5,9 @@ use crate::domain::backup::{BackupKind, BackupStatus, Frequency, Weekday};
 
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, ExportStatus,
-    Grant, Invoice, InvoiceDirection, InvoiceItem, InvoiceStatus, InvoiceTax, InvoiceWithholding,
-    Locale, NewUser, Permission, RateSuggestion, Role, Tax, ThemeMode, User, UserSummary,
-    Withholding, WithholdingBase,
+    Grant, Invoice, InvoiceDirection, InvoiceItem, InvoicePayment, InvoiceStatus, InvoiceTax,
+    InvoiceWithholding, Locale, NewUser, Permission, RateSuggestion, Role, Tax, ThemeMode, User,
+    UserSummary, Withholding, WithholdingBase,
 };
 
 #[derive(Debug, Deserialize)]
@@ -490,12 +490,23 @@ fn default_fiscal() -> bool {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct InvoicePaymentDto {
+    pub date: String,
+    #[serde(default)]
+    pub reference: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct InvoiceDto {
     pub id: i64,
     /// Missing (an older server) reads as issued.
     #[serde(default)]
     pub direction: String,
     pub invoice_number: String,
+    #[serde(default)]
+    pub supplier_reference: Option<String>,
+    #[serde(default)]
+    pub payment: Option<InvoicePaymentDto>,
     /// Missing (an older server) reads as fiscal.
     #[serde(default = "default_fiscal")]
     pub fiscal: bool,
@@ -527,6 +538,11 @@ impl From<InvoiceDto> for Invoice {
             id: invoice_id,
             direction: InvoiceDirection::parse(&dto.direction),
             invoice_number: dto.invoice_number,
+            supplier_reference: dto.supplier_reference.unwrap_or_default(),
+            payment: dto.payment.map(|payment| InvoicePayment {
+                date: payment.date,
+                reference: payment.reference.filter(|r| !r.trim().is_empty()),
+            }),
             fiscal: dto.fiscal,
             date: dto.date,
             client_id: dto.client_id,
@@ -758,9 +774,10 @@ pub struct InvoiceInput<'a> {
     /// Omitted for issued invoices (the server default); immutable on update.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direction: Option<&'static str>,
-    /// Payment notes only (typed by hand); the server numbers collection notes.
+    /// Payment notes only: the supplier's invoice number, typed by hand.
+    /// The server numbers every note, so no `invoice_number` is sent.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub invoice_number: Option<&'a str>,
+    pub supplier_reference: Option<&'a str>,
     pub fiscal: bool,
     pub date: &'a str,
     pub client_id: i64,
@@ -779,10 +796,10 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
     fn from(invoice: &'a Invoice) -> Self {
         InvoiceInput {
             direction: invoice.direction.wire_unless_default(),
-            invoice_number: invoice
+            supplier_reference: invoice
                 .direction
-                .number_is_typed()
-                .then_some(invoice.invoice_number.as_str()),
+                .has_supplier_reference()
+                .then_some(invoice.supplier_reference.trim()),
             fiscal: invoice.fiscal,
             date: &invoice.date,
             client_id: invoice.client_id,
@@ -1011,13 +1028,61 @@ mod tests {
     }
 
     #[test]
-    fn received_input_still_sends_the_typed_number() {
+    fn received_input_sends_the_supplier_reference_and_never_a_number() {
         let mut received = Invoice::new();
         received.direction = InvoiceDirection::Received;
-        received.invoice_number = "A-77".into();
+        received.invoice_number = "000012".into();
+        received.supplier_reference = " F-7781 ".into();
         let body = serde_json::to_value(InvoiceInput::from(&received)).unwrap();
-        assert_eq!(body["invoice_number"], "A-77");
+        assert_eq!(body["supplier_reference"], "F-7781");
+        assert!(body.get("invoice_number").is_none(), "{body}");
         assert_eq!(body["fiscal"], true);
+    }
+
+    #[test]
+    fn issued_input_never_sends_a_supplier_reference() {
+        let mut issued = Invoice::new();
+        issued.supplier_reference = "ignored".into();
+        let body = serde_json::to_value(InvoiceInput::from(&issued)).unwrap();
+        assert!(body.get("supplier_reference").is_none(), "{body}");
+    }
+
+    #[test]
+    fn supplier_reference_and_payment_are_read_and_default_to_none() {
+        let old = Invoice::from(serde_json::from_str::<InvoiceDto>(&invoice_json("")).unwrap());
+        assert_eq!(old.supplier_reference, "");
+        assert_eq!(old.payment, None);
+        let nulls = Invoice::from(
+            serde_json::from_str::<InvoiceDto>(&invoice_json(
+                r#""supplier_reference":null,"payment":null,"#,
+            ))
+            .unwrap(),
+        );
+        assert_eq!(
+            (nulls.supplier_reference.as_str(), nulls.payment),
+            ("", None)
+        );
+        let full = Invoice::from(
+            serde_json::from_str::<InvoiceDto>(&invoice_json(
+                r#""supplier_reference":"F-7781","payment":{"date":"2026-11-20","reference":"001234"},"#,
+            ))
+            .unwrap(),
+        );
+        assert_eq!(full.supplier_reference, "F-7781");
+        assert_eq!(
+            full.payment,
+            Some(InvoicePayment {
+                date: "2026-11-20".into(),
+                reference: Some("001234".into())
+            })
+        );
+        let bare = Invoice::from(
+            serde_json::from_str::<InvoiceDto>(&invoice_json(
+                r#""payment":{"date":"2026-11-20","reference":null},"#,
+            ))
+            .unwrap(),
+        );
+        assert_eq!(bare.payment.unwrap().reference, None);
     }
 
     #[test]
