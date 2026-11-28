@@ -5,6 +5,7 @@
 		amountDueInRateCurrency,
 		displayDate,
 		itemSubtotal,
+		deduction,
 		money,
 		needsExchangeRate,
 		percent,
@@ -168,7 +169,7 @@
 			{#each invoice.withholdings as item, i (i)}
 				<div class="total-row">
 					<span class="paper-muted">{withholdingLabel(item, t, invoice)}</span>
-					<span class="num">-{cash(withholdingAmount(item, base, taxesBase, invoice))}</span>
+					<span class="num">{deduction(withholdingAmount(item, base, taxesBase, invoice), cash)}</span>
 				</div>
 			{/each}
 			<div class="total-row grand">

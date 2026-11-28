@@ -11,7 +11,7 @@ test.describe('dashboard recent invoices', () => {
 			test.skip((viewport?.width ?? 0) < 900, 'table layout is a desktop concern');
 			await page.setViewportSize({ width, height: 900 });
 			await page.goto('/');
-			const card = page.locator('section.card', { has: page.getByRole('heading', { name: /Últimas facturas/ }) });
+			const card = page.locator('section.card', { has: page.getByRole('heading', { name: /Últimas notas de cobro/ }) });
 			const wrap = card.locator('.table-wrap');
 			await expect(wrap).toBeVisible();
 			await page.waitForLoadState('networkidle');
@@ -52,7 +52,7 @@ test.describe('editor chrome on phones', () => {
 		await expect(page.locator('nav.bottom-nav')).toBeVisible();
 	});
 
-	test('the new-invoice route never highlights Facturas where the nav shows', async ({ page }) => {
+	test('the new-invoice route never highlights Notas where the nav shows', async ({ page }) => {
 		await page.goto('/editor');
 		const current = page.locator('nav.bottom-nav a[aria-current="page"]:visible');
 		await expect(current).toHaveCount(0);

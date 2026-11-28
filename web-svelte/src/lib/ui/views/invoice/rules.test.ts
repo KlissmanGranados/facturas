@@ -241,10 +241,22 @@ describe('withholdings in the editor', () => {
 	});
 
 	it('preselects only active default withholdings on new invoices', () => {
-		const catalog = [withholding(), withholding({ id: 2, isDefault: false }), withholding({ id: 3, active: false })];
+		const subtotalBase = { base: 'subtotal' as const };
+		const catalog = [withholding(subtotalBase), withholding({ id: 2, isDefault: false, ...subtotalBase }), withholding({ id: 3, active: false, ...subtotalBase })];
 		const draft = draftInvoice('issued', settings, [], '1', catalog);
 		expect(draft.withholdings.map((item) => item.withholdingId)).toEqual([1]);
 		expect(draftInvoice('issued', settings, [], '1').withholdings).toEqual([]);
+	});
+
+	it('does not preselect a withholding on taxes unless a tax is preselected too', () => {
+		const onTaxes = withholding();
+		expect(draftInvoice('issued', settings, [], '1', [onTaxes]).withholdings).toEqual([]);
+		const iva = tax({ id: 1, name: 'IVA', rate: 16, active: true, isDefault: true });
+		const withTax = draftInvoice('issued', settings, [iva], '1', [onTaxes]);
+		expect(withTax.taxes.map((item) => item.taxId)).toEqual([1]);
+		expect(withTax.withholdings.map((item) => item.withholdingId)).toEqual([1]);
+		const inactive = tax({ id: 1, rate: 16, active: false, isDefault: true });
+		expect(draftInvoice('issued', settings, [inactive], '1', [onTaxes]).withholdings).toEqual([]);
 	});
 
 	it('toggles a withholding keeping its base and flags inactive applied ones', () => {

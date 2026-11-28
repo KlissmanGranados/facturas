@@ -96,6 +96,13 @@
 	box-sizing: border-box;
 }
 
+/* Desktop: reserve the scrollbar's space so short and long pages center identically. */
+@media (min-width: 900px) {
+	html {
+		scrollbar-gutter: stable;
+	}
+}
+
 html,
 body {
 	margin: 0;

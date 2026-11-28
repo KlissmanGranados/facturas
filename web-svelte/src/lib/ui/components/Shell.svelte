@@ -386,6 +386,11 @@
 
 	/* The draft tab adds a ninth item: compact the header a little longer so it stays on one row. */
 	@media (min-width: 1210px) and (max-width: 1399px) {
+		/* "Nueva nota de cobro" is long: below 1400px the create button is icon-only (name in aria-label and title). */
+		.create-label {
+			display: none;
+		}
+
 		.has-draft .app-name,
 		.has-draft .trigger-name {
 			display: none;

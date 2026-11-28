@@ -85,7 +85,7 @@
 		{/snippet}
 	</PageHeader>
 
-	<h2 class="section-title">{t('dashboard.receivable_title')}</h2>
+	<h2 class="section-title">{t('dashboard.receivable_title')} <span class="muted section-currency">· {t('dashboard.amounts_in', { code })}</span></h2>
 	<div class="stats">
 		<StatCard
 			{loading}
@@ -112,7 +112,7 @@
 		/>
 	</div>
 
-	<h2 class="section-title">{t('dashboard.payable_title')}</h2>
+	<h2 class="section-title">{t('dashboard.payable_title')} <span class="muted section-currency">· {t('dashboard.amounts_in', { code })}</span></h2>
 	<div class="stats">
 		<StatCard
 			{loading}
@@ -122,7 +122,7 @@
 			note={store.othersText(payable.month, LINE_SEPARATOR)}
 			tone="danger"
 		/>
-		<StatCard {loading} icon="document" label={t('dashboard.month_count')} value={String(payable.monthCount)} tone="success" />
+		<StatCard {loading} icon="document" label={t('dashboard.month_count_payable')} value={String(payable.monthCount)} tone="success" />
 		<StatCard
 			{loading}
 			icon="chart"

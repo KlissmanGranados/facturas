@@ -136,7 +136,7 @@
 		</div>
 		{#if store.invoicesLoaded}
 			<div class="row">
-				<span class="muted">{t('invoices.sum')}</span>
+				<span class="muted">{t('invoices.sum', { code: displayCode })}</span>
 				<strong class="num">{sum}</strong>
 			</div>
 		{/if}

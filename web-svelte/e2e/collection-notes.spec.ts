@@ -30,7 +30,7 @@ test('a collection note gets its number from the server: read-only, per-sequence
 
 	await page.locator('button[aria-haspopup="listbox"]').click();
 	await page.getByRole('option').first().click();
-	await page.getByRole('button', { name: 'Guardar factura' }).locator('visible=true').first().click();
+	await page.getByRole('button', { name: 'Guardar nota' }).locator('visible=true').first().click();
 
 	await expect(page.getByText('NF-000007').first()).toBeVisible();
 	expect(created).toMatchObject({ direction: 'issued', fiscal: false });
@@ -65,7 +65,7 @@ test('a payment note gets its number from the server and requires the supplier r
 
 	await page.locator('button[aria-haspopup="listbox"]').click();
 	await page.getByRole('option').first().click();
-	const save = page.getByRole('button', { name: 'Guardar factura' }).locator('visible=true').first();
+	const save = page.getByRole('button', { name: 'Guardar nota' }).locator('visible=true').first();
 	await save.click();
 	expect(created).toBeNull();
 

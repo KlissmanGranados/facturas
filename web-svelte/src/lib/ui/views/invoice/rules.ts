@@ -49,6 +49,11 @@ export function draftInvoice(
 	suggestedNumber: string,
 	withholdings: Withholding[] = []
 ): Invoice {
+	const defaultTaxes = taxes.filter((tax) => tax.active && tax.isDefault).map(toInvoiceTax);
+	// A withholding computed on the taxes is meaningless (always zero) without a tax.
+	const defaultWithholdings = withholdings
+		.filter((item) => item.active && item.isDefault && (item.base !== 'taxes' || defaultTaxes.length > 0))
+		.map(toInvoiceWithholding);
 	return {
 		...newInvoice(direction),
 		invoiceNumber: suggestedNumber,
@@ -57,8 +62,8 @@ export function draftInvoice(
 		exchangeRate: 1,
 		rateCurrencyCode: settings.currencyCode,
 		rateCurrencySymbol: settings.currencySymbol,
-		taxes: taxes.filter((tax) => tax.active && tax.isDefault).map(toInvoiceTax),
-		withholdings: withholdings.filter((item) => item.active && item.isDefault).map(toInvoiceWithholding)
+		taxes: defaultTaxes,
+		withholdings: defaultWithholdings
 	};
 }
 

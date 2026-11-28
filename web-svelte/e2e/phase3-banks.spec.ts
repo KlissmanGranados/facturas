@@ -69,7 +69,7 @@ test('the exports empty state offers a button to the invoices', async ({ page })
 	await mockApi(page);
 	await page.route('**/api/v1/accounts/*/exports', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
 	await page.goto('/exports');
-	const go = page.getByRole('button', { name: 'Ir a Facturas' });
+	const go = page.getByRole('button', { name: 'Ir a Notas' });
 	await expect(go).toBeVisible();
 	await go.click();
 	await expect(page).toHaveURL(/\/invoices$/);

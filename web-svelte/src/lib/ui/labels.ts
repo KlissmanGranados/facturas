@@ -103,9 +103,11 @@ export function roleLabel(role: Role): string {
 	return t(role === 'admin' ? 'role.admin' : 'role.user');
 }
 
-/** Pending reads "Por pagar" in Pagar (received); every other label is shared. */
+/** Direction-aware labels: received notes read "Por pagar"/"Pagada"; issued paid notes read "Cobrada". */
 export function invoiceStatusLabel(status: InvoiceStatus, direction: InvoiceDirection = 'issued'): string {
-	return t(status === 'PENDIENTE' && direction === 'received' ? 'status.to_pay' : INVOICE_STATUS_KEYS[status]);
+	if (status === 'PENDIENTE' && direction === 'received') return t('status.to_pay');
+	if (status === 'PAGADA' && direction === 'issued') return t('status.collected');
+	return t(INVOICE_STATUS_KEYS[status]);
 }
 
 export function directionLabel(direction: InvoiceDirection): string {

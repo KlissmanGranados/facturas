@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	amount,
+	deduction,
 	displayDate,
 	displayTimestampIn,
 	fileSize,
@@ -60,5 +61,17 @@ describe('format', () => {
 		expect(displayTimestampIn('2026-11-22T02:05:09.123Z', caracas)).toBe('21/11/2026 22:05');
 		expect(displayTimestampIn('2026-11-21T19:30:00Z', 0)).toBe('21/11/2026 19:30');
 		expect(displayTimestampIn('bad', 0)).toBe('bad');
+	});
+});
+
+describe('deduction', () => {
+	const cash = (value: number) => money(value, '$');
+	it('keeps the minus sign on a non-zero amount', () => {
+		expect(deduction(5, cash)).toBe('-$5,00');
+	});
+	it('omits the sign when the amount is zero or rounds to zero', () => {
+		expect(deduction(0, cash)).toBe('$0,00');
+		expect(deduction(-0, cash)).toBe('$0,00');
+		expect(deduction(0.004, cash)).toBe('$0,00');
 	});
 });

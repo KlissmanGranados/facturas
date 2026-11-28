@@ -2,6 +2,7 @@
 	import {
 		amountDue,
 		amountDueInRateCurrency,
+		deduction,
 		money,
 		needsExchangeRate,
 		percent,
@@ -45,7 +46,7 @@
 		{#each invoice.withholdings as item, i (i)}
 			<div class="line">
 				<span class="muted">{withholdingLabel(item, t, invoice)}</span>
-				<span class="num">-{cash(withholdingAmount(item, base, taxesBase, invoice))}</span>
+				<span class="num">{deduction(withholdingAmount(item, base, taxesBase, invoice), cash)}</span>
 			</div>
 		{/each}
 		<div class="line grand">

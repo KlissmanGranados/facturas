@@ -44,7 +44,7 @@ test.describe('S1/S2 editor action bar on phones', () => {
 	});
 
 	test('saving while blocked reveals the reason without overlapping the button, which stays readable', async ({ page }) => {
-		const save = page.locator('.action-bar').getByRole('button', { name: 'Guardar factura' });
+		const save = page.locator('.action-bar').getByRole('button', { name: 'Guardar nota' });
 		await expect(save).toBeVisible();
 		let requests = 0;
 		page.on('request', (request) => request.method() === 'POST' && requests++);
@@ -74,7 +74,7 @@ test.describe('S2 editor on desktop', () => {
 		await mockApi(page);
 		await blockedFromTheStart(page);
 		await page.goto('/editor');
-		const save = page.locator('.header-save').getByRole('button', { name: 'Guardar factura' });
+		const save = page.locator('.header-save').getByRole('button', { name: 'Guardar nota' });
 		await expect(save).toBeVisible();
 		await expect(page.getByTestId('save-blocked-reason')).toHaveCount(0);
 		await save.click();
@@ -90,7 +90,7 @@ test.describe('S3 loading states', () => {
 		await expect(page.getByTestId('skeleton').first()).toBeVisible();
 		await expect(page.locator('main')).not.toContainText('$0,00');
 		await expect(page.getByTestId('skeleton')).toHaveCount(0, { timeout: 10_000 });
-		await expect(page.locator('main')).toContainText('Facturas del mes');
+		await expect(page.locator('main')).toContainText('Notas de cobro del mes');
 	});
 
 	test('the invoice list shows a skeleton instead of the empty state while loading', async ({ page }) => {
@@ -138,7 +138,7 @@ test.describe('S4 desktop navigation', () => {
 					await view.click();
 					await page.getByRole('dialog').getByRole('button', { name: /Editar/ }).click();
 					await expect(page).toHaveURL(/\/editor/);
-					await nav.getByRole('link', { name: 'Facturas', exact: true }).click();
+					await nav.getByRole('link', { name: 'Notas', exact: true }).click();
 					await expect(nav.getByRole('link', { name: /Nota de cobro F-000001/ })).toBeVisible();
 					await page.setViewportSize({ width, height: 800 });
 				} else await page.goto('/');
@@ -146,7 +146,7 @@ test.describe('S4 desktop navigation', () => {
 				const items = nav.locator(':scope > a, :scope > div > button, :scope > button');
 				const count = await items.count();
 				expect(count).toBeGreaterThanOrEqual(withDraft ? 7 : 6);
-				const create = await box(header.getByRole('button', { name: 'Crear factura' }));
+				const create = await box(header.getByRole('button', { name: 'Nueva nota de cobro' }));
 				expect(create.x + create.width).toBeLessThanOrEqual(width);
 				for (let index = 0; index < count; index++) {
 					const item = items.nth(index);

@@ -26,6 +26,12 @@ export function money(value: number, symbol: string): string {
 	return [...trimmed].length > 1 ? `${trimmed} ${amount(value)}` : `${trimmed}${amount(value)}`;
 }
 
+/** A deducted amount as `-$5,00`; a zero (after rounding) has no sign. */
+export function deduction(value: number, format: (value: number) => string): string {
+	const magnitude = Math.abs(value);
+	return roundTo(magnitude, 2) === 0 ? format(0) : `-${format(magnitude)}`;
+}
+
 export function percent(rate: number): string {
 	const text = rate.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
 	return `${text.replace('.', ',')} %`;

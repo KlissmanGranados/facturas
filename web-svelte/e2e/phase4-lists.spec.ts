@@ -54,7 +54,7 @@ test.describe('compact cards on phones', () => {
 		await page.goto('/clients');
 		const first = page.locator('ul.cards > li').first();
 		await expect(first).toBeVisible();
-		for (const name of ['Editar cliente', 'Facturación automática', 'Ver sus facturas', 'Eliminar cliente']) {
+		for (const name of ['Editar cliente', 'Facturación automática', 'Ver sus notas', 'Eliminar cliente']) {
 			const button = first.getByRole('button', { name });
 			await expect(button).toBeVisible();
 			expect(((await button.textContent()) ?? '').trim()).toContain(name);
@@ -63,21 +63,21 @@ test.describe('compact cards on phones', () => {
 	});
 });
 
-test.describe('facturas header', () => {
-	test('below 900px the header has no Crear factura and its actions share one row', async ({ page, viewport }) => {
+test.describe('notas header', () => {
+	test('below 900px the header has no Nueva nota de cobro and its actions share one row', async ({ page, viewport }) => {
 		test.skip(width(viewport) >= 900, 'bottom nav only below 900px');
 		await page.goto('/invoices');
 		const header = page.locator('header.page-header');
 		await expect(header.getByRole('link', { name: 'Ver exportaciones' })).toBeVisible();
-		await expect(header.getByRole('button', { name: /Crear factura/ })).toHaveCount(0);
+		await expect(header.getByRole('button', { name: /Nueva nota de cobro/ })).toHaveCount(0);
 		const tops = await header.locator('.actions').locator('a.btn:visible, button:visible').evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().top));
 		expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(4);
 	});
 
-	test('on desktop the header keeps Crear factura', async ({ page, viewport }) => {
+	test('on desktop the header keeps Nueva nota de cobro', async ({ page, viewport }) => {
 		test.skip(width(viewport) < 900, 'desktop only');
 		await page.goto('/invoices');
-		await expect(page.locator('header.page-header').getByRole('button', { name: /Crear factura/ })).toBeVisible();
+		await expect(page.locator('header.page-header').getByRole('button', { name: /Nueva nota de cobro/ })).toBeVisible();
 	});
 });
 
@@ -97,7 +97,7 @@ test.describe('tables and client icons on larger screens', () => {
 	test('client icon buttons have an accessible name and title', async ({ page }) => {
 		await page.goto('/clients');
 		const row = page.locator('tbody tr').first();
-		for (const name of ['Editar cliente', 'Ver sus facturas']) {
+		for (const name of ['Editar cliente', 'Ver sus notas']) {
 			const button = row.getByRole('button', { name });
 			await expect(button).toBeVisible();
 			await expect(button).toHaveAttribute('title', /\S/);
@@ -110,17 +110,17 @@ test.describe('header create button on phones', () => {
 		test.skip(width(viewport) >= 640, 'phone header only');
 	});
 
-	test('/payables keeps "Registrar factura" and it opens a received invoice', async ({ page }) => {
+	test('/payables keeps "Registrar nota de pago" and it opens a received invoice', async ({ page }) => {
 		await page.goto('/payables');
-		const button = page.getByRole('button', { name: 'Registrar factura' });
+		const button = page.getByRole('button', { name: 'Registrar nota de pago' });
 		await expect(button).toBeVisible();
 		await button.click();
 		await expect(page).toHaveURL(/direction=received/);
 	});
 
-	test('/invoices shows no header "Crear factura"', async ({ page }) => {
+	test('/invoices shows no header "Nueva nota de cobro"', async ({ page }) => {
 		await page.goto('/invoices');
 		await expect(page.locator('tbody tr, ul.cards > li').first()).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Crear factura' })).toBeHidden();
+		await expect(page.getByRole('button', { name: 'Nueva nota de cobro' })).toBeHidden();
 	});
 });

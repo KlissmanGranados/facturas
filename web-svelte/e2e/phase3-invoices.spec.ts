@@ -57,7 +57,7 @@ test.describe('editor on desktop', () => {
 			})
 		);
 		await page.goto('/editor');
-		const save = page.locator('.header-save').getByRole('button', { name: 'Guardar factura' });
+		const save = page.locator('.header-save').getByRole('button', { name: 'Guardar nota' });
 		await expect(save).toBeEnabled();
 		await expect(page.getByTestId('save-blocked-reason')).toHaveCount(0);
 		await page.getByRole('checkbox', { name: /Retención en euros/ }).check();
@@ -72,18 +72,18 @@ test.describe('editor on desktop', () => {
 	test('the header shows no create button or draft tab inside the editor', async ({ page }) => {
 		await page.goto('/editor');
 		const header = page.locator('header.nav-desktop');
-		await expect(header.getByRole('button', { name: /Crear factura/ })).toHaveCount(0);
+		await expect(header.getByRole('button', { name: /Nueva nota de cobro/ })).toHaveCount(0);
 		await expect(header.getByRole('link', { name: 'Borrador' })).toHaveCount(0);
 	});
 
-	test('editing an existing invoice keeps Facturas current', async ({ page }) => {
+	test('editing an existing invoice keeps Notas current', async ({ page }) => {
 		await page.goto('/invoices');
 		const row = page.locator('tbody tr', { hasText: 'F-000001' }).first();
 		await row.getByRole('button', { name: 'Más acciones' }).click();
 		await page.getByRole('menuitem', { name: /Editar/ }).click();
 		await expect(page).toHaveURL(/\/editor/);
 		const header = page.locator('header.nav-desktop');
-		await expect(header.getByRole('link', { name: 'Facturas' })).toHaveAttribute('aria-current', 'page');
+		await expect(header.getByRole('link', { name: 'Notas' })).toHaveAttribute('aria-current', 'page');
 		await expect(header.getByRole('link', { name: 'Borrador' })).toHaveCount(0);
 	});
 });
@@ -95,9 +95,9 @@ test.describe('invoice list', () => {
 
 	test('the sum label comes before the amount', async ({ page }) => {
 		await page.goto('/invoices');
-		const sum = page.locator('section.card .head .row', { hasText: 'Suma:' }).first();
+		const sum = page.locator('section.card .head .row', { hasText: 'Suma (' }).first();
 		await expect(sum).toBeVisible();
-		await expect(sum).toHaveText(/^\s*Suma:\s+\S.*\d/);
+		await expect(sum).toHaveText(/^\s*Suma \(VES\):\s+\S.*\d/);
 	});
 
 	test('the selection count and bulk actions appear only with a selection', async ({ page }) => {

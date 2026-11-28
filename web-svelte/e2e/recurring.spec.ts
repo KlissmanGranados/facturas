@@ -55,7 +55,7 @@ test('base-currency form relabels the currencies, previews the conversion and bl
 	const dialog = page.getByRole('dialog');
 	await dialog.getByLabel('En una moneda base y convertir al generar').check();
 	await expect(dialog.getByText('Moneda base (en la que fijas los montos)')).toBeVisible();
-	await expect(dialog.getByText('Moneda de la factura (definitiva)')).toBeVisible();
+	await expect(dialog.getByText('Moneda de la nota (definitiva)')).toBeVisible();
 
 	await dialog.locator('#recurring-rate-currency').selectOption('USD');
 	await dialog.locator('#recurring-currency').selectOption('VES');
