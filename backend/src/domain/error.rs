@@ -51,6 +51,7 @@ pub enum ErrorCode {
     TaxNameDuplicated,
     WithholdingNameDuplicated,
     InvoiceNumberDuplicated,
+    SupplierReferenceDuplicated,
     UserUsernameInvalid,
     UserDisplayNameRequired,
     UserPasswordTooShort,
@@ -70,6 +71,7 @@ pub enum ErrorCode {
     WithholdingSubtrahendInvalid,
     WithholdingSubtrahendCurrencyRequired,
     InvoiceNumberRequired,
+    SupplierReferenceRequired,
     InvoiceDateInvalid,
     InvoiceClientInvalid,
     InvoiceCurrencyRequired,
@@ -251,6 +253,7 @@ impl ErrorCode {
             Self::TaxNameDuplicated => "tax.name_duplicated",
             Self::WithholdingNameDuplicated => "withholding.name_duplicated",
             Self::InvoiceNumberDuplicated => "invoice.number_duplicated",
+            Self::SupplierReferenceDuplicated => "invoice.supplier_reference_duplicated",
             Self::UserUsernameInvalid => "user.username_invalid",
             Self::UserDisplayNameRequired => "user.display_name_required",
             Self::UserPasswordTooShort => "user.password_too_short",
@@ -272,6 +275,7 @@ impl ErrorCode {
                 "withholding.subtrahend_currency_required"
             }
             Self::InvoiceNumberRequired => "invoice.number_required",
+            Self::SupplierReferenceRequired => "invoice.supplier_reference_required",
             Self::InvoiceDateInvalid => "invoice.date_invalid",
             Self::InvoiceClientInvalid => "invoice.client_invalid",
             Self::InvoiceCurrencyRequired => "invoice.currency_required",
@@ -466,6 +470,7 @@ impl ErrorCode {
             | Self::TaxNameDuplicated
             | Self::WithholdingNameDuplicated
             | Self::InvoiceNumberDuplicated
+            | Self::SupplierReferenceDuplicated
             | Self::InvoiceAlreadyEmailed
             | Self::InvoiceEmailInProgress
             | Self::ExportNotReady
@@ -528,6 +533,7 @@ impl ErrorCode {
             | Self::WithholdingSubtrahendInvalid
             | Self::WithholdingSubtrahendCurrencyRequired
             | Self::InvoiceNumberRequired
+            | Self::SupplierReferenceRequired
             | Self::InvoiceDateInvalid
             | Self::InvoiceClientInvalid
             | Self::InvoiceCurrencyRequired

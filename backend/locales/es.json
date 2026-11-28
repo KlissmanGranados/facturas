@@ -55,6 +55,8 @@
   "withholding.subtrahend_invalid": "El sustraendo debe ser un número mayor o igual a 0",
   "withholding.subtrahend_currency_required": "El sustraendo necesita el código y el símbolo de su moneda",
   "invoice.number_required": "El número de factura es obligatorio",
+  "invoice.supplier_reference_required": "La referencia del proveedor es obligatoria",
+  "invoice.supplier_reference_duplicated": "Ya existe una nota de pago con la referencia de proveedor \"{number}\" para este proveedor",
   "invoice.date_invalid": "La fecha de la factura no es válida (use AAAA-MM-DD)",
   "invoice.client_invalid": "Debe seleccionar un cliente de esta cuenta",
   "invoice.currency_required": "Debe indicar la divisa de la factura",

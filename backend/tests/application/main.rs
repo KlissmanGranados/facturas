@@ -1043,14 +1043,14 @@ async fn invoice_rules_are_scoped_per_account() {
     assert_eq!(created.invoice.invoice_number, "000001");
     assert_eq!(
         invoices
-            .next_number(&w.owner, w.owner.id, true)
+            .next_number(&w.owner, w.owner.id, Issued, true)
             .await
             .unwrap(),
         "000002"
     );
     assert_eq!(
         invoices
-            .next_number(&w.stranger, w.stranger.id, true)
+            .next_number(&w.stranger, w.stranger.id, Issued, true)
             .await
             .unwrap(),
         "000001"
@@ -1851,6 +1851,7 @@ async fn a_late_attempt_never_replaces_the_winning_file() {
 fn received_input(number: &str, client_id: i64) -> InvoiceInput {
     InvoiceInput {
         direction: Received,
+        supplier_reference: number.into(),
         ..invoice_input(number, client_id)
     }
 }
@@ -1889,7 +1890,7 @@ async fn received_numbers_are_unique_per_supplier_and_independent_of_issued() {
         .create(owner, owner.id, received_input("A-1", one))
         .await
         .unwrap_err();
-    assert_eq!(duplicate.code, ErrorCode::InvoiceNumberDuplicated);
+    assert_eq!(duplicate.code, ErrorCode::SupplierReferenceDuplicated);
     assert_eq!(duplicate.param(ErrorParam::Number), Some("A-1"));
     invoices
         .create(owner, owner.id, received_input("A-1", two))
@@ -1901,7 +1902,7 @@ async fn received_numbers_are_unique_per_supplier_and_independent_of_issued() {
                 .create(owner, owner.id, received_input("  ", one))
                 .await
         ),
-        ErrorCode::InvoiceNumberRequired
+        ErrorCode::SupplierReferenceRequired
     );
     let second_issued = invoices
         .create(owner, owner.id, invoice_input("A-1", two))
@@ -1926,7 +1927,7 @@ async fn received_numbers_are_unique_per_supplier_and_independent_of_issued() {
                 )
                 .await
         ),
-        ErrorCode::InvoiceNumberDuplicated
+        ErrorCode::SupplierReferenceDuplicated
     );
     invoices
         .update(
@@ -1984,7 +1985,7 @@ async fn lists_and_last_rate_are_scoped_by_direction_defaulting_to_issued() {
         .unwrap();
     assert_eq!(listed(&w, None).await, ["000001"]);
     assert_eq!(listed(&w, Some(Issued)).await, ["000001"]);
-    assert_eq!(listed(&w, Some(Received)).await, ["R-1"]);
+    assert_eq!(listed(&w, Some(Received)).await, ["000001"]);
     assert_eq!(last_rate(&w, Issued).await, Some(40.0));
     assert_eq!(last_rate(&w, Received).await, Some(55.0));
 }
@@ -1995,7 +1996,10 @@ async fn next_number_ignores_received_invoices_and_issued_behaviour_is_unchanged
     let invoices = &w.services.invoices;
     let owner = &w.owner;
     assert_eq!(
-        invoices.next_number(owner, owner.id, true).await.unwrap(),
+        invoices
+            .next_number(owner, owner.id, Issued, true)
+            .await
+            .unwrap(),
         "000001"
     );
     invoices
@@ -2003,7 +2007,10 @@ async fn next_number_ignores_received_invoices_and_issued_behaviour_is_unchanged
         .await
         .unwrap();
     assert_eq!(
-        invoices.next_number(owner, owner.id, true).await.unwrap(),
+        invoices
+            .next_number(owner, owner.id, Issued, true)
+            .await
+            .unwrap(),
         "000001"
     );
     invoices
@@ -2011,7 +2018,10 @@ async fn next_number_ignores_received_invoices_and_issued_behaviour_is_unchanged
         .await
         .unwrap();
     assert_eq!(
-        invoices.next_number(owner, owner.id, true).await.unwrap(),
+        invoices
+            .next_number(owner, owner.id, Issued, true)
+            .await
+            .unwrap(),
         "000002"
     );
     let second = invoices
@@ -2021,6 +2031,55 @@ async fn next_number_ignores_received_invoices_and_issued_behaviour_is_unchanged
     assert_eq!(
         second.invoice.invoice_number, "000002",
         "a typed number is ignored"
+    );
+}
+
+#[tokio::test]
+async fn payment_notes_are_numbered_from_their_own_sequence_and_report_their_payment() {
+    let (w, one, _) = supplier_world().await;
+    let invoices = &w.services.invoices;
+    let owner = &w.owner;
+    let first = invoices
+        .create(owner, owner.id, received_input("F-1", one))
+        .await
+        .unwrap();
+    let second = invoices
+        .create(owner, owner.id, received_input("F-2", one))
+        .await
+        .unwrap();
+    assert_eq!(first.invoice.invoice_number, "000001");
+    assert_eq!(second.invoice.invoice_number, "000002");
+    assert_eq!(first.invoice.supplier_reference.as_deref(), Some("F-1"));
+    assert_eq!(
+        invoices
+            .next_number(owner, owner.id, Received, false)
+            .await
+            .unwrap(),
+        "000003"
+    );
+    assert_eq!(
+        invoices
+            .next_number(owner, owner.id, Issued, true)
+            .await
+            .unwrap(),
+        "000001"
+    );
+    assert_eq!(first.payment, None);
+    w.memory.set_payment(
+        owner.id,
+        first.invoice.id,
+        facturas_backend::domain::invoice::InvoicePayment {
+            date: chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap(),
+            reference: Some("REF-1".into()),
+        },
+    );
+    let reloaded = invoices
+        .get(owner, owner.id, first.invoice.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        reloaded.payment.unwrap().reference.as_deref(),
+        Some("REF-1")
     );
 }
 
@@ -2040,6 +2099,7 @@ async fn direction_is_immutable_on_update() {
             received.invoice.id,
             InvoiceInput {
                 notes: "changed".into(),
+                supplier_reference: "R-1".into(),
                 ..invoice_input("R-1", one)
             },
         )

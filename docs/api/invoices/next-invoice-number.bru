@@ -5,12 +5,13 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/accounts/{{accountId}}/invoices/next-number?fiscal=true
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/next-number?direction=issued&fiscal=true
   body: none
   auth: bearer
 }
 
 params:query {
+  direction: issued
   fiscal: true
 }
 
@@ -23,7 +24,7 @@ auth:bearer {
 }
 
 docs {
-  Read-only preview of the number the next collection note will get; it consumes nothing (the server assigns the real number on create). `fiscal` (`true` default, or `false`) picks the sequence: fiscal `000043`, non-fiscal `NF-000001`. Before the first note of a kind it is the account's highest stored trailing number + 1 (fiscal) or `NF-000001`. Any account member with read access may call it.
+  Read-only preview of the number the next note will get; it consumes nothing (the server assigns the real number on create). `direction` (`issued` default, or `received`) picks the note kind: `received` previews the payment note sequence (`000001`, ...), which ignores `fiscal`. For collection notes `fiscal` (`true` default, or `false`) picks the sequence: fiscal `000043`, non-fiscal `NF-000001`. Before the first note of a kind it is the account's highest stored trailing number + 1 (fiscal) or `NF-000001`. Any account member with read access may call it.
 
   - `200 { "invoice_number" }`.
 

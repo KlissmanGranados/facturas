@@ -669,7 +669,7 @@ async fn manual_creations_continue_the_fiscal_sequence_the_generator_uses() {
     assert_eq!(
         w.services
             .invoices
-            .next_number(&w.owner, w.owner.id, true)
+            .next_number(&w.owner, w.owner.id, InvoiceDirection::Issued, true)
             .await
             .unwrap(),
         "000003"

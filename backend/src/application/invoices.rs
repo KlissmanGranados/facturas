@@ -66,18 +66,20 @@ impl InvoiceService {
         self.invoices.list(account_id, &filter).await
     }
 
-    /// The number the next collection note of the given kind would get; a
-    /// preview that consumes nothing.
+    /// The number the next note of the given direction and kind would get; a
+    /// preview that consumes nothing. Payment notes are always fiscal.
     pub async fn next_number(
         &self,
         actor: &User,
         account_id: i64,
+        direction: InvoiceDirection,
         fiscal: bool,
     ) -> DomainResult<String> {
         self.access.require_read(actor, account_id).await?;
+        let fiscal = fiscal || direction == InvoiceDirection::Received;
         let sequence = self
             .invoices
-            .next_sequence_value(account_id, fiscal)
+            .next_sequence_value(account_id, direction, fiscal)
             .await?;
         Ok(format_invoice_number(fiscal, sequence))
     }
@@ -160,11 +162,9 @@ impl InvoiceService {
             ..input
         };
         let mut draft = self.prepare(account_id, input, Some(id)).await?;
-        if stored.invoice.direction == InvoiceDirection::Issued {
-            // The server's number and the fiscal choice are fixed at creation.
-            draft.invoice_number = stored.invoice.invoice_number.clone();
-            draft.fiscal = stored.invoice.fiscal;
-        }
+        // The server's number and the fiscal choice are fixed at creation.
+        draft.invoice_number = stored.invoice.invoice_number.clone();
+        draft.fiscal = stored.invoice.fiscal;
         if !self.invoices.update(account_id, id, &draft).await? {
             return Err(ErrorCode::InvoiceNotFound.into());
         }
@@ -267,21 +267,16 @@ impl InvoiceService {
                 .withholding_id
                 .filter(|id| withholding_catalog.contains(id));
         }
-        // Collection notes are numbered by the server on insert.
-        if draft.direction == InvoiceDirection::Received
+        // Numbers are assigned by the server on insert; payment notes also
+        // carry the supplier's own reference, unique per supplier.
+        if let Some(reference) = &draft.supplier_reference
             && self
                 .invoices
-                .number_exists(
-                    account_id,
-                    draft.direction,
-                    draft.client_id,
-                    &draft.invoice_number,
-                    exclude_id,
-                )
+                .supplier_reference_exists(account_id, draft.client_id, reference, exclude_id)
                 .await?
         {
-            return Err(Failure::new(ErrorCode::InvoiceNumberDuplicated)
-                .with(ErrorParam::Number, &draft.invoice_number));
+            return Err(Failure::new(ErrorCode::SupplierReferenceDuplicated)
+                .with(ErrorParam::Number, reference));
         }
         Ok(draft)
     }

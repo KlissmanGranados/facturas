@@ -19,7 +19,8 @@ use crate::domain::error::{DomainResult, ErrorCode};
 use crate::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
 use crate::domain::export::{Export, NewExport};
 use crate::domain::invoice::{
-    Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceStatus,
+    Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoicePayment,
+    InvoiceStatus,
 };
 use crate::domain::mail_template::{MailTemplate, MailTemplateDraft};
 use crate::domain::mfa::EmailPurpose;
@@ -57,6 +58,8 @@ pub struct InvoiceView {
     pub client_document_type: String,
     pub client_document_number: String,
     pub attachment_count: i64,
+    /// Latest linked bank movement; `None` when the invoice has no link.
+    pub payment: Option<InvoicePayment>,
     pub email: InvoiceEmail,
     /// The recurring template that generated the invoice, if any.
     pub recurring_invoice_id: Option<i64>,
@@ -189,9 +192,15 @@ pub trait InvoiceRepository: Send + Sync {
     /// or foreign ids are simply absent.
     async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<InvoiceView>>;
     async fn exists(&self, owner_id: i64, id: i64) -> DomainResult<bool>;
-    /// The sequence value the next collection note of the given kind would
-    /// get (read-only: nothing is consumed).
-    async fn next_sequence_value(&self, owner_id: i64, fiscal: bool) -> DomainResult<i64>;
+    /// The sequence value the next note of the given direction and kind
+    /// would get (read-only: nothing is consumed). Payment notes only have
+    /// the fiscal sequence.
+    async fn next_sequence_value(
+        &self,
+        owner_id: i64,
+        direction: InvoiceDirection,
+        fiscal: bool,
+    ) -> DomainResult<i64>;
     async fn last_exchange_rate(
         &self,
         owner_id: i64,
@@ -199,18 +208,17 @@ pub trait InvoiceRepository: Send + Sync {
         currency_code: &str,
         rate_currency_code: &str,
     ) -> DomainResult<Option<f64>>;
-    /// Issued numbers are unique per account; received numbers are unique per
-    /// supplier (`client_id`), and the two directions never clash.
-    async fn number_exists(
+    /// Whether a payment note of the supplier (`client_id`) already carries
+    /// `reference` (supplier references are unique per account and supplier).
+    async fn supplier_reference_exists(
         &self,
         owner_id: i64,
-        direction: InvoiceDirection,
         client_id: i64,
-        number: &str,
+        reference: &str,
         exclude_id: Option<i64>,
     ) -> DomainResult<bool>;
-    /// Stores the invoice; a collection note (issued) gets the next number of
-    /// its sequence in the same transaction, whatever `draft.invoice_number`
+    /// Stores the invoice; it gets the next number of its direction's
+    /// sequence in the same transaction, whatever `draft.invoice_number`
     /// says.
     async fn create(&self, owner_id: i64, draft: &InvoiceDraft) -> DomainResult<i64>;
     async fn update(&self, owner_id: i64, id: i64, draft: &InvoiceDraft) -> DomainResult<bool>;

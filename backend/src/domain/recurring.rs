@@ -339,6 +339,7 @@ impl InvoiceTemplate {
             direction: InvoiceDirection::Issued,
             // The server numbers collection notes; `invoice_number` is ignored.
             invoice_number,
+            supplier_reference: String::new(),
             fiscal: Some(fiscal),
             date: date.format(DATE_FORMAT).to_string(),
             client_id,
@@ -452,6 +453,7 @@ impl RecurringInput {
         let content = InvoiceInput {
             direction: InvoiceDirection::Issued,
             invoice_number: TEMPLATE_NUMBER.to_string(),
+            supplier_reference: String::new(),
             fiscal: Some(true),
             date: schedule.start_date.format(DATE_FORMAT).to_string(),
             client_id: self.client_id,

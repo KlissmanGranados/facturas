@@ -20,7 +20,7 @@ auth:bearer {
 
 body:json {
   {
-    "invoice_number": "000001",
+    "supplier_reference": "",
     "date": "2026-11-20",
     "client_id": {{clientId}},
     "notes": "",
@@ -58,7 +58,7 @@ body:json {
 }
 
 docs {
-  Replaces an invoice, its items, its taxes and its withholdings. Owner only. Same rules as create, including the withholding `subtrahend` and `422 invoice.subtrahend_currency_unavailable` when a subtrahend currency is neither the new invoice currency nor the new rate currency. `direction` is immutable: the stored value is kept whatever the body says. For `issued` invoices the server-assigned `invoice_number` and `fiscal` are fixed too: whatever the body says is ignored. `received` numbers stay editable (unique per supplier).
+  Replaces an invoice, its items, its taxes and its withholdings. Owner only. Same rules as create, including the withholding `subtrahend` and `422 invoice.subtrahend_currency_unavailable` when a subtrahend currency is neither the new invoice currency nor the new rate currency. `direction` is immutable: the stored value is kept whatever the body says. The server-assigned `invoice_number` and `fiscal` are fixed too, for both directions: whatever the body says is ignored. For `received` invoices `supplier_reference` stays editable (required, `422 invoice.supplier_reference_required`; unique per supplier, `409 invoice.supplier_reference_duplicated`); for `issued` it is ignored (`null`).
 
   - `200 Invoice`; `404 invoice.not_found`.
 

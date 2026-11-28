@@ -56,6 +56,7 @@ async fn received_and_voided_invoices_cannot_be_emailed() {
     let supplier = w.services.clients.list(&w.owner, w.owner.id).await.unwrap()[0].id;
     let mut received = invoice_input("F-9", supplier);
     received.direction = InvoiceDirection::Received;
+    received.supplier_reference = "F-9".into();
     let received = w
         .services
         .invoices

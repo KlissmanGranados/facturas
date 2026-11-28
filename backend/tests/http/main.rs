@@ -1269,6 +1269,7 @@ async fn invoices_follow_the_original_rules() {
     // a payment note's hand-typed number.
     let mut supplier_note = invoice_body("000001", "2026-11-21", client_id);
     supplier_note["direction"] = json!("received");
+    supplier_note["supplier_reference"] = json!("000001");
     let received = app
         .send(
             Method::POST,
@@ -1285,8 +1286,14 @@ async fn invoices_follow_the_original_rules() {
         received.json()
     );
     for (language, expected) in [
-        ("es", "Ya existe una factura con el número \"000001\""),
-        ("en", "An invoice with number \"000001\" already exists"),
+        (
+            "es",
+            "Ya existe una nota de pago con la referencia de proveedor \"000001\" para este proveedor",
+        ),
+        (
+            "en",
+            "A payment note with supplier reference \"000001\" already exists for this supplier",
+        ),
     ] {
         let duplicated = app
             .send(
@@ -1298,7 +1305,7 @@ async fn invoices_follow_the_original_rules() {
             )
             .await;
         assert_eq!(duplicated.status, StatusCode::CONFLICT);
-        assert_eq!(duplicated.code(), "invoice.number_duplicated");
+        assert_eq!(duplicated.code(), "invoice.supplier_reference_duplicated");
         assert_eq!(duplicated.message(), expected);
     }
 
@@ -2723,6 +2730,7 @@ async fn invoice_direction_scopes_lists_numbers_rates_and_exports() {
     let mut received_body = invoice_body("A-1", "2026-11-21", client_id);
     received_body["direction"] = json!("received");
     received_body["exchange_rate"] = json!(0.05);
+    received_body["supplier_reference"] = json!("A-1");
     let received = post(received_body.clone()).await;
     assert_eq!(
         received.status,
@@ -2734,14 +2742,18 @@ async fn invoice_direction_scopes_lists_numbers_rates_and_exports() {
     let received_id = received.json()["id"].as_i64().unwrap();
 
     let duplicate = post(received_body.clone()).await;
-    assert_eq!(duplicate.code(), "invoice.number_duplicated");
+    assert_eq!(duplicate.code(), "invoice.supplier_reference_duplicated");
     let mut same_as_issued = invoice_body("000001", "2026-11-22", client_id);
     same_as_issued["direction"] = json!("received");
     same_as_issued["exchange_rate"] = json!(0.05);
+    same_as_issued["supplier_reference"] = json!("000001");
     assert_eq!(post(same_as_issued).await.status, StatusCode::CREATED);
     let mut no_number = invoice_body(" ", "2026-11-22", client_id);
     no_number["direction"] = json!("received");
-    assert_eq!(post(no_number).await.code(), "invoice.number_required");
+    assert_eq!(
+        post(no_number).await.code(),
+        "invoice.supplier_reference_required"
+    );
     let mut unknown = invoice_body("X-1", "2026-11-22", client_id);
     unknown["direction"] = json!("sideways");
     let rejected = post(unknown).await;
@@ -2764,7 +2776,7 @@ async fn invoice_direction_scopes_lists_numbers_rates_and_exports() {
     );
     assert_eq!(
         numbers(&get(&app, &token, &format!("{invoices}?direction=received")).await),
-        ["000001", "A-1"]
+        ["000002", "000001"]
     );
 
     assert_eq!(
@@ -2802,6 +2814,7 @@ async fn invoice_direction_scopes_lists_numbers_rates_and_exports() {
 
     let mut changed = invoice_body("A-1", "2026-11-21", client_id);
     changed["notes"] = json!("changed");
+    changed["supplier_reference"] = json!("A-1");
     let updated = app
         .send(
             Method::PUT,

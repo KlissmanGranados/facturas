@@ -40,8 +40,8 @@ use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
 use facturas_backend::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
 use facturas_backend::domain::export::{Export, ExportState, MAX_EXPORT_ATTEMPTS, NewExport};
 use facturas_backend::domain::invoice::{
-    Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceStatus,
-    format_invoice_number,
+    Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoicePayment,
+    InvoiceStatus, format_invoice_number,
 };
 use facturas_backend::domain::mail_template::{MailTemplate, MailTemplateDraft};
 use facturas_backend::domain::mfa::EmailPurpose;
@@ -584,6 +584,8 @@ struct State {
     mail_templates: Vec<(i64, MailTemplate)>,
     /// The mail template of the generating recurring template of an invoice.
     template_links: HashMap<(i64, i64), i64>,
+    /// (owner, invoice) => latest linked bank movement.
+    payments: HashMap<(i64, i64), InvoicePayment>,
     /// What the generating template of an invoice would add: (CC, BCC).
     template_recipients: HashMap<(i64, i64), (Vec<String>, Vec<String>)>,
     /// Invoice => when its email claim lapses.
@@ -593,8 +595,8 @@ struct State {
     taxes: Vec<(i64, Tax)>,
     withholdings: Vec<(i64, Withholding)>,
     invoices: Vec<(i64, Invoice)>,
-    /// (owner, fiscal) => last assigned collection note number.
-    sequences: HashMap<(i64, bool), i64>,
+    /// (owner, direction, fiscal) => last assigned note number.
+    sequences: HashMap<(i64, InvoiceDirection, bool), i64>,
     attachments: Vec<(i64, StoredAttachment)>,
     settings: HashMap<i64, Settings>,
     files: HashMap<String, Vec<u8>>,
@@ -609,15 +611,13 @@ struct State {
 impl State {
     /// The last number of a sequence: its counter, or (before the first
     /// allocation) the highest trailing digits among the stored numbers.
-    fn sequence_peek(&self, owner_id: i64, fiscal: bool) -> i64 {
-        if let Some(value) = self.sequences.get(&(owner_id, fiscal)) {
+    fn sequence_peek(&self, owner_id: i64, direction: InvoiceDirection, fiscal: bool) -> i64 {
+        if let Some(value) = self.sequences.get(&(owner_id, direction, fiscal)) {
             return *value;
         }
         self.invoices
             .iter()
-            .filter(|(o, i)| {
-                *o == owner_id && i.direction == InvoiceDirection::Issued && i.fiscal == fiscal
-            })
+            .filter(|(o, i)| *o == owner_id && i.direction == direction && i.fiscal == fiscal)
             .filter_map(|(_, i)| {
                 let number = i.invoice_number.trim_end();
                 let digits = number
@@ -1113,6 +1113,7 @@ fn view(state: &State, owner: i64, invoice: &Invoice) -> InvoiceView {
         client_document_type: client.document_type,
         client_document_number: client.document_number,
         attachment_count: i64::try_from(attachments).unwrap(),
+        payment: state.payments.get(&(owner, invoice.id)).cloned(),
         recurring_invoice_id: None,
         email_sender_id: None,
         emailed_via: None,
@@ -1151,6 +1152,7 @@ fn invoice_from(id: i64, draft: &InvoiceDraft) -> Invoice {
         id,
         direction: draft.direction,
         invoice_number: draft.invoice_number.clone(),
+        supplier_reference: draft.supplier_reference.clone(),
         fiscal: draft.fiscal,
         date: draft.date,
         client_id: draft.client_id,
@@ -1649,10 +1651,13 @@ impl InvoiceRepository for Memory {
             .filter(|(o, _)| *o == owner_id)
             .filter(|(_, invoice)| invoice.direction == filter.direction)
             .filter(|(_, invoice)| {
-                filter
-                    .number
-                    .as_ref()
-                    .is_none_or(|number| invoice.invoice_number.contains(number.as_str()))
+                filter.number.as_ref().is_none_or(|number| {
+                    invoice.invoice_number.contains(number.as_str())
+                        || invoice
+                            .supplier_reference
+                            .as_ref()
+                            .is_some_and(|reference| reference.contains(number.as_str()))
+                })
             })
             .map(|(_, invoice)| view(&state, owner_id, invoice))
             .collect();
@@ -1687,9 +1692,14 @@ impl InvoiceRepository for Memory {
             .any(|(o, invoice)| *o == owner_id && invoice.id == id))
     }
 
-    async fn next_sequence_value(&self, owner_id: i64, fiscal: bool) -> DomainResult<i64> {
+    async fn next_sequence_value(
+        &self,
+        owner_id: i64,
+        direction: InvoiceDirection,
+        fiscal: bool,
+    ) -> DomainResult<i64> {
         let state = self.state.lock().unwrap();
-        Ok(state.sequence_peek(owner_id, fiscal) + 1)
+        Ok(state.sequence_peek(owner_id, direction, fiscal) + 1)
     }
 
     async fn last_exchange_rate(
@@ -1715,20 +1725,19 @@ impl InvoiceRepository for Memory {
             .map(|(_, invoice)| invoice.exchange_rate))
     }
 
-    async fn number_exists(
+    async fn supplier_reference_exists(
         &self,
         owner_id: i64,
-        direction: InvoiceDirection,
         client_id: i64,
-        number: &str,
+        reference: &str,
         exclude_id: Option<i64>,
     ) -> DomainResult<bool> {
         let state = self.state.lock().unwrap();
         Ok(state.invoices.iter().any(|(o, invoice)| {
             *o == owner_id
-                && invoice.direction == direction
-                && invoice.invoice_number == number
-                && (direction == InvoiceDirection::Issued || invoice.client_id == client_id)
+                && invoice.direction == InvoiceDirection::Received
+                && invoice.client_id == client_id
+                && invoice.supplier_reference.as_deref() == Some(reference)
                 && Some(invoice.id) != exclude_id
         }))
     }
@@ -1737,11 +1746,11 @@ impl InvoiceRepository for Memory {
         let mut state = self.state.lock().unwrap();
         let id = state.id();
         let mut invoice = invoice_from(id, draft);
-        if draft.direction == InvoiceDirection::Issued {
-            let value = state.sequence_peek(owner_id, draft.fiscal) + 1;
-            state.sequences.insert((owner_id, draft.fiscal), value);
-            invoice.invoice_number = format_invoice_number(draft.fiscal, value);
-        }
+        let value = state.sequence_peek(owner_id, draft.direction, draft.fiscal) + 1;
+        state
+            .sequences
+            .insert((owner_id, draft.direction, draft.fiscal), value);
+        invoice.invoice_number = format_invoice_number(draft.fiscal, value);
         state.invoices.push((owner_id, invoice));
         Ok(id)
     }
@@ -1758,12 +1767,14 @@ impl InvoiceRepository for Memory {
         let status = state.invoices[position].1.status;
         let direction = state.invoices[position].1.direction;
         let fiscal = state.invoices[position].1.fiscal;
+        let invoice_number = state.invoices[position].1.invoice_number.clone();
         state.invoices[position] = (
             owner_id,
             Invoice {
                 status,
                 direction,
                 fiscal,
+                invoice_number,
                 ..invoice_from(id, draft)
             },
         );
@@ -2121,6 +2132,16 @@ impl SessionRepository for Memory {
 }
 
 impl Memory {
+    /// Records the bank movement that settled an invoice, as the view reports it.
+    #[allow(dead_code)]
+    pub fn set_payment(&self, owner_id: i64, invoice_id: i64, payment: InvoicePayment) {
+        self.state
+            .lock()
+            .unwrap()
+            .payments
+            .insert((owner_id, invoice_id), payment);
+    }
+
     pub fn active_sessions_of(&self, user_id: i64) -> usize {
         let state = self.state.lock().unwrap();
         state

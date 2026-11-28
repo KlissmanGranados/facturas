@@ -55,6 +55,8 @@
   "withholding.subtrahend_invalid": "The subtrahend must be a number greater than or equal to 0",
   "withholding.subtrahend_currency_required": "The subtrahend needs its currency code and symbol",
   "invoice.number_required": "The invoice number is required",
+  "invoice.supplier_reference_required": "The supplier reference is required",
+  "invoice.supplier_reference_duplicated": "A payment note with supplier reference \"{number}\" already exists for this supplier",
   "invoice.date_invalid": "The invoice date is not valid (use YYYY-MM-DD)",
   "invoice.client_invalid": "Select a client of this account",
   "invoice.currency_required": "The invoice currency is required",

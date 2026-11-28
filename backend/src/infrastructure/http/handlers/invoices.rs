@@ -45,7 +45,12 @@ pub async fn next_number(
     let invoice_number = state
         .services
         .invoices
-        .next_number(&actor, path.account_id, query.fiscal.unwrap_or(true))
+        .next_number(
+            &actor,
+            path.account_id,
+            query.direction,
+            query.fiscal.unwrap_or(true),
+        )
         .await?;
     Ok(Json(NextNumberDto { invoice_number }))
 }

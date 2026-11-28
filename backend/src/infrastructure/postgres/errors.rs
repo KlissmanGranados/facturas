@@ -8,6 +8,7 @@ pub const TAXES_NAME_KEY: &str = "taxes_name_key";
 pub const WITHHOLDINGS_NAME_KEY: &str = "withholdings_name_key";
 pub const INVOICES_NUMBER_KEY: &str = "invoices_number_key";
 pub const INVOICES_RECEIVED_NUMBER_KEY: &str = "invoices_received_number_key";
+pub const INVOICES_RECEIVED_REFERENCE_KEY: &str = "invoices_received_reference_key";
 pub const INVOICES_CLIENT_FKEY: &str = "invoices_client_fkey";
 pub const BACKUPS_ACTIVE_KEY: &str = "backups_active_key";
 pub const STATEMENT_IMPORTS_FILE_KEY: &str = "statement_imports_file_key";
@@ -30,6 +31,7 @@ fn constraint_code(constraint: &str) -> Option<ErrorCode> {
         INVOICES_NUMBER_KEY | INVOICES_RECEIVED_NUMBER_KEY => {
             Some(ErrorCode::InvoiceNumberDuplicated)
         }
+        INVOICES_RECEIVED_REFERENCE_KEY => Some(ErrorCode::SupplierReferenceDuplicated),
         INVOICES_CLIENT_FKEY => Some(ErrorCode::ClientHasInvoices),
         BACKUPS_ACTIVE_KEY => Some(ErrorCode::BackupAlreadyRunning),
         STATEMENT_IMPORTS_FILE_KEY => Some(ErrorCode::StatementAlreadyImported),

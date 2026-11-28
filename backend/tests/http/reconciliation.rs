@@ -107,7 +107,8 @@ async fn movement(app: &TestApp, owner: &mut Owner, cents: i64) -> i64 {
 /// One item of `price` units VES, no taxes: the total is exactly `price`.
 fn invoice_body(owner: &Owner, number: &str, direction: &str, price: f64) -> Value {
     json!({
-        "direction": direction, "invoice_number": number, "date": "2026-09-01",
+        "direction": direction, "invoice_number": number, "supplier_reference": number,
+        "date": "2026-09-01",
         "client_id": owner.client_id, "notes": "",
         "currency_code": "VES", "currency_symbol": "Bs", "exchange_rate": 40.0,
         "rate_currency_code": "USD", "rate_currency_symbol": "$",

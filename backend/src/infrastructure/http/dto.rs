@@ -516,11 +516,22 @@ pub struct InvoiceWithholdingDto {
     pub amount: f64,
 }
 
+/// The bank movement that settled an invoice (the latest linked one).
+#[derive(Serialize)]
+pub struct InvoicePaymentDto {
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    pub reference: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct InvoiceDto {
     pub id: i64,
     pub direction: InvoiceDirection,
+    /// Assigned by the server (read-only).
     pub invoice_number: String,
+    /// The supplier's own invoice number; payment notes only, else null.
+    pub supplier_reference: Option<String>,
     /// `false` for a non-fiscal collection note.
     pub fiscal: bool,
     pub date: String,
@@ -545,6 +556,8 @@ pub struct InvoiceDto {
     pub amount_due: f64,
     pub amount_due_in_rate_currency: f64,
     pub attachment_count: i64,
+    /// Latest linked bank movement; null when the invoice has no link.
+    pub payment: Option<InvoicePaymentDto>,
     /// `PENDIENTE`, `PAGADA` or `ANULADA`.
     pub status: &'static str,
     pub emailed_at: Option<String>,
@@ -653,6 +666,7 @@ impl From<InvoiceView> for InvoiceDto {
             id: invoice.id,
             direction: invoice.direction,
             invoice_number: invoice.invoice_number,
+            supplier_reference: invoice.supplier_reference,
             fiscal: invoice.fiscal,
             date: invoice.date.format(DATE_FORMAT).to_string(),
             client_id: invoice.client_id,
@@ -714,6 +728,10 @@ impl From<InvoiceView> for InvoiceDto {
             amount_due: totals.amount_due,
             amount_due_in_rate_currency: totals.amount_due_in_rate_currency,
             attachment_count: view.attachment_count,
+            payment: view.payment.map(|payment| InvoicePaymentDto {
+                date: payment.date.format(DATE_FORMAT).to_string(),
+                reference: payment.reference,
+            }),
             status: invoice.status.as_str(),
             emailed_at: view.email.emailed_at.map(timestamp),
             emailed_to: view.email.emailed_to,
@@ -763,9 +781,11 @@ pub struct InvoiceWithholdingRequest {
 pub struct InvoiceRequest {
     /// `issued` (default) or `received`; ignored on update.
     pub direction: InvoiceDirection,
-    /// Payment notes only (hand-typed); a collection note's number is
-    /// assigned by the server and this is ignored.
+    /// Ignored: the server assigns every note's number.
     pub invoice_number: String,
+    /// The supplier's invoice number: required for payment notes (`received`),
+    /// ignored for collection notes.
+    pub supplier_reference: String,
     /// Collection notes only, on create (default `true`); ignored otherwise.
     pub fiscal: Option<bool>,
     pub date: String,
@@ -786,6 +806,7 @@ impl From<InvoiceRequest> for InvoiceInput {
         Self {
             direction: request.direction,
             invoice_number: request.invoice_number,
+            supplier_reference: request.supplier_reference,
             fiscal: request.fiscal,
             date: request.date,
             client_id: request.client_id,
@@ -862,7 +883,11 @@ pub struct LastRateQuery {
 
 #[derive(Deserialize, Default)]
 pub struct NextNumberQuery {
-    /// Which sequence to preview; defaults to the fiscal one.
+    /// Which direction's sequence to preview (`issued` by default).
+    #[serde(default)]
+    pub direction: InvoiceDirection,
+    /// Collection notes only: the sequence to preview; defaults to the
+    /// fiscal one. Ignored for payment notes.
     pub fiscal: Option<bool>,
 }
 

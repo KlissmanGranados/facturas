@@ -293,11 +293,23 @@ impl InvoiceDirection {
     }
 }
 
+/// The bank movement that settled an invoice (the latest linked one).
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvoicePayment {
+    /// Day the movement was booked.
+    pub date: NaiveDate,
+    /// The bank's reference of the movement, when it has one.
+    pub reference: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Invoice {
     pub id: i64,
     pub direction: InvoiceDirection,
     pub invoice_number: String,
+    /// The supplier's own invoice number: payment notes only (`None` on
+    /// collection notes).
+    pub supplier_reference: Option<String>,
     /// Whether the number comes from the fiscal sequence. Only collection
     /// notes (issued) can be non-fiscal; payment notes are always fiscal.
     pub fiscal: bool,
@@ -429,9 +441,12 @@ pub struct InvoiceWithholdingInput {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct InvoiceInput {
     pub direction: InvoiceDirection,
-    /// Typed by hand for payment notes; ignored for collection notes, whose
-    /// number the server assigns.
+    /// Ignored: the server numbers every note; kept so older clients that
+    /// still send it keep working.
     pub invoice_number: String,
+    /// The supplier's invoice number: required for payment notes, ignored
+    /// for collection notes.
+    pub supplier_reference: String,
     /// Collection notes only (`None` means fiscal); ignored for payment notes.
     pub fiscal: Option<bool>,
     pub date: String,
@@ -450,8 +465,10 @@ pub struct InvoiceInput {
 #[derive(Debug, Clone, PartialEq)]
 pub struct InvoiceDraft {
     pub direction: InvoiceDirection,
-    /// Empty for a collection note until the repository assigns it.
+    /// Empty until the repository assigns it.
     pub invoice_number: String,
+    /// Payment notes only: trimmed and non-empty.
+    pub supplier_reference: Option<String>,
     pub fiscal: bool,
     pub date: NaiveDate,
     pub client_id: i64,
@@ -505,15 +522,11 @@ fn currency_pair(code: &str, symbol: &str) -> (String, String) {
 impl InvoiceInput {
     pub fn prepare(self, client_belongs_to_account: bool) -> DomainResult<InvoiceDraft> {
         let issued = self.direction == InvoiceDirection::Issued;
-        let invoice_number = if issued {
-            String::new()
-        } else {
-            self.invoice_number.trim().to_string()
-        };
+        let supplier_reference = self.supplier_reference.trim().to_string();
         let fiscal = !issued || self.fiscal.unwrap_or(true);
         let notes = self.notes.trim().to_string();
-        if !issued && invoice_number.is_empty() {
-            return Err(ErrorCode::InvoiceNumberRequired.into());
+        if !issued && supplier_reference.is_empty() {
+            return Err(ErrorCode::SupplierReferenceRequired.into());
         }
         let date = parse_date(&self.date).ok_or(Failure::new(ErrorCode::InvoiceDateInvalid))?;
         if self.client_id <= 0 || !client_belongs_to_account {
@@ -620,7 +633,8 @@ impl InvoiceInput {
             .collect();
         Ok(InvoiceDraft {
             direction: self.direction,
-            invoice_number,
+            invoice_number: String::new(),
+            supplier_reference: (!issued).then_some(supplier_reference),
             fiscal,
             date,
             client_id: self.client_id,
@@ -690,8 +704,9 @@ impl InvoiceFilterInput {
 /// the fiscal one.
 pub const NON_FISCAL_PREFIX: &str = "NF-";
 
-/// The number of a collection note: `000001` in the fiscal sequence,
-/// `NF-000001` in the non-fiscal one (wider once past 999999).
+/// The number of a note: `000001` in the fiscal sequence (collection and
+/// payment notes alike), `NF-000001` in the non-fiscal one of collection
+/// notes (wider once past 999999).
 pub fn format_invoice_number(fiscal: bool, sequence: i64) -> String {
     if fiscal {
         format!("{sequence:06}")
@@ -715,6 +730,7 @@ mod tests {
             id: 1,
             direction: InvoiceDirection::Issued,
             invoice_number: "000001".into(),
+            supplier_reference: None,
             fiscal: true,
             date: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
             client_id: 1,
@@ -1292,21 +1308,23 @@ mod tests {
     }
 
     #[test]
-    fn received_input_keeps_its_number_and_is_always_fiscal() {
+    fn received_input_keeps_its_supplier_reference_and_is_always_fiscal() {
         let mut input = valid_input();
         input.direction = InvoiceDirection::Received;
         input.fiscal = Some(false);
         let draft = input.clone().prepare(true).unwrap();
-        assert_eq!(draft.invoice_number, "000001");
+        assert_eq!(draft.invoice_number, "", "the server numbers payment notes");
+        assert_eq!(draft.supplier_reference.as_deref(), Some("SUP-1"));
         assert!(draft.fiscal);
-        input.invoice_number = " ".into();
-        assert_eq!(code(input, true), ErrorCode::InvoiceNumberRequired);
+        input.supplier_reference = " ".into();
+        assert_eq!(code(input, true), ErrorCode::SupplierReferenceRequired);
     }
 
     fn valid_input() -> InvoiceInput {
         InvoiceInput {
             direction: InvoiceDirection::Issued,
             invoice_number: "  000001 ".into(),
+            supplier_reference: " SUP-1 ".into(),
             fiscal: None,
             date: "2026-11-20".into(),
             client_id: 7,
@@ -1388,13 +1406,13 @@ mod tests {
         assert_eq!(
             code(
                 InvoiceInput {
-                    invoice_number: "  ".into(),
+                    supplier_reference: "  ".into(),
                     fiscal: None,
                     ..received
                 },
                 true
             ),
-            ErrorCode::InvoiceNumberRequired
+            ErrorCode::SupplierReferenceRequired
         );
     }
 
@@ -1416,14 +1434,14 @@ mod tests {
             code(
                 InvoiceInput {
                     direction: InvoiceDirection::Received,
-                    invoice_number: " ".into(),
+                    supplier_reference: " ".into(),
                     fiscal: None,
                     date: "bad".into(),
                     ..valid_input()
                 },
                 false
             ),
-            ErrorCode::InvoiceNumberRequired
+            ErrorCode::SupplierReferenceRequired
         );
         assert_eq!(
             code(

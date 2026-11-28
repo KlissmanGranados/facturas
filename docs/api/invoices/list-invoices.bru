@@ -30,10 +30,10 @@ docs {
   Invoices of the account ordered by date desc, id desc. Readers allowed. Empty parameters are ignored.
 
   - `direction`: `issued` (default, Cobrar) or `received` (Pagar); other values are rejected with `400 request.invalid_query`.
-  - `number`: substring of the invoice number.
+  - `number`: substring of the invoice number or of the supplier reference.
   - `client_document`: normalized (uppercase, `-`, space and `.` removed) and matched as a substring of the normalized client document.
   - `date_from` / `date_to`: inclusive `YYYY-MM-DD` (`422 invoice.filter_date_from_invalid`, `422 invoice.filter_date_to_invalid`); `date_from` after `date_to`: `422 invoice.filter_date_range_invalid`.
-  - `200 [Invoice]`.
+  - `200 [Invoice]`; each carries `supplier_reference` and `payment` (`null`, or `{ "date", "reference" }` of the latest linked bank movement), resolved in one query for the whole list.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }
