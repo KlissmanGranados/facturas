@@ -228,16 +228,18 @@ impl InvoiceService {
         self.invoices.get_invoice(account.id(), invoice_id)
     }
 
-    /// The number to pre-fill a new invoice with. Received invoices carry
-    /// the supplier's number, typed by the user: nothing is suggested and the
-    /// server is not asked.
+    /// Preview of the number the server will assign to a new collection
+    /// note of the chosen sequence. Received invoices carry the supplier's
+    /// number, typed by the user: nothing is previewed and the server is not
+    /// asked.
     pub fn next_invoice_number(
         &self,
         account: &AccountAccess,
         direction: InvoiceDirection,
+        fiscal: bool,
     ) -> AppResult<String> {
         if direction.suggests_number() {
-            self.invoices.next_invoice_number(account.id())
+            self.invoices.next_invoice_number(account.id(), fiscal)
         } else {
             Ok(String::new())
         }
@@ -880,15 +882,15 @@ mod tests {
         let service = invoice_service(&api);
         assert_eq!(
             service
-                .next_invoice_number(&owner(), InvoiceDirection::Received)
+                .next_invoice_number(&owner(), InvoiceDirection::Received, true)
                 .unwrap(),
             ""
         );
         assert!(api.calls().is_empty(), "{:?}", api.calls());
         service
-            .next_invoice_number(&owner(), InvoiceDirection::Issued)
+            .next_invoice_number(&owner(), InvoiceDirection::Issued, false)
             .unwrap();
-        assert_eq!(api.calls(), vec![Call::NextNumber(1)]);
+        assert_eq!(api.calls(), vec![Call::NextNumber(1, false)]);
     }
 
     #[test]

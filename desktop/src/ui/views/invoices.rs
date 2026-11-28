@@ -314,6 +314,13 @@ impl FacturadorApp {
                                 {
                                     action = Some(RowAction::View(id));
                                 }
+                                if !invoice.fiscal {
+                                    ui.label(
+                                        RichText::new(labels::fiscal_kind(false))
+                                            .size(11.0)
+                                            .color(p.text_muted),
+                                    );
+                                }
                                 ui.vertical(|ui| {
                                     ui.set_width(client_column);
                                     match self.client(invoice.client_id) {
@@ -518,9 +525,9 @@ impl FacturadorApp {
                     ui,
                     |ui| {
                         ui.label(
-                            RichText::new(t_with(
-                                keys::EDITOR_TITLE_EDIT,
-                                &[(keys::P_NUMBER, &invoice.invoice_number)],
+                            RichText::new(labels::invoice_edit_title(
+                                invoice.direction,
+                                &invoice.invoice_number,
                             ))
                             .size(20.0)
                             .strong(),

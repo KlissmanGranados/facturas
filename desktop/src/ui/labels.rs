@@ -127,6 +127,26 @@ pub fn invoice_status_in(direction: InvoiceDirection, status: InvoiceStatus) -> 
     }
 }
 
+pub fn fiscal_kind(fiscal: bool) -> String {
+    t(if fiscal {
+        keys::FISCAL_FISCAL
+    } else {
+        keys::FISCAL_NON_FISCAL
+    })
+}
+
+/// Title of an invoice being edited or viewed: "Nota de cobro 000001" or
+/// "Nota de pago A-7".
+pub fn invoice_edit_title(direction: InvoiceDirection, number: &str) -> String {
+    t_with(
+        match direction {
+            InvoiceDirection::Issued => keys::EDITOR_TITLE_EDIT,
+            InvoiceDirection::Received => keys::EDITOR_TITLE_EDIT_RECEIVED,
+        },
+        &[(keys::P_NUMBER, number)],
+    )
+}
+
 pub fn direction(direction: InvoiceDirection) -> String {
     t(match direction {
         InvoiceDirection::Issued => keys::DIRECTION_ISSUED,
@@ -223,6 +243,25 @@ fn rate_age_count(key: &str, count: u64) -> String {
 mod tests {
     use super::*;
     use crate::domain::{PRESET_CURRENCIES, RateContext};
+
+    #[test]
+    fn edit_title_follows_the_direction() {
+        crate::i18n::set_locale(Locale::Es);
+        assert_eq!(
+            invoice_edit_title(InvoiceDirection::Issued, "000001"),
+            "Nota de cobro 000001"
+        );
+        assert_eq!(
+            invoice_edit_title(InvoiceDirection::Received, "A-7"),
+            "Nota de pago A-7"
+        );
+        crate::i18n::set_locale(Locale::En);
+        assert_eq!(
+            invoice_edit_title(InvoiceDirection::Received, "A-7"),
+            "Payment note A-7"
+        );
+        crate::i18n::set_locale(Locale::Es);
+    }
 
     #[test]
     fn rate_age_label_reads_in_both_languages() {

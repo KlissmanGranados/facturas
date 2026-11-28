@@ -217,13 +217,33 @@ fn create_invoice_sends_the_contract_body() {
     let request = requests.recv().unwrap();
     assert_eq!(request.target, "/api/v1/accounts/9/invoices");
     let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
-    assert_eq!(body["invoice_number"], "F1");
+    assert!(body.get("invoice_number").is_none(), "{body}");
+    assert_eq!(body["fiscal"], true);
     assert_eq!(body["client_id"], 2);
     assert_eq!(body["items"][0]["unit_price"], 3.0);
     assert!(body["items"][0].get("id").is_none());
     assert!(body["taxes"][0]["tax_id"].is_null());
     assert!(body.get("id").is_none());
     assert!(body.get("status").is_none());
+}
+
+#[test]
+fn next_number_preview_asks_for_the_chosen_sequence() {
+    let (address, requests) = serve(vec![
+        json(200, r#"{"invoice_number":"NF-000001"}"#),
+        json(200, r#"{"invoice_number":"000043"}"#),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    assert_eq!(client.next_invoice_number(9, false).unwrap(), "NF-000001");
+    assert_eq!(client.next_invoice_number(9, true).unwrap(), "000043");
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/accounts/9/invoices/next-number?fiscal=false"
+    );
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/accounts/9/invoices/next-number?fiscal=true"
+    );
 }
 
 #[test]

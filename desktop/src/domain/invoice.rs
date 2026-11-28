@@ -86,6 +86,12 @@ impl InvoiceDirection {
     pub fn suggests_number(self) -> bool {
         !self.is_received()
     }
+
+    /// Whether the user types the number: only payment notes do (the
+    /// supplier's). A collection note's number is assigned by the server.
+    pub fn number_is_typed(self) -> bool {
+        self.is_received()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,6 +99,9 @@ pub struct Invoice {
     pub id: Option<i64>,
     pub direction: InvoiceDirection,
     pub invoice_number: String,
+    /// Collection notes only: non-fiscal notes have their own `NF-` sequence.
+    /// Payment notes are always fiscal.
+    pub fiscal: bool,
     pub date: String,
     pub client_id: i64,
     pub notes: String,
@@ -113,6 +122,7 @@ impl Invoice {
             id: None,
             direction: InvoiceDirection::default(),
             invoice_number: String::new(),
+            fiscal: true,
             date: chrono::Local::now().format(ISO_DATE_FORMAT).to_string(),
             client_id: 0,
             notes: String::new(),

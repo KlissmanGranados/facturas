@@ -469,9 +469,13 @@ impl InvoicePort for HttpApi {
         .map(Invoice::from)
     }
 
-    fn next_invoice_number(&self, account_id: i64) -> AppResult<String> {
-        self.get::<NextNumberDto>(&routes::invoice_action(account_id, routes::NEXT_NUMBER))
-            .map(|dto| dto.invoice_number)
+    fn next_invoice_number(&self, account_id: i64, fiscal: bool) -> AppResult<String> {
+        let query = [(routes::QUERY_FISCAL, routes::fiscal_value(fiscal))];
+        self.get_with::<NextNumberDto>(
+            &routes::invoice_action(account_id, routes::NEXT_NUMBER),
+            &query,
+        )
+        .map(|dto| dto.invoice_number)
     }
 
     fn suggest_exchange_rate(

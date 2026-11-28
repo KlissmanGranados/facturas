@@ -163,7 +163,12 @@ define_keys! {
     EDITOR_TAX_RATE_CHANGED = "editor.tax_rate_changed";
     EDITOR_TITLE_EDIT = "editor.title_edit";
     EDITOR_TITLE_NEW = "editor.title_new";
-    EDITOR_USE_SUGGESTED = "editor.use_suggested";
+    EDITOR_TITLE_EDIT_RECEIVED = "editor.title_edit_received";
+    EDITOR_NUMBER_ASSIGNED_HINT = "editor.number_assigned_hint";
+    EDITOR_FISCAL_KIND = "editor.fiscal_kind";
+    FISCAL_FISCAL = "fiscal.fiscal";
+    FISCAL_NON_FISCAL = "fiscal.non_fiscal";
+    SHEET_NON_FISCAL_MARK = "sheet.non_fiscal_mark";
     EMPTY_NO_RESULTS = "empty.no_results";
     ERR_CONNECTION = "err.connection";
     ERR_LOCAL_FILE = "err.local_file";

@@ -85,6 +85,14 @@ fn sheet_contents(
                 .strong()
             };
             ui.label(number);
+            if !invoice.fiscal {
+                ui.label(
+                    RichText::new(t(keys::SHEET_NON_FISCAL_MARK))
+                        .size(11.0)
+                        .strong()
+                        .color(p.paper_muted),
+                );
+            }
         });
     });
     ui.add_space(SPACE_LG);

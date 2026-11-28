@@ -106,7 +106,6 @@ pub(crate) struct EditorState {
     pub attachments: Vec<Attachment>,
     pub pending_files: Vec<PathBuf>,
     pub removed_attachments: Vec<Attachment>,
-    pub suggested_number: String,
     pub client_query: String,
     pub error: Option<String>,
     /// Automatic suggestion that filled the rate, kept for its source line.
@@ -120,7 +119,6 @@ pub(crate) struct EditorState {
 
 impl EditorState {
     fn new(invoice: Invoice) -> Self {
-        let suggested_number = invoice.invoice_number.clone();
         let items = vec![InvoiceItem::new()];
         Self {
             snapshot: (invoice.clone(), items.clone()),
@@ -129,7 +127,6 @@ impl EditorState {
             attachments: Vec::new(),
             pending_files: Vec::new(),
             removed_attachments: Vec::new(),
-            suggested_number,
             client_query: String::new(),
             error: None,
             rate_suggestion: None,
@@ -138,7 +135,7 @@ impl EditorState {
         }
     }
 
-    fn editing(invoice: Invoice, attachments: Vec<Attachment>, suggested_number: String) -> Self {
+    fn editing(invoice: Invoice, attachments: Vec<Attachment>) -> Self {
         let mut items = invoice.items.clone();
         if items.is_empty() {
             items.push(InvoiceItem::new());
@@ -150,7 +147,6 @@ impl EditorState {
             attachments,
             pending_files: Vec::new(),
             removed_attachments: Vec::new(),
-            suggested_number,
             client_query: String::new(),
             error: None,
             rate_suggestion: None,
@@ -883,9 +879,9 @@ impl FacturadorApp {
         };
         self.withholdings = withholdings;
         if account.is_writable() {
-            let next = self
-                .invoice_service
-                .next_invoice_number(&account, InvoiceDirection::Issued);
+            let next =
+                self.invoice_service
+                    .next_invoice_number(&account, InvoiceDirection::Issued, true);
             let Some(next) = self.take(next) else {
                 return;
             };
@@ -942,6 +938,27 @@ impl FacturadorApp {
     fn show_invoices(&mut self, direction: InvoiceDirection) {
         self.set_list_direction(direction);
         self.enter_view(View::Invoices);
+    }
+
+    /// Switches the fiscal choice of a new collection note and previews the
+    /// next number of that sequence. The server assigns the real one on save.
+    pub(crate) fn set_editor_fiscal(&mut self, fiscal: bool) {
+        if self.editor.invoice.fiscal == fiscal {
+            return;
+        }
+        self.editor.invoice.fiscal = fiscal;
+        self.editor.invoice.invoice_number.clear();
+        let Some(account) = self.account() else {
+            return;
+        };
+        let preview = self.invoice_service.next_invoice_number(
+            &account,
+            self.editor.invoice.direction,
+            fiscal,
+        );
+        if let Some(number) = self.take(preview) {
+            self.editor.invoice.invoice_number = number;
+        }
     }
 
     pub(crate) fn blank_invoice(&self, direction: InvoiceDirection) -> Invoice {
@@ -1143,9 +1160,8 @@ impl FacturadorApp {
         if self.session.is_none() {
             return;
         }
-        let suggested = self.next_number.clone();
         self.recon = ReconState::default();
-        self.editor = EditorState::editing(invoice, attachments, suggested);
+        self.editor = EditorState::editing(invoice, attachments);
         self.detail = None;
         self.view = View::Editor;
     }
@@ -1523,9 +1539,9 @@ impl FacturadorApp {
                         || self.editor.is_editing())
                 {
                     let label = if self.editor.is_editing() {
-                        t_with(
-                            keys::EDITOR_TITLE_EDIT,
-                            &[(keys::P_NUMBER, &self.editor.invoice.invoice_number)],
+                        labels::invoice_edit_title(
+                            self.editor.invoice.direction,
+                            &self.editor.invoice.invoice_number,
                         )
                     } else {
                         t(keys::NAV_DRAFT)

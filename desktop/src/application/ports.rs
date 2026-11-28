@@ -155,8 +155,9 @@ pub trait TaxPort {
 pub trait InvoicePort {
     fn search_invoices(&self, account_id: i64, filter: &InvoiceFilter) -> AppResult<Vec<Invoice>>;
     fn get_invoice(&self, account_id: i64, invoice_id: i64) -> AppResult<Invoice>;
-    /// Next number of the account sequence. Issued invoices only.
-    fn next_invoice_number(&self, account_id: i64) -> AppResult<String>;
+    /// Read-only preview of the next number of the fiscal or non-fiscal
+    /// sequence of the account. Issued invoices only.
+    fn next_invoice_number(&self, account_id: i64, fiscal: bool) -> AppResult<String>;
     /// Suggested rate of 1 `rate_currency_code` in `currency_code`. Any
     /// failure (network, server, unsupported pair) is `None`: the user then
     /// enters the rate manually.

@@ -22,6 +22,7 @@ pub const WITHHOLDINGS: &str = "/withholdings";
 pub const INVOICES: &str = "/invoices";
 pub const NEXT_NUMBER: &str = "/next-number";
 pub const EXCHANGE_RATE_SUGGESTION: &str = "/exchange-rates/suggestion";
+pub const QUERY_FISCAL: &str = "fiscal";
 pub const QUERY_FROM: &str = "from";
 pub const QUERY_TO: &str = "to";
 pub const ATTACHMENTS: &str = "/attachments";
@@ -120,6 +121,11 @@ pub fn export_download(account_id: i64, export_id: i64) -> String {
     format!("{}{DOWNLOAD}", account_item(account_id, EXPORTS, export_id))
 }
 
+/// Query value of the `fiscal` flag of the next-number preview.
+pub fn fiscal_value(fiscal: bool) -> &'static str {
+    if fiscal { "true" } else { "false" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +143,9 @@ mod tests {
             invoice_action(2, NEXT_NUMBER),
             "/accounts/2/invoices/next-number"
         );
+        assert_eq!(QUERY_FISCAL, "fiscal");
+        assert_eq!(fiscal_value(true), "true");
+        assert_eq!(fiscal_value(false), "false");
         assert_eq!(attachment(2, 5, 7), "/accounts/2/invoices/5/attachments/7");
         assert_eq!(invoice_status(2, 5), "/accounts/2/invoices/5/status");
         assert_eq!(invoice_action(2, EXPORT), "/accounts/2/invoices/export");

@@ -52,9 +52,9 @@ impl FacturadorApp {
         let editing = self.editor.is_editing();
         let received = self.editor.invoice.direction.is_received();
         let title = if editing {
-            t_with(
-                keys::EDITOR_TITLE_EDIT,
-                &[(keys::P_NUMBER, &self.editor.invoice.invoice_number)],
+            labels::invoice_edit_title(
+                self.editor.invoice.direction,
+                &self.editor.invoice.invoice_number,
             )
         } else if received {
             t(keys::EDITOR_TITLE_NEW_RECEIVED)
@@ -259,42 +259,55 @@ impl FacturadorApp {
                 ui.vertical(|ui| {
                     ui.set_width(field);
                     widgets::field_label(ui, &p, &t(keys::FIELD_INVOICE_NUMBER), true);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
+                    if self.editor.invoice.direction.number_is_typed() {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.editor.invoice.invoice_number)
-                                .hint_text(if self.editor.invoice.direction.suggests_number() {
-                                    NUMBER_HINT.to_string()
-                                } else {
-                                    t(keys::EDITOR_NUMBER_SUPPLIER_HINT)
-                                })
-                                .desired_width(if self.editor.invoice.direction.suggests_number() {
-                                    field - 36.0 - 20.0
-                                } else {
-                                    field - 20.0
-                                })
+                                .hint_text(t(keys::EDITOR_NUMBER_SUPPLIER_HINT))
+                                .desired_width(field - 20.0)
                                 .margin(Margin::symmetric(10, 7)),
                         );
-                        if self.editor.invoice.direction.suggests_number() {
-                            let suggested = self.editor.suggested_number.clone();
-                            let can_reset = !self.editor.is_editing()
-                                && self.editor.invoice.invoice_number != suggested;
-                            if ui
-                                .add_enabled(
-                                    can_reset,
-                                    Button::new(icons::RESET).min_size(Vec2::new(32.0, 32.0)),
-                                )
-                                .on_hover_text(t_with(
-                                    keys::EDITOR_USE_SUGGESTED,
-                                    &[(keys::P_NUMBER, &suggested)],
-                                ))
-                                .clicked()
-                            {
-                                self.editor.invoice.invoice_number = suggested;
-                            }
+                    } else {
+                        // The server assigns a collection note's number.
+                        let mut shown = self.editor.invoice.invoice_number.as_str();
+                        ui.add(
+                            egui::TextEdit::singleline(&mut shown)
+                                .hint_text(NUMBER_HINT)
+                                .desired_width(field - 20.0)
+                                .margin(Margin::symmetric(10, 7)),
+                        );
+                        if !self.editor.is_editing() {
+                            ui.label(
+                                RichText::new(t(keys::EDITOR_NUMBER_ASSIGNED_HINT))
+                                    .size(11.5)
+                                    .color(p.text_muted),
+                            );
+                        }
+                    }
+                });
+
+                if !self.editor.invoice.direction.number_is_typed() {
+                    ui.vertical(|ui| {
+                        ui.set_width(field);
+                        widgets::field_label(ui, &p, &t(keys::EDITOR_FISCAL_KIND), false);
+                        if self.editor.is_editing() {
+                            ui.label(RichText::new(labels::fiscal_kind(
+                                self.editor.invoice.fiscal,
+                            )));
+                        } else {
+                            ui.horizontal(|ui| {
+                                for fiscal in [true, false] {
+                                    let selected = self.editor.invoice.fiscal == fiscal;
+                                    if ui
+                                        .selectable_label(selected, labels::fiscal_kind(fiscal))
+                                        .clicked()
+                                    {
+                                        self.set_editor_fiscal(fiscal);
+                                    }
+                                }
+                            });
                         }
                     });
-                });
+                }
 
                 ui.vertical(|ui| {
                     ui.set_width(field);

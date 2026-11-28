@@ -485,6 +485,10 @@ pub struct InvoiceTaxDto {
     pub rate: f64,
 }
 
+fn default_fiscal() -> bool {
+    true
+}
+
 #[derive(Debug, Deserialize)]
 pub struct InvoiceDto {
     pub id: i64,
@@ -492,6 +496,9 @@ pub struct InvoiceDto {
     #[serde(default)]
     pub direction: String,
     pub invoice_number: String,
+    /// Missing (an older server) reads as fiscal.
+    #[serde(default = "default_fiscal")]
+    pub fiscal: bool,
     pub date: String,
     pub client_id: i64,
     #[serde(default)]
@@ -520,6 +527,7 @@ impl From<InvoiceDto> for Invoice {
             id: invoice_id,
             direction: InvoiceDirection::parse(&dto.direction),
             invoice_number: dto.invoice_number,
+            fiscal: dto.fiscal,
             date: dto.date,
             client_id: dto.client_id,
             notes: dto.notes,
@@ -750,7 +758,10 @@ pub struct InvoiceInput<'a> {
     /// Omitted for issued invoices (the server default); immutable on update.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direction: Option<&'static str>,
-    pub invoice_number: &'a str,
+    /// Payment notes only (typed by hand); the server numbers collection notes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invoice_number: Option<&'a str>,
+    pub fiscal: bool,
     pub date: &'a str,
     pub client_id: i64,
     pub notes: &'a str,
@@ -768,7 +779,11 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
     fn from(invoice: &'a Invoice) -> Self {
         InvoiceInput {
             direction: invoice.direction.wire_unless_default(),
-            invoice_number: &invoice.invoice_number,
+            invoice_number: invoice
+                .direction
+                .number_is_typed()
+                .then_some(invoice.invoice_number.as_str()),
+            fiscal: invoice.fiscal,
             date: &invoice.date,
             client_id: invoice.client_id,
             notes: &invoice.notes,
@@ -974,6 +989,35 @@ mod tests {
         })
         .unwrap();
         assert_eq!(body["direction"], "received");
+    }
+
+    #[test]
+    fn fiscal_is_read_and_missing_means_fiscal() {
+        let old: InvoiceDto = serde_json::from_str(&invoice_json("")).unwrap();
+        assert!(Invoice::from(old).fiscal);
+        let non_fiscal: InvoiceDto =
+            serde_json::from_str(&invoice_json(r#""fiscal":false,"#)).unwrap();
+        assert!(!Invoice::from(non_fiscal).fiscal);
+    }
+
+    #[test]
+    fn issued_input_omits_the_number_and_sends_the_fiscal_choice() {
+        let mut issued = Invoice::new();
+        issued.invoice_number = "000043".into();
+        issued.fiscal = false;
+        let body = serde_json::to_value(InvoiceInput::from(&issued)).unwrap();
+        assert!(body.get("invoice_number").is_none(), "{body}");
+        assert_eq!(body["fiscal"], false);
+    }
+
+    #[test]
+    fn received_input_still_sends_the_typed_number() {
+        let mut received = Invoice::new();
+        received.direction = InvoiceDirection::Received;
+        received.invoice_number = "A-77".into();
+        let body = serde_json::to_value(InvoiceInput::from(&received)).unwrap();
+        assert_eq!(body["invoice_number"], "A-77");
+        assert_eq!(body["fiscal"], true);
     }
 
     #[test]
