@@ -27,7 +27,7 @@
 	const received = $derived(editor.invoice.direction === 'received');
 	const title = $derived(
 		editor.isEditing
-			? t('editor.title_edit', { number: editor.invoice.invoiceNumber })
+			? t(received ? 'editor.title_edit_received' : 'editor.title_edit', { number: editor.invoice.invoiceNumber })
 			: t(received ? 'editor.title_new_received' : 'editor.title_new')
 	);
 	const subtitle = $derived(

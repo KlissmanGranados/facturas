@@ -103,11 +103,11 @@ const SPANISH: ExportLabels = ExportLabels {
     received: ReceivedExportLabels {
         counterparty: "Proveedor",
         unknown_counterparty: "proveedor",
-        receipt_suffix: "_factura.pdf",
+        receipt_suffix: "_nota-de-pago.pdf",
     },
     date_format: "dd/mm/yyyy",
     folder_date_format: "%d-%m-%Y",
-    receipt_suffix: "_recibo.pdf",
+    receipt_suffix: "_nota-de-cobro.pdf",
     attachment_infix: "_adjunto-",
 };
 
@@ -147,11 +147,11 @@ const ENGLISH: ExportLabels = ExportLabels {
     received: ReceivedExportLabels {
         counterparty: "Supplier",
         unknown_counterparty: "supplier",
-        receipt_suffix: "_invoice.pdf",
+        receipt_suffix: "_payment-note.pdf",
     },
     date_format: "mm/dd/yyyy",
     folder_date_format: "%m-%d-%Y",
-    receipt_suffix: "_receipt.pdf",
+    receipt_suffix: "_collection-note.pdf",
     attachment_infix: "_attachment-",
 };
 
@@ -708,15 +708,15 @@ mod tests {
             [
                 "facturador-20261120T153000.xlsx",
                 "000001_20-11-2026_Empresa-anonima/",
-                "000001_20-11-2026_Empresa-anonima/000001_20-11-2026_Empresa-anonima_recibo.pdf",
+                "000001_20-11-2026_Empresa-anonima/000001_20-11-2026_Empresa-anonima_nota-de-cobro.pdf",
                 "000001_20-11-2026_Empresa-anonima/000001_20-11-2026_Empresa-anonima_adjunto-1_foto.jpg",
                 "000001_20-11-2026_Empresa-anonima/000001_20-11-2026_Empresa-anonima_adjunto-2_contrato.pdf",
                 "000002_20-11-2026_Otra/",
-                "000002_20-11-2026_Otra/000002_20-11-2026_Otra_recibo.pdf",
+                "000002_20-11-2026_Otra/000002_20-11-2026_Otra_nota-de-cobro.pdf",
             ]
         );
         assert!(entries[2].1.starts_with(b"%PDF-"));
-        assert!(entries[2].1.windows(16).any(|w| w == b"(Recibo de pago)"));
+        assert!(entries[2].1.windows(15).any(|w| w == b"(Nota de cobro)"));
         assert_eq!(entries[3].1, b"jpeg");
         assert_eq!(entries[4].1, b"pdf");
 
@@ -770,11 +770,11 @@ mod tests {
             [
                 "facturador-20261120T153000.xlsx",
                 "1_11-20-2026_Acme/",
-                "1_11-20-2026_Acme/1_11-20-2026_Acme_receipt.pdf",
+                "1_11-20-2026_Acme/1_11-20-2026_Acme_collection-note.pdf",
                 "1_11-20-2026_Acme/1_11-20-2026_Acme_attachment-1_scan.png",
             ]
         );
-        assert!(entries[2].1.windows(17).any(|w| w == b"(Payment receipt)"));
+        assert!(entries[2].1.windows(17).any(|w| w == b"(Collection note)"));
         let workbook = read_entries(&entries[0].1);
         let book = String::from_utf8(
             workbook
@@ -829,13 +829,13 @@ mod tests {
             [
                 "facturador-pagar-20261120T153000.xlsx",
                 "F-9_20-11-2026_Proveedor-Uno/",
-                "F-9_20-11-2026_Proveedor-Uno/F-9_20-11-2026_Proveedor-Uno_factura.pdf",
+                "F-9_20-11-2026_Proveedor-Uno/F-9_20-11-2026_Proveedor-Uno_nota-de-pago.pdf",
                 "F-9_20-11-2026_Proveedor-Uno/F-9_20-11-2026_Proveedor-Uno_adjunto-1_factura.pdf",
                 "F-10_20-11-2026_proveedor-7/",
-                "F-10_20-11-2026_proveedor-7/F-10_20-11-2026_proveedor-7_factura.pdf",
+                "F-10_20-11-2026_proveedor-7/F-10_20-11-2026_proveedor-7_nota-de-pago.pdf",
             ]
         );
-        assert!(entries[2].1.windows(18).any(|w| w == b"(Factura recibida)"));
+        assert!(entries[2].1.windows(14).any(|w| w == b"(Nota de pago)"));
         for n in 1..=3 {
             let xml = sheet_xml(&entries, n);
             assert!(xml.contains(">Proveedor<"), "sheet {n}");
@@ -856,12 +856,12 @@ mod tests {
             [
                 "facturador-payables-20261120T153000.xlsx",
                 "F-9_11-20-2026_Acme/",
-                "F-9_11-20-2026_Acme/F-9_11-20-2026_Acme_invoice.pdf",
+                "F-9_11-20-2026_Acme/F-9_11-20-2026_Acme_payment-note.pdf",
                 "F-10_11-20-2026_supplier-7/",
-                "F-10_11-20-2026_supplier-7/F-10_11-20-2026_supplier-7_invoice.pdf",
+                "F-10_11-20-2026_supplier-7/F-10_11-20-2026_supplier-7_payment-note.pdf",
             ]
         );
-        assert!(entries[2].1.windows(18).any(|w| w == b"(Received invoice)"));
+        assert!(entries[2].1.windows(14).any(|w| w == b"(Payment note)"));
         let xml = sheet_xml(&entries, 1);
         assert!(xml.contains(">Supplier<") && !xml.contains(">Client<"));
     }
@@ -899,7 +899,7 @@ mod tests {
         assert_eq!(entries[0].0, "facturador-20261120T153000.xlsx");
         assert_eq!(
             entries[2].0,
-            "1_11-20-2026_client-7/1_11-20-2026_client-7_receipt.pdf"
+            "1_11-20-2026_client-7/1_11-20-2026_client-7_collection-note.pdf"
         );
         assert!(sheet_xml(&entries, 1).contains(">Client<"));
     }

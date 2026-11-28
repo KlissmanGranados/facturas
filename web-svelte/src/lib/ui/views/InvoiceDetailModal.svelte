@@ -26,7 +26,7 @@
 	{@const id = invoice.id}
 	{@const billingEmail = store.client(invoice.clientId)?.billingEmail ?? ''}
 	{@const emailing = emailAction(invoice, billingEmail, store.canWrite)}
-	<Modal title={t('editor.title_edit', { number: invoice.invoiceNumber })} width={820} onclose={close}>
+	<Modal title={t(invoice.direction === 'received' ? 'editor.title_edit_received' : 'editor.title_edit', { number: invoice.invoiceNumber })} width={820} onclose={close}>
 		{#snippet header()}
 			<InvoiceStatusBadge status={invoice.status} direction={invoice.direction} />
 			{#if invoice.recurringInvoiceId !== null}

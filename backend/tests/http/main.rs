@@ -2109,7 +2109,7 @@ async fn invoice_pdf_downloads_for_owner_and_readers_only() {
         assert_eq!(pdf.headers[CONTENT_TYPE], "application/pdf");
         assert_eq!(
             pdf.headers[CONTENT_DISPOSITION],
-            "attachment; filename=\"factura-000007.pdf\""
+            "attachment; filename=\"nota-de-cobro-000007.pdf\""
         );
         assert_eq!(pdf.headers[X_CONTENT_TYPE_OPTIONS], NOSNIFF);
         assert!(pdf.bytes.starts_with(b"%PDF-1.4"));
@@ -2448,10 +2448,10 @@ async fn exports_are_queued_processed_downloaded_and_deleted() {
         [
             "facturador-20261121T080509.xlsx".to_string(),
             format!("{folder}/"),
-            format!("{folder}/{folder}_recibo.pdf"),
+            format!("{folder}/{folder}_nota-de-cobro.pdf"),
             format!("{folder}/{folder}_adjunto-1_Comprobante-pago.png"),
             "000002_20-11-2026_Empresa-anonima/".to_string(),
-            "000002_20-11-2026_Empresa-anonima/000002_20-11-2026_Empresa-anonima_recibo.pdf"
+            "000002_20-11-2026_Empresa-anonima/000002_20-11-2026_Empresa-anonima_nota-de-cobro.pdf"
                 .to_string(),
         ]
     );
@@ -2494,7 +2494,7 @@ async fn exports_are_queued_processed_downloaded_and_deleted() {
         [
             "facturador-20261121T090000.xlsx".to_string(),
             format!("{folder}/"),
-            format!("{folder}/{folder}_receipt.pdf"),
+            format!("{folder}/{folder}_collection-note.pdf"),
             format!("{folder}/{folder}_attachment-1_Comprobante-pago.png"),
         ]
     );

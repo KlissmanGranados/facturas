@@ -57,11 +57,11 @@ test('an open draft keeps a tab in the desktop header outside the editor', async
 	await page.getByRole('menuitem', { name: /Editar/ }).click();
 	await expect(page).toHaveURL(/\/editor/);
 	const header = page.locator('header.nav-desktop');
-	await expect(header.getByRole('link', { name: /Factura F-000001/ })).toHaveCount(0);
+	await expect(header.getByRole('link', { name: /Nota de cobro F-000001/ })).toHaveCount(0);
 
 	await header.getByRole('link', { name: 'Facturas', exact: true }).click();
 	await expect(page).toHaveURL(/\/invoices/);
-	const tab = header.getByRole('link', { name: /Factura F-000001/ });
+	const tab = header.getByRole('link', { name: /Nota de cobro F-000001/ });
 	await expect(tab).toBeVisible();
 	const create = await header.getByRole('button', { name: /Crear factura/ }).boundingBox();
 	const last = await header.getByRole('link', { name: 'Configuración' }).boundingBox();
@@ -71,5 +71,5 @@ test('an open draft keeps a tab in the desktop header outside the editor', async
 
 	await tab.click();
 	await expect(page).toHaveURL(/\/editor/);
-	await expect(header.getByRole('link', { name: /Factura F-000001/ })).toHaveCount(0);
+	await expect(header.getByRole('link', { name: /Nota de cobro F-000001/ })).toHaveCount(0);
 });

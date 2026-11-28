@@ -46,8 +46,8 @@ pub fn safe_name(text: &str) -> String {
     cleaned.trim_start_matches('.').to_string()
 }
 
-/// Suggested file name for an invoice PDF, e.g. `factura-000001.pdf`
-/// (`factura-recibida-S-9.pdf` for a received one).
+/// Suggested file name for an invoice PDF, e.g. `nota-de-cobro-000001.pdf`
+/// (`nota-de-pago-S-9.pdf` for a received one).
 pub fn pdf_file_name(direction: InvoiceDirection, invoice_number: &str) -> String {
     let prefix = match direction {
         InvoiceDirection::Issued => keys::FILE_PDF_PREFIX,
@@ -148,20 +148,20 @@ mod tests {
         assert_eq!(path.file_name().unwrap(), "4__.._etc_pass_wd.pdf");
         assert_eq!(
             pdf_file_name(InvoiceDirection::Issued, "F/0001"),
-            "invoice-F_0001.pdf"
+            "collection-note-F_0001.pdf"
         );
         assert_eq!(
             pdf_file_name(InvoiceDirection::Received, "S-9"),
-            "received-invoice-S-9.pdf"
+            "payment-note-S-9.pdf"
         );
         crate::i18n::set_locale(Locale::Es);
         assert_eq!(
             pdf_file_name(InvoiceDirection::Issued, "000001"),
-            "factura-000001.pdf"
+            "nota-de-cobro-000001.pdf"
         );
         assert_eq!(
             pdf_file_name(InvoiceDirection::Received, "000001"),
-            "factura-recibida-000001.pdf"
+            "nota-de-pago-000001.pdf"
         );
     }
 

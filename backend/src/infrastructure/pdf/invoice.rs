@@ -857,7 +857,7 @@ impl InvoiceLayout<'_> {
     }
 }
 
-/// File name offered for the downloaded PDF, e.g. `factura-000001.pdf`.
+/// File name offered for the downloaded PDF, e.g. `nota-de-cobro-000001.pdf`.
 pub fn file_name(document: &InvoiceDocument) -> String {
     let labels = Labels::of(document.settings.locale);
     let number: String = document
@@ -994,7 +994,7 @@ mod tests {
         assert!(pdf.starts_with(b"%PDF-1.4"));
         assert!(content.contains("/Count 1"));
         for expected in [
-            "(Recibo de pago)",
+            "(Nota de cobro)",
             "(N.º 000123)",
             "(20/11/2026)",
             "(Mi Empresa, C.A.)",
@@ -1019,7 +1019,7 @@ mod tests {
             assert!(content.contains(expected), "missing {expected}");
         }
         assert!(!content.contains("(FACTURA)"));
-        assert!(content.contains("(Recibo de pago 000123 · Generado con Facturador)"));
+        assert!(content.contains("(Nota de cobro 000123 · Generado con Facturador)"));
     }
 
     fn withheld(locale: Language) -> InvoiceDocument {
@@ -1332,7 +1332,7 @@ mod tests {
             "{headers} table headers"
         );
         assert!(content.contains("(Exchange rate: 1 USD = 36.50 VES)"));
-        assert!(content.contains("(Payment receipt)"));
+        assert!(content.contains("(Collection note)"));
         assert!(!content.contains("(INVOICE)"));
     }
 
@@ -1411,10 +1411,10 @@ mod tests {
     #[test]
     fn file_name_is_localized_and_safe() {
         let mut document = sample(1, Language::Es);
-        assert_eq!(file_name(&document), "factura-000123.pdf");
+        assert_eq!(file_name(&document), "nota-de-cobro-000123.pdf");
         document.settings.locale = Language::En;
         document.view.invoice.invoice_number = "A/1 2".into();
-        assert_eq!(file_name(&document), "invoice-A_1_2.pdf");
+        assert_eq!(file_name(&document), "collection-note-A_1_2.pdf");
     }
 
     fn received(locale: Language) -> InvoiceDocument {
@@ -1428,28 +1428,28 @@ mod tests {
     fn received_invoices_are_titled_and_labelled_as_from_a_supplier() {
         let es = text(&render(&received(Language::Es)));
         for expected in [
-            "(Factura recibida)",
+            "(Nota de pago)",
             "(PROVEEDOR)",
             "(FACTURADO A)",
             "(Acme, C.A.)",
             "(Mi Empresa, C.A.)",
-            "(Factura recibida F-77 · Generado con Facturador)",
+            "(Nota de pago F-77 · Generado con Facturador)",
         ] {
             assert!(es.contains(expected), "missing {expected}");
         }
-        for unexpected in ["(Recibo de pago)", "(FACTURAR A)", "(Recibo de pago F-77"] {
+        for unexpected in ["(Nota de cobro)", "(FACTURAR A)", "(Nota de cobro F-77"] {
             assert!(!es.contains(unexpected), "unexpected {unexpected}");
         }
         let en = text(&render(&received(Language::En)));
         for expected in [
-            "(Received invoice)",
+            "(Payment note)",
             "(SUPPLIER)",
             "(BILLED TO)",
-            "(Received invoice F-77 · Generated with Facturador)",
+            "(Payment note F-77 · Generated with Facturador)",
         ] {
             assert!(en.contains(expected), "missing {expected}");
         }
-        for unexpected in ["(Payment receipt)", "(BILL TO)"] {
+        for unexpected in ["(Collection note)", "(BILL TO)"] {
             assert!(!en.contains(unexpected), "unexpected {unexpected}");
         }
     }
@@ -1491,16 +1491,16 @@ mod tests {
     #[test]
     fn issued_invoices_keep_their_labels() {
         let content = text(&render(&sample(1, Language::Es)));
-        assert!(content.contains("(Recibo de pago)") && content.contains("(FACTURAR A)"));
-        assert!(!content.contains("PROVEEDOR") && !content.contains("Factura recibida"));
+        assert!(content.contains("(Nota de cobro)") && content.contains("(FACTURAR A)"));
+        assert!(!content.contains("PROVEEDOR") && !content.contains("Nota de pago"));
     }
 
     #[test]
     fn received_file_names_are_localized_and_safe() {
         let mut document = received(Language::Es);
-        assert_eq!(file_name(&document), "factura-recibida-F-77.pdf");
+        assert_eq!(file_name(&document), "nota-de-pago-F-77.pdf");
         document.settings.locale = Language::En;
         document.view.invoice.invoice_number = "A/1 2".into();
-        assert_eq!(file_name(&document), "received-invoice-A_1_2.pdf");
+        assert_eq!(file_name(&document), "payment-note-A_1_2.pdf");
     }
 }

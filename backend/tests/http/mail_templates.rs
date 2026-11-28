@@ -577,9 +577,12 @@ async fn manual_sends_pick_explicit_then_recurring_then_default_then_the_generic
     let mail = app.mailer.last();
     assert_eq!(
         mail.subject,
-        format!("Factura {}", plain["invoice_number"].as_str().unwrap())
+        format!(
+            "Nota de cobro {}",
+            plain["invoice_number"].as_str().unwrap()
+        )
     );
-    assert!(mail.body.starts_with("Adjuntamos la factura"));
+    assert!(mail.body.starts_with("Adjuntamos la nota de cobro"));
     assert!(sent["emailed_template"].is_null());
 
     let default = add(&app, &s, "Principal", "D {{invoice_number}}").await;

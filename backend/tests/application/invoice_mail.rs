@@ -147,7 +147,7 @@ async fn the_manual_send_attaches_the_pdf_records_it_and_only_works_once() {
     let mails = w.memory.mails();
     assert_eq!(mails.len(), 1);
     assert_eq!(mails[0].to, "billing@acme.test");
-    assert_eq!(mails[0].subject, "Factura 000001 — Mi Empresa");
+    assert_eq!(mails[0].subject, "Nota de cobro 000001 — Mi Empresa");
     assert_eq!(
         mails[0].attachments.len(),
         1,
@@ -194,7 +194,10 @@ async fn an_english_account_gets_an_english_subject() {
         .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap();
-    assert_eq!(w.memory.mails()[0].subject, "Invoice 000001 — My Co");
+    assert_eq!(
+        w.memory.mails()[0].subject,
+        "Collection note 000001 — My Co"
+    );
 }
 
 #[tokio::test]
@@ -876,8 +879,11 @@ async fn without_templates_the_generic_text_is_unchanged() {
         .await
         .unwrap();
     let mail = &w.memory.mails()[0];
-    assert_eq!(mail.subject, "Factura 000123");
-    assert_eq!(mail.body, "Adjuntamos la factura 000123.\n\nGracias.\n");
+    assert_eq!(mail.subject, "Nota de cobro 000123");
+    assert_eq!(
+        mail.body,
+        "Adjuntamos la nota de cobro 000123.\n\nGracias.\n"
+    );
     assert_eq!(view.emailed_template, None);
     assert_eq!(w.memory.invoice_email(w.owner.id, id).template_id, None);
 }

@@ -36,7 +36,9 @@
 
 	const editorLabel = $derived.by(() => {
 		const editor = store.editor;
-		const label = editor.isEditing ? t('editor.title_edit', { number: editor.invoice.invoiceNumber }) : t('nav.draft');
+		const label = editor.isEditing ? t(editor.invoice.direction === 'received' ? 'editor.title_edit_received' : 'editor.title_edit', {
+					number: editor.invoice.invoiceNumber
+			  }) : t('nav.draft');
 		return editor.isDirty ? `${label} ${icons.dirty}` : label;
 	});
 

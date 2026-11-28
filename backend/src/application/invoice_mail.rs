@@ -366,8 +366,12 @@ fn generic_text(document: &InvoiceDocument) -> (String, String) {
     let number = document.view.invoice.invoice_number.trim();
     let issuer = document.settings.issuer_name.trim();
     let (word, greeting, closing) = match document.settings.locale {
-        Language::Es => ("Factura", "Adjuntamos la factura", "Gracias."),
-        Language::En => ("Invoice", "Please find attached invoice", "Thank you."),
+        Language::Es => ("Nota de cobro", "Adjuntamos la nota de cobro", "Gracias."),
+        Language::En => (
+            "Collection note",
+            "Please find attached collection note",
+            "Thank you.",
+        ),
     };
     let subject = if issuer.is_empty() {
         format!("{word} {number}")

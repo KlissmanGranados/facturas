@@ -129,7 +129,7 @@ async fn the_manual_send_goes_out_once_and_is_persisted() {
     assert!(json["email_error"].is_null());
     let mail = app.mailer.last();
     assert_eq!(mail.to, BILLING);
-    assert!(mail.subject.starts_with("Factura 000001"));
+    assert!(mail.subject.starts_with("Nota de cobro 000001"));
     assert!(mail.attachments[0].bytes.starts_with(b"%PDF"));
 
     let get = app
