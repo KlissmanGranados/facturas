@@ -66,6 +66,8 @@ const STAMP_PADDING: f32 = 7.0;
 const STAMP_MAX_WIDTH: f32 = 210.0;
 const STAMP_MIN_WIDTH: f32 = 100.0;
 const STAMP_GAP: f32 = 16.0;
+/// Counter-clockwise tilt of the paid stamp, as in the previews (CSS -10deg).
+const STAMP_ANGLE_DEGREES: f32 = 10.0;
 const ELLIPSIS: &str = "…";
 /// Fewer description lines than this are not worth splitting a row for.
 const MIN_SPLIT_LINES: usize = 3;
@@ -260,6 +262,50 @@ impl PaidStamp {
             0.0
         };
         2.0 * STAMP_PADDING + 4.0 + STAMP_BIG_SIZE + detail
+    }
+
+    /// Fits the stamp into a free span: the box is narrowed so that, once
+    /// tilted, its bounding box stays inside the span.
+    fn fit_into(&self, span: f32) -> StampBox {
+        let (sin, cos) = STAMP_ANGLE_DEGREES.to_radians().sin_cos();
+        let height = self.height();
+        let room = ((span - height * sin) / cos).min(STAMP_MAX_WIDTH);
+        let inner = room - 2.0 * STAMP_PADDING;
+        let word = fit(self.word, Font::Bold, STAMP_BIG_SIZE, inner);
+        let detail = self
+            .detail
+            .as_deref()
+            .map(|detail| fit(detail, Font::Bold, SMALL_SIZE, inner));
+        let content = detail
+            .iter()
+            .map(|detail| Font::Bold.width(detail, SMALL_SIZE))
+            .fold(Font::Bold.width(&word, STAMP_BIG_SIZE), f32::max);
+        let width = (content + 2.0 * STAMP_PADDING + 8.0).min(room);
+        StampBox {
+            word,
+            detail,
+            width,
+            height,
+        }
+    }
+}
+
+/// A stamp sized for its free span.
+struct StampBox {
+    word: String,
+    detail: Option<String>,
+    width: f32,
+    height: f32,
+}
+
+impl StampBox {
+    /// Width and height of the box once tilted by `STAMP_ANGLE_DEGREES`.
+    fn rotated_bounds(&self) -> (f32, f32) {
+        let (sin, cos) = STAMP_ANGLE_DEGREES.to_radians().sin_cos();
+        (
+            self.width * cos + self.height * sin,
+            self.width * sin + self.height * cos,
+        )
     }
 }
 
@@ -776,8 +822,16 @@ impl InvoiceLayout<'_> {
         let label_x = block_x + CELL_PADDING;
         let withheld_by = has_withholdings.then(|| self.withheld_by());
         let stamp = self.paid_stamp();
-        let stamp_height = stamp.as_ref().map_or(0.0, PaidStamp::height);
         let beside = stamp.is_some() && block_x - MARGIN - STAMP_GAP >= STAMP_MIN_WIDTH;
+        let stamp_span = if beside {
+            block_x - STAMP_GAP - MARGIN
+        } else {
+            RIGHT - MARGIN
+        };
+        let stamp_box = stamp.as_ref().map(|stamp| stamp.fit_into(stamp_span));
+        let stamp_height = stamp_box
+            .as_ref()
+            .map_or(0.0, |sbox| sbox.rotated_bounds().1);
         let converts = invoice.needs_exchange_rate();
         let mut height = (rows.len() + bold_rows.len() + usize::from(has_withholdings)) as f32
             * TOTALS_ROW
@@ -797,9 +851,9 @@ impl InvoiceLayout<'_> {
         if !self.writer.fits(height) {
             self.writer.new_page();
         }
-        if let (Some(stamp), true) = (&stamp, beside) {
+        if let (Some(sbox), true) = (&stamp_box, beside) {
             let top = self.writer.top + 4.0;
-            self.draw_stamp(stamp, MARGIN, block_x - STAMP_GAP, top);
+            self.draw_stamp(sbox, MARGIN, block_x - STAMP_GAP, top);
         }
 
         for (label, value) in rows {
@@ -885,9 +939,9 @@ impl InvoiceLayout<'_> {
                 .text_right(AMOUNT_RIGHT, top, Font::Regular, SMALL_SIZE, MUTED, &rate);
             self.writer.top += SMALL_LINE;
         }
-        if let (Some(stamp), false) = (&stamp, beside) {
+        if let (Some(sbox), false) = (&stamp_box, beside) {
             let top = self.writer.top + 8.0;
-            self.draw_stamp(stamp, MARGIN, RIGHT, top);
+            self.draw_stamp(sbox, MARGIN, RIGHT, top);
             self.writer.top += stamp_height + 8.0;
         }
         self.writer.top += SECTION_GAP;
@@ -919,45 +973,49 @@ impl InvoiceLayout<'_> {
         })
     }
 
-    /// Draws the stamp centered in the free span `from..to`, its box starting
-    /// `top` points below the page top.
-    fn draw_stamp(&mut self, stamp: &PaidStamp, from: f32, to: f32, top: f32) {
-        let room = (to - from).min(STAMP_MAX_WIDTH);
-        let inner = room - 2.0 * STAMP_PADDING;
-        let word = fit(stamp.word, Font::Bold, STAMP_BIG_SIZE, inner);
-        let detail = stamp
-            .detail
-            .as_deref()
-            .map(|detail| fit(detail, Font::Bold, SMALL_SIZE, inner));
-        let content = detail
-            .iter()
-            .map(|detail| Font::Bold.width(detail, SMALL_SIZE))
-            .fold(Font::Bold.width(&word, STAMP_BIG_SIZE), f32::max);
-        let width = (content + 2.0 * STAMP_PADDING + 8.0).min(room);
-        let height = stamp.height();
-        let left = from + ((to - from) - width) / 2.0;
-        let page_top = PAGE_HEIGHT - top - height;
+    /// Draws the stamp tilted around its own center, which sits in the middle
+    /// of the free span `from..to`; its tilted bounding box starts `top`
+    /// points below the page top.
+    fn draw_stamp(&mut self, sbox: &StampBox, from: f32, to: f32, top: f32) {
+        let (_, rotated_height) = sbox.rotated_bounds();
+        let center_x = from + (to - from) / 2.0;
+        let center_y = PAGE_HEIGHT - top - rotated_height / 2.0;
+        let (width, height) = (sbox.width, sbox.height);
         let page = self.writer.page();
-        page.stroke_rect(left, page_top, width, height, 2.0, PAID_GREEN);
+        page.rotate_around((center_x, center_y), STAMP_ANGLE_DEGREES);
+        page.stroke_rect(-width / 2.0, -height / 2.0, width, height, 2.0, PAID_GREEN);
         page.stroke_rect(
-            left + 3.5,
-            page_top + 3.5,
+            -width / 2.0 + 3.5,
+            -height / 2.0 + 3.5,
             width - 7.0,
             height - 7.0,
             0.75,
             PAID_GREEN,
         );
-        let center = left + width / 2.0;
-        let mut line_top = top + STAMP_PADDING + 2.0;
-        let x = center - Font::Bold.width(&word, STAMP_BIG_SIZE) / 2.0;
-        self.writer
-            .text(x, line_top, Font::Bold, STAMP_BIG_SIZE, PAID_GREEN, &word);
+        let mut line_top = STAMP_PADDING + 2.0;
+        let baseline = |line_top: f32, size: f32| height / 2.0 - line_top - size * BASELINE_RATIO;
+        let x = -Font::Bold.width(&sbox.word, STAMP_BIG_SIZE) / 2.0;
+        page.text(
+            x,
+            baseline(line_top, STAMP_BIG_SIZE),
+            Font::Bold,
+            STAMP_BIG_SIZE,
+            PAID_GREEN,
+            &sbox.word,
+        );
         line_top += STAMP_BIG_SIZE + 4.0;
-        if let Some(detail) = detail {
-            let x = center - Font::Bold.width(&detail, SMALL_SIZE) / 2.0;
-            self.writer
-                .text(x, line_top, Font::Bold, SMALL_SIZE, PAID_GREEN, &detail);
+        if let Some(detail) = &sbox.detail {
+            let x = -Font::Bold.width(detail, SMALL_SIZE) / 2.0;
+            page.text(
+                x,
+                baseline(line_top, SMALL_SIZE),
+                Font::Bold,
+                SMALL_SIZE,
+                PAID_GREEN,
+                detail,
+            );
         }
+        page.restore();
     }
 
     fn notes(&mut self) {
@@ -1779,19 +1837,73 @@ mod tests {
         numbers.next().unwrap().parse().unwrap()
     }
 
+    /// Center of the stamp rotation: the translation of the `cm` that
+    /// precedes the stamp word.
+    fn stamp_center(content: &str, word: &str) -> (f32, f32) {
+        let at = first_at(content, &format!("({word})"));
+        let cm = content[..at].rfind(" cm").expect("stamp rotation");
+        let line_start = content[..cm].rfind('\n').map_or(0, |i| i + 1);
+        let tokens: Vec<f32> = content[line_start..cm]
+            .split_whitespace()
+            .skip(1)
+            .map(|token| token.parse().unwrap())
+            .collect();
+        let (sin, cos) = STAMP_ANGLE_DEGREES.to_radians().sin_cos();
+        assert!((tokens[0] - cos).abs() < 1e-3 && (tokens[1] - sin).abs() < 1e-3);
+        assert!((tokens[2] + sin).abs() < 1e-3 && (tokens[3] - cos).abs() < 1e-3);
+        (tokens[4], tokens[5])
+    }
+
+    #[test]
+    fn the_paid_stamp_is_tilted_and_restored_around_its_own_box() {
+        let document = paid_with_payment(sample(1, Language::Es), Some("001234567890"));
+        let content = text(&render(&document));
+        let word = first_at(&content, "(COBRADA)");
+        let rotation = content[..word].rfind(" cm").expect("stamp rotation");
+        let after = &content[word..];
+        assert!(after.contains("\nQ\n"), "stamp is not restored");
+        assert!(
+            content[rotation..word].contains("re"),
+            "box inside rotation"
+        );
+        stamp_center(&content, "COBRADA");
+        assert!(content.contains("(20/11/2026 · Ref. 001234567890)"));
+    }
+
     #[test]
     fn the_paid_stamp_sits_left_of_the_totals_without_touching_them() {
         let document = with_status(sample(1, Language::Es), InvoiceStatus::Paid);
         let content = text(&render(&document));
-        let stamp_x = x_of(&content, "COBRADA");
+        let (center_x, center_y) = stamp_center(&content, "COBRADA");
         let totals_x = x_of(&content, "Subtotal");
-        assert!(stamp_x < totals_x, "stamp {stamp_x} totals {totals_x}");
-        let stamp_width = Font::Bold.width("COBRADA", 20.0);
-        assert!(stamp_x + stamp_width < totals_x);
-        let stamp_y = baseline_of(&content, "(COBRADA)");
+        let stamp = PaidStamp {
+            word: "COBRADA",
+            detail: None,
+        };
+        let sbox = stamp.fit_into(totals_x - MARGIN - STAMP_GAP);
+        let (rotated_width, rotated_height) = sbox.rotated_bounds();
+        assert!(
+            center_x + rotated_width / 2.0 < totals_x,
+            "stamp right {} totals {totals_x}",
+            center_x + rotated_width / 2.0
+        );
+        assert!(center_x - rotated_width / 2.0 >= MARGIN);
         let subtotal_y = baseline_of(&content, "(Subtotal)");
         let total_y = baseline_of(&content, "(TOTAL VES)");
-        assert!(stamp_y <= subtotal_y + 1.0 && stamp_y >= total_y - 40.0);
+        assert!(center_y - rotated_height / 2.0 >= total_y - 40.0);
+        assert!(center_y + rotated_height / 2.0 <= subtotal_y + BODY_SIZE + 8.0);
+    }
+
+    #[test]
+    fn the_tilted_stamp_bounds_grow_with_the_box_and_fit_the_span() {
+        let stamp = PaidStamp {
+            word: "COBRADA",
+            detail: Some("20/11/2026 · Ref. 001234567890".into()),
+        };
+        let sbox = stamp.fit_into(180.0);
+        let (rotated_width, rotated_height) = sbox.rotated_bounds();
+        assert!(rotated_width > sbox.width && rotated_height > sbox.height);
+        assert!(rotated_width <= 180.0 + 0.01);
     }
 
     #[test]

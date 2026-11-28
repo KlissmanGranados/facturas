@@ -24,6 +24,8 @@ const STAMP_GREEN: Color32 = Color32::from_rgb(22, 128, 60);
 const VOID_RED: Color32 = Color32::from_rgb(185, 28, 28);
 const WATERMARK_ALPHA: u8 = 46;
 const WATERMARK_ANGLE: f32 = -0.52;
+/// Tilt of the paid stamp: counter-clockwise on screen (the previews' -10deg).
+const STAMP_ANGLE_DEGREES: f32 = 10.0;
 /// Glyph width of the bold watermark word relative to its font size, used to
 /// fit it inside the sheet.
 const WATERMARK_EM_PER_CHAR: f32 = 0.78;
@@ -205,20 +207,93 @@ fn watermark_shape(ui: &Ui, rect: egui::Rect, word: &str) -> Shape {
     )
 }
 
+fn stamp_angle() -> f32 {
+    -STAMP_ANGLE_DEGREES.to_radians()
+}
+
+/// Bounding box of a stamp box of `size` once tilted.
+fn rotated_bounds(size: Vec2) -> Vec2 {
+    let (sin, cos) = STAMP_ANGLE_DEGREES.to_radians().sin_cos();
+    Vec2::new(size.x * cos + size.y * sin, size.x * sin + size.y * cos)
+}
+
+/// Widest stamp box whose tilted bounds fit `span`.
+fn stamp_box_width(span: f32, height: f32) -> f32 {
+    let (sin, cos) = STAMP_ANGLE_DEGREES.to_radians().sin_cos();
+    ((span - height * sin) / cos).max(60.0)
+}
+
+/// Rotates `offset` around the origin by the stamp tilt.
+fn tilt(offset: Vec2) -> Vec2 {
+    let (sin, cos) = stamp_angle().sin_cos();
+    Vec2::new(
+        offset.x * cos - offset.y * sin,
+        offset.x * sin + offset.y * cos,
+    )
+}
+
+/// Corners (top-left, top-right, bottom-right, bottom-left) of a `size` box
+/// centered on `center` after the tilt.
+fn stamp_corners(center: egui::Pos2, size: Vec2) -> [egui::Pos2; 4] {
+    let (hx, hy) = (size.x / 2.0, size.y / 2.0);
+    [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)].map(|(x, y)| center + tilt(Vec2::new(x, y)))
+}
+
 fn stamp(ui: &mut Ui, word: &str, detail: Option<&str>, max_width: f32) {
-    Frame::new()
-        .stroke(Stroke::new(2.0_f32, STAMP_GREEN))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.set_max_width((max_width - 28.0).max(60.0));
-            ui.vertical_centered(|ui| {
-                ui.label(RichText::new(word).size(22.0).strong().color(STAMP_GREEN));
-                if let Some(detail) = detail {
-                    ui.label(RichText::new(detail).size(11.5).color(STAMP_GREEN));
-                }
-            });
-        });
+    const PAD_X: f32 = 12.0;
+    const PAD_Y: f32 = 8.0;
+    const LINE_GAP: f32 = 2.0;
+    let painter = ui.painter().clone();
+    let word_galley =
+        painter.layout_no_wrap(word.to_string(), FontId::proportional(22.0), STAMP_GREEN);
+    let detail_height_hint = if detail.is_some() { 11.5 + 8.0 } else { 0.0 };
+    let guess_height = 2.0 * PAD_Y + word_galley.size().y + detail_height_hint;
+    let room = stamp_box_width((max_width - 4.0).max(0.0), guess_height);
+    let inner = (room - 2.0 * PAD_X).max(40.0);
+    let detail_galley = detail.map(|detail| {
+        painter.layout(
+            detail.to_string(),
+            FontId::proportional(11.5),
+            STAMP_GREEN,
+            inner,
+        )
+    });
+    let content_width = detail_galley
+        .iter()
+        .map(|galley| galley.size().x)
+        .fold(word_galley.size().x, f32::max);
+    let content_height = word_galley.size().y
+        + detail_galley
+            .as_ref()
+            .map_or(0.0, |galley| LINE_GAP + galley.size().y);
+    let size = Vec2::new(
+        (content_width + 2.0 * PAD_X).min(room),
+        content_height + 2.0 * PAD_Y,
+    );
+    let (rect, _) = ui.allocate_exact_size(rotated_bounds(size), egui::Sense::hover());
+    let center = rect.center();
+    let angle = stamp_angle();
+    for (inset, width) in [(0.0, 2.0_f32), (3.0, 0.75)] {
+        let corners = stamp_corners(center, size - Vec2::splat(2.0 * inset));
+        painter.add(Shape::closed_line(
+            corners.to_vec(),
+            Stroke::new(width, STAMP_GREEN),
+        ));
+    }
+    let mut line_top = -content_height / 2.0;
+    let place = |galley: std::sync::Arc<egui::Galley>, line_top: f32| {
+        let offset = Vec2::new(0.0, line_top + galley.size().y / 2.0);
+        painter.add(Shape::Text(
+            TextShape::new(center + tilt(offset), galley, STAMP_GREEN)
+                .with_angle_and_anchor(angle, Align2::CENTER_CENTER),
+        ));
+    };
+    let word_height = word_galley.size().y;
+    place(word_galley, line_top);
+    line_top += word_height + LINE_GAP;
+    if let Some(galley) = detail_galley {
+        place(galley, line_top);
+    }
 }
 
 /// Who a block of the sheet shows: the account (from its settings) or the
@@ -584,6 +659,30 @@ fn rule(ui: &mut Ui, p: &Palette, width: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tilted_stamp_bounds_wrap_the_rotated_box() {
+        let (sin, cos) = STAMP_ANGLE_DEGREES.to_radians().sin_cos();
+        let bounds = rotated_bounds(Vec2::new(200.0, 50.0));
+        assert!((bounds.x - (200.0 * cos + 50.0 * sin)).abs() < 1e-3);
+        assert!((bounds.y - (200.0 * sin + 50.0 * cos)).abs() < 1e-3);
+        assert!(bounds.x > 200.0 && bounds.y > 50.0);
+    }
+
+    #[test]
+    fn the_stamp_box_is_narrowed_so_its_tilted_bounds_fit_the_span() {
+        let height = 50.0;
+        let width = stamp_box_width(180.0, height);
+        assert!(rotated_bounds(Vec2::new(width, height)).x <= 180.0 + 1e-3);
+    }
+
+    #[test]
+    fn the_stamp_corners_follow_the_counter_clockwise_tilt() {
+        let corners = stamp_corners(egui::pos2(0.0, 0.0), Vec2::new(100.0, 20.0));
+        // Counter-clockwise on screen: the right end rises (smaller y).
+        assert!(corners[1].y < corners[0].y);
+        assert!(corners[2].y < corners[3].y);
+    }
 
     fn settings() -> AppSettings {
         AppSettings {

@@ -262,10 +262,12 @@
 		min-width: 0;
 		display: flex;
 		justify-content: center;
+		/* Room for the corners the tilt pushes out of the box, so it never touches neighbours. */
+		padding: 28px 14px;
 	}
 
 	.stamp {
-		transform: rotate(-6deg);
+		transform: rotate(-10deg);
 		border: 3px double var(--paper-ok, #15803d);
 		border-radius: 6px;
 		color: var(--paper-ok, #15803d);

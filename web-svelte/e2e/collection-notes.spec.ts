@@ -120,6 +120,8 @@ test('a paid collection note shows the COBRADA stamp with the bank date and refe
 		stampBox.y + stampBox.height <= totalsBox.y + 2 ||
 		totalsBox.y + totalsBox.height <= stampBox.y + 2;
 	expect(apart).toBe(true);
+	const transform = await stamp.evaluate((element) => getComputedStyle(element).transform);
+	expect(transform).not.toBe('none');
 });
 
 test('a paid payment note reads PAGADA and a voided note carries the ANULADA watermark', async ({ page }) => {
