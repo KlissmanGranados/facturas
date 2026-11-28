@@ -615,3 +615,89 @@ async fn existing_payment_notes_move_their_number_to_the_supplier_reference_and_
     .await
     .expect("drop database");
 }
+
+#[tokio::test]
+async fn supplier_reference_updates_are_validated_and_numbers_never_change() {
+    let Some(app) = app().await else { return };
+    let a = account(&app, "owner").await;
+    let other = second_client(&app, &a).await;
+    let n = create_received(&app, &a, a.client_id, "R-1").await.json();
+    let id = n["id"].as_i64().unwrap();
+    let url = format!("{}/{id}", path(&a));
+    // same reference on own row OK
+    let mut body = invoice_body("IGN", "2026-11-21", a.client_id);
+    body["direction"] = json!("received");
+    body["supplier_reference"] = json!("R-1");
+    let r = app
+        .send(Method::PUT, &url, Some(&a.token), None, Some(body.clone()))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    // other supplier has R-1 -> moving client must clash
+    let o = create_received(&app, &a, other, "R-1").await;
+    assert_eq!(o.status, StatusCode::CREATED);
+    body["client_id"] = json!(other);
+    let r = app
+        .send(Method::PUT, &url, Some(&a.token), None, Some(body.clone()))
+        .await;
+    assert_eq!(r.code(), "invoice.supplier_reference_duplicated");
+    // blank reference on update
+    body["client_id"] = json!(a.client_id);
+    body["supplier_reference"] = json!("  ");
+    let r = app
+        .send(Method::PUT, &url, Some(&a.token), None, Some(body))
+        .await;
+    assert_eq!(r.code(), "invoice.supplier_reference_required");
+    // issued update with supplier_reference stays null, number kept
+    let iss = create(&app, &a, json!({})).await;
+    let iurl = format!("{}/{}", path(&a), iss["id"]);
+    let mut ib = invoice_body("IGN", "2026-11-21", a.client_id);
+    ib["supplier_reference"] = json!("Z");
+    let r = app
+        .send(Method::PUT, &iurl, Some(&a.token), None, Some(ib))
+        .await;
+    assert_eq!(r.json()["supplier_reference"], Value::Null);
+    assert_eq!(r.json()["invoice_number"], iss["invoice_number"]);
+    // received exports / pdf
+    let r = app
+        .send(
+            Method::GET,
+            &format!("{url}/pdf"),
+            Some(&a.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    // blank movement reference -> null
+    let bank = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{}/bank-accounts", a.id),
+            Some(&a.token),
+            None,
+            Some(json!({ "bank_code": "0134", "alias": "Main", "account_mask": "0134****0001" })),
+        )
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+    let import: i64 = sqlx::query_scalar("INSERT INTO statement_imports (owner_id, bank_account_id, format, file_name, file_sha256, status) VALUES ($1,$2,'BANESCO_TXT','a.txt','sha','COMPLETED') RETURNING id")
+        .bind(a.id).bind(bank).fetch_one(&app.pool).await.unwrap();
+    let m: i64 = sqlx::query_scalar("INSERT INTO bank_movements (owner_id, bank_account_id, import_id, booked_on, reference, amount_cents, line_no, fingerprint) VALUES ($1,$2,$3,'2026-11-18','   ',100,1,'f') RETURNING id")
+        .bind(a.id).bind(bank).bind(import).fetch_one(&app.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO invoice_bank_links (owner_id, invoice_id, bank_movement_id) VALUES ($1,$2,$3)",
+    )
+    .bind(a.id)
+    .bind(id)
+    .bind(m)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let g = app
+        .send(Method::GET, &url, Some(&a.token), None, None)
+        .await
+        .json();
+    assert_eq!(g["payment"], json!({"date":"2026-11-18","reference":null}));
+    app.cleanup().await;
+}
