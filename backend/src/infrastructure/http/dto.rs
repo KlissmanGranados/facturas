@@ -521,6 +521,8 @@ pub struct InvoiceDto {
     pub id: i64,
     pub direction: InvoiceDirection,
     pub invoice_number: String,
+    /// `false` for a non-fiscal collection note.
+    pub fiscal: bool,
     pub date: String,
     pub client_id: i64,
     pub client_name: String,
@@ -651,6 +653,7 @@ impl From<InvoiceView> for InvoiceDto {
             id: invoice.id,
             direction: invoice.direction,
             invoice_number: invoice.invoice_number,
+            fiscal: invoice.fiscal,
             date: invoice.date.format(DATE_FORMAT).to_string(),
             client_id: invoice.client_id,
             client_name: view.client_name,
@@ -760,7 +763,11 @@ pub struct InvoiceWithholdingRequest {
 pub struct InvoiceRequest {
     /// `issued` (default) or `received`; ignored on update.
     pub direction: InvoiceDirection,
+    /// Payment notes only (hand-typed); a collection note's number is
+    /// assigned by the server and this is ignored.
     pub invoice_number: String,
+    /// Collection notes only, on create (default `true`); ignored otherwise.
+    pub fiscal: Option<bool>,
     pub date: String,
     pub client_id: i64,
     pub notes: String,
@@ -779,6 +786,7 @@ impl From<InvoiceRequest> for InvoiceInput {
         Self {
             direction: request.direction,
             invoice_number: request.invoice_number,
+            fiscal: request.fiscal,
             date: request.date,
             client_id: request.client_id,
             notes: request.notes,
@@ -850,6 +858,12 @@ pub struct LastRateQuery {
     pub direction: InvoiceDirection,
     pub currency_code: String,
     pub rate_currency_code: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct NextNumberQuery {
+    /// Which sequence to preview; defaults to the fiscal one.
+    pub fiscal: Option<bool>,
 }
 
 #[derive(Serialize)]

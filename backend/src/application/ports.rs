@@ -189,11 +189,9 @@ pub trait InvoiceRepository: Send + Sync {
     /// or foreign ids are simply absent.
     async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<InvoiceView>>;
     async fn exists(&self, owner_id: i64, id: i64) -> DomainResult<bool>;
-    async fn numbers(
-        &self,
-        owner_id: i64,
-        direction: InvoiceDirection,
-    ) -> DomainResult<Vec<String>>;
+    /// The sequence value the next collection note of the given kind would
+    /// get (read-only: nothing is consumed).
+    async fn next_sequence_value(&self, owner_id: i64, fiscal: bool) -> DomainResult<i64>;
     async fn last_exchange_rate(
         &self,
         owner_id: i64,
@@ -211,6 +209,9 @@ pub trait InvoiceRepository: Send + Sync {
         number: &str,
         exclude_id: Option<i64>,
     ) -> DomainResult<bool>;
+    /// Stores the invoice; a collection note (issued) gets the next number of
+    /// its sequence in the same transaction, whatever `draft.invoice_number`
+    /// says.
     async fn create(&self, owner_id: i64, draft: &InvoiceDraft) -> DomainResult<i64>;
     async fn update(&self, owner_id: i64, id: i64, draft: &InvoiceDraft) -> DomainResult<bool>;
     async fn set_status(&self, owner_id: i64, id: i64, status: InvoiceStatus)

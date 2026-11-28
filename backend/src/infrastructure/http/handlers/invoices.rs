@@ -11,7 +11,7 @@ use crate::application::invoice_mail::SendChoice;
 use crate::domain::error::{ErrorCode, Failure};
 use crate::infrastructure::http::dto::{
     AccountPath, InvoiceDto, InvoiceEmailRequest, InvoiceQuery, InvoiceRequest,
-    InvoiceStatusRequest, LastRateDto, LastRateQuery, NextNumberDto, ResourcePath,
+    InvoiceStatusRequest, LastRateDto, LastRateQuery, NextNumberDto, NextNumberQuery, ResourcePath,
 };
 use crate::infrastructure::http::error::ApiError;
 use crate::infrastructure::http::extractors::{ApiJson, ApiPath, ApiQuery, CurrentUser};
@@ -40,11 +40,12 @@ pub async fn next_number(
     State(state): State<AppState>,
     CurrentUser(actor): CurrentUser,
     ApiPath(path): ApiPath<AccountPath>,
+    ApiQuery(query): ApiQuery<NextNumberQuery>,
 ) -> Result<Json<NextNumberDto>, ApiError> {
     let invoice_number = state
         .services
         .invoices
-        .next_number(&actor, path.account_id)
+        .next_number(&actor, path.account_id, query.fiscal.unwrap_or(true))
         .await?;
     Ok(Json(NextNumberDto { invoice_number }))
 }

@@ -9,7 +9,7 @@ use crate::application::ports::{InvoiceRepository, InvoiceView};
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::invoice::{
     EmailMode, Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceItem,
-    InvoiceStatus, InvoiceTax, InvoiceWithholding,
+    InvoiceStatus, InvoiceTax, InvoiceWithholding, format_invoice_number,
 };
 use crate::domain::withholding::WithholdingBase;
 
@@ -20,7 +20,7 @@ use super::errors::{failure, with_conflict_detail};
 macro_rules! view_query {
     ($tail:literal) => {
         concat!(
-            "SELECT i.id, i.direction, i.invoice_number, i.date, i.client_id, i.notes, i.currency_code, \
+            "SELECT i.id, i.direction, i.invoice_number, i.fiscal, i.date, i.client_id, i.notes, i.currency_code, \
              i.currency_symbol, i.exchange_rate, i.rate_currency_code, i.rate_currency_symbol, \
              i.status, c.name AS client_name, c.document_type AS client_document_type, \
              c.document_number AS client_document_number, \
@@ -182,6 +182,7 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
             direction: InvoiceDirection::parse(row.try_get("direction").map_err(failure)?)
                 .ok_or_else(|| Failure::internal("unknown invoice direction in storage"))?,
             invoice_number: row.try_get("invoice_number").map_err(failure)?,
+            fiscal: row.try_get("fiscal").map_err(failure)?,
             date: row.try_get("date").map_err(failure)?,
             client_id: row.try_get("client_id").map_err(failure)?,
             notes: row.try_get("notes").map_err(failure)?,
@@ -222,29 +223,69 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
     })
 }
 
-fn duplicated(draft: &InvoiceDraft) -> impl FnOnce(Failure) -> Failure + '_ {
+fn duplicated(number: &str) -> impl FnOnce(Failure) -> Failure + '_ {
     move |mapped| {
         if mapped.code == ErrorCode::InvoiceNumberDuplicated {
-            mapped.with(ErrorParam::Number, &draft.invoice_number)
+            mapped.with(ErrorParam::Number, number)
         } else {
             mapped
         }
     }
 }
 
+/// The highest trailing digit run (capped at 18 digits, to fit a BIGINT)
+/// among the account's issued invoices of one kind, or 0: where a sequence
+/// starts when no counter row exists yet.
+macro_rules! sequence_seed {
+    () => {
+        "COALESCE((SELECT max(substring(invoice_number from '([0-9]{1,18})\\s*$')::BIGINT) \
+         FROM invoices WHERE owner_id = $1 AND direction = 'issued' AND fiscal = $2), 0)"
+    };
+}
+
+/// Takes the next number of the account's sequence inside `transaction`. The
+/// counter row stays locked until the transaction ends, so concurrent
+/// creations queue up and never share a number.
+async fn assign_number(
+    transaction: &mut Transaction<'_, Postgres>,
+    owner_id: i64,
+    fiscal: bool,
+) -> DomainResult<String> {
+    let value: i64 = sqlx::query_scalar(concat!(
+        "INSERT INTO invoice_number_sequences (owner_id, fiscal, last_value) \
+         VALUES ($1, $2, ",
+        sequence_seed!(),
+        " + 1) ON CONFLICT (owner_id, fiscal) DO UPDATE \
+         SET last_value = invoice_number_sequences.last_value + 1 RETURNING last_value"
+    ))
+    .bind(owner_id)
+    .bind(fiscal)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(failure)?;
+    Ok(format_invoice_number(fiscal, value))
+}
+
 /// Inserts the invoice and its lines inside `transaction`; the caller commits.
+/// A collection note (issued) is numbered here, from its fiscal or
+/// non-fiscal sequence.
 pub(super) async fn insert_invoice(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: i64,
     draft: &InvoiceDraft,
 ) -> DomainResult<i64> {
+    let number = if draft.direction == InvoiceDirection::Issued {
+        assign_number(transaction, owner_id, draft.fiscal).await?
+    } else {
+        draft.invoice_number.clone()
+    };
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO invoices (owner_id, invoice_number, date, client_id, notes, currency_code, currency_symbol, \
-         exchange_rate, rate_currency_code, rate_currency_symbol, direction, recurring_invoice_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
+         exchange_rate, rate_currency_code, rate_currency_symbol, direction, recurring_invoice_id, fiscal) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id",
     )
     .bind(owner_id)
-    .bind(&draft.invoice_number)
+    .bind(&number)
     .bind(draft.date)
     .bind(draft.client_id)
     .bind(&draft.notes)
@@ -255,9 +296,10 @@ pub(super) async fn insert_invoice(
     .bind(&draft.rate_currency_symbol)
     .bind(draft.direction.as_str())
     .bind(draft.recurring_invoice_id)
+    .bind(draft.fiscal)
     .fetch_one(&mut **transaction)
     .await
-    .map_err(|error| with_conflict_detail(error, duplicated(draft)))?;
+    .map_err(|error| with_conflict_detail(error, duplicated(&number)))?;
     insert_lines(transaction, owner_id, id, draft).await?;
     Ok(id)
 }
@@ -447,17 +489,16 @@ impl InvoiceRepository for PgInvoiceRepository {
         .map_err(failure)
     }
 
-    async fn numbers(
-        &self,
-        owner_id: i64,
-        direction: InvoiceDirection,
-    ) -> DomainResult<Vec<String>> {
-        sqlx::query_scalar::<_, String>(
-            "SELECT invoice_number FROM invoices WHERE owner_id = $1 AND direction = $2 ORDER BY id",
-        )
+    async fn next_sequence_value(&self, owner_id: i64, fiscal: bool) -> DomainResult<i64> {
+        sqlx::query_scalar::<_, i64>(concat!(
+            "SELECT COALESCE((SELECT last_value FROM invoice_number_sequences \
+             WHERE owner_id = $1 AND fiscal = $2), ",
+            sequence_seed!(),
+            ") + 1"
+        ))
         .bind(owner_id)
-        .bind(direction.as_str())
-        .fetch_all(&self.pool)
+        .bind(fiscal)
+        .fetch_one(&self.pool)
         .await
         .map_err(failure)
     }
@@ -533,7 +574,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         .bind(&draft.rate_currency_symbol)
         .execute(&mut *transaction)
         .await
-        .map_err(|error| with_conflict_detail(error, duplicated(draft)))?;
+        .map_err(|error| with_conflict_detail(error, duplicated(&draft.invoice_number)))?;
         if updated.rows_affected() == 0 {
             return Ok(false);
         }

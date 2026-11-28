@@ -421,7 +421,8 @@ impl Fixture {
 #[tokio::test]
 async fn a_due_template_generates_one_pending_numbered_invoice_with_the_rate() {
     let f = fixture(utc(2026, 12, 7, 9)).await;
-    // A manual invoice already exists: the number continues from it.
+    // A manual invoice already exists (it takes 000001): the generated one
+    // continues the same fiscal sequence.
     f.w.services
         .invoices
         .create(
@@ -436,7 +437,7 @@ async fn a_due_template_generates_one_pending_numbered_invoice_with_the_rate() {
     let invoices = f.invoices().await;
     let generated = invoices
         .iter()
-        .find(|v| v.invoice.invoice_number == "000008")
+        .find(|v| v.invoice.invoice_number == "000002")
         .expect("the next number");
     assert_eq!(invoices.len(), 2);
     let invoice = &generated.invoice;
@@ -647,7 +648,7 @@ async fn generating_now_needs_a_rate_and_an_owner() {
 }
 
 #[tokio::test]
-async fn manual_numbering_is_unchanged() {
+async fn manual_creations_continue_the_fiscal_sequence_the_generator_uses() {
     let w = shared_world().await;
     let client = w
         .services
@@ -655,35 +656,30 @@ async fn manual_numbering_is_unchanged() {
         .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
         .await
         .unwrap();
-    for number in ["000001", "000009"] {
-        w.services
+    for expected in ["000001", "000002"] {
+        let created = w
+            .services
             .invoices
-            .create(
-                &w.owner,
-                w.owner.id,
-                crate::invoice_input(number, client.id),
-            )
+            .create(&w.owner, w.owner.id, crate::invoice_input("", client.id))
             .await
             .unwrap();
+        assert_eq!(created.invoice.invoice_number, expected);
     }
     assert_eq!(
         w.services
             .invoices
-            .next_number(&w.owner, w.owner.id)
+            .next_number(&w.owner, w.owner.id, true)
             .await
             .unwrap(),
-        "000010"
+        "000003"
     );
     let created = w
         .services
         .invoices
-        .create(
-            &w.owner,
-            w.owner.id,
-            crate::invoice_input("000010", client.id),
-        )
+        .create(&w.owner, w.owner.id, crate::invoice_input("", client.id))
         .await
         .unwrap();
+    assert_eq!(created.invoice.invoice_number, "000003");
     assert_eq!(created.recurring_invoice_id, None);
 }
 

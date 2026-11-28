@@ -390,6 +390,7 @@ mod tests {
             id: 1,
             direction: InvoiceDirection::Issued,
             invoice_number: "000123".into(),
+            fiscal: true,
             date: NaiveDate::from_ymd_opt(2026, 11, 26).unwrap(),
             client_id: 1,
             notes: String::new(),

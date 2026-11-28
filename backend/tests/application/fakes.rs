@@ -41,6 +41,7 @@ use facturas_backend::domain::exchange_rate::{CurrencyPair, RateError, RateQuote
 use facturas_backend::domain::export::{Export, ExportState, MAX_EXPORT_ATTEMPTS, NewExport};
 use facturas_backend::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceStatus,
+    format_invoice_number,
 };
 use facturas_backend::domain::mail_template::{MailTemplate, MailTemplateDraft};
 use facturas_backend::domain::mfa::EmailPurpose;
@@ -592,6 +593,8 @@ struct State {
     taxes: Vec<(i64, Tax)>,
     withholdings: Vec<(i64, Withholding)>,
     invoices: Vec<(i64, Invoice)>,
+    /// (owner, fiscal) => last assigned collection note number.
+    sequences: HashMap<(i64, bool), i64>,
     attachments: Vec<(i64, StoredAttachment)>,
     settings: HashMap<i64, Settings>,
     files: HashMap<String, Vec<u8>>,
@@ -604,6 +607,30 @@ struct State {
 }
 
 impl State {
+    /// The last number of a sequence: its counter, or (before the first
+    /// allocation) the highest trailing digits among the stored numbers.
+    fn sequence_peek(&self, owner_id: i64, fiscal: bool) -> i64 {
+        if let Some(value) = self.sequences.get(&(owner_id, fiscal)) {
+            return *value;
+        }
+        self.invoices
+            .iter()
+            .filter(|(o, i)| {
+                *o == owner_id && i.direction == InvoiceDirection::Issued && i.fiscal == fiscal
+            })
+            .filter_map(|(_, i)| {
+                let number = i.invoice_number.trim_end();
+                let digits = number
+                    .chars()
+                    .rev()
+                    .take_while(char::is_ascii_digit)
+                    .count();
+                number[number.len() - digits.min(18)..].parse::<i64>().ok()
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
     fn id(&mut self) -> i64 {
         self.next_id += 1;
         self.next_id
@@ -1124,6 +1151,7 @@ fn invoice_from(id: i64, draft: &InvoiceDraft) -> Invoice {
         id,
         direction: draft.direction,
         invoice_number: draft.invoice_number.clone(),
+        fiscal: draft.fiscal,
         date: draft.date,
         client_id: draft.client_id,
         notes: draft.notes.clone(),
@@ -1659,18 +1687,9 @@ impl InvoiceRepository for Memory {
             .any(|(o, invoice)| *o == owner_id && invoice.id == id))
     }
 
-    async fn numbers(
-        &self,
-        owner_id: i64,
-        direction: InvoiceDirection,
-    ) -> DomainResult<Vec<String>> {
+    async fn next_sequence_value(&self, owner_id: i64, fiscal: bool) -> DomainResult<i64> {
         let state = self.state.lock().unwrap();
-        Ok(state
-            .invoices
-            .iter()
-            .filter(|(o, invoice)| *o == owner_id && invoice.direction == direction)
-            .map(|(_, invoice)| invoice.invoice_number.clone())
-            .collect())
+        Ok(state.sequence_peek(owner_id, fiscal) + 1)
     }
 
     async fn last_exchange_rate(
@@ -1717,7 +1736,13 @@ impl InvoiceRepository for Memory {
     async fn create(&self, owner_id: i64, draft: &InvoiceDraft) -> DomainResult<i64> {
         let mut state = self.state.lock().unwrap();
         let id = state.id();
-        state.invoices.push((owner_id, invoice_from(id, draft)));
+        let mut invoice = invoice_from(id, draft);
+        if draft.direction == InvoiceDirection::Issued {
+            let value = state.sequence_peek(owner_id, draft.fiscal) + 1;
+            state.sequences.insert((owner_id, draft.fiscal), value);
+            invoice.invoice_number = format_invoice_number(draft.fiscal, value);
+        }
+        state.invoices.push((owner_id, invoice));
         Ok(id)
     }
 
@@ -1732,11 +1757,13 @@ impl InvoiceRepository for Memory {
         };
         let status = state.invoices[position].1.status;
         let direction = state.invoices[position].1.direction;
+        let fiscal = state.invoices[position].1.fiscal;
         state.invoices[position] = (
             owner_id,
             Invoice {
                 status,
                 direction,
+                fiscal,
                 ..invoice_from(id, draft)
             },
         );

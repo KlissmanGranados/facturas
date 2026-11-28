@@ -58,7 +58,7 @@ body:json {
 }
 
 docs {
-  Replaces an invoice, its items, its taxes and its withholdings. Owner only. Same rules as create, including the withholding `subtrahend` and `422 invoice.subtrahend_currency_unavailable` when a subtrahend currency is neither the new invoice currency nor the new rate currency. `direction` is immutable: the stored value is kept whatever the body says.
+  Replaces an invoice, its items, its taxes and its withholdings. Owner only. Same rules as create, including the withholding `subtrahend` and `422 invoice.subtrahend_currency_unavailable` when a subtrahend currency is neither the new invoice currency nor the new rate currency. `direction` is immutable: the stored value is kept whatever the body says. For `issued` invoices the server-assigned `invoice_number` and `fiscal` are fixed too: whatever the body says is ignored. `received` numbers stay editable (unique per supplier).
 
   - `200 Invoice`; `404 invoice.not_found`.
 

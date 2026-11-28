@@ -312,6 +312,14 @@ async fn generated_invoices_point_at_their_template_until_it_is_deleted() {
     let manual = invoices.create(owner, &draft).await.unwrap();
 
     let view = |id| invoices.find(owner, id);
+    // Generated and manual collection notes share the fiscal sequence.
+    for (id, number) in [(generated, "000001"), (manual, "000002")] {
+        let stored = view(id).await.unwrap().unwrap().invoice;
+        assert_eq!(
+            (stored.invoice_number.as_str(), stored.fiscal),
+            (number, true)
+        );
+    }
     assert_eq!(
         view(generated).await.unwrap().unwrap().recurring_invoice_id,
         Some(template.id)
@@ -405,8 +413,14 @@ async fn a_failed_invoice_leaves_no_run_behind() {
         .await
         .unwrap()
         .expect("first period");
-    // The number is taken: the invoice cannot be created, so the run of the
-    // next period must not exist either (the period stays free to retry).
+    // The counter falls behind the stored numbers (legacy data): the next
+    // number is taken, the invoice cannot be created, so the run of the next
+    // period must not exist either (the period stays free to retry).
+    sqlx::query("UPDATE invoice_number_sequences SET last_value = 0 WHERE owner_id = $1")
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
     let failure = repo
         .record_run_with_invoice(owner, &draft, &created_run(&template, "2027-01-01"))
         .await

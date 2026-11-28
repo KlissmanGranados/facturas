@@ -5,7 +5,7 @@ use crate::domain::client::Client;
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::invoice::{
     InvoiceDirection, InvoiceDraft, InvoiceFilterInput, InvoiceInput, InvoiceStatus,
-    next_invoice_number,
+    format_invoice_number,
 };
 use crate::domain::settings::Settings;
 use crate::domain::user::User;
@@ -66,19 +66,20 @@ impl InvoiceService {
         self.invoices.list(account_id, &filter).await
     }
 
-    pub async fn next_number(&self, actor: &User, account_id: i64) -> DomainResult<String> {
+    /// The number the next collection note of the given kind would get; a
+    /// preview that consumes nothing.
+    pub async fn next_number(
+        &self,
+        actor: &User,
+        account_id: i64,
+        fiscal: bool,
+    ) -> DomainResult<String> {
         self.access.require_read(actor, account_id).await?;
-        self.next_issued_number(account_id).await
-    }
-
-    /// The next issued number, for work done on the account's behalf (the
-    /// recurring generator); the same rule `next_number` answers with.
-    pub(crate) async fn next_issued_number(&self, account_id: i64) -> DomainResult<String> {
-        let numbers = self
+        let sequence = self
             .invoices
-            .numbers(account_id, InvoiceDirection::Issued)
+            .next_sequence_value(account_id, fiscal)
             .await?;
-        Ok(next_invoice_number(&numbers))
+        Ok(format_invoice_number(fiscal, sequence))
     }
 
     pub async fn last_exchange_rate(
@@ -158,7 +159,12 @@ impl InvoiceService {
             direction: stored.invoice.direction,
             ..input
         };
-        let draft = self.prepare(account_id, input, Some(id)).await?;
+        let mut draft = self.prepare(account_id, input, Some(id)).await?;
+        if stored.invoice.direction == InvoiceDirection::Issued {
+            // The server's number and the fiscal choice are fixed at creation.
+            draft.invoice_number = stored.invoice.invoice_number.clone();
+            draft.fiscal = stored.invoice.fiscal;
+        }
         if !self.invoices.update(account_id, id, &draft).await? {
             return Err(ErrorCode::InvoiceNotFound.into());
         }
@@ -261,16 +267,18 @@ impl InvoiceService {
                 .withholding_id
                 .filter(|id| withholding_catalog.contains(id));
         }
-        if self
-            .invoices
-            .number_exists(
-                account_id,
-                draft.direction,
-                draft.client_id,
-                &draft.invoice_number,
-                exclude_id,
-            )
-            .await?
+        // Collection notes are numbered by the server on insert.
+        if draft.direction == InvoiceDirection::Received
+            && self
+                .invoices
+                .number_exists(
+                    account_id,
+                    draft.direction,
+                    draft.client_id,
+                    &draft.invoice_number,
+                    exclude_id,
+                )
+                .await?
         {
             return Err(Failure::new(ErrorCode::InvoiceNumberDuplicated)
                 .with(ErrorParam::Number, &draft.invoice_number));

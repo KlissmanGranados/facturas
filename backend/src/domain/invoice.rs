@@ -7,7 +7,6 @@ use super::money::round_money;
 use super::withholding::{SubtrahendFault, WithholdingBase, resolve_subtrahend};
 
 pub const DATE_FORMAT: &str = "%Y-%m-%d";
-pub const FIRST_INVOICE_NUMBER: &str = "000001";
 pub const SAME_CURRENCY_RATE: f64 = 1.0;
 pub const TAX_RATE_MIN: f64 = 0.0;
 pub const TAX_RATE_MAX: f64 = 100.0;
@@ -299,6 +298,9 @@ pub struct Invoice {
     pub id: i64,
     pub direction: InvoiceDirection,
     pub invoice_number: String,
+    /// Whether the number comes from the fiscal sequence. Only collection
+    /// notes (issued) can be non-fiscal; payment notes are always fiscal.
+    pub fiscal: bool,
     pub date: NaiveDate,
     pub client_id: i64,
     pub notes: String,
@@ -427,7 +429,11 @@ pub struct InvoiceWithholdingInput {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct InvoiceInput {
     pub direction: InvoiceDirection,
+    /// Typed by hand for payment notes; ignored for collection notes, whose
+    /// number the server assigns.
     pub invoice_number: String,
+    /// Collection notes only (`None` means fiscal); ignored for payment notes.
+    pub fiscal: Option<bool>,
     pub date: String,
     pub client_id: i64,
     pub notes: String,
@@ -444,7 +450,9 @@ pub struct InvoiceInput {
 #[derive(Debug, Clone, PartialEq)]
 pub struct InvoiceDraft {
     pub direction: InvoiceDirection,
+    /// Empty for a collection note until the repository assigns it.
     pub invoice_number: String,
+    pub fiscal: bool,
     pub date: NaiveDate,
     pub client_id: i64,
     pub notes: String,
@@ -496,9 +504,15 @@ fn currency_pair(code: &str, symbol: &str) -> (String, String) {
 
 impl InvoiceInput {
     pub fn prepare(self, client_belongs_to_account: bool) -> DomainResult<InvoiceDraft> {
-        let invoice_number = self.invoice_number.trim().to_string();
+        let issued = self.direction == InvoiceDirection::Issued;
+        let invoice_number = if issued {
+            String::new()
+        } else {
+            self.invoice_number.trim().to_string()
+        };
+        let fiscal = !issued || self.fiscal.unwrap_or(true);
         let notes = self.notes.trim().to_string();
-        if invoice_number.is_empty() {
+        if !issued && invoice_number.is_empty() {
             return Err(ErrorCode::InvoiceNumberRequired.into());
         }
         let date = parse_date(&self.date).ok_or(Failure::new(ErrorCode::InvoiceDateInvalid))?;
@@ -607,6 +621,7 @@ impl InvoiceInput {
         Ok(InvoiceDraft {
             direction: self.direction,
             invoice_number,
+            fiscal,
             date,
             client_id: self.client_id,
             notes,
@@ -671,26 +686,18 @@ impl InvoiceFilterInput {
     }
 }
 
-fn split_number(number: &str) -> Option<(String, u64, usize)> {
-    let number = number.trim();
-    let digits_start = number
-        .char_indices()
-        .rev()
-        .take_while(|(_, c)| c.is_ascii_digit())
-        .last()
-        .map(|(index, _)| index)?;
-    let digits = &number[digits_start..];
-    let value = digits.parse::<u64>().ok()?;
-    Some((number[..digits_start].to_string(), value, digits.len()))
-}
+/// Prefix of the non-fiscal sequence, which keeps it from ever clashing with
+/// the fiscal one.
+pub const NON_FISCAL_PREFIX: &str = "NF-";
 
-pub fn next_invoice_number<S: AsRef<str>>(numbers: &[S]) -> String {
-    numbers
-        .iter()
-        .filter_map(|number| split_number(number.as_ref()))
-        .max_by_key(|(_, value, _)| *value)
-        .map(|(prefix, value, width)| format!("{prefix}{:0width$}", value + 1))
-        .unwrap_or_else(|| FIRST_INVOICE_NUMBER.to_string())
+/// The number of a collection note: `000001` in the fiscal sequence,
+/// `NF-000001` in the non-fiscal one (wider once past 999999).
+pub fn format_invoice_number(fiscal: bool, sequence: i64) -> String {
+    if fiscal {
+        format!("{sequence:06}")
+    } else {
+        format!("{NON_FISCAL_PREFIX}{sequence:06}")
+    }
 }
 
 #[cfg(test)]
@@ -707,7 +714,8 @@ mod tests {
         Invoice {
             id: 1,
             direction: InvoiceDirection::Issued,
-            invoice_number: FIRST_INVOICE_NUMBER.into(),
+            invoice_number: "000001".into(),
+            fiscal: true,
             date: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
             client_id: 1,
             notes: String::new(),
@@ -1263,20 +1271,43 @@ mod tests {
     }
 
     #[test]
-    fn next_invoice_number_keeps_format_and_uses_highest() {
-        let none: [&str; 0] = [];
-        assert_eq!(next_invoice_number(&none), "000001");
-        assert_eq!(next_invoice_number(&["000007", "000003"]), "000008");
-        assert_eq!(next_invoice_number(&["000007", "000003", "F0999"]), "F1000");
-        assert_eq!(next_invoice_number(&["F0009"]), "F0010");
-        assert_eq!(next_invoice_number(&["ABC", "  12 "]), "13");
-        assert_eq!(next_invoice_number(&["ABC"]), "000001");
+    fn collection_note_numbers_are_formatted_per_sequence() {
+        assert_eq!(format_invoice_number(true, 1), "000001");
+        assert_eq!(format_invoice_number(true, 43), "000043");
+        assert_eq!(format_invoice_number(true, 1_234_567), "1234567");
+        assert_eq!(format_invoice_number(false, 1), "NF-000001");
+        assert_eq!(format_invoice_number(false, 2), "NF-000002");
+        assert_eq!(format_invoice_number(false, 1_000_000), "NF-1000000");
+    }
+
+    #[test]
+    fn issued_input_ignores_the_number_and_defaults_to_fiscal() {
+        let mut input = valid_input();
+        input.invoice_number = "HAND-1".into();
+        let draft = input.clone().prepare(true).unwrap();
+        assert_eq!(draft.invoice_number, "");
+        assert!(draft.fiscal);
+        input.fiscal = Some(false);
+        assert!(!input.prepare(true).unwrap().fiscal);
+    }
+
+    #[test]
+    fn received_input_keeps_its_number_and_is_always_fiscal() {
+        let mut input = valid_input();
+        input.direction = InvoiceDirection::Received;
+        input.fiscal = Some(false);
+        let draft = input.clone().prepare(true).unwrap();
+        assert_eq!(draft.invoice_number, "000001");
+        assert!(draft.fiscal);
+        input.invoice_number = " ".into();
+        assert_eq!(code(input, true), ErrorCode::InvoiceNumberRequired);
     }
 
     fn valid_input() -> InvoiceInput {
         InvoiceInput {
             direction: InvoiceDirection::Issued,
             invoice_number: "  000001 ".into(),
+            fiscal: None,
             date: "2026-11-20".into(),
             client_id: 7,
             notes: "  note ".into(),
@@ -1313,7 +1344,10 @@ mod tests {
     #[test]
     fn prepare_normalizes_and_drops_blank_items() {
         let draft = valid_input().prepare(true).unwrap();
-        assert_eq!(draft.invoice_number, "000001");
+        assert_eq!(
+            draft.invoice_number, "",
+            "the server numbers issued invoices"
+        );
         assert_eq!(draft.notes, "note");
         assert_eq!(draft.currency_code, "USD");
         assert_eq!(draft.currency_symbol, "USD");
@@ -1355,6 +1389,7 @@ mod tests {
             code(
                 InvoiceInput {
                     invoice_number: "  ".into(),
+                    fiscal: None,
                     ..received
                 },
                 true
@@ -1380,7 +1415,9 @@ mod tests {
         assert_eq!(
             code(
                 InvoiceInput {
+                    direction: InvoiceDirection::Received,
                     invoice_number: " ".into(),
+                    fiscal: None,
                     date: "bad".into(),
                     ..valid_input()
                 },

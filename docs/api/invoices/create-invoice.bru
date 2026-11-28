@@ -21,7 +21,7 @@ auth:bearer {
 body:json {
   {
     "direction": "issued",
-    "invoice_number": "000001",
+    "fiscal": true,
     "date": "2026-11-20",
     "client_id": {{clientId}},
     "notes": "",
@@ -65,9 +65,9 @@ script:post-response {
 }
 
 docs {
-  Creates an invoice. Owner only. `direction` is optional: `issued` (default, Cobrar) or `received` (Pagar, an invoice a supplier issued to the account; `client_id` is the supplier and `invoice_number` is the supplier's own number). Rules in order:
+  Creates an invoice. Owner only. `direction` is optional: `issued` (default, Cobrar) or `received` (Pagar, an invoice a supplier issued to the account; `client_id` is the supplier and `invoice_number` is the supplier's own number). Collection notes (`issued`) are numbered by the server: any `invoice_number` sent is ignored, and the optional `fiscal` (default `true`) picks the sequence, fiscal `000001`, `000002`, ... or non-fiscal `NF-000001`, `NF-000002`, ... (independent per account; the fiscal one continues after the account's highest stored number). Payment notes (`received`) are always fiscal (`fiscal` is ignored). Rules in order:
 
-  1. Number and notes trimmed; number required (`422 invoice.number_required`).
+  1. Notes trimmed; for `received` the number is trimmed and required (`422 invoice.number_required`).
   2. Date `YYYY-MM-DD` (`422 invoice.date_invalid`).
   3. `client_id` must be a client of the same account (`422 invoice.client_invalid`).
   4. Currency code trimmed, uppercased, required (`422 invoice.currency_required`); empty symbol becomes the code.
@@ -75,7 +75,7 @@ docs {
   6. Same currency and rate currency forces the rate to `1`; rate finite and > 0 (`422 invoice.exchange_rate_invalid`).
   7. Every tax needs a name and a rate within 0..=100 (`422 invoice.tax_invalid`).
   8. Items without description are dropped; at least one item (`422 invoice.items_required`); quantity > 0 (`422 invoice.quantity_invalid`); unit price >= 0 (`422 invoice.unit_price_invalid`).
-  9. Number unique in the account for `issued` invoices; for `received` invoices unique per supplier (`client_id`), so two suppliers may share a number and an issued and a received invoice may share one (`409 invoice.number_duplicated`).
+  9. `issued` numbers are assigned atomically in the insert transaction, so they are unique per account; `received` numbers are unique per supplier (`client_id`), so two suppliers may share a number and an issued and a received invoice may share one (`409 invoice.number_duplicated`).
 
   `withholdings` is optional (absent or empty means none). Every withholding needs a name and a rate within 0..=100 (`422 invoice.withholding_invalid`); `base` is `subtotal` (default) or `taxes`. Each amount is `rate`% of the subtotal or of the taxes total, and `amount_due = total - withholdings_total`.
 
@@ -83,7 +83,7 @@ docs {
 
   A `tax_id` that is not a tax of the account is stored as `null`; the same applies to `withholding_id`.
 
-  - `201 Invoice`.
+  - `201 Invoice` (with the assigned `invoice_number` and `fiscal`).
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

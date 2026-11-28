@@ -28,9 +28,6 @@ use super::ports::{Clock, InvoiceView, RecurringInvoiceRepository};
 pub const GENERATION_LEASE_SECONDS: i64 = 300;
 /// A stored rate older than this is not used for a new invoice.
 const MAX_RATE_AGE: Duration = Duration::hours(24);
-/// In-call retries when another invoice took the number in between; past
-/// them the period is left for the next tick.
-const MAX_NUMBER_ATTEMPTS: usize = 3;
 const MAX_ERROR_LEN: usize = 500;
 const EMAIL_SENT: &str = "sent";
 const EMAIL_FAILED: &str = "failed";
@@ -160,9 +157,9 @@ impl RecurringGenerator {
                         self.send(template, run).await;
                     }
                 }
-                // The number kept being taken: record nothing and keep the
-                // lease and the schedule, so the same period is retried when
-                // the lease lapses.
+                // The number clashed with a legacy one: record nothing and
+                // keep the lease and the schedule, so the same period is
+                // retried when the lease lapses.
                 Err(failure) if failure.code == ErrorCode::InvoiceNumberDuplicated => {
                     return Err(failure);
                 }
@@ -237,21 +234,14 @@ impl RecurringGenerator {
             email_status: None,
             rate: used_rate,
         };
-        let mut attempt = 1;
-        loop {
-            let result = self.try_issue(template, date, rate, &new_run).await;
-            match result {
-                Err(failure)
-                    if failure.code == ErrorCode::InvoiceNumberDuplicated
-                        && attempt < MAX_NUMBER_ATTEMPTS =>
-                {
-                    attempt += 1;
-                }
-                other => return other,
-            }
-        }
+        self.try_issue(template, date, rate, &new_run).await
     }
 
+    /// The number is assigned inside the insert transaction, so concurrent
+    /// creations cannot collide. A `InvoiceNumberDuplicated` can then only come
+    /// from a legacy number that clashes with the sequence; retrying would hit
+    /// the same number again (the failed transaction rolls the counter back),
+    /// so it propagates and the period is retried on the next tick.
     async fn try_issue(
         &self,
         template: &RecurringInvoice,
@@ -259,13 +249,9 @@ impl RecurringGenerator {
         rate: f64,
         new_run: &NewRun,
     ) -> DomainResult<Option<RecurringRun>> {
-        let number = self
-            .invoices
-            .next_issued_number(template.account_id)
-            .await?;
         let input = template.template.to_input_in(
             template.amounts_in,
-            number,
+            String::new(),
             date,
             template.client_id,
             rate,

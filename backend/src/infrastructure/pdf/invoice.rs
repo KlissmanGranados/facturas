@@ -928,6 +928,7 @@ mod tests {
                     id: 9,
                     direction: InvoiceDirection::Issued,
                     invoice_number: "000123".into(),
+                    fiscal: true,
                     date: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
                     client_id: 4,
                     notes: "Pago a 15 días.\nGracias por su compra.".into(),

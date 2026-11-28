@@ -6,6 +6,7 @@ mod invoice_email;
 mod mail_senders;
 mod mail_templates;
 mod mfa;
+mod numbering;
 mod reconciliation;
 mod recurring;
 mod smtp;
@@ -1264,6 +1265,25 @@ async fn invoices_follow_the_original_rules() {
     assert_eq!(invoice["amount_due_in_rate_currency"], 4640.0);
     assert_eq!(invoice["attachment_count"], 0);
 
+    // Collection notes are numbered by the server, so a duplicate can only be
+    // a payment note's hand-typed number.
+    let mut supplier_note = invoice_body("000001", "2026-11-21", client_id);
+    supplier_note["direction"] = json!("received");
+    let received = app
+        .send(
+            Method::POST,
+            &path,
+            Some(&owner_token),
+            None,
+            Some(supplier_note.clone()),
+        )
+        .await;
+    assert_eq!(
+        received.status,
+        StatusCode::CREATED,
+        "{:?}",
+        received.json()
+    );
     for (language, expected) in [
         ("es", "Ya existe una factura con el número \"000001\""),
         ("en", "An invoice with number \"000001\" already exists"),
@@ -1274,7 +1294,7 @@ async fn invoices_follow_the_original_rules() {
                 &path,
                 Some(&owner_token),
                 Some(language),
-                Some(invoice_body("000001", "2026-11-21", client_id)),
+                Some(supplier_note.clone()),
             )
             .await;
         assert_eq!(duplicated.status, StatusCode::CONFLICT);
@@ -1328,7 +1348,7 @@ async fn invoices_follow_the_original_rules() {
             None,
         )
         .await;
-    assert_eq!(next.json(), json!({ "invoice_number": "F0010" }));
+    assert_eq!(next.json(), json!({ "invoice_number": "000003" }));
     let rate = app
         .send(
             Method::GET,
@@ -1350,11 +1370,11 @@ async fn invoices_follow_the_original_rules() {
         .iter()
         .map(|i| i["invoice_number"].as_str().unwrap())
         .collect();
-    assert_eq!(numbers, vec!["000001", "F0009"]);
+    assert_eq!(numbers, vec!["000001", "000002"]);
     let by_number = app
         .send(
             Method::GET,
-            &format!("{path}?number=0009&client_document="),
+            &format!("{path}?number=0002&client_document="),
             Some(&owner_token),
             None,
             None,
@@ -2109,7 +2129,7 @@ async fn invoice_pdf_downloads_for_owner_and_readers_only() {
         assert_eq!(pdf.headers[CONTENT_TYPE], "application/pdf");
         assert_eq!(
             pdf.headers[CONTENT_DISPOSITION],
-            "attachment; filename=\"nota-de-cobro-000007.pdf\""
+            "attachment; filename=\"nota-de-cobro-000001.pdf\""
         );
         assert_eq!(pdf.headers[X_CONTENT_TYPE_OPTIONS], NOSNIFF);
         assert!(pdf.bytes.starts_with(b"%PDF-1.4"));

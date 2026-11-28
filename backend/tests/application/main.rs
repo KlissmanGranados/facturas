@@ -1039,19 +1039,18 @@ async fn invoice_rules_are_scoped_per_account() {
     assert_eq!(created.invoice.taxes[0].tax_id, None);
     assert_eq!(created.invoice.totals().total, 116.0);
     assert_eq!(created.client_name, "Acme");
-    let duplicated = invoices
-        .create(&w.owner, w.owner.id, invoice_input("000007", own.id))
-        .await
-        .unwrap_err();
-    assert_eq!(duplicated.code, ErrorCode::InvoiceNumberDuplicated);
-    assert_eq!(duplicated.param(ErrorParam::Number), Some("000007"));
+    // The server numbers collection notes: the typed "000007" is ignored.
+    assert_eq!(created.invoice.invoice_number, "000001");
     assert_eq!(
-        invoices.next_number(&w.owner, w.owner.id).await.unwrap(),
-        "000008"
+        invoices
+            .next_number(&w.owner, w.owner.id, true)
+            .await
+            .unwrap(),
+        "000002"
     );
     assert_eq!(
         invoices
-            .next_number(&w.stranger, w.stranger.id)
+            .next_number(&w.stranger, w.stranger.id, true)
             .await
             .unwrap(),
         "000001"
@@ -1880,6 +1879,7 @@ async fn received_numbers_are_unique_per_supplier_and_independent_of_issued() {
         .await
         .unwrap();
     assert_eq!(issued.invoice.direction, Issued);
+    assert_eq!(issued.invoice.invoice_number, "000001");
     let received = invoices
         .create(owner, owner.id, received_input("A-1", one))
         .await
@@ -1903,14 +1903,13 @@ async fn received_numbers_are_unique_per_supplier_and_independent_of_issued() {
         ),
         ErrorCode::InvoiceNumberRequired
     );
+    let second_issued = invoices
+        .create(owner, owner.id, invoice_input("A-1", two))
+        .await
+        .unwrap();
     assert_eq!(
-        code(
-            invoices
-                .create(owner, owner.id, invoice_input("A-1", two))
-                .await
-        ),
-        ErrorCode::InvoiceNumberDuplicated,
-        "issued numbers stay unique per account"
+        second_issued.invoice.invoice_number, "000002",
+        "issued numbers are assigned, so they stay unique per account"
     );
     let other = invoices
         .create(owner, owner.id, received_input("A-2", two))
@@ -1996,7 +1995,7 @@ async fn next_number_ignores_received_invoices_and_issued_behaviour_is_unchanged
     let invoices = &w.services.invoices;
     let owner = &w.owner;
     assert_eq!(
-        invoices.next_number(owner, owner.id).await.unwrap(),
+        invoices.next_number(owner, owner.id, true).await.unwrap(),
         "000001"
     );
     invoices
@@ -2004,24 +2003,24 @@ async fn next_number_ignores_received_invoices_and_issued_behaviour_is_unchanged
         .await
         .unwrap();
     assert_eq!(
-        invoices.next_number(owner, owner.id).await.unwrap(),
+        invoices.next_number(owner, owner.id, true).await.unwrap(),
         "000001"
     );
     invoices
+        .create(owner, owner.id, invoice_input("", one))
+        .await
+        .unwrap();
+    assert_eq!(
+        invoices.next_number(owner, owner.id, true).await.unwrap(),
+        "000002"
+    );
+    let second = invoices
         .create(owner, owner.id, invoice_input("000001", one))
         .await
         .unwrap();
     assert_eq!(
-        invoices.next_number(owner, owner.id).await.unwrap(),
-        "000002"
-    );
-    assert_eq!(
-        code(
-            invoices
-                .create(owner, owner.id, invoice_input("000001", one))
-                .await
-        ),
-        ErrorCode::InvoiceNumberDuplicated
+        second.invoice.invoice_number, "000002",
+        "a typed number is ignored"
     );
 }
 

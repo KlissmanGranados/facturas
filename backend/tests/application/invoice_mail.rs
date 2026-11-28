@@ -879,10 +879,10 @@ async fn without_templates_the_generic_text_is_unchanged() {
         .await
         .unwrap();
     let mail = &w.memory.mails()[0];
-    assert_eq!(mail.subject, "Nota de cobro 000123");
+    assert_eq!(mail.subject, "Nota de cobro 000001");
     assert_eq!(
         mail.body,
-        "Adjuntamos la nota de cobro 000123.\n\nGracias.\n"
+        "Adjuntamos la nota de cobro 000001.\n\nGracias.\n"
     );
     assert_eq!(view.emailed_template, None);
     assert_eq!(w.memory.invoice_email(w.owner.id, id).template_id, None);
@@ -902,7 +902,7 @@ async fn the_requested_example_is_sent_through_the_default_template() {
         .await
         .unwrap();
     let mail = &w.memory.mails()[0];
-    assert_eq!(mail.subject, "Acme C.A. Factura 000123 : 20/11/2026");
+    assert_eq!(mail.subject, "Acme C.A. Factura 000001 : 20/11/2026");
     assert_eq!(
         mail.body,
         "Hola, aquí le estoy dejando la factura de noviembre 2026"
@@ -961,14 +961,14 @@ async fn the_template_is_chosen_explicit_then_recurring_then_default() {
         .await
         .unwrap();
     let subjects: Vec<_> = w.memory.mails().into_iter().map(|m| m.subject).collect();
-    assert_eq!(subjects, ["D 1", "R 2", "E 3", "R 4"]);
+    assert_eq!(subjects, ["D 000001", "R 000002", "E 000003", "R 000004"]);
     let automatic = another_invoice(&w, "5").await;
     w.services
         .invoice_mail
         .send_automatic(w.owner.id, automatic)
         .await
         .unwrap();
-    assert_eq!(w.memory.mails().last().unwrap().subject, "D 5");
+    assert_eq!(w.memory.mails().last().unwrap().subject, "D 000005");
 }
 
 #[tokio::test]

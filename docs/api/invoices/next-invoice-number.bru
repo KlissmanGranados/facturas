@@ -5,9 +5,13 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/accounts/{{accountId}}/invoices/next-number
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/next-number?fiscal=true
   body: none
   auth: bearer
+}
+
+params:query {
+  fiscal: true
 }
 
 headers {
@@ -19,7 +23,7 @@ auth:bearer {
 }
 
 docs {
-  Suggests the next number: highest numeric suffix + 1 keeping prefix and zero padding (`000007` -> `000008`, `F0009` -> `F0010`); `000001` when the account has no invoices.
+  Read-only preview of the number the next collection note will get; it consumes nothing (the server assigns the real number on create). `fiscal` (`true` default, or `false`) picks the sequence: fiscal `000043`, non-fiscal `NF-000001`. Before the first note of a kind it is the account's highest stored trailing number + 1 (fiscal) or `NF-000001`. Any account member with read access may call it.
 
   - `200 { "invoice_number" }`.
 
