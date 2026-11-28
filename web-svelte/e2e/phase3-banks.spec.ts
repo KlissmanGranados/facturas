@@ -45,6 +45,7 @@ test.describe('banks desktop polish', () => {
 	});
 
 	test('the movements header stays visible while scrolling and load more shows the count', async ({ page }) => {
+		await page.getByRole('tab', { name: 'Movimientos' }).click();
 		const header = page.locator('.movements-card thead th').first();
 		await header.scrollIntoViewIfNeeded();
 		await page.mouse.wheel(0, 900);
@@ -57,6 +58,7 @@ test.describe('banks desktop polish', () => {
 	});
 
 	test('the filter actions sit on one row', async ({ page }) => {
+		await page.getByRole('tab', { name: 'Movimientos' }).click();
 		const apply = page.getByRole('button', { name: 'Buscar' });
 		const clear = page.getByRole('button', { name: 'Limpiar' });
 		const exportAll = page.getByRole('button', { name: 'Exportar todos' });

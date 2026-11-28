@@ -71,6 +71,24 @@
 		</div>
 	</section>
 
+	<fieldset class="stack" disabled={!store.canWrite}>
+		<section class="card">
+			<h2 class="section-title">{t('settings.issuer')}</h2>
+			<p class="muted">{t('settings.issuer_hint')}</p>
+			<div class="issuer stack">
+				<div class="grid-2">
+					<TextField label={t('field.name')} bind:value={draft.issuerName} placeholder={t('settings.issuer_name_hint')} />
+					<TextField label={t('settings.issuer_document')} bind:value={draft.issuerDocument} placeholder={DOCUMENT_HINT} />
+				</div>
+				<TextField label={t('field.address')} bind:value={draft.issuerAddress} multiline rows={3} placeholder={t('settings.issuer_address_hint')} />
+				<div class="grid-2">
+					<TextField label={t('field.phone')} bind:value={draft.issuerPhone} placeholder={PHONE_HINT} />
+					<TextField label={t('field.email')} bind:value={draft.issuerEmail} placeholder={t('settings.issuer_email_hint')} />
+				</div>
+			</div>
+		</section>
+	</fieldset>
+
 	<SecuritySection />
 
 	<MailSendersSection />
@@ -109,22 +127,6 @@
 				<div class="field">
 					<span class="field-label">{t('editor.pane_preview')}</span>
 					<span class="preview">{money(PREVIEW_AMOUNT, draft.currencySymbol)}</span>
-				</div>
-			</div>
-		</section>
-
-		<section class="card">
-			<h2 class="section-title">{t('settings.issuer')}</h2>
-			<p class="muted">{t('settings.issuer_hint')}</p>
-			<div class="issuer stack">
-				<div class="grid-2">
-					<TextField label={t('field.name')} bind:value={draft.issuerName} placeholder={t('settings.issuer_name_hint')} />
-					<TextField label={t('settings.issuer_document')} bind:value={draft.issuerDocument} placeholder={DOCUMENT_HINT} />
-				</div>
-				<TextField label={t('field.address')} bind:value={draft.issuerAddress} multiline rows={3} placeholder={t('settings.issuer_address_hint')} />
-				<div class="grid-2">
-					<TextField label={t('field.phone')} bind:value={draft.issuerPhone} placeholder={PHONE_HINT} />
-					<TextField label={t('field.email')} bind:value={draft.issuerEmail} placeholder={t('settings.issuer_email_hint')} />
 				</div>
 			</div>
 		</section>

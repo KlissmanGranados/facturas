@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import * as data from './fixtures/data';
-import { mockApi } from './fixtures/session';
+import { mockApi, openFirstClientRecurring } from './fixtures/session';
 
 const noOverflow = () => document.documentElement.scrollWidth <= window.innerWidth;
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -168,7 +168,7 @@ test('manual send without templates sends no template and shows no selector', as
 test('recurring form offers the mail template select with several templates', async ({ page }) => {
 	await withTemplates(page);
 	await page.goto('/clients');
-	await page.getByTestId('client-recurring').first().click();
+	await openFirstClientRecurring(page);
 	await page.getByTestId('recurring-new').click();
 	const select = page.getByTestId('recurring-mail-template');
 	await expect(select).toBeVisible();
@@ -183,7 +183,7 @@ test('recurring form hides the mail template select with a single template', asy
 		route.request().method() === 'GET' ? route.fulfill(json({ templates: [data.TEMPLATES.templates[0]] })) : route.fallback()
 	);
 	await page.goto('/clients');
-	await page.getByTestId('client-recurring').first().click();
+	await openFirstClientRecurring(page);
 	await page.getByTestId('recurring-new').click();
 	await expect(page.getByTestId('recurring-sender')).toBeVisible();
 	await expect(page.getByTestId('recurring-mail-template')).toHaveCount(0);

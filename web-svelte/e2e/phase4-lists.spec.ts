@@ -54,11 +54,12 @@ test.describe('compact cards on phones', () => {
 		await page.goto('/clients');
 		const first = page.locator('ul.cards > li').first();
 		await expect(first).toBeVisible();
-		for (const name of ['Editar cliente', 'Facturación automática', 'Ver sus notas', 'Eliminar cliente']) {
-			const button = first.getByRole('button', { name });
-			await expect(button).toBeVisible();
-			expect(((await button.textContent()) ?? '').trim()).toContain(name);
-		}
+		const edit = first.getByRole('button', { name: 'Editar cliente' });
+		await expect(edit).toBeVisible();
+		expect(((await edit.textContent()) ?? '').trim()).toContain('Editar cliente');
+		// The rest live behind one "Más acciones" menu instead of stacked buttons.
+		await first.getByRole('button', { name: 'Más acciones' }).click();
+		for (const name of ['Facturación automática', 'Ver sus notas', 'Eliminar cliente']) await expect(page.getByRole('menuitem', { name })).toBeVisible();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 	});
 });

@@ -11,6 +11,7 @@
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import Pagination from '../components/Pagination.svelte';
+	import ActionMenu from './invoice/ActionMenu.svelte';
 	import { dash, filterClients, pageRange } from './parts/clients';
 
 	const store = app();
@@ -75,19 +76,24 @@
 			{#if store.canWrite}
 				<button type="button" class="btn" onclick={() => store.openClientForm(client)}><Icon name="edit" /> {t('clients.edit')}</button>
 			{/if}
-			<button type="button" class="btn" data-testid="client-recurring" onclick={() => store.openRecurring(client)}><Icon name="calendar" /> {t('recurring.open')}</button>
-			<button type="button" class="btn" onclick={() => seeInvoices(client)}><Icon name="document" /> {t('clients.see_invoices')}</button>
-			{#if store.canWrite}
-				<button
-					type="button"
-					class="btn danger"
-					disabled={invoices > 0}
-					title={invoices > 0 ? t('clients.delete_blocked') : ''}
-					onclick={() => client.id !== null && store.askDeleteClient(client.id, client.name)}
-				>
-					<Icon name="delete" /> {t('confirm.delete_client_title')}
-				</button>
-			{/if}
+			<ActionMenu label={t('action.more')}>
+				{#snippet trigger()}<strong><Icon name="more" /></strong>{/snippet}
+				<button type="button" role="menuitem" data-testid="client-recurring" onclick={() => store.openRecurring(client)}><Icon name="calendar" /> {t('recurring.open')}</button>
+				<button type="button" role="menuitem" onclick={() => seeInvoices(client)}><Icon name="document" /> {t('clients.see_invoices')}</button>
+				{#if store.canWrite}
+					<hr />
+					<button
+						type="button"
+						role="menuitem"
+						class="danger"
+						disabled={invoices > 0}
+						title={invoices > 0 ? t('clients.delete_blocked') : ''}
+						onclick={() => client.id !== null && store.askDeleteClient(client.id, client.name)}
+					>
+						<Icon name="delete" /> {t('confirm.delete_client_title')}
+					</button>
+				{/if}
+			</ActionMenu>
 		</div>
 	{:else}
 	<div class="row actions">

@@ -57,10 +57,8 @@ test('the editor issue date shows today as dd/mm/aaaa', async ({ page }) => {
 test('bank movement filters use the masked date field', async ({ page }) => {
 	await page.goto('/banks');
 	await page.waitForLoadState('networkidle');
-	if ((page.viewportSize()?.width ?? 0) < 768) {
-		await page.getByRole('tab', { name: 'Movimientos' }).click();
-		await page.getByRole('button', { name: /Filtros/ }).click();
-	}
+	await page.getByRole('tab', { name: 'Movimientos' }).click();
+	if ((page.viewportSize()?.width ?? 0) < 768) await page.getByRole('button', { name: /Filtros/ }).click();
 	const from = page.locator('#mv-from');
 	await expect(from).toBeVisible();
 	await expect(from).toHaveAttribute('placeholder', 'dd/mm/aaaa');

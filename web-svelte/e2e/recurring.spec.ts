@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test';
 import { RECURRING } from './fixtures/data';
-import { mockApi } from './fixtures/session';
+import { mockApi, openFirstClientRecurring } from './fixtures/session';
 
 test('automatic invoicing dialog fits every viewport and explains the disabled auto-send', async ({ page }) => {
 	await mockApi(page);
 	await page.goto('/clients');
-	await page.getByTestId('client-recurring').first().click();
+	await openFirstClientRecurring(page);
 
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toBeVisible();
@@ -26,7 +26,7 @@ test('automatic invoicing dialog fits every viewport and explains the disabled a
 test('template form opens with the shared invoice editor cards and no horizontal overflow', async ({ page }) => {
 	await mockApi(page);
 	await page.goto('/clients');
-	await page.getByTestId('client-recurring').first().click();
+	await openFirstClientRecurring(page);
 	await page.getByTestId('recurring-new').click();
 
 	const dialog = page.getByRole('dialog');
@@ -49,7 +49,7 @@ test('base-currency form relabels the currencies, previews the conversion and bl
 		})
 	);
 	await page.goto('/clients');
-	await page.getByTestId('client-recurring').first().click();
+	await openFirstClientRecurring(page);
 	await page.getByTestId('recurring-new').click();
 
 	const dialog = page.getByRole('dialog');
@@ -77,7 +77,7 @@ test('base-currency form relabels the currencies, previews the conversion and bl
 test('run history shows the rate a run used', async ({ page }) => {
 	await mockApi(page);
 	await page.goto('/clients');
-	await page.getByTestId('client-recurring').first().click();
+	await openFirstClientRecurring(page);
 	const dialog = page.getByRole('dialog');
 	await dialog.getByRole('button', { name: 'Historial' }).click();
 	await expect(dialog.getByTestId('recurring-run-rate')).toHaveText('Tasa: 1 USD = 40,00 Bs');
@@ -99,7 +99,7 @@ test('a non-fiscal template is created with fiscal:false and shows the No fiscal
 		return route.fallback();
 	});
 	await page.goto('/clients');
-	await page.getByTestId('client-recurring').first().click();
+	await openFirstClientRecurring(page);
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByTestId('recurring-non-fiscal-badge')).toHaveCount(0);
 

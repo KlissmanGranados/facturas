@@ -142,7 +142,13 @@
 			<a href={paths.banks} class="tab" class:active={section === 'banks'} aria-current={section === 'banks' ? 'page' : undefined}>{t('nav.banks')}</a>
 			<a href={paths.exports} class="tab" class:active={isLinkActive(pathname, paths.exports)} aria-current={isLinkActive(pathname, paths.exports) ? 'page' : undefined}>{t('nav.exports')}</a>
 			<NavGroup label={t('nav.catalogs')} items={catalogItems} active={groupActive(catalogItems)} />
-			<NavGroup label={t('nav.administration')} items={adminItems} active={groupActive(adminItems)} />
+			{#if adminItems.length === 1 && adminItems[0].href}
+				{@const only = adminItems[0]}
+				{@const current = isLinkActive(pathname, only.href!)}
+				<a href={only.href} class="tab" class:active={current} aria-current={current ? 'page' : undefined}>{only.label}</a>
+			{:else}
+				<NavGroup label={t('nav.administration')} items={adminItems} active={groupActive(adminItems)} />
+			{/if}
 			<a href={paths.settings} class="tab" class:active={isLinkActive(pathname, paths.settings)} aria-current={isLinkActive(pathname, paths.settings) ? 'page' : undefined}>{t('nav.settings')}</a>
 		</nav>
 		<div class="spacer"></div>

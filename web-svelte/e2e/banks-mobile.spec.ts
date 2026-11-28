@@ -41,13 +41,21 @@ test('phones show the sections as tabs, one panel at a time', async ({ page }) =
 	await expect(page.getByRole('tab', { name: 'Cuentas' })).toHaveAttribute('aria-selected', 'true');
 });
 
-test('desktop keeps the cards stacked without tabs', async ({ page }) => {
+test('desktop uses the same tabs, one panel at a time', async ({ page }) => {
 	test.skip(mobile(page), 'desktop only');
-	await expect(page.getByRole('tablist')).toHaveCount(0);
+	const tabs = page.getByRole('tablist');
+	await expect(tabs).toBeVisible();
+	await expect(page.getByRole('tabpanel')).toHaveCount(1);
 	await expect(page.getByRole('heading', { name: 'Cuentas bancarias' })).toBeVisible();
-	await expect(page.getByRole('heading', { name: /Historial de importaciones/ })).toBeVisible();
-	await expect(page.getByRole('heading', { name: 'Sincronización automática' })).toBeVisible();
-	await expect(page.getByRole('heading', { name: 'Movimientos' })).toBeVisible();
+	for (const [tab, heading] of [
+		['Importaciones', /Historial de importaciones/],
+		['Sincronización', 'Sincronización automática'],
+		['Movimientos', 'Movimientos']
+	] as const) {
+		await tabs.getByRole('tab', { name: tab }).click();
+		await expect(page.getByRole('tabpanel')).toHaveCount(1);
+		await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+	}
 });
 
 test('movement filters start collapsed and expand on demand', async ({ page }) => {

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mockApi } from './fixtures/session';
+import { mockApi, openFirstClientRecurring } from './fixtures/session';
 
 const noOverflow = () => document.documentElement.scrollWidth <= window.innerWidth;
 
@@ -83,7 +83,7 @@ test('manual send skips the selector with a single sender', async ({ page }) => 
 test('template form offers the sender select when there are several senders', async ({ page }) => {
 	await mockApi(page);
 	await page.goto('/clients');
-	await page.getByTestId('client-recurring').first().click();
+	await openFirstClientRecurring(page);
 	await page.getByTestId('recurring-new').click();
 	const select = page.getByTestId('recurring-sender');
 	await expect(select).toBeVisible();

@@ -156,7 +156,7 @@
 {/snippet}
 
 <div class="page">
-	<PageHeader {title} {subtitle}>
+	<PageHeader {title} {subtitle} sticky>
 		{#snippet badge()}<EditorStatusBadge status={editor.status} direction={editor.invoice.direction} />{/snippet}
 		{#snippet actions()}
 			<span class="header-save">{@render saveButton('header')}{@render blockedNote('header')}</span>
@@ -275,8 +275,9 @@
 
 		.preview {
 			position: sticky;
-			top: calc(var(--nav-height) + 16px);
-			max-height: calc(100vh - var(--nav-height) - 32px);
+			/* Below the sticky page header. */
+			top: calc(var(--nav-height) + 96px);
+			max-height: calc(100vh - var(--nav-height) - 112px);
 			overflow-y: auto;
 		}
 

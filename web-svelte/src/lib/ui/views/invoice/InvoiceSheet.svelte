@@ -485,4 +485,28 @@
 			padding: 20px;
 		}
 	}
+
+	/* Narrow phones: tighter cells let the four columns, "Importe" included, fit without sideways scrolling. */
+	@media (max-width: 420px) {
+		.sheet {
+			padding: 14px;
+		}
+
+		.description {
+			min-width: 0;
+		}
+
+		.items th,
+		.items td {
+			padding: 6px 3px;
+		}
+
+		.items th {
+			font-size: 9.5px;
+		}
+
+		.items td.num {
+			font-size: 11px;
+		}
+	}
 </style>

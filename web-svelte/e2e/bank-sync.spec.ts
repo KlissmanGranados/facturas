@@ -275,7 +275,7 @@ test.describe('sync history tab', () => {
 	async function openHistory(page: Page) {
 		await page.goto('/banks');
 		await expect(page.getByText('Banesco operaciones principales').first()).toBeVisible();
-		if (mobile(page)) await page.getByRole('tab', { name: 'Sincronización' }).click();
+		await page.getByRole('tab', { name: 'Sincronización' }).click();
 		await expect(page.getByRole('heading', { name: 'Sincronización automática' })).toBeVisible();
 	}
 
@@ -304,7 +304,7 @@ test.describe('sync history tab', () => {
 		expect(await page.evaluate(noOverflow)).toBe(true);
 		await page.getByRole('button', { name: 'Ver importación' }).click();
 		await expect(page.getByRole('heading', { name: /Historial de importaciones/ })).toBeVisible();
-		if (mobile(page)) await expect(page.getByRole('tab', { name: 'Importaciones' })).toHaveAttribute('aria-selected', 'true');
+		await expect(page.getByRole('tab', { name: 'Importaciones' })).toHaveAttribute('aria-selected', 'true');
 	});
 
 	test('shows an empty state when the account has no runs yet', async ({ page }) => {
@@ -328,6 +328,6 @@ test.describe('sync history tab', () => {
 		await expect(page.getByText('Banesco operaciones principales').first()).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Sincronización automática' })).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Automatización' })).toHaveCount(0);
-		if (mobile(page)) await expect(page.getByRole('tab', { name: 'Sincronización' })).toHaveCount(0);
+		await expect(page.getByRole('tab', { name: 'Sincronización' })).toHaveCount(0);
 	});
 });

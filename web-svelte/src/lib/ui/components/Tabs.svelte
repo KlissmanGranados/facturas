@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onMount, tick } from 'svelte';
+
 	interface Tab {
 		id: string;
 		label: string;
@@ -15,6 +17,42 @@
 
 	let { tabs, value = $bindable(), prefix, label }: Props = $props();
 
+	let strip = $state<HTMLDivElement>();
+	/** Whether more tabs hide past the left / right edge of the strip (drives the edge fades). */
+	let more = $state({ start: false, end: false });
+
+	function measure() {
+		if (!strip) return;
+		more = {
+			start: strip.scrollLeft > 1,
+			end: strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1
+		};
+	}
+
+	/** Scrolls the strip itself (never the page) so the selected tab is fully visible. */
+	function reveal() {
+		const tab = strip?.querySelector<HTMLElement>('[aria-selected="true"]');
+		if (!strip || !tab) return;
+		const left = tab.offsetLeft;
+		if (left < strip.scrollLeft) strip.scrollLeft = left;
+		else if (left + tab.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = left + tab.offsetWidth - strip.clientWidth;
+		measure();
+	}
+
+	$effect(() => {
+		void value;
+		void tabs.length;
+		void tick().then(reveal);
+	});
+
+	onMount(() => {
+		if (!strip) return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(strip);
+		measure();
+		return () => observer.disconnect();
+	});
+
 	/** Arrow keys, Home and End move the selection (automatic activation). */
 	function keydown(event: KeyboardEvent) {
 		const current = tabs.findIndex((tab) => tab.id === value);
@@ -30,7 +68,17 @@
 	}
 </script>
 
-<div class="tabs" role="tablist" aria-label={label} tabindex="-1" onkeydown={keydown}>
+<div
+	class="tabs"
+	class:more-start={more.start}
+	class:more-end={more.end}
+	role="tablist"
+	aria-label={label}
+	tabindex="-1"
+	bind:this={strip}
+	onscroll={measure}
+	onkeydown={keydown}
+>
 	{#each tabs as tab (tab.id)}
 		<button
 			type="button"
@@ -53,13 +101,27 @@
 		overflow-x: auto;
 		min-width: 0;
 		scrollbar-width: none;
+		position: relative;
+	}
+
+	/* A fade on the side that still has hidden tabs shows the strip scrolls. */
+	.tabs.more-end {
+		mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+	}
+
+	.tabs.more-start {
+		mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+	}
+
+	.tabs.more-start.more-end {
+		mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
 	}
 
 	.tab {
 		flex: 1 0 auto;
 		white-space: nowrap;
 		min-height: 44px;
-		padding: 0 var(--space-sm);
+		padding: 0 12px;
 		border: 0;
 		border-bottom: 2px solid transparent;
 		background: none;

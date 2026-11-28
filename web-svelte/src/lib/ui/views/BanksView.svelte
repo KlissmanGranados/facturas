@@ -3,7 +3,8 @@
 	import { providerFor, type BankAccount, type BankSyncAccountInfo, type StatementImport } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { MediaQuery } from 'svelte/reactivity';
+	import { replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import PageHeader from '../components/PageHeader.svelte';
 	import BankAccountsCard from './banks/BankAccountsCard.svelte';
 	import BankSyncHistoryCard from './banks/BankSyncHistoryCard.svelte';
@@ -23,15 +24,33 @@
 	const syncOffered = $derived(Object.keys(sync).length > 0);
 	/** Bumped whenever accounts or imports change so the movements reload. */
 	let refreshKey = $state(0);
-	/** Phones show the three sections as tabs; wider screens stack them. */
-	const phone = new MediaQuery('max-width: 767px');
-	let tab = $state('accounts');
+	const TAB_IDS = ['accounts', 'imports', 'sync', 'movements'];
+	/** The selected tab lives in the address (`?tab=movements`) so a reload keeps it. */
+	let tab = $state(untrack(() => tabFromUrl()));
 	const tabs = $derived([
 		{ id: 'accounts', label: t('banks.tab_accounts') },
 		{ id: 'imports', label: t('banks.tab_imports') },
 		...(syncOffered ? [{ id: 'sync', label: t('banks.tab_sync') }] : []),
 		{ id: 'movements', label: t('banks.tab_movements') }
 	]);
+
+	function tabFromUrl(): string {
+		const wanted = page.url.searchParams.get('tab') ?? '';
+		return TAB_IDS.includes(wanted) ? wanted : 'accounts';
+	}
+
+	/** A "sync" tab the server does not offer falls back to the accounts. */
+	const activeTab = $derived(tabs.some((item) => item.id === tab) ? tab : 'accounts');
+
+	$effect(() => {
+		const current = tab;
+		untrack(() => {
+			const url = new URL(page.url.href);
+			if (current === 'accounts') url.searchParams.delete('tab');
+			else url.searchParams.set('tab', current);
+			if (url.search !== page.url.search) replaceState(url, page.state);
+		});
+	});
 
 	const selected = $derived(accounts.find((item) => item.id === selectedId) ?? null);
 
@@ -117,23 +136,21 @@
 	{#if !store.canWrite}
 		<div class="alert warning" role="status">{t('banks.read_only_hint')}</div>
 	{/if}
-	{#if phone.current}
-		<Tabs {tabs} bind:value={tab} prefix="banks" label={t('banks.tabs_label')} />
-		{#if selected}<p class="muted selected-account">{t('banks.selected_account', { name: selected.alias })}</p>{/if}
-	{/if}
+	<Tabs {tabs} bind:value={() => activeTab, (next) => (tab = next)} prefix="banks" label={t('banks.tabs_label')} />
+	{#if selected}<p class="muted selected-account">{t('banks.selected_account', { name: selected.alias })}</p>{/if}
 	<!-- Panels stay mounted so the filters and the loaded movements survive a tab switch. -->
-	<div class="panel" role={phone.current ? 'tabpanel' : undefined} id="banks-panel-accounts" aria-labelledby={phone.current ? 'banks-tab-accounts' : undefined} hidden={phone.current && tab !== 'accounts'}>
+	<div class="panel" role="tabpanel" id="banks-panel-accounts" aria-labelledby="banks-tab-accounts" hidden={activeTab !== 'accounts'}>
 		<BankAccountsCard {accounts} {selectedId} onselect={select} onchanged={loadAccounts} {sync} onsyncchanged={syncChanged} />
 	</div>
-	<div class="panel" role={phone.current ? 'tabpanel' : undefined} id="banks-panel-imports" aria-labelledby={phone.current ? 'banks-tab-imports' : undefined} hidden={phone.current && tab !== 'imports'}>
+	<div class="panel" role="tabpanel" id="banks-panel-imports" aria-labelledby="banks-tab-imports" hidden={activeTab !== 'imports'}>
 		<StatementsCard bankAccount={selected} {statements} onimport={() => (importing = true)} />
 	</div>
 	{#if syncOffered}
-		<div class="panel" role={phone.current ? 'tabpanel' : undefined} id="banks-panel-sync" aria-labelledby={phone.current ? 'banks-tab-sync' : undefined} hidden={phone.current && tab !== 'sync'}>
+		<div class="panel" role="tabpanel" id="banks-panel-sync" aria-labelledby="banks-tab-sync" hidden={activeTab !== 'sync'}>
 			<BankSyncHistoryCard {accounts} {sync} {refreshKey} onviewimport={viewImport} />
 		</div>
 	{/if}
-	<div class="panel" role={phone.current ? 'tabpanel' : undefined} id="banks-panel-movements" aria-labelledby={phone.current ? 'banks-tab-movements' : undefined} hidden={phone.current && tab !== 'movements'}>
+	<div class="panel" role="tabpanel" id="banks-panel-movements" aria-labelledby="banks-tab-movements" hidden={activeTab !== 'movements'}>
 		<MovementsCard {accounts} {refreshKey} />
 	</div>
 </div>
@@ -143,10 +160,6 @@
 {/if}
 
 <style>
-	.panel:not([hidden]):not([role='tabpanel']) {
-		display: contents;
-	}
-
 	.selected-account {
 		margin: 0;
 		font-size: 13px;
