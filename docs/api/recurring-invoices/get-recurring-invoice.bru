@@ -21,7 +21,7 @@ auth:bearer {
 docs {
   One template. Readable by readers.
 
-  - `200` template.
+  - `200` template, with `fiscal` (`true` fiscal numbers, `false` `NF-` numbers).
   - `404 recurring.not_found`.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).

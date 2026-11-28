@@ -92,8 +92,17 @@ describe('recurring dto mapping', () => {
 			bcc: [],
 			sender_id: null,
 			mail_template_id: null,
-			amounts_in: 'invoice'
+			amounts_in: 'invoice',
+			fiscal: true
 		});
+	});
+
+	it('round-trips fiscal, defaulting to true', () => {
+		expect(toRecurring(dto).fiscal).toBe(true);
+		expect(newRecurring(1).fiscal).toBe(true);
+		const nonFiscal = toRecurring({ ...dto, fiscal: false });
+		expect(nonFiscal.fiscal).toBe(false);
+		expect(fromRecurring(nonFiscal)).toMatchObject({ fiscal: false });
 	});
 
 	it('round-trips sender_id, null meaning the default sender', () => {

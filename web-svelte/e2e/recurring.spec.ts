@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { RECURRING } from './fixtures/data';
 import { mockApi } from './fixtures/session';
 
 test('automatic invoicing dialog fits every viewport and explains the disabled auto-send', async ({ page }) => {
@@ -80,4 +81,35 @@ test('run history shows the rate a run used', async ({ page }) => {
 	const dialog = page.getByRole('dialog');
 	await dialog.getByRole('button', { name: 'Historial' }).click();
 	await expect(dialog.getByTestId('recurring-run-rate')).toHaveText('Tasa: 1 USD = 40,00 Bs');
+});
+
+test('a non-fiscal template is created with fiscal:false and shows the No fiscal badge', async ({ page }) => {
+	await mockApi(page);
+	let posted: Record<string, unknown> | null = null;
+	await page.route(/\/api\/v1\/accounts\/\d+\/recurring-invoices(\?.*)?$/, (route) => {
+		const request = route.request();
+		if (request.method() === 'POST') {
+			posted = request.postDataJSON();
+			return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ...RECURRING[0], id: 7, name: 'Sin fiscal', fiscal: false }) });
+		}
+		if (request.method() === 'GET') {
+			const stored = posted ? [{ ...RECURRING[0], id: 7, name: 'Sin fiscal', fiscal: false }] : RECURRING;
+			return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(stored) });
+		}
+		return route.fallback();
+	});
+	await page.goto('/clients');
+	await page.getByTestId('client-recurring').first().click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByTestId('recurring-non-fiscal-badge')).toHaveCount(0);
+
+	await dialog.getByTestId('recurring-new').click();
+	await expect(dialog.getByTestId('recurring-fiscal')).toHaveValue('fiscal');
+	await dialog.getByLabel('Nombre de la plantilla').fill('Sin fiscal');
+	await dialog.getByTestId('recurring-fiscal').selectOption('non-fiscal');
+	await dialog.getByLabel('Descripción').first().fill('Servicio mensual');
+	await dialog.getByLabel('Precio unit.').first().fill('100');
+	await dialog.getByRole('button', { name: 'Guardar plantilla' }).click();
+	await expect.poll(() => posted).toMatchObject({ fiscal: false, name: 'Sin fiscal' });
+	await expect(dialog.getByTestId('recurring-non-fiscal-badge')).toBeVisible();
 });

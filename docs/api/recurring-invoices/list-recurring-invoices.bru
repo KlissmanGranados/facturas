@@ -21,7 +21,7 @@ auth:bearer {
 docs {
   Recurring invoice templates of the account, optionally of one client (`client_id` query). Readable by readers.
 
-  - `200` array of templates (fields below), each with `next_run_at` (null while paused or past `end_date`), `last_run_at`, `active`, `auto_send` and `amounts_in` (`invoice` or `base`).
+  - `200` array of templates (fields below), each with `next_run_at` (null while paused or past `end_date`), `last_run_at`, `active`, `auto_send`, `amounts_in` (`invoice` or `base`) and `fiscal` (`true` fiscal numbers, `false` `NF-` numbers).
   - `403 access.denied` without access to the account.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).

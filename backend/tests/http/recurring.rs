@@ -1200,3 +1200,95 @@ async fn a_run_without_a_rate_serializes_null() {
     let runs = runs_of(&app, &s, id).await;
     assert_eq!(runs[0]["rate"], Value::Null);
 }
+
+#[tokio::test]
+async fn fiscal_defaults_to_true_round_trips_and_is_editable() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    let created = create(&app, &s, body(s.client_id)).await;
+    assert_eq!(created["fiscal"], true);
+
+    let mut non_fiscal = body(s.client_id);
+    non_fiscal["fiscal"] = json!(false);
+    let created = create(&app, &s, non_fiscal.clone()).await;
+    assert_eq!(created["fiscal"], false);
+    let id = created["id"].as_i64().unwrap();
+    let got = app
+        .send(
+            Method::GET,
+            &format!("{}/{id}", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await
+        .json();
+    assert_eq!(got["fiscal"], false);
+    let listed = app
+        .send(Method::GET, &base(&s), Some(&s.token), None, None)
+        .await
+        .json();
+    let in_list = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id)
+        .unwrap();
+    assert_eq!(in_list["fiscal"], false);
+
+    // Omitting it on update means fiscal; sending it changes it back.
+    let updated = app
+        .send(
+            Method::PUT,
+            &format!("{}/{id}", base(&s)),
+            Some(&s.token),
+            None,
+            Some(body(s.client_id)),
+        )
+        .await;
+    assert_eq!(updated.status, StatusCode::OK, "{:?}", updated.json());
+    assert_eq!(updated.json()["fiscal"], true);
+    let updated = app
+        .send(
+            Method::PUT,
+            &format!("{}/{id}", base(&s)),
+            Some(&s.token),
+            None,
+            Some(non_fiscal),
+        )
+        .await;
+    assert_eq!(updated.json()["fiscal"], false);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn generate_now_numbers_each_template_from_its_own_sequence() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    app.bcv.answer(Ok(45.0));
+    app.bcv.answer(Ok(45.0));
+    app.bcv.answer(Ok(45.0));
+    let mut non_fiscal = generated_body(s.client_id, "QQN");
+    non_fiscal["fiscal"] = json!(false);
+    let fiscal = create(&app, &s, generated_body(s.client_id, "QQN")).await;
+    let non_fiscal = create(&app, &s, non_fiscal).await;
+    let mut numbers = Vec::new();
+    for template in [&fiscal, &non_fiscal, &non_fiscal, &fiscal] {
+        let reply = app
+            .send(
+                Method::POST,
+                &format!("{}/{}/generate", base(&s), template["id"]),
+                Some(&s.token),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let invoice = reply.json()["invoice"].clone();
+        assert_eq!(invoice["fiscal"], template["fiscal"]);
+        numbers.push(invoice["invoice_number"].as_str().unwrap().to_string());
+    }
+    assert_eq!(numbers, ["000001", "NF-000001", "NF-000002", "000002"]);
+    app.cleanup().await;
+}

@@ -251,6 +251,7 @@ impl RecurringGenerator {
     ) -> DomainResult<Option<RecurringRun>> {
         let input = template.template.to_input_in(
             template.amounts_in,
+            template.fiscal,
             String::new(),
             date,
             template.client_id,

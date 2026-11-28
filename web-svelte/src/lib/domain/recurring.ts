@@ -62,6 +62,8 @@ export interface RecurringInvoice {
 	 * in the rate (base) currency and the invoice (final) currency is converted at generation.
 	 */
 	amountsIn: AmountsIn;
+	/** Whether the generated notes are fiscal (fiscal numbers) or non-fiscal (`NF-` numbers). */
+	fiscal: boolean;
 	/** Empty while paused or past the end date. */
 	nextRunAt: string | null;
 	lastRunAt: string | null;
@@ -123,6 +125,7 @@ export function newRecurring(clientId: number): RecurringInvoice {
 		senderId: null,
 		mailTemplateId: null,
 		amountsIn: 'invoice',
+		fiscal: true,
 		nextRunAt: null,
 		lastRunAt: null
 	};

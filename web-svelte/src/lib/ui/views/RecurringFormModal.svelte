@@ -139,6 +139,13 @@
 		<section class="card stack">
 			<!-- svelte-ignore a11y_autofocus -->
 			<TextField label={t('recurring.name')} bind:value={form.recurring.name} placeholder={t('recurring.name_hint')} required autofocus={!editing} />
+			<div class="field">
+				<label class="field-label" for="recurring-fiscal">{t('editor.fiscal_label')}</label>
+				<select id="recurring-fiscal" class="select" data-testid="recurring-fiscal" value={form.recurring.fiscal ? 'fiscal' : 'non-fiscal'} onchange={(event) => (form.recurring.fiscal = event.currentTarget.value === 'fiscal')}>
+					<option value="fiscal">{t('editor.fiscal_option')}</option>
+					<option value="non-fiscal">{t('editor.non_fiscal_option')}</option>
+				</select>
+			</div>
 			<div class="fields">
 				<RecipientsField label={t('recipients.cc')} bind:value={form.recurring.cc} />
 				<RecipientsField label={t('recipients.bcc')} bind:value={form.recurring.bcc} />

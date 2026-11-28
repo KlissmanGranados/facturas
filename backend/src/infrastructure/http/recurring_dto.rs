@@ -25,6 +25,9 @@ pub struct RecurringRequest {
     /// they are in `rate_currency_code` and converted to `currency_code`
     /// with the rate of the generation day.
     pub amounts_in: String,
+    /// Whether the notes it generates are fiscal (default true) or
+    /// non-fiscal (`NF-` numbers).
+    pub fiscal: Option<bool>,
     pub items: Vec<InvoiceItemInput>,
     pub taxes: Vec<InvoiceTaxInput>,
     pub withholdings: Vec<InvoiceWithholdingInput>,
@@ -67,6 +70,7 @@ impl Default for RecurringRequest {
             rate_currency_code: String::new(),
             rate_currency_symbol: String::new(),
             amounts_in: String::new(),
+            fiscal: None,
             items: Vec::new(),
             taxes: Vec::new(),
             withholdings: Vec::new(),
@@ -98,6 +102,7 @@ impl From<RecurringRequest> for RecurringInput {
             rate_currency_code: request.rate_currency_code,
             rate_currency_symbol: request.rate_currency_symbol,
             amounts_in: request.amounts_in,
+            fiscal: request.fiscal,
             items: request.items,
             taxes: request.taxes,
             withholdings: request.withholdings,
@@ -148,6 +153,7 @@ pub struct RecurringDto {
     pub rate_currency_symbol: String,
     /// `invoice` or `base`.
     pub amounts_in: &'static str,
+    pub fiscal: bool,
     pub items: Vec<InvoiceItemInput>,
     pub taxes: Vec<InvoiceTaxInput>,
     pub withholdings: Vec<InvoiceWithholdingInput>,
@@ -187,6 +193,7 @@ impl From<RecurringInvoice> for RecurringDto {
             rate_currency_code: template.rate_currency_code,
             rate_currency_symbol: template.rate_currency_symbol,
             amounts_in: recurring.amounts_in.as_str(),
+            fiscal: recurring.fiscal,
             items: template.items,
             taxes: template.taxes,
             withholdings: template.withholdings,

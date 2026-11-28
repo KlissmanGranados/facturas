@@ -28,6 +28,7 @@ body:json {
     "rate_currency_code": "VES",
     "rate_currency_symbol": "Bs",
     "amounts_in": "invoice",
+    "fiscal": true,
     "items": [{ "description": "Service", "quantity": 1, "unit_price": 100 }],
     "taxes": [{ "tax_id": null, "name": "IVA", "rate": 16 }],
     "withholdings": [],
@@ -56,6 +57,8 @@ docs {
   Template fields: `client_id`, `name`, the invoice content (`notes`, `currency_code`, `currency_symbol`, `rate_currency_code`, `rate_currency_symbol`, `items`, `taxes`, `withholdings`, validated by the same rules as an invoice; the exchange rate is not stored, it is taken when each invoice is generated) and the schedule: `frequency` (`weekly` with `weekday` `monday`..`sunday`, `biweekly` every 14 days counted from `start_date`, or `monthly` with `day_of_month` 1..31, a shorter month runs on its last day), `time` (`HH:MM`, local), `timezone` (IANA name), `start_date` (`YYYY-MM-DD`) and an optional `end_date`. `active` (default `true`) and `auto_send` (default `false`) are flags.
 
   `amounts_in` (optional, `"invoice"` default; always present in the response) says what the item prices are written in. `"invoice"`: in `currency_code`, as always (existing templates). `"base"`: in the base currency `rate_currency_code`; each generated invoice is issued in `currency_code` (the final currency) with every unit price converted as `round(price * rate, 2)`, `exchange_rate` = that rate (units of `currency_code` per 1 `rate_currency_code`) and the rate currency kept as the base. Taxes and withholding rates are unchanged. `base` needs two different currencies (compared ignoring case): 422 `recurring.base_currency_same`; an unknown value is 422 `recurring.amounts_in_invalid`. Example: `amounts_in: "base"`, `rate_currency_code: "USD"`, `currency_code: "VES"`, an item at 1200 and rate 40 generates an item at 48000.00.
+
+  `fiscal` (optional, default `true`; always present in the response) picks the number sequence of the collection notes this template generates: `true` the fiscal sequence (`000043`), `false` the non-fiscal one (`NF-000001`). It can be changed on update and only affects notes generated afterwards; existing templates are fiscal. Automatic runs and "generate now" follow the same rule.
 
   `cc` and `bcc` (optional, default `[]`; always present in the response) are extra recipients of every invoice email this template generates, automatic and manual: each address is trimmed, validated, de-duplicated ignoring case and capped at 10 per list. At send time an address equal to the client's billing email (the `To`) is dropped. `bcc` addresses receive the email but never appear in its headers. Invalid address => 422 `email.recipient_invalid` (`email`); more than 10 => 422 `email.too_many_recipients` (`max`).
 

@@ -222,3 +222,56 @@ async fn concurrent_creations_get_distinct_numbers() {
     assert_eq!(numbers, expected);
     app.cleanup().await;
 }
+
+#[tokio::test]
+async fn mixed_concurrent_creations_keep_both_sequences_gapless_and_never_reuse_numbers() {
+    let Some(app) = app().await else { return };
+    let a = account(&app, "owner").await;
+    legacy(&app, &a, &["000042"]).await;
+    let url = path(&a);
+    let replies = join_all((0..24).map(|n| {
+        let mut body = invoice_body("", "2026-11-20", a.client_id);
+        body["fiscal"] = json!(n % 2 == 0);
+        let (app, url, token) = (&app, &url, &a.token);
+        async move {
+            app.send(Method::POST, url, Some(token), None, Some(body))
+                .await
+        }
+    }))
+    .await;
+    let mut fiscal = Vec::new();
+    let mut non_fiscal = Vec::new();
+    for reply in &replies {
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let note = reply.json();
+        let number = note["invoice_number"].as_str().unwrap().to_string();
+        if note["fiscal"] == true {
+            fiscal.push(number);
+        } else {
+            non_fiscal.push(number);
+        }
+    }
+    fiscal.sort();
+    non_fiscal.sort();
+    let expected_fiscal: Vec<String> = (43..=54).map(|n| format!("{n:06}")).collect();
+    let expected_non_fiscal: Vec<String> = (1..=12).map(|n| format!("NF-{n:06}")).collect();
+    assert_eq!(fiscal, expected_fiscal);
+    assert_eq!(non_fiscal, expected_non_fiscal);
+
+    // Deleting the latest note never rewinds the counter.
+    let last = create(&app, &a, json!({ "fiscal": true })).await;
+    assert_eq!(last["invoice_number"], "000055");
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("{url}/{}", last["id"]),
+            Some(&a.token),
+            None,
+            None,
+        )
+        .await;
+    assert!(deleted.status.is_success(), "{:?}", deleted.json());
+    let next = create(&app, &a, json!({ "fiscal": true })).await;
+    assert_eq!(next["invoice_number"], "000056");
+    app.cleanup().await;
+}

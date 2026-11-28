@@ -179,6 +179,7 @@ export const RECURRING = [
 		cc: ['contabilidad@cliente.example.com'],
 		bcc: [],
 		amounts_in: 'base',
+		fiscal: true,
 		next_run_at: '2026-12-31T13:00:00Z',
 		last_run_at: null,
 		created_at: '2026-11-01T00:00:00Z',

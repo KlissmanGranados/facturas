@@ -308,6 +308,7 @@ impl InvoiceTemplate {
     ) -> InvoiceInput {
         self.to_input_in(
             AmountsIn::Invoice,
+            true,
             invoice_number,
             date,
             client_id,
@@ -317,10 +318,12 @@ impl InvoiceTemplate {
 
     /// Like `to_input`, but with `AmountsIn::Base` each unit price (written
     /// in the rate currency) becomes `round_money(price * exchange_rate)` in
-    /// the invoice currency; the rate itself is kept on the invoice.
+    /// the invoice currency; the rate itself is kept on the invoice. `fiscal`
+    /// picks the number sequence of the generated collection note.
     pub fn to_input_in(
         &self,
         amounts_in: AmountsIn,
+        fiscal: bool,
         invoice_number: String,
         date: NaiveDate,
         client_id: i64,
@@ -336,7 +339,7 @@ impl InvoiceTemplate {
             direction: InvoiceDirection::Issued,
             // The server numbers collection notes; `invoice_number` is ignored.
             invoice_number,
-            fiscal: Some(true),
+            fiscal: Some(fiscal),
             date: date.format(DATE_FORMAT).to_string(),
             client_id,
             notes: self.notes.clone(),
@@ -361,6 +364,9 @@ pub struct RecurringInvoice {
     pub template: InvoiceTemplate,
     /// What the template's item prices are written in.
     pub amounts_in: AmountsIn,
+    /// Whether the notes it generates are fiscal (the fiscal number sequence)
+    /// or non-fiscal (`NF-` sequence).
+    pub fiscal: bool,
     pub schedule: RecurringSchedule,
     /// When false no further invoices are generated.
     pub active: bool,
@@ -389,6 +395,7 @@ pub struct RecurringDraft {
     pub name: String,
     pub template: InvoiceTemplate,
     pub amounts_in: AmountsIn,
+    pub fiscal: bool,
     pub schedule: RecurringSchedule,
     pub active: bool,
     pub auto_send: bool,
@@ -410,6 +417,8 @@ pub struct RecurringInput {
     pub rate_currency_symbol: String,
     /// `invoice` (default) or `base`; see `AmountsIn`.
     pub amounts_in: String,
+    /// `None` (default) is fiscal.
+    pub fiscal: Option<bool>,
     pub items: Vec<InvoiceItemInput>,
     pub taxes: Vec<InvoiceTaxInput>,
     pub withholdings: Vec<InvoiceWithholdingInput>,
@@ -468,6 +477,7 @@ impl RecurringInput {
             name,
             template: InvoiceTemplate::from_draft(&content),
             amounts_in,
+            fiscal: self.fiscal.unwrap_or(true),
             schedule,
             active: self.active,
             auto_send: self.auto_send,
@@ -615,6 +625,7 @@ mod tests {
             rate_currency_code: "ves".into(),
             rate_currency_symbol: "Bs".into(),
             amounts_in: String::new(),
+            fiscal: None,
             items: vec![InvoiceItemInput {
                 description: " Service ".into(),
                 quantity: 2.0,
@@ -650,6 +661,7 @@ mod tests {
             name: "T".into(),
             template: InvoiceTemplate::default(),
             amounts_in: AmountsIn::Invoice,
+            fiscal: true,
             schedule,
             active: true,
             auto_send: false,
@@ -1013,7 +1025,14 @@ mod tests {
             }],
             ..InvoiceTemplate::default()
         };
-        let base = template.to_input_in(AmountsIn::Base, "1".into(), date(2026, 12, 7), 1, 36.5);
+        let base = template.to_input_in(
+            AmountsIn::Base,
+            true,
+            "1".into(),
+            date(2026, 12, 7),
+            1,
+            36.5,
+        );
         assert_eq!(base.items[0].unit_price, 1216.65);
         assert_eq!(base.items[0].quantity, 3.0);
         assert_eq!(base.exchange_rate, 36.5);

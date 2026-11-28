@@ -63,6 +63,7 @@
 
 {#snippet nameCell(template: RecurringInvoice)}
 	<div class="strong">{template.name}</div>
+	{#if !template.fiscal}<span class="badge" title={t('invoice.non_fiscal_title')} data-testid="recurring-non-fiscal-badge">{t('invoice.non_fiscal')}</span>{/if}
 	<div class="muted small">{scheduleSummary(template.schedule, t)}</div>
 	{@const converted = amountsSummary(template, t)}
 	{#if converted}<div class="muted small" data-testid="recurring-amounts-summary">{converted}</div>{/if}

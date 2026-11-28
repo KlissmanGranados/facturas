@@ -315,6 +315,7 @@ async fn fixture(now: DateTime<Utc>) -> Fixture {
         name: draft.name,
         template: draft.template,
         amounts_in: draft.amounts_in,
+        fiscal: draft.fiscal,
         schedule: draft.schedule,
         active: true,
         auto_send: false,
