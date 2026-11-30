@@ -17,7 +17,7 @@
 	import EditorTaxesCard from './invoice/EditorTaxesCard.svelte';
 	import EditorWithholdingsCard from './invoice/EditorWithholdingsCard.svelte';
 	import InvoiceSheet from './invoice/InvoiceSheet.svelte';
-	import { contactLine, editorDocument, supplierReferenceMissing, saveBlockedReason, saveBlockedReasonShown, subtrahendAlertVisible } from './invoice/rules';
+	import { contactLine, editorDocument, liveTotalText, supplierReferenceMissing, saveBlockedReason, saveBlockedReasonShown, subtrahendAlertVisible } from './invoice/rules';
 
 	const store = app();
 	const editor = $derived(store.editor);
@@ -33,6 +33,28 @@
 	const subtitle = $derived(
 		t(editor.isDirty ? 'editor.subtitle_dirty' : editor.isEditing ? 'editor.subtitle_clean' : 'editor.subtitle_new')
 	);
+
+	const liveTotal = $derived(liveTotalText(draft, t('editor.live_total')));
+
+	const PREVIEW_KEY = 'facturas.editor.previewCollapsed';
+	let previewCollapsed = $state(readCollapsed());
+
+	function readCollapsed(): boolean {
+		try {
+			return localStorage.getItem(PREVIEW_KEY) === '1';
+		} catch {
+			return false;
+		}
+	}
+
+	function togglePreview() {
+		previewCollapsed = !previewCollapsed;
+		try {
+			localStorage.setItem(PREVIEW_KEY, previewCollapsed ? '1' : '0');
+		} catch {
+			// Storage can be blocked; the choice then lasts for this visit only.
+		}
+	}
 
 	const blockedBySubtrahend = $derived(withholdingsWithUnavailableCurrency(editor.invoice).length > 0);
 	let saving = $state(false);
@@ -145,7 +167,8 @@
 		title={blockedReason ? t(blockedReason) : t('editor.save_shortcut')}
 		disabled={saving || (blockedBySubtrahend && blockedReason !== null)}
 		aria-describedby={blockedReason ? `save-blocked-${where}` : undefined}
-		onclick={save}>{t('editor.save')}</button
+		onclick={save}
+		>{t('editor.save')}{#if where === 'bar' && editor.isDirty}<span class="dirty-dot" data-testid="save-unsaved-dot" role="img" aria-label={t('editor.unsaved_dot')}></span>{/if}</button
 	>
 {/snippet}
 
@@ -168,6 +191,16 @@
 		{#snippet actions()}
 			<span class="header-save">{@render saveButton('header')}{@render blockedNote('header')}</span>
 			<button type="button" class="btn" onclick={cancel}>{t('action.cancel')}</button>
+			<button
+				type="button"
+				class="btn header-collapse"
+				aria-expanded={!previewCollapsed}
+				aria-controls="editor-preview"
+				data-testid="preview-collapse"
+				onclick={togglePreview}
+			>
+				{previewCollapsed ? t('editor.preview_show') : t('editor.preview_hide')}
+			</button>
 			<span class="header-toggle">{@render paneToggle()}</span>
 		{/snippet}
 	</PageHeader>
@@ -176,7 +209,7 @@
 		<div class="alert" role="alert">{editor.error}</div>
 	{/if}
 
-	<div class="panes" data-pane={store.editorPane}>
+	<div class="panes" data-pane={store.editorPane} data-collapsed={previewCollapsed}>
 		<div class="stack form">
 			<section class="card">
 				<div class="head">
@@ -199,7 +232,7 @@
 			<EditorWithholdingsCard />
 			<EditorExtras />
 		</div>
-		<div class="preview">
+		<div class="preview" id="editor-preview">
 			<div class="row preview-head">
 				<strong class="muted">{t('editor.pane_preview')}</strong>
 				<span class="faint small">{t('editor.preview_hint')}</span>
@@ -209,6 +242,7 @@
 	</div>
 
 	<div class="action-bar">
+		<p class="live-total num" data-testid="editor-live-total" aria-live="polite">{liveTotal}</p>
 		{#if blockedReason}<p class="bar-reason">{@render blockedNote('bar')}</p>{/if}
 		<div class="bar-row">
 			{@render saveButton('bar')}
@@ -262,6 +296,29 @@
 		display: none;
 	}
 
+	.header-collapse {
+		display: none;
+	}
+
+	.dirty-dot {
+		display: inline-block;
+		width: 8px;
+		height: 8px;
+		margin-left: 8px;
+		border-radius: 50%;
+		background: var(--warning, #f5a524);
+		box-shadow: 0 0 0 2px var(--surface);
+		vertical-align: middle;
+	}
+
+	.live-total {
+		margin: 0;
+		font-size: 12.5px;
+		font-weight: 700;
+		text-align: right;
+		overflow-wrap: anywhere;
+	}
+
 	.header-save {
 		display: inline-flex;
 		align-items: center;
@@ -277,7 +334,15 @@
 	/* Two panes from 1210px; below that one pane at a time, chosen by the toggle. */
 	@media (min-width: 1210px) {
 		.panes {
-			grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+			grid-template-columns: minmax(560px, 1fr) minmax(360px, 420px);
+		}
+
+		.panes[data-collapsed='true'] {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.panes[data-collapsed='true'] .preview {
+			display: none;
 		}
 
 		.preview {
@@ -290,6 +355,10 @@
 
 		.header-toggle {
 			display: none;
+		}
+
+		.header-collapse {
+			display: inline-flex;
 		}
 	}
 

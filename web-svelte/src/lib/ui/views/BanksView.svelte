@@ -137,7 +137,7 @@
 		<div class="alert warning" role="status">{t('banks.read_only_hint')}</div>
 	{/if}
 	<Tabs {tabs} bind:value={() => activeTab, (next) => (tab = next)} prefix="banks" label={t('banks.tabs_label')} />
-	{#if selected}<p class="muted selected-account">{t('banks.selected_account', { name: selected.alias })}</p>{/if}
+	{#if selected}<p class="muted selected-account" class:sr-only={activeTab === 'accounts'} role="status">{t('banks.selected_account', { name: selected.alias })}</p>{/if}
 	<!-- Panels stay mounted so the filters and the loaded movements survive a tab switch. -->
 	<div class="panel" role="tabpanel" id="banks-panel-accounts" aria-labelledby="banks-tab-accounts" hidden={activeTab !== 'accounts'}>
 		<BankAccountsCard {accounts} {selectedId} onselect={select} onchanged={loadAccounts} {sync} onsyncchanged={syncChanged} />
@@ -163,5 +163,17 @@
 	.selected-account {
 		margin: 0;
 		font-size: 13px;
+	}
+
+	/* On the accounts tab the selected account is marked on its card; the text stays for assistive technology only. */
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 </style>

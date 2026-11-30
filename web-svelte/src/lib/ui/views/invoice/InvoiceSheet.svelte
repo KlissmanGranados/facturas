@@ -200,8 +200,8 @@
 			</div>
 		{/if}
 		{#if withRate && invoice.exchangeRate > 0}
-			<div class="total-row paper-muted">
-				<span>{t('sheet.equivalent_in', { code: invoice.rateCurrencyCode })}</span>
+			<div class="total-row paper-muted" data-testid="sheet-reference">
+				<span>{t(invoice.amountsIn === 'base' ? 'totals.fixed_in' : 'totals.approx_in', { code: invoice.rateCurrencyCode })}</span>
 				<span class="num">{money(withheld ? amountDueInRateCurrency(invoice) : totalInRateCurrency(invoice), invoice.rateCurrencySymbol)}</span>
 			</div>
 		{/if}

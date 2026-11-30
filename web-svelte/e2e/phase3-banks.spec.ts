@@ -24,12 +24,14 @@ test.describe('banks desktop polish', () => {
 		await expect(page.getByText('Banesco operaciones principales').first()).toBeVisible();
 	});
 
-	test('the delete button is discreet at rest and stays disabled with the reason when there are movements', async ({ page }) => {
+	test('delete lives in the row menu and stays disabled with the reason when there are movements', async ({ page }) => {
 		const row = page.locator('.accounts-card tr').filter({ hasText: 'Mercantil USD' });
-		const remove = row.getByRole('button', { name: 'Eliminar' });
-		const background = await remove.evaluate((element) => getComputedStyle(element).backgroundColor);
-		expect(['rgba(0, 0, 0, 0)', 'transparent']).toContain(background);
-		const locked = page.locator('.accounts-card tr').filter({ hasText: 'Banesco operaciones principales' }).getByRole('button', { name: 'Eliminar' });
+		await expect(row.getByRole('button', { name: 'Eliminar' })).toHaveCount(0);
+		await row.getByRole('button', { name: 'Más acciones' }).click();
+		await expect(page.getByRole('menuitem', { name: 'Eliminar' })).toBeEnabled();
+		await page.keyboard.press('Escape');
+		await page.locator('.accounts-card tr').filter({ hasText: 'Banesco operaciones principales' }).getByRole('button', { name: 'Más acciones' }).click();
+		const locked = page.getByRole('menuitem', { name: 'Eliminar' });
 		await expect(locked).toBeDisabled();
 		await expect(locked).toHaveAttribute('title', 'No se puede eliminar: tiene 6 movimientos');
 	});

@@ -65,7 +65,10 @@ test.describe('editor action bar on mobile', () => {
 		await page.goto('/editor');
 		const select = (await page.locator('#editor-currency').boundingBox())!;
 		const card = (await page.locator('#editor-currency').locator('xpath=ancestor::section[1]').boundingBox())!;
-		expect(select.width).toBeGreaterThanOrEqual(card.width - 60);
+		// The currencies sit in the "Conversión" fieldset (its own padding takes a few more px). From a 560 px container
+		// they go side by side by design, so each one then takes about half the card instead of all of it.
+		if (card.width < 640) expect(select.width).toBeGreaterThanOrEqual(card.width - 80);
+		else expect(select.width).toBeGreaterThanOrEqual((card.width - 80) / 2 - 20);
 	});
 });
 

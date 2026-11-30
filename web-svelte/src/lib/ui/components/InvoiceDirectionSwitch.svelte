@@ -3,8 +3,8 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { listPath } from '../paths';
 
-	/** Segmented Receivables / Payables switch; each side is the route of its list. */
-	let { direction }: { direction: InvoiceDirection } = $props();
+	/** Segmented Receivables / Payables tabs under the page title; each tab is the route of its list and shows its count once known. */
+	let { direction, counts }: { direction: InvoiceDirection; counts?: Partial<Record<InvoiceDirection, number>> } = $props();
 
 	const sides: { value: InvoiceDirection; label: () => string }[] = [
 		{ value: 'issued', label: () => t('nav.receivables') },
@@ -12,11 +12,15 @@
 	];
 </script>
 
-<nav class="segmented" aria-label={t('nav.direction_label')}>
+<div class="segmented" role="tablist" aria-label={t('nav.direction_label')}>
 	{#each sides as side (side.value)}
-		<a href={listPath(side.value)} class:active={direction === side.value} aria-current={direction === side.value ? 'page' : undefined}>{side.label()}</a>
+		{@const count = counts?.[side.value]}
+		<a href={listPath(side.value)} role="tab" aria-selected={direction === side.value} class:active={direction === side.value}>
+			{side.label()}
+			{#if count !== undefined}<span class="count">{count}</span>{/if}
+		</a>
 	{/each}
-</nav>
+</div>
 
 <style>
 	.segmented {
@@ -34,12 +38,27 @@
 		align-items: center;
 		justify-content: center;
 		min-height: 34px;
-		padding: 0 18px;
+		padding: 0 16px;
 		border-radius: 999px;
 		color: var(--text-muted);
 		font-weight: 600;
 		text-decoration: none;
 		white-space: nowrap;
+	}
+
+	.count {
+		margin-left: 8px;
+		padding: 0 7px;
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text-muted);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	a.active .count {
+		background: var(--on-accent);
+		color: var(--accent-hover);
 	}
 
 	a:hover {

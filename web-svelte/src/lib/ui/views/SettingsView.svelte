@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { CURRENCY_CODE_MAX_LENGTH, LOCALES, money, PRESET_CURRENCIES, type ThemeMode } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
@@ -50,6 +51,73 @@
 		store.settingsDraft.currencyCode = code;
 		store.settingsDraft.currencySymbol = symbol;
 	}
+
+	/** Sections of the page, in order; the index links to them and the scrollspy marks the current one. */
+	const SECTIONS = $derived([
+		{ id: 'appearance', label: t('settings.appearance') },
+		{ id: 'issuer', label: t('settings.issuer') },
+		{ id: 'security', label: t('security.title') },
+		{ id: 'mail-senders', label: t('smtp.title') },
+		{ id: 'mail-templates', label: t('mail_templates.title') },
+		{ id: 'language', label: t('settings.language') },
+		{ id: 'currency', label: t('sheet.currency') }
+	]);
+	/** Ids of the sections that rendered something (some sections only exist for certain users). */
+	let present = $state<string[]>([]);
+	const entries = $derived(SECTIONS.filter((section) => present.includes(section.id)));
+	let active = $state('');
+	/** The section the person just jumped to; it wins over the scrollspy until they scroll by hand. */
+	let pinned = '';
+
+	onMount(() => {
+		const targets = () => SECTIONS.map((section) => document.getElementById(section.id)).filter((node): node is HTMLElement => node !== null);
+		const visible = new Set<string>();
+		const spy = new IntersectionObserver(
+			(changes) => {
+				for (const change of changes) {
+					if (change.isIntersecting) visible.add(change.target.id);
+					else visible.delete(change.target.id);
+				}
+				if (pinned) return;
+				const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+				const shown = SECTIONS.map((section) => section.id).filter((id) => visible.has(id));
+				const current = atBottom ? shown.at(-1) : shown[0];
+				if (current) active = current;
+			},
+			{ rootMargin: '-120px 0px -55% 0px' }
+		);
+		const sizes = new ResizeObserver(() => {
+			present = targets()
+				.filter((node) => node.offsetHeight > 0)
+				.map((node) => node.id);
+		});
+		for (const node of targets()) {
+			spy.observe(node);
+			sizes.observe(node);
+		}
+		const release = () => (pinned = '');
+		window.addEventListener('wheel', release, { passive: true });
+		window.addEventListener('touchmove', release, { passive: true });
+		window.addEventListener('keydown', release);
+		return () => {
+			spy.disconnect();
+			sizes.disconnect();
+			window.removeEventListener('wheel', release);
+			window.removeEventListener('touchmove', release);
+			window.removeEventListener('keydown', release);
+		};
+	});
+
+	function jump(event: MouseEvent, id: string) {
+		event.preventDefault();
+		const target = document.getElementById(id);
+		if (!target) return;
+		pinned = id;
+		active = id;
+		const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		target.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+	}
+
 	let barHeight = $state(0);
 	const showBar = $derived(store.canWrite && dirty);
 </script>
@@ -61,76 +129,85 @@
 		<section class="card read-only"><Icon name="readOnly" /> {t('settings.read_only', { name: store.account?.owner.displayName ?? '' })}</section>
 	{/if}
 
-	<section class="card">
-		<h2 class="section-title">{t('settings.appearance')}</h2>
-		<p class="muted">{t('settings.theme_hint')}</p>
-		<div class="choices">
-			{#each THEMES as [mode, icon, key] (mode)}
-				<button type="button" class="choice" aria-pressed={store.ownSettings.theme === mode} onclick={() => store.setTheme(mode)}><Icon name={icon} /> {t(key)}</button>
+	<div class="layout">
+		<nav class="index" aria-label={t('settings.sections')}>
+			{#each entries as entry (entry.id)}
+				<a href="#{entry.id}" class="index-link" aria-current={active === entry.id ? 'true' : undefined} onclick={(event) => jump(event, entry.id)}>{entry.label}</a>
 			{/each}
-		</div>
-	</section>
-
-	<fieldset class="stack" disabled={!store.canWrite}>
-		<section class="card">
-			<h2 class="section-title">{t('settings.issuer')}</h2>
-			<p class="muted">{t('settings.issuer_hint')}</p>
-			<div class="issuer stack">
-				<div class="grid-2">
-					<TextField label={t('field.name')} bind:value={draft.issuerName} placeholder={t('settings.issuer_name_hint')} />
-					<TextField label={t('settings.issuer_document')} bind:value={draft.issuerDocument} placeholder={DOCUMENT_HINT} />
-				</div>
-				<TextField label={t('field.address')} bind:value={draft.issuerAddress} multiline rows={3} placeholder={t('settings.issuer_address_hint')} />
-				<div class="grid-2">
-					<TextField label={t('field.phone')} bind:value={draft.issuerPhone} placeholder={PHONE_HINT} />
-					<TextField label={t('field.email')} bind:value={draft.issuerEmail} placeholder={t('settings.issuer_email_hint')} />
-				</div>
-			</div>
-		</section>
-	</fieldset>
-
-	<SecuritySection />
-
-	<MailSendersSection />
-
-	<MailTemplatesSection />
-
-	<fieldset class="stack" disabled={!store.canWrite}>
-		<section class="card">
-			<h2 class="section-title">{t('settings.language')}</h2>
-			<p class="muted">{t('settings.language_hint')}</p>
-			<select class="select locale" aria-label={t('settings.language')} bind:value={draft.locale}>
-				{#each LOCALES as option (option)}
-					<option value={option}>{localeName(option)}</option>
-				{/each}
-			</select>
-		</section>
-
-		<section class="card">
-			<h2 class="section-title">{t('sheet.currency')}</h2>
-			<p class="muted">{t('settings.currency_hint')}</p>
-			<p class="muted note"><Icon name="info" /> {t('settings.currency_note')}</p>
+		</nav>
+		<div class="content stack">
+		<section class="card" id="appearance">
+			<h2 class="section-title">{t('settings.appearance')}</h2>
+			<p class="muted">{t('settings.theme_hint')}</p>
 			<div class="choices">
-				{#each PRESET_CURRENCIES as [code, symbol] (code)}
-					<button
-						type="button"
-						class="choice"
-						title={currencyName(code)}
-						aria-pressed={draft.currencyCode === code && draft.currencySymbol === symbol}
-						onclick={() => pickCurrency(code, symbol)}>{symbol}&nbsp;&nbsp;{code}</button
-					>
+				{#each THEMES as [mode, icon, key] (mode)}
+					<button type="button" class="choice" aria-pressed={store.ownSettings.theme === mode} onclick={() => store.setTheme(mode)}><Icon name={icon} /> {t(key)}</button>
 				{/each}
 			</div>
-			<div class="currency">
-				<div class="short"><TextField label={t('settings.code')} bind:value={draft.currencyCode} placeholder={CODE_HINT} maxlength={CURRENCY_CODE_MAX_LENGTH} required /></div>
-				<div class="short"><TextField label={t('settings.symbol')} bind:value={draft.currencySymbol} placeholder={SYMBOL_HINT} required /></div>
-				<div class="field">
-					<span class="field-label">{t('editor.pane_preview')}</span>
-					<span class="preview">{money(PREVIEW_AMOUNT, draft.currencySymbol)}</span>
-				</div>
-			</div>
 		</section>
-	</fieldset>
+
+		<fieldset class="stack" disabled={!store.canWrite}>
+			<section class="card" id="issuer">
+				<h2 class="section-title">{t('settings.issuer')}</h2>
+				<p class="muted">{t('settings.issuer_hint')}</p>
+				<div class="issuer stack">
+					<div class="grid-2">
+						<TextField label={t('field.name')} bind:value={draft.issuerName} placeholder={t('settings.issuer_name_hint')} />
+						<TextField label={t('settings.issuer_document')} bind:value={draft.issuerDocument} placeholder={DOCUMENT_HINT} />
+					</div>
+					<TextField label={t('field.address')} bind:value={draft.issuerAddress} multiline rows={3} placeholder={t('settings.issuer_address_hint')} />
+					<div class="grid-2">
+						<TextField label={t('field.phone')} bind:value={draft.issuerPhone} placeholder={PHONE_HINT} />
+						<TextField label={t('field.email')} bind:value={draft.issuerEmail} placeholder={t('settings.issuer_email_hint')} />
+					</div>
+				</div>
+			</section>
+		</fieldset>
+
+		<div id="security" class="anchor"><SecuritySection /></div>
+
+		<div id="mail-senders" class="anchor"><MailSendersSection /></div>
+
+		<div id="mail-templates" class="anchor"><MailTemplatesSection /></div>
+
+		<fieldset class="stack" disabled={!store.canWrite}>
+			<section class="card" id="language">
+				<h2 class="section-title">{t('settings.language')}</h2>
+				<p class="muted">{t('settings.language_hint')}</p>
+				<select class="select locale" aria-label={t('settings.language')} bind:value={draft.locale}>
+					{#each LOCALES as option (option)}
+						<option value={option}>{localeName(option)}</option>
+					{/each}
+				</select>
+			</section>
+
+			<section class="card" id="currency">
+				<h2 class="section-title">{t('sheet.currency')}</h2>
+				<p class="muted">{t('settings.currency_hint')}</p>
+				<p class="muted note"><Icon name="info" /> {t('settings.currency_note')}</p>
+				<div class="choices">
+					{#each PRESET_CURRENCIES as [code, symbol] (code)}
+						<button
+							type="button"
+							class="choice"
+							title={currencyName(code)}
+							aria-pressed={draft.currencyCode === code && draft.currencySymbol === symbol}
+							onclick={() => pickCurrency(code, symbol)}>{symbol}&nbsp;&nbsp;{code}</button
+						>
+					{/each}
+				</div>
+				<div class="currency">
+					<div class="short"><TextField label={t('settings.code')} bind:value={draft.currencyCode} placeholder={CODE_HINT} maxlength={CURRENCY_CODE_MAX_LENGTH} required /></div>
+					<div class="short"><TextField label={t('settings.symbol')} bind:value={draft.currencySymbol} placeholder={SYMBOL_HINT} required /></div>
+					<div class="field">
+						<span class="field-label">{t('editor.pane_preview')}</span>
+						<span class="preview">{money(PREVIEW_AMOUNT, draft.currencySymbol)}</span>
+					</div>
+				</div>
+			</section>
+		</fieldset>
+		</div>
+	</div>
 </div>
 
 {#if showBar}
@@ -151,6 +228,110 @@
 
 	p {
 		margin: 0 0 var(--space-sm);
+	}
+
+	.layout {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-md);
+		min-width: 0;
+	}
+
+	.content {
+		min-width: 0;
+	}
+
+	.anchor:empty {
+		display: none;
+	}
+
+	/* Phones: a sticky, horizontally scrollable row of chips under the app header. */
+	.index {
+		position: sticky;
+		top: var(--nav-height);
+		z-index: 20;
+		display: flex;
+		gap: var(--space-sm);
+		overflow-x: auto;
+		padding: var(--space-sm) 0;
+		background: var(--bg);
+		scrollbar-width: none;
+	}
+
+	.index::-webkit-scrollbar {
+		display: none;
+	}
+
+	.index-link {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		padding: 0 14px;
+		border-radius: var(--radius-md);
+		border: 1px solid var(--border);
+		background: var(--surface-alt);
+		color: var(--text-muted);
+		text-decoration: none;
+		white-space: nowrap;
+	}
+
+	.index-link[aria-current='true'] {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+		color: var(--text);
+	}
+
+	.index-link:hover {
+		color: var(--text);
+	}
+
+	.anchor,
+	.content :global(section[id]) {
+		scroll-margin-top: calc(var(--nav-height) + 72px);
+	}
+
+	/* Desktop: the index becomes a sticky side list. */
+	@media (min-width: 900px) {
+		.layout {
+			display: grid;
+			grid-template-columns: 200px minmax(0, 1fr);
+			align-items: start;
+			gap: var(--space-lg);
+		}
+
+		.index {
+			top: calc(var(--nav-height) + var(--space-md));
+			flex-direction: column;
+			gap: 2px;
+			overflow: visible;
+			padding: 0;
+			background: transparent;
+		}
+
+		.index-link {
+			min-height: 36px;
+			border: 0;
+			border-left: 2px solid var(--border);
+			border-radius: 0;
+			background: transparent;
+		}
+
+		.index-link[aria-current='true'] {
+			border-left-color: var(--accent);
+			background: var(--accent-soft);
+		}
+
+		.anchor,
+		.content :global(section[id]) {
+			scroll-margin-top: calc(var(--nav-height) + var(--space-md));
+		}
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.index-link {
+			transition: background-color 0.15s;
+		}
 	}
 
 	fieldset {
@@ -194,6 +375,12 @@
 		border: 1.5px solid var(--accent);
 		background: var(--accent-soft);
 		color: var(--text);
+	}
+
+	@media (pointer: coarse), (max-width: 899px) {
+		.choice {
+			min-height: 44px;
+		}
 	}
 
 	.choice:disabled {

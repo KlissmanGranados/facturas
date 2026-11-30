@@ -8,6 +8,7 @@
 	import InvoiceStatusBadge from '#lib/ui/components/InvoiceStatusBadge.svelte';
 	import InvoiceStatusMenu from '#lib/ui/components/InvoiceStatusMenu.svelte';
 	import DataList, { type Column } from '#lib/ui/components/DataList.svelte';
+	import { sortByColumn, type SortState } from '#lib/ui/components/data-list';
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import Pagination from '#lib/ui/components/Pagination.svelte';
 	import ActionMenu from './ActionMenu.svelte';
@@ -21,7 +22,6 @@
 	const filtered = $derived(isFilterActive(store.invoiceFilter));
 	const results = $derived(store.invoiceResults);
 	const displayCode = $derived(store.settings.currencyCode);
-	const rows = $derived(results.slice(store.invoicePage * PAGE_SIZE, (store.invoicePage + 1) * PAGE_SIZE));
 	const sum = $derived.by(() => {
 		const totals = store.displayTotals(results);
 		const others = store.othersText(totals);
@@ -34,19 +34,24 @@
 	}
 
 	const columns: Column<Invoice>[] = $derived([
-		{ id: 'date', label: t('col.date'), cell: dateCell, cardSlot: 'meta' },
+		{ id: 'date', label: t('col.date'), sortValue: (invoice) => invoice.date, cell: dateCell, cardSlot: 'meta' },
 		{ id: 'number', label: t('col.number'), cell: numberCell, cardSlot: 'title' },
 		{
 			id: 'client',
 			label: received ? t('counterparty.supplier') : t('col.client'),
+			sortValue: (invoice) => store.clientLabel(invoice.clientId, direction),
 			cell: clientCell,
 			cardCell: clientCardCell,
 			cardSlot: 'subtitle',
 			primary: true
 		},
 		{ id: 'status', label: t('col.status'), cell: statusCell, cardSlot: 'badge' },
-		{ id: 'total', label: t('col.total'), align: 'end', cell: totalCell, cardSlot: 'amount' }
+		{ id: 'total', label: t('col.total'), align: 'end', sortValue: (invoice) => total(invoice), cell: totalCell, cardSlot: 'amount' }
 	]);
+	let sort = $state<SortState>(null);
+	/** Every result in the chosen order: the page is cut from it, so sorting spans all the pages. */
+	const ordered = $derived(sortByColumn(results, sort, columns));
+	const rows = $derived(ordered.slice(store.invoicePage * PAGE_SIZE, (store.invoicePage + 1) * PAGE_SIZE));
 </script>
 
 {#snippet dateCell(invoice: Invoice)}<span class="muted nowrap">{displayDate(invoice.date)}</span>{/snippet}
@@ -155,7 +160,7 @@
 			/>
 		{/if}
 	{:else}
-		<DataList {rows} key={(invoice) => invoice.id ?? 0} {columns} {actions} selection={store.invoiceSelection} {bulkActions} />
+		<DataList {rows} presorted bind:sort onsort={() => (store.invoicePage = 0)} key={(invoice) => invoice.id ?? 0} {columns} {actions} selection={store.invoiceSelection} {bulkActions} caption={t(received ? 'payables.table_caption' : 'invoices.table_caption')} />
 		{#if results.length > PAGE_SIZE}
 			<Pagination bind:page={store.invoicePage} pageSize={PAGE_SIZE} total={results.length} />
 		{/if}

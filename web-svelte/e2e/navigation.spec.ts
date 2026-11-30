@@ -45,7 +45,7 @@ test('the desktop header drops the draft tab and the create button inside the ed
 	const header = page.locator('header.nav-desktop');
 	await expect(header.getByRole('link', { name: 'Configuración' })).toBeVisible();
 	await expect(header.getByRole('link', { name: 'Borrador' })).toHaveCount(0);
-	await expect(header.getByRole('button', { name: /Nueva nota de cobro/ })).toHaveCount(0);
+	await expect(header.getByRole('button', { name: 'Nueva' })).toHaveCount(0);
 });
 
 test('an open draft keeps a tab in the desktop header outside the editor', async ({ page, viewport }) => {
@@ -63,7 +63,7 @@ test('an open draft keeps a tab in the desktop header outside the editor', async
 	await expect(page).toHaveURL(/\/invoices/);
 	const tab = header.getByRole('link', { name: /Nota de cobro F-000001/ });
 	await expect(tab).toBeVisible();
-	const create = await header.getByRole('button', { name: /Nueva nota de cobro/ }).boundingBox();
+	const create = await header.getByRole('button', { name: 'Nueva' }).boundingBox();
 	const last = await header.getByRole('link', { name: 'Configuración' }).boundingBox();
 	const tabBox = await tab.boundingBox();
 	expect(last!.x + last!.width).toBeLessThanOrEqual(create!.x + 1);

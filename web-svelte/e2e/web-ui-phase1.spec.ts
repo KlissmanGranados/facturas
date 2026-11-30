@@ -146,7 +146,7 @@ test.describe('S4 desktop navigation', () => {
 				const items = nav.locator(':scope > a, :scope > div > button, :scope > button');
 				const count = await items.count();
 				expect(count).toBeGreaterThanOrEqual(withDraft ? 7 : 6);
-				const create = await box(header.getByRole('button', { name: 'Nueva nota de cobro' }));
+				const create = await box(header.getByRole('button', { name: 'Nueva', exact: true }));
 				expect(create.x + create.width).toBeLessThanOrEqual(width);
 				for (let index = 0; index < count; index++) {
 					const item = items.nth(index);

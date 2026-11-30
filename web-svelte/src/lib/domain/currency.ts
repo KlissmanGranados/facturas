@@ -34,3 +34,8 @@ export function rateSourceFromDisplay(display: string): ExchangeRateSource | nul
 export function parseRateSource(value: string | null | undefined): ExchangeRateSource | null {
 	return value === 'bcv' || value === 'frankfurter' || value === 'binance_p2p' ? value : null;
 }
+
+/** Select label of a currency; the symbol is dropped when it equals the code (`USDT — Tether (USDT)`). */
+export function currencyOptionLabel(symbol: string, code: string, name: string): string {
+	return symbol === code ? `${code} — ${name}` : `${symbol} ${code} — ${name}`;
+}

@@ -110,7 +110,7 @@
 	h3 {
 		font-size: var(--font-xs);
 		text-transform: uppercase;
-		color: var(--text-faint);
+		color: var(--text-muted);
 		padding: 8px 8px 2px;
 	}
 

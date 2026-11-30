@@ -23,9 +23,8 @@
 </script>
 
 <div class="page">
-	<InvoiceDirectionSwitch {direction} />
 	<PageHeader
-		title={received ? t('nav.received_invoices') : t('nav.invoices')}
+		title={t('nav.invoices')}
 		subtitle={received ? t('received.subtitle') : t('invoices.subtitle')}
 	>
 		{#snippet actions()}
@@ -37,6 +36,8 @@
 			<a class="btn" href={paths.exports}>{t('invoices.view_exports')}</a>
 		{/snippet}
 	</PageHeader>
+
+	<InvoiceDirectionSwitch {direction} counts={store.dataLoaded ? { issued: store.invoices.length, received: store.receivedInvoices.length } : undefined} />
 
 	<InvoiceFilters {direction} />
 	<InvoiceTable {direction} />

@@ -96,3 +96,17 @@ export function hidesCreateAction(pathname: string): boolean {
 export function showsDraftTab(pathname: string, hasDraft: boolean): boolean {
 	return hasDraft && !startsWithPath(pathname, paths.editor);
 }
+
+export type CreateOption = 'receivable' | 'payable';
+
+const CREATE_OPTIONS: CreateOption[] = ['receivable', 'payable'];
+
+/** A stored last-used create option, or null when it is missing or unknown. */
+export function parseCreateOption(value: string | null): CreateOption | null {
+	return CREATE_OPTIONS.find((option) => option === value) ?? null;
+}
+
+/** The phone "New" sheet options with the last used one first (receivable by default). */
+export function createOptionsOrdered(last: CreateOption | null): CreateOption[] {
+	return last === 'payable' ? ['payable', 'receivable'] : [...CREATE_OPTIONS];
+}

@@ -151,7 +151,7 @@
 	.email-note {
 		margin: 0 0 var(--space-sm, 8px);
 		font-size: 13px;
-		color: var(--text-faint);
+		color: var(--text-muted);
 	}
 
 	.email-error {
@@ -219,7 +219,7 @@
 	.caption {
 		font-size: 11.5px;
 		font-weight: 700;
-		color: var(--text-faint);
+		color: var(--text-muted);
 	}
 
 </style>

@@ -6,9 +6,11 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
-	import { bottomNavItem, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from '../nav';
+	import { bottomNavItem, createOptionsOrdered, parseCreateOption, type CreateOption, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from '../nav';
 	import { editorPath, listPath, paths } from '../paths';
 	import BottomNav from './BottomNav.svelte';
+	import BottomSheet from './BottomSheet.svelte';
+	import Menu from './Menu.svelte';
 	import MoreSheet from './MoreSheet.svelte';
 	import NavGroup, { type GroupItem } from './NavGroup.svelte';
 
@@ -74,9 +76,35 @@
 		if (accountOpen && event.key === 'Escape') accountOpen = false;
 	}
 
+	const LAST_CREATE_KEY = 'facturas.lastCreate';
+	let createOpen = $state(false);
+	let lastCreate = $state<CreateOption | null>(null);
+	const createOptions = $derived(createOptionsOrdered(lastCreate));
+
+	function readLastCreate(): CreateOption | null {
+		try {
+			return parseCreateOption(localStorage.getItem(LAST_CREATE_KEY));
+		} catch {
+			return null;
+		}
+	}
+
+	// The phone "New" button opens the two-option sheet instead of creating directly.
 	function create() {
 		moreOpen = false;
-		store.newInvoice();
+		lastCreate = readLastCreate();
+		createOpen = true;
+	}
+
+	function pickCreate(option: CreateOption) {
+		createOpen = false;
+		lastCreate = option;
+		try {
+			localStorage.setItem(LAST_CREATE_KEY, option);
+		} catch {
+			// Remembering the choice is a convenience only.
+		}
+		store.newInvoice(option === 'payable' ? 'received' : 'issued');
 	}
 </script>
 
@@ -153,7 +181,14 @@
 		</nav>
 		<div class="spacer"></div>
 		{#if store.canWrite}
-			{#if !createHidden}<button type="button" class="btn btn-primary create" aria-label={t('action.create_invoice')} title={t('action.create_invoice_tip')} onclick={() => store.newInvoice()}><Icon name="add" /> <span class="create-label">{t('action.create_invoice')}</span></button>{/if}
+			{#if !createHidden}
+				<Menu label={t('nav.new')} buttonClass="btn btn-primary create">
+					{#snippet trigger()}<Icon name="add" /> <span class="create-label">{t('nav.new')}</span>{/snippet}
+					<button type="button" role="menuitem" onclick={() => store.newInvoice('issued')}>{t('nav.create_receivable')}</button>
+					<button type="button" role="menuitem" onclick={() => store.newInvoice('received')}>{t('nav.create_payable')}</button>
+					<button type="button" role="menuitem" onclick={() => store.openClientForm(null)}>{t('nav.create_client')}</button>
+				</Menu>
+			{/if}
 		{:else if store.account}
 			<span class="badge warning" title={t('account.read_only_by', { name: store.account.owner.displayName })}><Icon name="readOnly" /></span>
 		{/if}
@@ -191,6 +226,18 @@
 	<BottomNav item={navItem} {invoicesHref} canWrite={store.canWrite} {moreOpen} onnew={create} onmore={() => (moreOpen = !moreOpen)} />
 </div>
 
+{#if createOpen}
+	<BottomSheet title={t('nav.create_title')} onclose={() => (createOpen = false)}>
+		<div class="create-options" role="menu">
+			{#each createOptions as option (option)}
+				<button type="button" role="menuitem" class="create-option" onclick={() => pickCreate(option)}>
+					<Icon name="add" /> {option === 'payable' ? t('nav.create_payable') : t('nav.create_receivable')}
+				</button>
+			{/each}
+		</div>
+	</BottomSheet>
+{/if}
+
 {#if moreOpen}
 	<MoreSheet {groups} {pathname} {draft} onclose={() => (moreOpen = false)}>
 		{#snippet account()}
@@ -200,6 +247,33 @@
 {/if}
 
 <style>
+	.create-options {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.create-option {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 48px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: 8px;
+		background: transparent;
+		color: var(--text);
+		font: inherit;
+		font-weight: 600;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.create-option:hover,
+	.create-option:first-child {
+		background: var(--surface-alt);
+	}
+
 	.nav {
 		position: sticky;
 		top: 0;
@@ -365,10 +439,6 @@
 			text-overflow: ellipsis;
 		}
 
-		/* Icon-only "create": its name stays in aria-label and title, and every nav item keeps its room. */
-		.create-label {
-			display: none;
-		}
 	}
 
 	/* Narrowest desktop widths: a little tighter still, so the draft tab and a wider font keep fitting. */
@@ -377,8 +447,12 @@
 			gap: 2px;
 		}
 
+		nav {
+			font-size: 14px;
+		}
+
 		.tab {
-			padding: 8px 6px;
+			padding: 8px 5px;
 		}
 
 		.draft-tab {
@@ -390,13 +464,20 @@
 		}
 	}
 
+	/* The create button keeps only its icon (accessible name stays "Nueva") where the label would crowd the tabs. */
+	@media (min-width: 900px) and (max-width: 1099px) {
+		.create-label {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+	}
+
 	/* The draft tab adds a ninth item: compact the header a little longer so it stays on one row. */
 	@media (min-width: 1210px) and (max-width: 1399px) {
-		/* "Nueva nota de cobro" is long: below 1400px the create button is icon-only (name in aria-label and title). */
-		.create-label {
-			display: none;
-		}
-
 		.has-draft .app-name,
 		.has-draft .trigger-name {
 			display: none;

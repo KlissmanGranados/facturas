@@ -21,7 +21,9 @@
 		netBalance,
 		summarizeDirection,
 		barHeightCss,
-		compactAmount
+		compactAmount,
+		recentNotes,
+		type RecentFilter
 	} from './parts/dashboard';
 
 	const CHART_MONTHS = 6;
@@ -43,15 +45,17 @@
 	const payableSeries = $derived(monthlyTotals(store.receivedInvoices, months, code));
 	const chartMax = $derived(Math.max(0, ...receivableSeries, ...payableSeries));
 	const caption = $derived(t(amountsCaptionKey([...store.invoices, ...store.receivedInvoices], code), { code }));
-	const recent = $derived(
-		[...store.invoices, ...store.receivedInvoices]
-			.sort((a, b) => b.date.localeCompare(a.date) || (b.id ?? 0) - (a.id ?? 0))
-			.slice(0, RECENT_COUNT)
-	);
+	let recentFilter = $state<RecentFilter>('all');
+	const recent = $derived(recentNotes(store.invoices, store.receivedInvoices, recentFilter, RECENT_COUNT));
+	const recentFilters: { id: RecentFilter; label: string }[] = $derived([
+		{ id: 'all', label: t('dashboard.filter_all') },
+		{ id: 'issued', label: t('dashboard.filter_issued') },
+		{ id: 'received', label: t('dashboard.filter_received') }
+	]);
+	const seeAllPath = $derived(recentFilter === 'received' ? paths.payables : paths.invoices);
 
 	const recentColumns: Column<Invoice>[] = $derived([
 		{ id: 'date', label: t('col.date'), cell: dateCell, cardSlot: 'meta' },
-		{ id: 'direction', label: t('col.direction'), cell: directionCell, cardSlot: 'badge' },
 		{ id: 'number', label: t('col.number'), cell: numberCell, primary: true, cardSlot: 'title' },
 		{ id: 'client', label: `${t('col.client')} / ${t('counterparty.supplier')}`, cell: clientCell, cardSlot: 'subtitle' },
 		{ id: 'total', label: t('col.total'), cell: totalCell, align: 'end', cardSlot: 'amount' }
@@ -69,8 +73,8 @@
 </script>
 
 {#snippet dateCell(invoice: Invoice)}<span class="muted">{displayDate(invoice.date)}</span>{/snippet}
-{#snippet directionCell(invoice: Invoice)}<span class="badge {invoice.direction === 'received' ? 'warning' : 'accent'}">{directionLabel(invoice.direction)}</span>{/snippet}
 {#snippet numberCell(invoice: Invoice)}
+	<span class="dir {invoice.direction}" role="img" aria-label={directionLabel(invoice.direction)} title={directionLabel(invoice.direction)}></span>
 	<button type="button" class="btn-link strong" title={t('action.view_detail')} onclick={() => invoice.id !== null && store.openDetail(invoice.id)}>{invoice.invoiceNumber}</button>
 {/snippet}
 {#snippet clientCell(invoice: Invoice)}<span class="client" title={clientOf(invoice)}>{clientOf(invoice)}</span>{/snippet}
@@ -168,8 +172,12 @@
 			<div class="row">
 				<h2 class="section-title">{t('dashboard.recent_both')}</h2>
 				<span class="spacer"></span>
-				<button type="button" class="btn-link" onclick={() => goto(paths.invoices)}>{t('dashboard.see_all')}</button>
-				<button type="button" class="btn-link" onclick={() => goto(paths.payables)}>{t('dashboard.see_all_payables')}</button>
+				<button type="button" class="btn-link" data-testid="recent-see-all" onclick={() => goto(seeAllPath)}>{t('dashboard.see_all_notes')}</button>
+			</div>
+			<div class="filters" role="group" aria-label={t('dashboard.filter_label')}>
+				{#each recentFilters as option (option.id)}
+					<button type="button" class="filter" aria-pressed={recentFilter === option.id} onclick={() => (recentFilter = option.id)}>{option.label}</button>
+				{/each}
 			</div>
 			{#if loading}
 				<Skeleton rows={4} height="2.4em" />
@@ -336,6 +344,56 @@
 		font-weight: 600;
 	}
 
+	.filters {
+		display: inline-flex;
+		align-self: flex-start;
+		margin: var(--space-sm) 0;
+		gap: 2px;
+		padding: 2px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface-alt);
+	}
+
+	.filter {
+		min-height: 28px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--font-sm);
+		cursor: pointer;
+	}
+
+	.filter[aria-pressed='true'] {
+		background: var(--accent-soft);
+		color: var(--text);
+		font-weight: 600;
+	}
+
+	@media (pointer: coarse) {
+		.filter {
+			min-height: 44px;
+		}
+	}
+
+	/* Direction marker next to the number: accent for collections, warning for payments. */
+	.dir {
+		display: inline-block;
+		width: 8px;
+		height: 8px;
+		margin-right: 6px;
+		border-radius: 50%;
+		background: var(--accent);
+		vertical-align: middle;
+	}
+
+	.dir.received {
+		background: var(--warning);
+	}
+
 	.client {
 		display: block;
 		overflow: hidden;
@@ -350,8 +408,8 @@
 		white-space: nowrap;
 	}
 
-	.recent :global(.table th:nth-child(4)),
-	.recent :global(.table td:nth-child(4)) {
+	.recent :global(.table th:nth-child(3)),
+	.recent :global(.table td:nth-child(3)) {
 		width: 100%;
 		max-width: 0;
 	}

@@ -31,7 +31,9 @@ import {
 	prefixedWithholdingName,
 	baseTaxName,
 	withholdingLabel,
-	validOrEmpty
+	validOrEmpty,
+	liveTotalText,
+	lineAmounts
 } from './rules';
 
 const invoice = (overrides: Partial<Invoice> = {}): Invoice => ({ ...newInvoice(), ...overrides });
@@ -471,5 +473,44 @@ describe('taxUnitFormula', () => {
 	it('labels the row with the computed subtrahend in bolivares', () => {
 		const tt = (key: string, params?: Record<string, string | number>) => `${key}|${params?.subtrahend}`;
 		expect(withholdingLabel(base, tt, { currencyCode: 'VES', currencySymbol: 'Bs', rateCurrencyCode: 'USD', exchangeRate: 40 })).toBe('totals.withholding_subtrahend|Bs 107,50');
+	});
+});
+
+describe('liveTotalText', () => {
+	const priced = (overrides: Partial<Invoice> = {}) =>
+		invoice({
+			currencyCode: 'VES',
+			currencySymbol: 'Bs',
+			rateCurrencyCode: 'USDT',
+			rateCurrencySymbol: 'USDT',
+			exchangeRate: 100,
+			taxes: [],
+			withholdings: [],
+			items: [{ ...newInvoiceItem(), description: 'x', quantity: 2, unitPrice: 500 }],
+			...overrides
+		});
+
+	it('shows only the note total outside base mode', () => {
+		expect(liveTotalText(priced({ amountsIn: 'invoice' }), 'Total')).toBe('Total Bs 1.000,00');
+	});
+
+	it('adds the base-currency total in base mode', () => {
+		expect(liveTotalText(priced({ amountsIn: 'base' }), 'Total')).toBe('Total Bs 1.000,00 · USDT 10,00');
+	});
+
+	it('shows only the total in base mode while there is no usable rate', () => {
+		expect(liveTotalText(priced({ amountsIn: 'base', exchangeRate: 0 }), 'Total')).toBe('Total Bs 1.000,00');
+	});
+});
+
+describe('lineAmounts', () => {
+	const item = { ...newInvoiceItem(), quantity: 2, unitPrice: 500, baseUnitPrice: 10 };
+
+	it('keeps the note-currency display: the amount alone in the editing symbol', () => {
+		expect(lineAmounts(item, { noteBase: false, symbol: 'Bs', noteSymbol: 'Bs', exchangeRate: 100 })).toEqual({ primary: 'Bs 1.000,00', secondary: null });
+	});
+
+	it('shows the base amount first and the converted note amount below it', () => {
+		expect(lineAmounts(item, { noteBase: true, symbol: 'USDT', noteSymbol: 'Bs', exchangeRate: 100 })).toEqual({ primary: 'USDT 20,00', secondary: '≈ Bs 2.000,00' });
 	});
 });

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import DateField from '#lib/ui/components/DateField.svelte';
-	import { RATE_AGE_TICK_MS, displayLocalTimestamp, formatRateAge, needsExchangeRate, rateSourceFromDisplay, switchAmountsIn, baseCurrencyConflict, type AmountsIn } from '#lib/domain';
+	import { RATE_AGE_TICK_MS, displayLocalTimestamp, formatRateAge, needsExchangeRate, rate as formatRate, rateDiffersFromSuggestion, rateExampleLine, rateSourceFromDisplay, switchAmountsIn, baseCurrencyConflict, type AmountsIn } from '#lib/domain';
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import { currencyName } from '#lib/ui/labels';
@@ -55,6 +56,60 @@
 		const wanted = suggestionShown(invoice.exchangeRate, suggestion) ? rateSourceFromDisplay(suggestion.source) : null;
 		if (invoice.exchangeRateSource !== wanted) invoice.exchangeRateSource = wanted;
 	});
+
+	let infoOpen = $state(false);
+	let refreshing = $state(false);
+	const lookupBusy = $derived(current?.state === 'loading' || refreshing);
+	const differs = $derived(suggestion !== null && rateDiffersFromSuggestion(invoice.exchangeRate, suggestion.rate));
+	const example = $derived(
+		invoice.amountsIn === 'base' && invoice.exchangeRate > 0 ? rateExampleLine(invoice.rateCurrencyCode, invoice.currencySymbol, invoice.exchangeRate) : null
+	);
+
+	/** Sets the suggested rate back into the field (the stored source follows through the effect above). */
+	function useSuggested() {
+		if (suggestion) invoice.exchangeRate = suggestion.rate;
+	}
+
+	/**
+	 * Asks again for the suggested rate of the current pair. The field follows the new
+	 * suggestion only while it is empty or still holds the previous one; a hand-typed
+	 * value stays and the "use suggested" chip offers the new rate.
+	 */
+	async function refreshRate() {
+		const target = editor;
+		if (lookupBusy || !needsExchangeRate(target.invoice)) return;
+		const final = target.invoice.currencyCode;
+		const base = target.invoice.rateCurrencyCode;
+		const previous = suggestion?.rate ?? null;
+		const mine = ++request;
+		refreshing = true;
+		const wasLoading = current === null || current.state === 'failed';
+		if (wasLoading) lookup = { editor: target, value: { state: 'loading' } };
+		try {
+			const result = await store.exchangeRateService.suggest(base, final);
+			if (store.editor !== target || request !== mine) return;
+			if (!result.available) {
+				if (wasLoading) lookup = { editor: target, value: { state: 'failed' } };
+				return;
+			}
+			const typed = target.invoice.exchangeRate;
+			if (typed === 0 || typed === previous) target.invoice.exchangeRate = exchangeRateFor(final, base, result.rate);
+			lookup = {
+				editor: target,
+				value: {
+					state: 'done',
+					rate: result.rate,
+					source: result.source,
+					fetchedAt: result.fetchedAt,
+					ageSeconds: result.ageSeconds ?? null,
+					stale: result.stale === true,
+					receivedAt: performance.now()
+				}
+			};
+		} finally {
+			refreshing = false;
+		}
+	}
 
 	/**
 	 * Switches the sequence of a new collection note and shows that sequence's next
@@ -183,6 +238,7 @@
 			testid="editor-amounts-in"
 			required
 			stacked
+			grouped
 			amountsIn={invoice.amountsIn}
 			{options}
 			currencyCode={invoice.currencyCode}
@@ -204,24 +260,40 @@
 				<AmountInput id="editor-rate" class="input rate-input num" max={MAX_RATE} step="0.0001" bind:value={invoice.exchangeRate} />
 				<strong>{invoice.currencyCode}</strong>
 			</div>
-			{#if suggestion && suggestionShown(invoice.exchangeRate, suggestion)}
-				<p class="hint muted">{t('editor.rate_source', { source: suggestion.source, time: displayLocalTimestamp(suggestion.fetchedAt) })}</p>
-				{#if age}
-					<p class="hint" class:warning={suggestion.stale} class:muted={!suggestion.stale}>
-						{t(age.key, age.params)}{#if suggestion.stale}. {t('editor.rate_age_stale')}{/if}
-					</p>
-				{:else if suggestion.stale}
-					<p class="hint warning">{t('editor.rate_age_stale')}</p>
+			<div class="meta">
+				{#if suggestion}
+					<span class="source" data-testid="editor-rate-source">
+						{suggestion.source}{#if age}{' · ' + t(age.key, age.params)}{/if}
+					</span>
+					{#if suggestion.stale}<span class="badge warning" data-testid="editor-rate-stale">{t('editor.rate_age_stale')}</span>{/if}
+					<button type="button" class="btn-icon info" aria-expanded={infoOpen} aria-controls="editor-rate-info" aria-label={t('editor.rate_info')} title={t('editor.rate_info')} data-testid="editor-rate-info-toggle" onclick={() => (infoOpen = !infoOpen)}>
+						<Icon name="info" />
+					</button>
+				{:else if current?.state === 'loading'}
+					<span class="muted hint">{t('editor.rate_loading')}</span>
+				{:else if invoice.exchangeRate > 0}
+					<span class="muted hint">{t('editor.rate_hint', { code: invoice.rateCurrencyCode })}</span>
+				{:else if current?.state === 'failed'}
+					<span class="danger hint">{t('editor.rate_manual')}</span>
+				{:else}
+					<span class="danger hint">{t('editor.rate_missing')}</span>
 				{/if}
-				<p class="hint muted">{t('editor.rate_disclaimer')}</p>
-			{:else if current?.state === 'loading'}
-				<p class="hint muted">{t('editor.rate_loading')}</p>
-			{:else if invoice.exchangeRate > 0}
-				<p class="hint muted">{t('editor.rate_hint', { code: invoice.rateCurrencyCode })}</p>
-			{:else if current?.state === 'failed'}
-				<p class="hint danger">{t('editor.rate_manual')}</p>
-			{:else}
-				<p class="hint danger">{t('editor.rate_missing')}</p>
+				<button type="button" class="btn-icon refresh" class:spinning={lookupBusy} disabled={lookupBusy} aria-label={t('editor.rate_refresh')} title={t('editor.rate_refresh')} data-testid="editor-rate-refresh" onclick={() => void refreshRate()}>
+					<Icon name="reset" />
+				</button>
+			</div>
+			{#if suggestion && infoOpen}
+				<p id="editor-rate-info" class="hint muted" data-testid="editor-rate-info">
+					{t('editor.rate_source', { source: suggestion.source, time: displayLocalTimestamp(suggestion.fetchedAt) })}. {t('editor.rate_disclaimer')}
+				</p>
+			{/if}
+			{#if suggestion && differs}
+				<button type="button" class="use-suggested" data-testid="editor-rate-use-suggested" onclick={useSuggested}>
+					{t('editor.rate_use_suggested', { rate: formatRate(suggestion.rate) })}
+				</button>
+			{/if}
+			{#if example}
+				<p class="hint muted" data-testid="editor-rate-example">{t('editor.rate_example', { example })}</p>
 			{/if}
 		</div>
 	{/if}
@@ -250,6 +322,54 @@
 		max-width: 100%;
 		flex: 1 1 120px;
 		min-width: 0;
+	}
+
+	.meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-xs, 6px);
+		margin-top: 4px;
+	}
+
+	.source {
+		font-size: 12.5px;
+		color: var(--text-muted);
+	}
+
+	.meta .refresh {
+		margin-left: auto;
+	}
+
+	.spinning :global(svg) {
+		animation: rate-spin 0.9s linear infinite;
+	}
+
+	@keyframes rate-spin {
+		to {
+			transform: rotate(-360deg);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.spinning :global(svg) {
+			animation: none;
+		}
+	}
+
+	.use-suggested {
+		align-self: flex-start;
+		min-height: 44px;
+		padding: 4px 14px;
+		margin-top: 4px;
+		border: 1px solid var(--accent);
+		border-radius: 999px;
+		background: var(--accent-soft);
+		color: var(--accent-hover);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
 	}
 
 	.hint {

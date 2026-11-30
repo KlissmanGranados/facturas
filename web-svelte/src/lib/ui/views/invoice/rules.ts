@@ -5,6 +5,11 @@ import {
 	hasSubtrahend,
 	rate as formatRate,
 	money,
+	convertedUnitPrice,
+	itemSubtotal,
+	needsExchangeRate,
+	total,
+	totalInRateCurrency,
 	subtrahendConverted,
 	type RateContext,
 	newInvoice,
@@ -413,4 +418,21 @@ export function saveBlockedReason(invoice: Invoice, saving: boolean): SaveBlocke
 export function saveBlockedReasonShown(reason: SaveBlockedReason | null, touched: boolean, attempted: boolean): boolean {
 	if (reason === null) return false;
 	return reason === 'editor.save_blocked_saving' || touched || attempted;
+}
+
+/** The one-line note total for the phone save bar: the note total, plus the base-currency total of a base note. `invoice` is the priced draft. */
+export function liveTotalText(invoice: Invoice, label: string): string {
+	const note = `${label} ${money(total(invoice), invoice.currencySymbol)}`;
+	if (invoice.amountsIn !== 'base' || !needsExchangeRate(invoice) || !(invoice.exchangeRate > 0)) return note;
+	return `${note} · ${money(totalInRateCurrency(invoice), invoice.rateCurrencySymbol)}`;
+}
+
+/** The amount shown at the end of an item line: in a base note the base amount first and the converted note amount below it. */
+export function lineAmounts(
+	item: InvoiceItem,
+	options: { noteBase: boolean; symbol: string; noteSymbol: string; exchangeRate: number }
+): { primary: string; secondary: string | null } {
+	if (!options.noteBase) return { primary: money(itemSubtotal(item), options.symbol), secondary: null };
+	const converted = itemSubtotal({ ...item, unitPrice: convertedUnitPrice(item.baseUnitPrice ?? 0, options.exchangeRate) });
+	return { primary: money(itemSubtotal({ ...item, unitPrice: item.baseUnitPrice ?? 0 }), options.symbol), secondary: `≈ ${money(converted, options.noteSymbol)}` };
 }

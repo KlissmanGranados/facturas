@@ -1,13 +1,13 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { tick } from 'svelte';
-	import { convertedUnitPrice, itemSubtotal, money, newInvoiceItem, pricedInvoice } from '#lib/domain';
+	import { convertedUnitPrice, money, newInvoiceItem, pricedInvoice } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import type { EditorState } from '#lib/ui/editor.svelte';
 	import AmountInput from './AmountInput.svelte';
 	import TotalsPanel from './TotalsPanel.svelte';
-	import { editorDocument, nextLine } from './rules';
+	import { editorDocument, lineAmounts, nextLine } from './rules';
 
 	const MAX_QUANTITY = 1_000_000_000;
 	const MAX_PRICE = 1_000_000_000_000;
@@ -69,6 +69,7 @@
 			<span></span>
 		</div>
 		{#each editor.items as item, i (i)}
+			{@const amounts = lineAmounts(item, { noteBase, symbol, noteSymbol, exchangeRate: editor.invoice.exchangeRate })}
 			<div class="line">
 				<input
 					class="input"
@@ -120,7 +121,8 @@
 				</label>
 				<div class="cell total">
 					<span class="cell-label">{t('col.amount')}</span>
-					<strong class="num">{noteBase ? money(itemSubtotal({ ...item, unitPrice: converted(item) }), noteSymbol) : money(itemSubtotal(item), symbol)}</strong>
+					<strong class="num" data-testid="editor-line-amount">{amounts.primary}</strong>
+					{#if amounts.secondary}<span class="converted muted num" data-testid="editor-line-approx">{amounts.secondary}</span>{/if}
 				</div>
 				<button
 					type="button"
@@ -171,7 +173,7 @@
 	.head {
 		font-size: 11.5px;
 		font-weight: 700;
-		color: var(--text-faint);
+		color: var(--text-muted);
 		padding-bottom: 6px;
 		border-bottom: 1px solid var(--border);
 	}
@@ -212,23 +214,23 @@
 		cursor: pointer;
 	}
 
-	@media (max-width: 639px) {
+	/* Stacked lines: description on its own row, then quantity / price / amount / remove. Also serves the form pane at tablet widths. */
+	@media (max-width: 1209px) {
 		.head {
 			display: none;
 		}
 
 		.line {
-			grid-template-columns: 1fr 1fr 1fr;
+			grid-template-columns: 72px minmax(0, 1fr) auto 44px;
 			gap: 8px;
 			padding: 12px;
 			border: 1px solid var(--border);
 			border-radius: var(--radius-md);
-			position: relative;
+			align-items: end;
 		}
 
 		.line > .input {
 			grid-column: 1 / -1;
-			padding-right: 48px;
 		}
 
 		.cell {
@@ -242,20 +244,24 @@
 			display: block;
 			font-size: 11.5px;
 			font-weight: 700;
-			color: var(--text-faint);
+			color: var(--text-muted);
 		}
 
 		.total {
-			align-self: stretch;
 			justify-content: flex-end;
 			text-align: right;
 			overflow-wrap: anywhere;
+			min-height: 40px;
+		}
+
+		.total .converted {
+			margin-top: 0;
 		}
 
 		.remove {
-			position: absolute;
-			top: 6px;
-			right: 6px;
+			width: 44px;
+			min-height: 44px;
+			justify-content: center;
 		}
 	}
 

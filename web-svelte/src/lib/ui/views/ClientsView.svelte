@@ -8,6 +8,7 @@
 	import { documentType } from '../labels';
 	import { paths } from '../paths';
 	import DataList, { type Column } from '../components/DataList.svelte';
+	import { sortByColumn, type SortState } from '../components/data-list';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import Pagination from '../components/Pagination.svelte';
@@ -23,12 +24,16 @@
 	const filtered = $derived(store.clientQuery !== '' || store.clientDocFilter !== '');
 
 	const columns: Column<Client>[] = $derived([
-		{ id: 'name', label: t('col.client'), cell: name, cardCell: nameOnly, primary: true, cardSlot: 'title' },
-		{ id: 'document', label: t('col.document'), cell: docNumber, cardSlot: 'subtitle' },
+		{ id: 'name', label: t('col.client'), sortValue: (client) => client.name, cell: name, cardCell: nameOnly, primary: true, cardSlot: 'title' },
+		{ id: 'document', label: t('col.document'), sortValue: (client) => `${client.documentType} ${client.documentNumber}`, cell: docNumber, cardSlot: 'subtitle' },
 		{ id: 'phone', label: t('field.phone'), cell: phone, hideOnMobile: true },
 		{ id: 'city', label: t('field.city'), cell: city, hideOnMobile: true },
-		{ id: 'invoices', label: t('nav.invoices'), cell: invoiceCount, cardCell: invoiceCountLabel, align: 'end', cardSlot: 'meta' }
+		{ id: 'invoices', label: t('nav.invoices'), sortValue: invoicesOf, cell: invoiceCount, cardCell: invoiceCountLabel, align: 'end', cardSlot: 'meta' }
 	]);
+
+	let sort = $state<SortState>(null);
+	/** Every client of the filter in the chosen order: the page is cut from it, so sorting spans all the pages. */
+	const ordered = $derived(sortByColumn(visible, sort, columns));
 
 	function invoicesOf(client: Client): number {
 		return store.invoiceCounts.get(client.id ?? 0) ?? 0;
@@ -71,51 +76,29 @@
 {#snippet invoiceCountLabel(client: Client)}{t('nav.invoices')}: {invoicesOf(client)}{/snippet}
 {#snippet rowActions(client: Client)}
 	{@const invoices = invoicesOf(client)}
-	{#if phoneCards.current}
-		<div class="row labelled">
-			{#if store.canWrite}
-				<button type="button" class="btn" onclick={() => store.openClientForm(client)}><Icon name="edit" /> {t('clients.edit')}</button>
-			{/if}
-			<ActionMenu label={t('action.more')}>
-				{#snippet trigger()}<strong><Icon name="more" /></strong>{/snippet}
-				<button type="button" role="menuitem" data-testid="client-recurring" onclick={() => store.openRecurring(client)}><Icon name="calendar" /> {t('recurring.open')}</button>
-				<button type="button" role="menuitem" onclick={() => seeInvoices(client)}><Icon name="document" /> {t('clients.see_invoices')}</button>
-				{#if store.canWrite}
-					<hr />
-					<button
-						type="button"
-						role="menuitem"
-						class="danger"
-						disabled={invoices > 0}
-						title={invoices > 0 ? t('clients.delete_blocked') : ''}
-						onclick={() => client.id !== null && store.askDeleteClient(client.id, client.name)}
-					>
-						<Icon name="delete" /> {t('confirm.delete_client_title')}
-					</button>
-				{/if}
-			</ActionMenu>
-		</div>
-	{:else}
-	<div class="row actions">
+	<div class="row labelled">
 		{#if store.canWrite}
-			<button type="button" class="btn btn-icon" title={t('clients.edit')} aria-label={t('clients.edit')} onclick={() => store.openClientForm(client)}><Icon name="edit" /></button>
+			<button type="button" class="btn" aria-label={t('clients.edit')} onclick={() => store.openClientForm(client)}><Icon name="edit" /> {phoneCards.current ? t('clients.edit') : t('action.edit')}</button>
 		{/if}
-		<button type="button" class="btn btn-icon" title={t('recurring.open')} aria-label={t('recurring.open')} data-testid="client-recurring" onclick={() => store.openRecurring(client)}><Icon name="calendar" /></button>
-		<button type="button" class="btn btn-icon" title={t('clients.see_invoices')} aria-label={t('clients.see_invoices')} onclick={() => seeInvoices(client)}><Icon name="document" /></button>
-		{#if store.canWrite}
-			{@const blocked = invoices > 0}
-			<span title={blocked ? t('clients.delete_blocked') : t('confirm.delete_client_title')}>
+		<ActionMenu label={t('action.more')}>
+			{#snippet trigger()}<strong><Icon name="more" /></strong>{/snippet}
+			<button type="button" role="menuitem" data-testid="client-recurring" onclick={() => store.openRecurring(client)}><Icon name="calendar" /> {t('recurring.open')}</button>
+			<button type="button" role="menuitem" onclick={() => seeInvoices(client)}><Icon name="document" /> {t('clients.see_invoices')}</button>
+			{#if store.canWrite}
+				<hr />
 				<button
 					type="button"
-					class="btn btn-icon danger"
-					aria-label={t('confirm.delete_client_title')}
-					disabled={blocked}
-					onclick={() => client.id !== null && store.askDeleteClient(client.id, client.name)}><Icon name="delete" /></button
+					role="menuitem"
+					class="danger"
+					disabled={invoices > 0}
+					title={invoices > 0 ? t('clients.delete_blocked') : ''}
+					onclick={() => client.id !== null && store.askDeleteClient(client.id, client.name)}
 				>
-			</span>
-		{/if}
+					<Icon name="delete" /> {t('confirm.delete_client_title')}
+				</button>
+			{/if}
+		</ActionMenu>
 	</div>
-	{/if}
 {/snippet}
 
 <div class="page">
@@ -165,7 +148,7 @@
 				<EmptyState icon="noResults" title={t('empty.no_results')} message={t('clients.empty_filtered')} />
 			{/if}
 		{:else}
-			<DataList rows={visible.slice(range.start, range.end)} key={(client) => client.id ?? 0} {columns} actions={rowActions} />
+			<DataList rows={ordered.slice(range.start, range.end)} presorted bind:sort onsort={() => (store.clientPage = 0)} key={(client) => client.id ?? 0} {columns} actions={rowActions} caption={t('clients.table_caption')} />
 			{#if visible.length > PAGE_SIZE}
 				<Pagination bind:page={store.clientPage} pageSize={PAGE_SIZE} total={visible.length} />
 			{/if}
@@ -196,7 +179,7 @@
 	}
 
 	.email {
-		font-size: 12px;
+		font-size: var(--font-sm);
 	}
 
 	.nowrap {
@@ -208,8 +191,4 @@
 		justify-content: flex-start;
 	}
 
-	.actions {
-		gap: 4px;
-		flex-wrap: nowrap;
-	}
 </style>

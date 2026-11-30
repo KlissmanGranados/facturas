@@ -146,7 +146,7 @@
 	.caption {
 		font-size: 11.5px;
 		font-weight: 700;
-		color: var(--text-faint);
+		color: var(--text-muted);
 	}
 
 	.totals {

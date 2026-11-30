@@ -6,7 +6,6 @@
 		money,
 		needsExchangeRate,
 		percent,
-		rate,
 		subtotal,
 		taxAmount,
 		taxesTotal,
@@ -57,8 +56,8 @@
 		</div>
 	{/if}
 	{#if needsExchangeRate(invoice) && invoice.exchangeRate > 0}
-		<div class="line muted">
-			<span class="small">{t('totals.approx_in', { code: invoice.rateCurrencyCode, from: invoice.currencyCode, rate: rate(invoice.exchangeRate) })}</span>
+		<div class="line muted" data-testid="totals-reference">
+			<span class="small">{t(invoice.amountsIn === 'base' ? 'totals.fixed_in' : 'totals.approx_in', { code: invoice.rateCurrencyCode })}</span>
 			<span class="num">{money(withheld ? amountDueInRateCurrency(invoice) : totalInRateCurrency(invoice), invoice.rateCurrencySymbol)}</span>
 		</div>
 	{/if}

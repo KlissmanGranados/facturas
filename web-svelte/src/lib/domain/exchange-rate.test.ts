@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRateAge } from './exchange-rate';
+import { formatRateAge, rateDiffersFromSuggestion, rateExampleLine } from './exchange-rate';
 
 describe('formatRateAge', () => {
 	it.each([
@@ -20,5 +20,20 @@ describe('formatRateAge', () => {
 	it('treats negative or invalid ages as just now', () => {
 		expect(formatRateAge(-5).key).toBe('editor.rate_age_now');
 		expect(formatRateAge(Number.NaN).key).toBe('editor.rate_age_now');
+	});
+});
+
+describe('rateDiffersFromSuggestion', () => {
+	it('is true only with a suggestion and a different rate', () => {
+		expect(rateDiffersFromSuggestion(1000, 1077.75)).toBe(true);
+		expect(rateDiffersFromSuggestion(0, 1077.75)).toBe(true);
+		expect(rateDiffersFromSuggestion(1077.75, 1077.75)).toBe(false);
+		expect(rateDiffersFromSuggestion(1000, null)).toBe(false);
+	});
+});
+
+describe('rateExampleLine', () => {
+	it('converts one hundred base units into the note currency', () => {
+		expect(rateExampleLine('USDT', 'Bs', 1077.75)).toBe('100 USDT → Bs 107.775,00');
 	});
 });

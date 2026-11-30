@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { newInvoice, type Invoice } from '#lib/domain';
-import { amountsCaptionKey, barHeightCss, compactAmount, inMonth, lastMonths, monthKey, monthlyTotals, monthPrefix, netBalance, summarizeDirection } from './dashboard';
+import { amountsCaptionKey, recentNotes, barHeightCss, compactAmount, inMonth, lastMonths, monthKey, monthlyTotals, monthPrefix, netBalance, summarizeDirection } from './dashboard';
 
 const invoice = (date: string, price: number, fields: Partial<Invoice> = {}): Invoice => ({
 	...newInvoice(),
@@ -105,5 +105,13 @@ describe('dashboard with withholdings', () => {
 		expect(compactAmount(12, 'en')).toBe('12');
 		expect(compactAmount(1234, 'en')).toBe('1.2K');
 		expect(compactAmount(0, 'en')).toBe('0');
+	});
+
+	it('lists the latest notes newest first, optionally of one direction', () => {
+		const issued = [invoice('2026-11-02', 1, { id: 1 }), invoice('2026-11-05', 1, { id: 2 })];
+		const received = [invoice('2026-11-03', 1, { id: 3, direction: 'received' }), invoice('2026-11-05', 1, { id: 4, direction: 'received' })];
+		expect(recentNotes(issued, received, 'all', 3).map((i) => i.id)).toEqual([4, 2, 3]);
+		expect(recentNotes(issued, received, 'issued', 6).map((i) => i.id)).toEqual([2, 1]);
+		expect(recentNotes(issued, received, 'received', 1).map((i) => i.id)).toEqual([4]);
 	});
 });

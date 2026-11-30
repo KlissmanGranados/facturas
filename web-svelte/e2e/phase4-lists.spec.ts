@@ -98,14 +98,16 @@ test.describe('tables and client icons on larger screens', () => {
 		await expect(page.locator('tbody tr').first()).toBeVisible();
 	});
 
-	test('client icon buttons have an accessible name and title', async ({ page }) => {
+	test('client row buttons have an accessible name and the icon-only one a title', async ({ page }) => {
 		await page.goto('/clients');
 		const row = page.locator('tbody tr').first();
-		for (const name of ['Editar cliente', 'Ver sus notas']) {
-			const button = row.getByRole('button', { name });
-			await expect(button).toBeVisible();
-			await expect(button).toHaveAttribute('title', /\S/);
-		}
+		// The labelled edit button names itself; the icon-only "more" button carries its name as a tooltip.
+		await expect(row.getByRole('button', { name: 'Editar cliente' })).toBeVisible();
+		const more = row.getByRole('button', { name: 'Más acciones' });
+		await expect(more).toBeVisible();
+		await expect(more).toHaveAttribute('title', /\S/);
+		await more.click();
+		for (const name of ['Facturación automática', 'Ver sus notas']) await expect(page.getByRole('menuitem', { name })).toBeVisible();
 	});
 });
 

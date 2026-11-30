@@ -13,7 +13,7 @@
 	--border: rgb(50 55 64);
 	--text: rgb(232 234 238);
 	--text-muted: rgb(160 167 179);
-	--text-faint: rgb(115 123 136);
+	--text-faint: rgb(140 148 162);
 	--accent: rgb(28 116 214);
 	--accent-hover: rgb(96 165 245);
 	--accent-soft: rgb(64 145 240 / 15%);
@@ -38,7 +38,7 @@
 	--border: rgb(222 226 233);
 	--text: rgb(26 31 46);
 	--text-muted: rgb(92 100 118);
-	--text-faint: rgb(136 145 162);
+	--text-faint: rgb(105 114 132);
 	--accent: rgb(0 112 224);
 	--accent-hover: rgb(0 94 190);
 	--accent-soft: rgb(0 112 224 / 9%);
@@ -69,10 +69,10 @@
 	--radius-lg: 10px;
 	--nav-height: 56px;
 	--bottom-nav-height: 56px;
-	/* Type scale; --font-md is the 14px base. */
-	--font-xs: 11px;
-	--font-sm: 12px;
-	--font-md: 14px;
+	/* Type scale; --font-md is the 15px base (14px on phones, see below). Nothing informational goes under 12px. */
+	--font-xs: 12px;
+	--font-sm: 13px;
+	--font-md: 15px;
 	--font-lg: 16px;
 	--font-xl: 20px;
 	--font-2xl: 24px;
@@ -88,6 +88,14 @@
 	--bp-lg: 1210px;
 	--content-max-width: 1180px;
 	--font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+/* Phones keep the compact scale: cards and the bottom navigation are sized for it. */
+@media (max-width: 639px) {
+	:root {
+		--font-sm: 12px;
+		--font-md: 14px;
+	}
 }
 
 *,
@@ -131,6 +139,11 @@ h3 {
 
 .faint {
 	color: var(--text-faint);
+}
+
+/* Every amount keeps its digits aligned, whichever class the view gave it. */
+:where(.amount, .amounts, .total-row, .totals, .subtotals, .converted, .cell.total) {
+	font-variant-numeric: tabular-nums;
 }
 
 .num {
@@ -371,12 +384,17 @@ label.radio {
 	text-align: left;
 	font-size: 12px;
 	font-weight: 600;
-	text-transform: uppercase;
 	letter-spacing: 0.02em;
-	color: var(--text-faint);
+	color: var(--text-muted);
 	padding: 8px 10px;
 	border-bottom: 1px solid var(--border);
 	white-space: nowrap;
+}
+
+.table th.num,
+.table td.num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
 }
 
 .table td {
@@ -519,10 +537,10 @@ label.radio {
 }
 
 .menu-caption {
-	font-size: 11px;
+	font-size: var(--font-xs);
 	font-weight: 600;
 	text-transform: uppercase;
-	color: var(--text-faint);
+	color: var(--text-muted);
 	padding: 6px 10px 2px;
 }
 

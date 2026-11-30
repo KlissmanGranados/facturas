@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mockApi } from './fixtures/session';
 
 test.beforeEach(async ({ page }) => {
@@ -7,16 +7,26 @@ test.beforeEach(async ({ page }) => {
 	await expect(page.getByText('Banesco operaciones principales').first()).toBeVisible();
 });
 
+/** Opens the row menu. Menus close on any scroll, and a table wider than the viewport scrolls sideways to reach the button, so scroll first and wait a frame. */
+async function openRowMenu(page: Page, row: Locator): Promise<void> {
+	const more = row.getByRole('button', { name: 'Más acciones' });
+	await more.scrollIntoViewIfNeeded();
+	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+	await more.click();
+}
+
 test('an account with movements has a disabled delete button that states the reason', async ({ page }) => {
 	const row = page.locator('tr, li').filter({ hasText: 'Banesco operaciones principales' });
-	const remove = row.getByRole('button', { name: 'Eliminar' });
+	await openRowMenu(page, row);
+	const remove = page.getByRole('menuitem', { name: 'Eliminar' });
 	await expect(remove).toBeDisabled();
 	await expect(remove).toHaveAttribute('title', 'No se puede eliminar: tiene 6 movimientos');
 });
 
 test('an account without movements can still be deleted', async ({ page }) => {
 	const row = page.locator('tr, li').filter({ hasText: 'Mercantil USD' });
-	const remove = row.getByRole('button', { name: 'Eliminar' });
+	await openRowMenu(page, row);
+	const remove = page.getByRole('menuitem', { name: 'Eliminar' });
 	await expect(remove).toBeEnabled();
 	const deleted = page.waitForRequest((request) => request.method() === 'DELETE' && request.url().endsWith('/bank-accounts/2'));
 	await remove.click();

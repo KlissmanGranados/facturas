@@ -1,3 +1,5 @@
+import { money } from './format';
+
 /** An automatic exchange-rate suggestion, or the reason there is none. */
 export type RateSuggestion =
 	| { available: true; rate: number; source: string; sourceUrl: string; fetchedAt: string; ageSeconds?: number; stale?: boolean }
@@ -18,4 +20,16 @@ export function formatRateAge(seconds: number): { key: string; params: { n: numb
 	if (age < HOUR) return { key: 'editor.rate_age_minutes', params: { n: Math.floor(age / MINUTE) } };
 	if (age < DAY) return { key: 'editor.rate_age_hours', params: { n: Math.floor(age / HOUR) } };
 	return { key: 'editor.rate_age_days', params: { n: Math.floor(age / DAY) } };
+}
+
+/** Whether the typed rate departs from the suggested one (false without a suggestion). */
+export function rateDiffersFromSuggestion(rate: number, suggested: number | null | undefined): boolean {
+	return suggested != null && rate !== suggested;
+}
+
+const EXAMPLE_QUANTITY = 100;
+
+/** `100 USDT → Bs 107.775,00`: what 100 units of the base currency come to at the given rate. */
+export function rateExampleLine(baseCode: string, finalSymbol: string, rate: number): string {
+	return `${EXAMPLE_QUANTITY} ${baseCode} → ${money(EXAMPLE_QUANTITY * rate, finalSymbol)}`;
 }

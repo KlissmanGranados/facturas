@@ -136,6 +136,6 @@ export async function mockSignedOut(page: Page): Promise<void> {
 
 /** Opens the automatic invoicing dialog of the first client: phone cards keep it inside the "Más acciones" menu. */
 export async function openFirstClientRecurring(page: Page): Promise<void> {
-	if ((page.viewportSize()?.width ?? 0) < 640) await page.getByRole('button', { name: 'Más acciones' }).first().click();
+	await page.getByRole('button', { name: 'Más acciones' }).first().click();
 	await page.getByTestId('client-recurring').first().click();
 }

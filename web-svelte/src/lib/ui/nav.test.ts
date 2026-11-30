@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bottomNavItem, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from './nav';
+import { bottomNavItem, createOptionsOrdered, parseCreateOption, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from './nav';
 import { paths } from './paths';
 
 const hrefs = (isAdmin: boolean) => moreGroups(isAdmin).flatMap((g) => g.links.map((l) => l.href));
@@ -96,5 +96,20 @@ describe('showsDraftTab', () => {
 	it('hides the tab when there is no draft', () => {
 		expect(showsDraftTab(paths.home, false)).toBe(false);
 		expect(showsDraftTab(paths.editor, false)).toBe(false);
+	});
+});
+
+describe('create options', () => {
+	it('lists the receivable first by default and the last used one first otherwise', () => {
+		expect(createOptionsOrdered(null)).toEqual(['receivable', 'payable']);
+		expect(createOptionsOrdered('receivable')).toEqual(['receivable', 'payable']);
+		expect(createOptionsOrdered('payable')).toEqual(['payable', 'receivable']);
+	});
+
+	it('ignores a stored value that is not an option', () => {
+		expect(parseCreateOption('payable')).toBe('payable');
+		expect(parseCreateOption('receivable')).toBe('receivable');
+		expect(parseCreateOption('nope')).toBeNull();
+		expect(parseCreateOption(null)).toBeNull();
 	});
 });

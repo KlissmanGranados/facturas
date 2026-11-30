@@ -8,6 +8,7 @@
 	import { BANK_SYNC_INDICATOR_TONE, bankSyncIndicatorLabel } from '../../labels';
 	import DataList, { type Column } from '../../components/DataList.svelte';
 	import EmptyState from '../../components/EmptyState.svelte';
+	import ActionMenu from '../invoice/ActionMenu.svelte';
 	import BankAccountFormModal from './BankAccountFormModal.svelte';
 	import BankSyncConfigModal from './BankSyncConfigModal.svelte';
 
@@ -66,7 +67,11 @@
 	}
 </script>
 
-{#snippet aliasCell(item: BankAccount)}<strong class:selected-alias={item.id === selectedId} aria-current={item.id === selectedId ? 'true' : undefined}>{item.alias}</strong>{/snippet}
+{#snippet aliasCell(item: BankAccount)}
+	<strong class="alias" class:selected-alias={item.id === selectedId} aria-current={item.id === selectedId ? 'true' : undefined}>
+		{#if item.id === selectedId}<span class="check" data-testid="selected-check"><Icon name="ok" /></span>{/if}{item.alias}
+	</strong>
+{/snippet}
 {#snippet bankCell(item: BankAccount)}{item.bankName ?? item.bankCode} <span class="muted">({item.bankCode})</span>{/snippet}
 {#snippet maskCell(item: BankAccount)}<span class="muted">{maskedAccountNumber(item.accountMask) || icons.emptyCell}</span>{/snippet}
 {#snippet currencyCell(item: BankAccount)}{item.currencyCode}{/snippet}
@@ -100,13 +105,15 @@
 						{/if}
 						{#if store.canWrite}
 							<button type="button" class="btn" onclick={() => (editing = { ...item })}><Icon name="edit" /> {t('action.edit')}</button>
-							<button
-								type="button"
-								class="btn btn-icon danger"
-								aria-label={t('action.delete')}
-								disabled={locked}
-								title={locked ? t('banks.account_delete_blocked', { count: item.movementCount }) : undefined}
-								onclick={() => askDelete(item)}><Icon name="delete" /></button>
+							<ActionMenu label={t('action.more')} title={item.alias}>
+								<button
+									type="button"
+									role="menuitem"
+									class="danger"
+									disabled={locked}
+									title={locked ? t('banks.account_delete_blocked', { count: item.movementCount }) : undefined}
+									onclick={() => askDelete(item)}><Icon name="delete" /> {t('action.delete')}</button>
+							</ActionMenu>
 						{/if}
 					</div>
 				{/if}
@@ -137,6 +144,23 @@
 		color: var(--accent-hover);
 	}
 
+	.alias {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.check {
+		display: inline-flex;
+		color: var(--accent);
+	}
+
+	/* The selected phone card carries the mark itself: accent border and tint. */
+	.accounts-card :global(li:has([aria-current='true'])) {
+		border-color: var(--accent);
+		box-shadow: inset 0 0 0 1px var(--accent);
+	}
+
 	.actions {
 		flex-wrap: nowrap;
 	}
@@ -160,12 +184,7 @@
 		box-shadow: inset 3px 0 0 var(--accent);
 	}
 
-	.accounts-card :global(.btn-icon.danger:focus-visible:not(:disabled)) {
-		color: var(--danger);
-		background: var(--danger-soft);
-	}
-
-	.accounts-card :global(.btn-icon.danger:disabled) {
+	.accounts-card :global([role='menuitem'].danger:disabled) {
 		opacity: 0.45;
 		cursor: not-allowed;
 	}

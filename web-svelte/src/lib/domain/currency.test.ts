@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PRESET_CURRENCIES, isValidCurrencyCode, rateSourceFromDisplay } from './currency';
+import { PRESET_CURRENCIES, currencyOptionLabel, isValidCurrencyCode, rateSourceFromDisplay } from './currency';
 
 describe('isValidCurrencyCode', () => {
 	it.each(['USD', 'USDT', 'ves', ' usdt '])('accepts %s', (code) => expect(isValidCurrencyCode(code)).toBe(true));
@@ -22,4 +22,15 @@ describe('rateSourceFromDisplay', () => {
 	])('maps %s', (display, code) => expect(rateSourceFromDisplay(display)).toBe(code));
 
 	it('returns null for an unknown source', () => expect(rateSourceFromDisplay('Other')).toBeNull());
+});
+
+describe('currencyOptionLabel', () => {
+	it('does not repeat a symbol that equals the code', () => {
+		expect(currencyOptionLabel('USDT', 'USDT', 'Tether (USDT)')).toBe('USDT — Tether (USDT)');
+	});
+
+	it('keeps the symbol when it differs from the code', () => {
+		expect(currencyOptionLabel('$', 'USD', 'Dólar')).toBe('$ USD — Dólar');
+		expect(currencyOptionLabel('Bs', 'VES', 'Bolívar')).toBe('Bs VES — Bolívar');
+	});
 });

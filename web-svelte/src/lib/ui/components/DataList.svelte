@@ -1,6 +1,6 @@
 <script module lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { CardSlot } from './data-list';
+	import type { CardSlot, SortValue } from './data-list';
 
 	export interface Column<R> {
 		id: string;
@@ -10,6 +10,8 @@
 		/** Card title on phones (the first column when none is marked). */
 		primary?: boolean;
 		hideOnMobile?: boolean;
+		/** Makes the column sortable on the desktop table: the value rows are compared by (sorting covers the rows given to the list). */
+		sortValue?: (row: R) => SortValue;
 		/** Opts the list into the compact phone card: where this column goes in it. */
 		cardSlot?: CardSlot;
 		/** Replaces `cell` inside the compact phone card. */
@@ -21,7 +23,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { t } from '#lib/i18n/index.svelte';
 	import type { Selection } from '../selection.svelte';
-	import { cardLayout, rowTap } from './data-list';
+	import { cardLayout, nextSort, rowTap, sortByColumn, type SortState } from './data-list';
 
 	interface Props {
 		rows: T[];
@@ -36,9 +38,17 @@
 		onRowClick?: (row: T) => void;
 		/** Shown instead of the list when there are no rows. */
 		empty?: Snippet;
+		/** Accessible name of the desktop table, read out but not shown. */
+		caption?: string;
+		/** Active sort; bind it to sort the whole result set before paginating (see `presorted`). */
+		sort?: SortState;
+		/** The caller already ordered `rows` by `sort` (over every page), so the list keeps their order. */
+		presorted?: boolean;
+		/** Called after a header click changed the sort (e.g. to go back to the first page). */
+		onsort?: (state: SortState) => void;
 	}
 
-	let { rows, key, columns, actions, selection, bulkActions, onRowClick, empty }: Props = $props();
+	let { rows, key, columns, actions, selection, bulkActions, onRowClick, empty, caption, sort = $bindable(null), presorted = false, onsort }: Props = $props();
 
 	// Matches the 640px phone breakpoint (--bp-sm) of theme.css.
 	const phone = new MediaQuery('max-width: 639px');
@@ -46,6 +56,20 @@
 	const detailColumns = $derived(columns.filter((column) => column !== titleColumn && !column.hideOnMobile));
 
 	const layout = $derived(cardLayout(columns));
+
+	/** Rows in table order; without a sort (or when its column is gone) the order given is kept. */
+	const tableRows = $derived(presorted ? rows : sortByColumn(rows, sort, columns));
+
+	function sortBy(column: Column<T>) {
+		sort = nextSort(sort, column.id);
+		onsort?.(sort);
+	}
+
+	function ariaSort(column: Column<T>): 'ascending' | 'descending' | 'none' | undefined {
+		if (!column.sortValue) return undefined;
+		if (sort?.id !== column.id) return 'none';
+		return sort.direction === 'asc' ? 'ascending' : 'descending';
+	}
 
 	function rowId(row: T): number {
 		return key(row) as number;
@@ -152,6 +176,7 @@
 {:else}
 	<div class="table-wrap">
 		<table class="table">
+			{#if caption}<caption class="sr-caption">{caption}</caption>{/if}
 			<thead>
 				<tr>
 					{#if selection}
@@ -169,13 +194,25 @@
 						</th>
 					{/if}
 					{#each columns as column (column.id)}
-						<th class:end={column.align === 'end'}>{column.label}</th>
+						<th class:end={column.align === 'end'} aria-sort={ariaSort(column)}>
+							{#if column.sortValue}
+								<button type="button" class="sort-btn" class:end={column.align === 'end'} data-testid="sort-{column.id}" onclick={() => sortBy(column)}>
+									{column.label}
+									<svg class="sort-icon" class:active={sort?.id === column.id} viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false">
+										<path d="M6 1.5 9 5H3z" class:on={sort?.id === column.id && sort.direction === 'asc'} />
+										<path d="M6 10.5 3 7h6z" class:on={sort?.id === column.id && sort.direction === 'desc'} />
+									</svg>
+								</button>
+							{:else}
+								{column.label}
+							{/if}
+						</th>
 					{/each}
 					{#if actions}<th></th>{/if}
 				</tr>
 			</thead>
 			<tbody>
-				{#each rows as row (key(row))}
+				{#each tableRows as row (key(row))}
 					<tr class:clickable={onRowClick} onclick={(event) => clicked(event, row)}>
 						{#if selection}
 							<td class="check-col">
@@ -207,6 +244,69 @@
 <style>
 	.end {
 		text-align: right;
+	}
+
+	.sr-caption {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.sort-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 2px 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		letter-spacing: inherit;
+		cursor: pointer;
+	}
+
+	.sort-btn.end {
+		flex-direction: row-reverse;
+	}
+
+	@media (pointer: coarse) {
+		.sort-btn {
+			min-height: 44px;
+		}
+	}
+
+	.sort-btn:hover {
+		color: var(--text);
+	}
+
+	.sort-icon path {
+		fill: currentcolor;
+		opacity: 0.35;
+	}
+
+	.sort-icon path.on {
+		opacity: 1;
+	}
+
+	/* Wide desktop: the header row stays under the sticky app header (56px + its 1px border) while the page scrolls.
+	   Narrower widths keep the horizontally scrollable wrapper, since the table may be wider than the viewport. */
+	@media (min-width: 1200px) {
+		.table-wrap {
+			/* `clip` (not `auto`) so the wrapper is not the scroll container the sticky header would stick to. */
+			overflow-x: clip;
+		}
+
+		.table thead th {
+			position: sticky;
+			top: calc(var(--nav-height) + 1px);
+			z-index: 2;
+			background: var(--surface);
+		}
 	}
 
 	.amount {
@@ -300,8 +400,8 @@
 
 	.label {
 		flex: none;
-		font-size: 12px;
-		color: var(--text-faint);
+		font-size: var(--font-sm);
+		color: var(--text-muted);
 	}
 
 	.value {
@@ -349,7 +449,7 @@
 	.meta {
 		flex: 0 1 auto;
 		min-width: 0;
-		font-size: 13px;
+		font-size: var(--font-sm);
 		color: var(--text-muted);
 	}
 

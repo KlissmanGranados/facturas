@@ -87,3 +87,12 @@ export function barHeightCss(value: number, max: number): string {
 export function compactAmount(value: number, locale: string): string {
 	return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 }
+
+/** Which notes the dashboard's recent list shows. */
+export type RecentFilter = 'all' | 'issued' | 'received';
+
+/** The latest `count` notes, newest first (ties by id), optionally of one direction. */
+export function recentNotes(issued: Invoice[], received: Invoice[], filter: RecentFilter, count: number): Invoice[] {
+	const source = filter === 'issued' ? issued : filter === 'received' ? received : [...issued, ...received];
+	return [...source].sort((a, b) => b.date.localeCompare(a.date) || (b.id ?? 0) - (a.id ?? 0)).slice(0, count);
+}

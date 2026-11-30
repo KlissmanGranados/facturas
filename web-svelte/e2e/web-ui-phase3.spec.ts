@@ -94,7 +94,9 @@ test.describe('S17 client actions', () => {
 		for (let index = 0; index < count; index++) {
 			const button = buttons.nth(index);
 			expect(await button.getAttribute('aria-label')).toBeTruthy();
-			expect(await button.evaluate((node) => (node.getAttribute('title') ?? node.parentElement?.getAttribute('title') ?? ''))).toBeTruthy();
+			// A button with visible text names itself; only the icon-only ones need a tooltip.
+			const labelled = ((await button.textContent()) ?? '').trim() !== '';
+			if (!labelled) expect(await button.evaluate((node) => (node.getAttribute('title') ?? node.parentElement?.getAttribute('title') ?? ''))).toBeTruthy();
 		}
 	});
 });
