@@ -166,6 +166,13 @@ impl InvoiceMailService {
                 Failure::new(ErrorCode::InvoiceBillingEmailMissing)
                     .with(ErrorParam::Name, &document.view.client_name)
             })?;
+        // Nothing to send fails before anything is claimed or recorded.
+        if !self
+            .has_something_to_send(account_id, invoice_id, &document)
+            .await?
+        {
+            return Err(ErrorCode::InvoiceEmailNothingToSend.into());
+        }
         // Built before claiming: an oversized or unreadable set fails fast
         // and leaves the invoice untouched.
         let message = self
@@ -294,6 +301,25 @@ impl InvoiceMailService {
         self.templates.find_default(account_id).await
     }
 
+    /// The PDF (when the note includes it) or at least one attachment marked
+    /// to be emailed.
+    async fn has_something_to_send(
+        &self,
+        account_id: i64,
+        invoice_id: i64,
+        document: &InvoiceDocument,
+    ) -> DomainResult<bool> {
+        if document.view.invoice.attach_pdf {
+            return Ok(true);
+        }
+        Ok(self
+            .attachments
+            .list_stored(account_id, invoice_id)
+            .await?
+            .iter()
+            .any(|stored| stored.attachment.send_by_email))
+    }
+
     async fn compose(
         &self,
         account_id: i64,
@@ -311,7 +337,12 @@ impl InvoiceMailService {
             .into_iter()
             .filter(|stored| stored.attachment.send_by_email)
             .collect();
-        let pdf_bytes = u64::try_from(rendered.bytes.len()).map_err(Failure::internal)?;
+        let attach_pdf = document.view.invoice.attach_pdf;
+        let pdf_bytes = if attach_pdf {
+            u64::try_from(rendered.bytes.len()).map_err(Failure::internal)?
+        } else {
+            0
+        };
         let total = flagged.iter().fold(pdf_bytes, |sum, stored| {
             sum.saturating_add(u64::try_from(stored.attachment.size_bytes).unwrap_or_default())
         });
@@ -320,11 +351,14 @@ impl InvoiceMailService {
                 .with(ErrorParam::Actual, megabytes(total))
                 .with(ErrorParam::Max, megabytes(MAX_EMAIL_ATTACHMENT_BYTES)));
         }
-        let mut attachments = vec![EmailAttachment {
-            file_name: rendered.file_name,
-            content_type: rendered.content_type,
-            bytes: rendered.bytes,
-        }];
+        let mut attachments = Vec::new();
+        if attach_pdf {
+            attachments.push(EmailAttachment {
+                file_name: rendered.file_name,
+                content_type: rendered.content_type,
+                bytes: rendered.bytes,
+            });
+        }
         for stored in flagged {
             attachments.push(EmailAttachment {
                 file_name: stored.attachment.file_name,

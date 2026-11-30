@@ -33,6 +33,7 @@
   "invoice.email_not_issued": "Only issued invoices can be emailed",
   "invoice.email_voided": "A voided invoice cannot be emailed",
   "invoice.email_attachments_too_large": "The PDF and the files marked to be emailed add up to {actual}, over the {max} limit. Unmark some files and try again",
+  "invoice.email_nothing_to_send": "There is nothing to send: the note does not include its PDF and no files are marked to be emailed",
   "invoice.email_in_progress": "This invoice is being emailed right now; try again in a few minutes",
   "invoice.already_emailed": "This invoice was already emailed on {date}",
   "invoice.number_duplicated": "An invoice with number \"{number}\" already exists",

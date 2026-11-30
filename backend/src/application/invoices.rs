@@ -167,7 +167,10 @@ impl InvoiceService {
             direction: stored.invoice.direction,
             ..input
         };
+        // A client that does not know the flag must not reset it.
+        let attach_pdf = input.attach_pdf.unwrap_or(stored.invoice.attach_pdf);
         let mut draft = self.prepare(account_id, input, Some(id)).await?;
+        draft.attach_pdf = attach_pdf;
         // The server's number and the fiscal choice are fixed at creation.
         draft.invoice_number = stored.invoice.invoice_number.clone();
         draft.fiscal = stored.invoice.fiscal;

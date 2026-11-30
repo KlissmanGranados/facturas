@@ -329,6 +329,7 @@ impl InvoiceTemplate {
             supplier_reference: String::new(),
             fiscal: Some(fiscal),
             amounts_in,
+            attach_pdf: None,
             date: date.format(DATE_FORMAT).to_string(),
             client_id,
             notes: self.notes.clone(),
@@ -362,6 +363,9 @@ pub struct RecurringInvoice {
     pub active: bool,
     /// Email each generated invoice to the client's billing address.
     pub auto_send: bool,
+    /// Whether the note PDF goes with the attachments marked to be emailed;
+    /// generated notes inherit it.
+    pub attach_pdf: bool,
     /// Copied in on every invoice email this template generates.
     pub cc: Vec<String>,
     /// Blind copied in on every invoice email this template generates.
@@ -389,6 +393,7 @@ pub struct RecurringDraft {
     pub schedule: RecurringSchedule,
     pub active: bool,
     pub auto_send: bool,
+    pub attach_pdf: bool,
     pub cc: Vec<String>,
     pub bcc: Vec<String>,
     pub sender_id: Option<i64>,
@@ -421,6 +426,8 @@ pub struct RecurringInput {
     pub end_date: Option<String>,
     pub active: bool,
     pub auto_send: bool,
+    /// `None` (default) attaches the note PDF.
+    pub attach_pdf: Option<bool>,
     pub cc: Vec<String>,
     pub bcc: Vec<String>,
     /// The account's mail sender to email through; `None` is its default.
@@ -443,6 +450,7 @@ impl RecurringInput {
             // Template prices are validated as plain amounts; the base
             // conversion happens per generated note.
             amounts_in: AmountsIn::Invoice,
+            attach_pdf: None,
             direction: InvoiceDirection::Issued,
             invoice_number: TEMPLATE_NUMBER.to_string(),
             supplier_reference: String::new(),
@@ -476,6 +484,7 @@ impl RecurringInput {
             schedule,
             active: self.active,
             auto_send: self.auto_send,
+            attach_pdf: self.attach_pdf.unwrap_or(true),
             // The client's billing address may change later, so nothing is
             // excluded at save time; sending drops the one it goes To.
             cc: normalize_recipients(&self.cc, &[])?,
@@ -643,6 +652,7 @@ mod tests {
             end_date: None,
             active: true,
             auto_send: false,
+            attach_pdf: None,
             cc: Vec::new(),
             bcc: Vec::new(),
             sender_id: None,
@@ -662,6 +672,7 @@ mod tests {
             schedule,
             active: true,
             auto_send: false,
+            attach_pdf: true,
             cc: Vec::new(),
             bcc: Vec::new(),
             sender_id: None,
@@ -864,6 +875,14 @@ mod tests {
         assert_eq!(draft.schedule.start_date, date(2026, 12, 1));
         assert!(draft.active);
         assert!(!draft.auto_send);
+    }
+
+    #[test]
+    fn attach_pdf_defaults_to_true_and_follows_the_input() {
+        assert!(input().prepare(true).unwrap().attach_pdf);
+        let mut off = input();
+        off.attach_pdf = Some(false);
+        assert!(!off.prepare(true).unwrap().attach_pdf);
     }
 
     #[test]

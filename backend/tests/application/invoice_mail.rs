@@ -1080,3 +1080,104 @@ impl MailerFactory for CaptureFactory {
         Ok(Arc::new(CaptureMailer(self.sent.clone())))
     }
 }
+
+async fn flag_all(w: &World, id: i64) {
+    for file in with_files(w, id).await {
+        w.services
+            .attachments
+            .set_send_by_email(&w.owner, w.owner.id, id, file.id, true)
+            .await
+            .unwrap();
+    }
+}
+
+async fn set_attach_pdf(w: &World, id: i64, value: Option<bool>) {
+    let current = w
+        .services
+        .invoices
+        .get(&w.owner, w.owner.id, id)
+        .await
+        .unwrap();
+    let mut input = invoice_input(&current.invoice.invoice_number, current.invoice.client_id);
+    input.attach_pdf = value;
+    w.services
+        .invoices
+        .update(&w.owner, w.owner.id, id, input)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn attach_pdf_defaults_to_true_and_an_update_without_it_keeps_the_stored_value() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    let read = async |w: &World| {
+        let view = w.services.invoices.get(&w.owner, w.owner.id, id).await;
+        view.unwrap().invoice.attach_pdf
+    };
+    assert!(read(&w).await);
+    set_attach_pdf(&w, id, Some(false)).await;
+    assert!(!read(&w).await);
+    // An older client that does not know the field must not reset it.
+    set_attach_pdf(&w, id, None).await;
+    assert!(!read(&w).await);
+    set_attach_pdf(&w, id, Some(true)).await;
+    assert!(read(&w).await);
+}
+
+#[tokio::test]
+async fn without_the_pdf_only_the_flagged_attachments_are_sent() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    let files = with_files(&w, id).await;
+    w.services
+        .attachments
+        .set_send_by_email(&w.owner, w.owner.id, id, files[1].id, true)
+        .await
+        .unwrap();
+    set_attach_pdf(&w, id, Some(false)).await;
+    w.services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap();
+    let mails = w.memory.mails();
+    assert_eq!(mails[0].attachments.len(), 1);
+    assert_eq!(mails[0].attachments[0].file_name, "b.txt");
+}
+
+#[tokio::test]
+async fn with_the_pdf_it_travels_first_and_then_every_flagged_attachment() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    flag_all(&w, id).await;
+    set_attach_pdf(&w, id, Some(true)).await;
+    w.services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap();
+    let mails = w.memory.mails();
+    assert_eq!(mails[0].attachments.len(), 3);
+    assert_eq!(mails[0].attachments[0].content_type, "application/pdf");
+}
+
+#[tokio::test]
+async fn a_manual_send_with_nothing_to_send_fails_and_marks_nothing() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    // An attachment that is not flagged does not count.
+    with_files(&w, id).await;
+    set_attach_pdf(&w, id, Some(false)).await;
+    let failure = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::InvoiceEmailNothingToSend);
+    assert!(w.memory.mails().is_empty());
+    let email = w.memory.invoice_email(w.owner.id, id);
+    assert!(email.emailed_at.is_none());
+    assert!(email.error.is_none());
+}

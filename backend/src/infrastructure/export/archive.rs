@@ -529,6 +529,7 @@ mod tests {
                         rate_currency_code: "USD".into(),
                         rate_currency_symbol: "$".into(),
                         amounts_in: Default::default(),
+                        attach_pdf: true,
                         status: InvoiceStatus::Paid,
                         items: vec![
                             InvoiceItem::new("Servicio", 2.0, 100.0),

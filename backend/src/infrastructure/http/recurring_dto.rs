@@ -47,6 +47,9 @@ pub struct RecurringRequest {
     /// Emails each generated invoice to the client's billing address
     /// (default false).
     pub auto_send: bool,
+    /// Includes the note PDF in the email besides the attachments marked to
+    /// be emailed; null or missing (default) is true. Generated notes inherit it.
+    pub attach_pdf: Option<bool>,
     /// Copied in on every invoice email of the template (default none).
     pub cc: Vec<String>,
     /// Blind copied in on every invoice email of the template (default none).
@@ -83,6 +86,7 @@ impl Default for RecurringRequest {
             end_date: None,
             active: true,
             auto_send: false,
+            attach_pdf: None,
             cc: Vec::new(),
             bcc: Vec::new(),
             sender_id: None,
@@ -115,6 +119,7 @@ impl From<RecurringRequest> for RecurringInput {
             end_date: request.end_date,
             active: request.active,
             auto_send: request.auto_send,
+            attach_pdf: request.attach_pdf,
             cc: request.cc,
             bcc: request.bcc,
             sender_id: request.sender_id,
@@ -166,6 +171,7 @@ pub struct RecurringDto {
     pub end_date: Option<String>,
     pub active: bool,
     pub auto_send: bool,
+    pub attach_pdf: bool,
     pub cc: Vec<String>,
     pub bcc: Vec<String>,
     /// The mail sender its invoices go out through; null is the default.
@@ -208,6 +214,7 @@ impl From<RecurringInvoice> for RecurringDto {
                 .map(|end| end.format(DATE_FORMAT).to_string()),
             active: recurring.active,
             auto_send: recurring.auto_send,
+            attach_pdf: recurring.attach_pdf,
             cc: recurring.cc,
             bcc: recurring.bcc,
             sender_id: recurring.sender_id,

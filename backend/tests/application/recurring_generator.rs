@@ -320,6 +320,7 @@ async fn fixture(now: DateTime<Utc>) -> Fixture {
         schedule: draft.schedule,
         active: true,
         auto_send: false,
+        attach_pdf: draft.attach_pdf,
         cc: draft.cc,
         bcc: draft.bcc,
         next_run_at: Some(utc(2026, 12, 7, 8)),
@@ -414,6 +415,11 @@ impl Fixture {
             .get_mut(&FixedRates::key())
             .unwrap()
             .rate = rate;
+    }
+
+    fn set_attach_pdf(&self, on: bool) {
+        let mut store = self.recurring.store.lock().unwrap();
+        store.templates[0].attach_pdf = on;
     }
 
     fn set_auto_send(&self, on: bool) {
@@ -1142,4 +1148,39 @@ async fn generation_without_a_tax_unit_for_the_date_fails_the_run() {
     let runs = f.recurring.runs();
     assert_eq!(runs[0].status, RunStatus::Failed);
     assert_eq!(runs[0].error.as_deref(), Some("tax_unit.unavailable"));
+}
+
+#[tokio::test]
+async fn a_template_without_the_pdf_makes_notes_that_inherit_it() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.set_attach_pdf(false);
+    f.generator.run_once(f.now).await.unwrap();
+    assert!(!f.invoices().await[0].invoice.attach_pdf);
+    // The default stays true.
+    let g = fixture(utc(2026, 12, 7, 9)).await;
+    g.generator.run_once(g.now).await.unwrap();
+    assert!(g.invoices().await[0].invoice.attach_pdf);
+}
+
+#[tokio::test]
+async fn auto_send_with_nothing_to_send_is_skipped_and_the_run_still_succeeds() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.set_auto_send(true);
+    f.set_attach_pdf(false);
+    f.generator.run_once(f.now).await.unwrap();
+    assert_eq!(f.invoices().await.len(), 1);
+    assert!(f.w.memory.mails().is_empty());
+    let run = &f.recurring.runs()[0];
+    assert_eq!(run.status, RunStatus::Created);
+    assert!(run.invoice_id.is_some());
+    assert_eq!(run.email_status.as_deref(), Some("skipped"));
+    assert_eq!(run.error.as_deref(), Some("nothing_to_send"));
+    assert!(f.recurring.template(1).active);
+    let id = run.invoice_id.unwrap();
+    assert!(
+        f.w.memory
+            .invoice_email(f.w.owner.id, id)
+            .emailed_at
+            .is_none()
+    );
 }

@@ -1292,3 +1292,26 @@ async fn generate_now_numbers_each_template_from_its_own_sequence() {
     assert_eq!(numbers, ["000001", "NF-000001", "NF-000002", "000002"]);
     app.cleanup().await;
 }
+
+#[tokio::test]
+async fn a_template_carries_attach_pdf_defaulting_to_true() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    let created = create(&app, &s, body(s.client_id)).await;
+    assert_eq!(created["attach_pdf"], true);
+    let mut wanted = body(s.client_id);
+    wanted["attach_pdf"] = json!(false);
+    let created = create(&app, &s, wanted).await;
+    assert_eq!(created["attach_pdf"], false);
+    let read = app
+        .send(
+            Method::GET,
+            &format!("/accounts/{}/recurring-invoices/{}", s.id, created["id"]),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{:?}", read.json());
+    assert_eq!(read.json()["attach_pdf"], false);
+}

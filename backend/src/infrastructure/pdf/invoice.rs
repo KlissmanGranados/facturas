@@ -1192,6 +1192,7 @@ mod tests {
                     rate_currency_code: "USD".into(),
                     rate_currency_symbol: "$".into(),
                     amounts_in: Default::default(),
+                    attach_pdf: true,
                     status: InvoiceStatus::Pending,
                     items: (0..items)
                         .map(|index| {

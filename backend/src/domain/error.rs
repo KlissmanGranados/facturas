@@ -186,6 +186,7 @@ pub enum ErrorCode {
     InvoiceAlreadyEmailed,
     InvoiceEmailInProgress,
     InvoiceEmailAttachmentsTooLarge,
+    InvoiceEmailNothingToSend,
     RecurringNotFound,
     RecurringNameRequired,
     RecurringFrequencyInvalid,
@@ -435,6 +436,7 @@ impl ErrorCode {
             Self::InvoiceAlreadyEmailed => "invoice.already_emailed",
             Self::InvoiceEmailInProgress => "invoice.email_in_progress",
             Self::InvoiceEmailAttachmentsTooLarge => "invoice.email_attachments_too_large",
+            Self::InvoiceEmailNothingToSend => "invoice.email_nothing_to_send",
             Self::RecurringNotFound => "recurring.not_found",
             Self::RecurringNameRequired => "recurring.name_required",
             Self::RecurringFrequencyInvalid => "recurring.frequency_invalid",
@@ -640,6 +642,7 @@ impl ErrorCode {
             | Self::SmtpMicrosoftReconnectRequired
             | Self::InvoiceBillingEmailMissing
             | Self::InvoiceEmailAttachmentsTooLarge
+            | Self::InvoiceEmailNothingToSend
             | Self::RecurringNameRequired
             | Self::RecurringFrequencyInvalid
             | Self::RecurringWeekdayInvalid

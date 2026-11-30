@@ -399,6 +399,9 @@ pub struct Invoice {
     pub rate_currency_symbol: String,
     /// What the item prices were fixed in; see `AmountsIn`.
     pub amounts_in: AmountsIn,
+    /// Whether the note PDF goes in its email, besides the attachments
+    /// marked to be emailed.
+    pub attach_pdf: bool,
     pub status: InvoiceStatus,
     pub items: Vec<InvoiceItem>,
     pub taxes: Vec<InvoiceTax>,
@@ -551,6 +554,9 @@ pub struct InvoiceInput {
     pub fiscal: Option<bool>,
     /// What the item prices are written in (default: the invoice currency).
     pub amounts_in: AmountsIn,
+    /// Whether the PDF goes in the note's email. `None` is `true` on create
+    /// and keeps the stored value on update.
+    pub attach_pdf: Option<bool>,
     pub date: String,
     pub client_id: i64,
     pub notes: String,
@@ -575,6 +581,7 @@ pub struct InvoiceDraft {
     pub supplier_reference: Option<String>,
     pub fiscal: bool,
     pub amounts_in: AmountsIn,
+    pub attach_pdf: bool,
     pub date: NaiveDate,
     pub client_id: i64,
     pub notes: String,
@@ -898,6 +905,7 @@ impl InvoiceInput {
             supplier_reference: (!issued).then_some(supplier_reference),
             fiscal,
             amounts_in: self.amounts_in,
+            attach_pdf: self.attach_pdf.unwrap_or(true),
             date,
             client_id: self.client_id,
             notes,
@@ -1005,6 +1013,7 @@ mod tests {
             rate_currency_code: rate_currency.into(),
             rate_currency_symbol: rate_currency.into(),
             amounts_in: AmountsIn::Invoice,
+            attach_pdf: true,
             status: InvoiceStatus::default(),
             items,
             taxes,
@@ -1600,6 +1609,7 @@ mod tests {
             supplier_reference: " SUP-1 ".into(),
             fiscal: None,
             amounts_in: AmountsIn::Invoice,
+            attach_pdf: None,
             date: "2026-11-20".into(),
             client_id: 7,
             notes: "  note ".into(),

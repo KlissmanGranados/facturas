@@ -383,3 +383,56 @@ async fn a_hand_made_invoice_is_emailed_without_cc_or_bcc() {
     let mail = app.mailer.last();
     assert!(mail.cc.is_empty() && mail.bcc.is_empty(), "{mail:?}");
 }
+
+#[tokio::test]
+async fn a_note_without_the_pdf_and_without_attachments_has_nothing_to_send() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    assert_eq!(invoice["attach_pdf"], true);
+    let base = format!("/accounts/{}/invoices/{}", s.id, invoice["id"]);
+
+    let mut body = invoice_body("000001", "2026-11-20", s.client_id);
+    body["attach_pdf"] = json!(false);
+    let updated = app
+        .send(Method::PUT, &base, Some(&s.token), None, Some(body))
+        .await;
+    assert_eq!(updated.status, StatusCode::OK, "{:?}", updated.json());
+    assert_eq!(updated.json()["attach_pdf"], false);
+    // An update that does not carry the field keeps it.
+    let kept = app
+        .send(
+            Method::PUT,
+            &base,
+            Some(&s.token),
+            None,
+            Some(invoice_body("000001", "2026-11-20", s.client_id)),
+        )
+        .await;
+    assert_eq!(kept.json()["attach_pdf"], false);
+    let read = app
+        .send(Method::GET, &base, Some(&s.token), None, None)
+        .await
+        .json();
+    assert_eq!(read["attach_pdf"], false);
+
+    let sent = app
+        .send(
+            Method::POST,
+            &email_path(&s, &invoice),
+            Some(&s.token),
+            Some("en"),
+            None,
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(sent.code(), "invoice.email_nothing_to_send");
+    assert_eq!(app.mailer.count(), 0);
+    let after = app
+        .send(Method::GET, &base, Some(&s.token), None, None)
+        .await
+        .json();
+    assert!(after["emailed_at"].is_null());
+    assert!(after["email_error"].is_null());
+}

@@ -31,6 +31,9 @@ const MAX_RATE_AGE: Duration = Duration::hours(24);
 const MAX_ERROR_LEN: usize = 500;
 const EMAIL_SENT: &str = "sent";
 const EMAIL_FAILED: &str = "failed";
+/// Nothing to attach (no PDF and no flagged files): no email was attempted.
+const EMAIL_SKIPPED: &str = "skipped";
+const SKIP_NOTHING_TO_SEND: &str = "nothing_to_send";
 
 /// The outcome of a manual generation.
 #[derive(Debug, Clone, PartialEq)]
@@ -259,6 +262,7 @@ impl RecurringGenerator {
             rate,
         );
         input.exchange_rate_source = source.map(str::to_string);
+        input.attach_pdf = Some(template.attach_pdf);
         let draft = self
             .invoices
             .generated_draft(template.account_id, input, template.id)
@@ -310,6 +314,9 @@ impl RecurringGenerator {
             .await
         {
             Ok(_) => (EMAIL_SENT, None),
+            Err(failure) if failure.code == ErrorCode::InvoiceEmailNothingToSend => {
+                (EMAIL_SKIPPED, Some(SKIP_NOTHING_TO_SEND.to_string()))
+            }
             Err(failure) => {
                 tracing::warn!(
                     recurring_id = template.id,

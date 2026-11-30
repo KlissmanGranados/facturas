@@ -1240,6 +1240,7 @@ fn invoice_from(id: i64, draft: &InvoiceDraft) -> Invoice {
         rate_currency_code: draft.rate_currency_code.clone(),
         rate_currency_symbol: draft.rate_currency_symbol.clone(),
         amounts_in: draft.amounts_in,
+        attach_pdf: draft.attach_pdf,
         status: InvoiceStatus::default(),
         items: draft.items.clone(),
         taxes: draft.taxes.clone(),

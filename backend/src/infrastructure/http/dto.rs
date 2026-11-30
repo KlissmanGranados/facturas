@@ -625,6 +625,8 @@ pub struct InvoiceDto {
     /// `null` when it was entered by hand.
     pub exchange_rate_source: Option<String>,
     pub amounts_in: AmountsIn,
+    /// Whether the note PDF goes in its email besides the attachments marked to be emailed.
+    pub attach_pdf: bool,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItemDto>,
@@ -761,6 +763,7 @@ impl From<InvoiceView> for InvoiceDto {
             exchange_rate: invoice.exchange_rate,
             exchange_rate_source: invoice.exchange_rate_source,
             amounts_in: invoice.amounts_in,
+            attach_pdf: invoice.attach_pdf,
             rate_currency_code: invoice.rate_currency_code,
             rate_currency_symbol: invoice.rate_currency_symbol,
             items: invoice
@@ -888,6 +891,9 @@ pub struct InvoiceRequest {
     pub fiscal: Option<bool>,
     /// `invoice` (default) or `base`: the currency the item prices are fixed in.
     pub amounts_in: AmountsIn,
+    /// Includes the PDF in the note's email (default `true` on create; when
+    /// missing on update the stored value is kept).
+    pub attach_pdf: Option<bool>,
     pub date: String,
     pub client_id: i64,
     pub notes: String,
@@ -912,6 +918,7 @@ impl From<InvoiceRequest> for InvoiceInput {
             supplier_reference: request.supplier_reference,
             fiscal: request.fiscal,
             amounts_in: request.amounts_in,
+            attach_pdf: request.attach_pdf,
             date: request.date,
             client_id: request.client_id,
             notes: request.notes,
