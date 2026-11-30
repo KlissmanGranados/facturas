@@ -26,7 +26,7 @@ use crate::domain::export::ReloadOutage;
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, DisplayTotals, Export, Grant, Invoice,
     InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, Locale, NewUser, RateFill,
-    RateSuggestion, Tax, ThemeMode, User, Withholding,
+    RateSuggestion, SubtrahendKind, Tax, TaxUnitFill, ThemeMode, User, Withholding,
 };
 use crate::domain::{Backup, BackupSettings};
 use crate::i18n::{self, keys, t, t_with};
@@ -114,6 +114,12 @@ pub(crate) struct EditorState {
     pub rate_received_at: Option<Instant>,
     /// The last automatic lookup failed: the rate is entered by hand.
     pub rate_unavailable: bool,
+    /// Issue date the U.T. of the tax unit withholdings was resolved for.
+    tax_unit_date: Option<String>,
+    /// U.T. found for `tax_unit_date`, reused by later tax unit withholdings.
+    tax_unit_known: Option<f64>,
+    /// No U.T. for the issue date: warn, the server rejects the save.
+    pub tax_unit_unavailable: bool,
     snapshot: (Invoice, Vec<InvoiceItem>),
 }
 
@@ -132,6 +138,9 @@ impl EditorState {
             rate_suggestion: None,
             rate_received_at: None,
             rate_unavailable: false,
+            tax_unit_date: None,
+            tax_unit_known: None,
+            tax_unit_unavailable: false,
         }
     }
 
@@ -140,6 +149,7 @@ impl EditorState {
         if items.is_empty() {
             items.push(InvoiceItem::new());
         }
+        let tax_unit_date = Some(invoice.date.clone());
         Self {
             snapshot: (invoice.clone(), items.clone()),
             invoice,
@@ -152,6 +162,10 @@ impl EditorState {
             rate_suggestion: None,
             rate_received_at: None,
             rate_unavailable: false,
+            // Stored values stand until the issue date changes.
+            tax_unit_date,
+            tax_unit_known: None,
+            tax_unit_unavailable: false,
         }
     }
 
@@ -176,6 +190,60 @@ impl EditorState {
                 self.invoice.exchange_rate = 0.0;
                 self.rate_unavailable = true;
             }
+        }
+    }
+
+    fn has_tax_unit_withholding(&self) -> bool {
+        self.invoice
+            .withholdings
+            .iter()
+            .any(|w| w.subtrahend_kind == SubtrahendKind::TaxUnitFactor)
+    }
+
+    /// Issue date whose U.T. must be requested: there is a tax unit
+    /// withholding, the date is valid and differs from the one already
+    /// resolved (a loaded document starts with its own date resolved).
+    pub fn tax_unit_lookup_due(&self) -> Option<String> {
+        if !self.has_tax_unit_withholding() {
+            return None;
+        }
+        let date = self.invoice.date.trim();
+        crate::domain::format::parse_date(date)?;
+        (self.tax_unit_date.as_deref() != Some(date)).then(|| date.to_string())
+    }
+
+    /// Stores the answer for `date` in every tax unit withholding. No U.T.
+    /// leaves them without value and raises the warning.
+    pub fn apply_tax_unit_fill(&mut self, date: String, fill: TaxUnitFill) {
+        self.tax_unit_known = match fill {
+            TaxUnitFill::Value(unit) => Some(unit.value),
+            TaxUnitFill::Unavailable => None,
+        };
+        self.tax_unit_date = Some(date);
+        for w in self
+            .invoice
+            .withholdings
+            .iter_mut()
+            .filter(|w| w.subtrahend_kind == SubtrahendKind::TaxUnitFactor)
+        {
+            w.tax_unit_value = self.tax_unit_known;
+        }
+        self.tax_unit_unavailable =
+            self.tax_unit_known.is_none() && self.has_tax_unit_withholding();
+    }
+
+    /// Gives a newly applied tax unit withholding the U.T. already fetched
+    /// for the issue date; drops the warning when none remains.
+    pub fn fill_known_tax_unit(&mut self) {
+        if let Some(value) = self.tax_unit_known {
+            for w in self.invoice.withholdings.iter_mut().filter(|w| {
+                w.subtrahend_kind == SubtrahendKind::TaxUnitFactor && w.tax_unit_value.is_none()
+            }) {
+                w.tax_unit_value = Some(value);
+            }
+        }
+        if !self.has_tax_unit_withholding() {
+            self.tax_unit_unavailable = false;
         }
     }
 
@@ -2078,5 +2146,119 @@ mod editor_rate_tests {
         assert_eq!(editor.invoice.exchange_rate, 1.0);
         assert!(editor.shown_suggestion().is_none());
         assert!(!editor.rate_unavailable);
+    }
+}
+
+#[cfg(test)]
+mod editor_tax_unit_tests {
+    use super::*;
+    use crate::domain::{InvoiceWithholding, SubtrahendKind, TaxUnit, TaxUnitFill, Withholding};
+
+    fn unit(value: f64) -> TaxUnitFill {
+        TaxUnitFill::Value(TaxUnit {
+            valid_from: "2025-06-02".into(),
+            value,
+            gazette_ref: None,
+        })
+    }
+
+    fn applied(kind: SubtrahendKind) -> InvoiceWithholding {
+        let catalog = Withholding {
+            rate: 3.0,
+            subtrahend_kind: kind,
+            subtrahend_factor: Some(83.3334),
+            ..Withholding::new()
+        };
+        catalog.to_invoice_withholding(&[]).unwrap()
+    }
+
+    fn editor_with(kind: SubtrahendKind, date: &str) -> EditorState {
+        let mut editor = EditorState::new(Invoice::new());
+        editor.invoice.date = date.into();
+        editor.invoice.withholdings = vec![applied(kind)];
+        editor
+    }
+
+    #[test]
+    fn applying_a_tax_unit_withholding_asks_for_the_u_t_of_the_issue_date() {
+        let editor = editor_with(SubtrahendKind::TaxUnitFactor, "2026-11-20");
+        assert_eq!(editor.tax_unit_lookup_due().as_deref(), Some("2026-11-20"));
+    }
+
+    #[test]
+    fn no_lookup_without_a_tax_unit_withholding_or_with_an_invalid_date() {
+        assert_eq!(
+            editor_with(SubtrahendKind::Fixed, "2026-11-20").tax_unit_lookup_due(),
+            None
+        );
+        assert_eq!(
+            editor_with(SubtrahendKind::None, "2026-11-20").tax_unit_lookup_due(),
+            None
+        );
+        assert_eq!(
+            editor_with(SubtrahendKind::TaxUnitFactor, "2026-1").tax_unit_lookup_due(),
+            None
+        );
+    }
+
+    #[test]
+    fn the_fetched_value_fills_the_preview_and_is_not_asked_twice() {
+        let mut editor = editor_with(SubtrahendKind::TaxUnitFactor, "2026-11-20");
+        editor.apply_tax_unit_fill("2026-11-20".into(), unit(43.0));
+        let w = &editor.invoice.withholdings[0];
+        assert_eq!(w.tax_unit_value, Some(43.0));
+        assert_eq!(w.effective_subtrahend(), Some(107.5));
+        assert!(!editor.tax_unit_unavailable);
+        assert_eq!(editor.tax_unit_lookup_due(), None);
+        // A second tax unit withholding reuses the value already fetched.
+        editor
+            .invoice
+            .withholdings
+            .push(applied(SubtrahendKind::TaxUnitFactor));
+        assert_eq!(editor.tax_unit_lookup_due(), None);
+        editor.fill_known_tax_unit();
+        assert_eq!(editor.invoice.withholdings[1].tax_unit_value, Some(43.0));
+    }
+
+    #[test]
+    fn an_unavailable_u_t_shows_the_warning_and_subtracts_nothing() {
+        let mut editor = editor_with(SubtrahendKind::TaxUnitFactor, "1999-01-01");
+        editor.apply_tax_unit_fill("1999-01-01".into(), TaxUnitFill::Unavailable);
+        assert!(editor.tax_unit_unavailable);
+        let w = &editor.invoice.withholdings[0];
+        assert_eq!(w.tax_unit_value, None);
+        assert_eq!(w.effective_subtrahend(), None);
+        assert_eq!(editor.tax_unit_lookup_due(), None);
+        // Removing the withholding clears the warning.
+        editor.invoice.withholdings.clear();
+        editor.fill_known_tax_unit();
+        assert!(!editor.tax_unit_unavailable);
+    }
+
+    #[test]
+    fn changing_the_issue_date_asks_again_and_replaces_the_value() {
+        let mut editor = editor_with(SubtrahendKind::TaxUnitFactor, "2026-11-20");
+        editor.apply_tax_unit_fill("2026-11-20".into(), unit(43.0));
+        editor.invoice.date = "2024-01-10".into();
+        assert_eq!(editor.tax_unit_lookup_due().as_deref(), Some("2024-01-10"));
+        editor.apply_tax_unit_fill("2024-01-10".into(), unit(9.0));
+        assert_eq!(editor.invoice.withholdings[0].tax_unit_value, Some(9.0));
+    }
+
+    #[test]
+    fn a_loaded_document_keeps_its_stored_u_t_until_the_date_changes() {
+        let mut stored = applied(SubtrahendKind::TaxUnitFactor);
+        stored.tax_unit_value = Some(43.0);
+        let invoice = Invoice {
+            id: Some(7),
+            date: "2026-03-01".into(),
+            withholdings: vec![stored],
+            ..Invoice::new()
+        };
+        let mut editor = EditorState::editing(invoice, Vec::new());
+        assert_eq!(editor.tax_unit_lookup_due(), None);
+        assert_eq!(editor.invoice.withholdings[0].tax_unit_value, Some(43.0));
+        editor.invoice.date = "2026-04-01".into();
+        assert_eq!(editor.tax_unit_lookup_due().as_deref(), Some("2026-04-01"));
     }
 }

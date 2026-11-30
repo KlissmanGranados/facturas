@@ -9,8 +9,8 @@ use super::ports::{
 use crate::domain::invoice::billable_items;
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
-    InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, NewUser, RateFill, Tax, User,
-    Withholding,
+    InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, NewUser, RateFill, Tax,
+    TaxUnitFill, User, Withholding,
 };
 
 /// Wall clock format sent as `local_timestamp` when requesting an export.
@@ -254,6 +254,15 @@ impl InvoiceService {
         {
             Some(suggestion) => RateFill::Suggested(suggestion),
             None => RateFill::Manual,
+        }
+    }
+
+    /// U.T. in force on the issue date, for the preview of a tax unit
+    /// subtrahend. Its absence is a warning, never a 0.
+    pub fn tax_unit_for(&self, date: &str) -> TaxUnitFill {
+        match self.invoices.tax_unit_on(date) {
+            Some(unit) => TaxUnitFill::Value(unit),
+            None => TaxUnitFill::Unavailable,
         }
     }
 
@@ -957,6 +966,29 @@ mod tests {
         let api = Rc::new(FakeApi::default());
         let service = invoice_service(&api);
         assert_eq!(service.rate_for_currency("VES", "USD"), RateFill::Manual);
+    }
+
+    #[test]
+    fn tax_unit_for_a_date_returns_the_value_or_the_unavailable_state() {
+        use crate::domain::{TaxUnit, TaxUnitFill};
+        let api = Rc::new(FakeApi::default());
+        let service = invoice_service(&api);
+        // The fake port answers "unavailable" until it is given a value.
+        assert_eq!(service.tax_unit_for("2020-01-01"), TaxUnitFill::Unavailable);
+        let unit = TaxUnit {
+            valid_from: "2025-06-02".into(),
+            value: 43.0,
+            gazette_ref: None,
+        };
+        *api.tax_unit.borrow_mut() = Some(unit.clone());
+        assert_eq!(service.tax_unit_for("2026-11-20"), TaxUnitFill::Value(unit));
+        assert_eq!(
+            api.calls(),
+            vec![
+                Call::TaxUnitOn("2020-01-01".into()),
+                Call::TaxUnitOn("2026-11-20".into())
+            ]
+        );
     }
 
     #[test]

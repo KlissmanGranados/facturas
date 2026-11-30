@@ -4,7 +4,8 @@ use crate::domain::client::{
 };
 use crate::domain::{
     ExportStatus, Invoice, InvoiceDirection, InvoiceStatus, InvoiceTax, InvoiceWithholding, Locale,
-    RateAge, RateContext, Role, Tax, Withholding, WithholdingBase, format, prefixed_name,
+    RateAge, RateContext, Role, SubtrahendKind, Tax, Withholding, WithholdingBase, format,
+    prefixed_name,
 };
 use crate::i18n::{keys, t, t_with};
 
@@ -113,8 +114,7 @@ pub fn withholding_label(
     let converted = match w.converted_subtrahend(ctx) {
         Some(value)
             if !w
-                .subtrahend_currency_code
-                .trim()
+                .subtrahend_currency()
                 .eq_ignore_ascii_case(ctx.currency.trim()) =>
         {
             format!(" \u{2248} {}", format::money(value, symbol))
@@ -128,18 +128,53 @@ pub fn withholding_label(
             (keys::P_RATE, &rate),
             (
                 keys::P_SUBTRAHEND,
-                &format::money(subtrahend, &w.subtrahend_currency_symbol),
+                &format::money(subtrahend, w.subtrahend_symbol()),
             ),
             (keys::P_CONVERTED, &converted),
         ],
     )
 }
 
+pub fn subtrahend_kind_name(kind: SubtrahendKind) -> String {
+    t(match kind {
+        SubtrahendKind::None => keys::WITHHOLDINGS_KIND_NONE,
+        SubtrahendKind::Fixed => keys::WITHHOLDINGS_KIND_FIXED,
+        SubtrahendKind::TaxUnitFactor => keys::WITHHOLDINGS_KIND_TAX_UNIT,
+    })
+}
+
+/// Catalog subtrahend column of a tax unit withholding: `U.T. × 83,3334`.
+pub fn tax_unit_factor_summary(w: &Withholding) -> String {
+    let factor = w.subtrahend_factor.map(format::rate).unwrap_or_default();
+    format!(
+        "{} \u{d7} {factor}",
+        t(keys::WITHHOLDINGS_KIND_TAX_UNIT_SHORT)
+    )
+}
+
+/// `Subtrahend: T.U. 43,00 x 3 % x 83,3334 = 107,50` for a tax unit
+/// subtrahend whose U.T. and factor are known.
+pub fn subtrahend_formula(w: &InvoiceWithholding) -> Option<String> {
+    if w.subtrahend_kind != SubtrahendKind::TaxUnitFactor {
+        return None;
+    }
+    let amount = w.tax_unit_subtrahend()?;
+    Some(t_with(
+        keys::TOTALS_SUBTRAHEND_FORMULA,
+        &[
+            (keys::P_UT, &format::amount(w.tax_unit_value?)),
+            (keys::P_PERCENT, &format::percent(w.rate)),
+            (keys::P_FACTOR, &format::rate(w.subtrahend_factor?)),
+            (keys::P_AMOUNT, &format::amount(amount)),
+        ],
+    ))
+}
+
 /// Blocking message for a subtrahend whose currency the invoice cannot convert.
 pub fn subtrahend_unavailable_message(w: &InvoiceWithholding) -> String {
     t_with(
         keys::EDITOR_WITHHOLDING_SUBTRAHEND_UNAVAILABLE,
-        &[(keys::P_CURRENCY, w.subtrahend_currency_code.trim())],
+        &[(keys::P_CURRENCY, w.subtrahend_currency())],
     )
 }
 
@@ -385,7 +420,49 @@ mod tests {
             subtrahend,
             subtrahend_currency_code: "VES".into(),
             subtrahend_currency_symbol: "Bs".into(),
+            subtrahend_kind: SubtrahendKind::infer_legacy(subtrahend),
+            subtrahend_factor: None,
+            tax_unit_value: None,
         }
+    }
+
+    #[test]
+    fn tax_unit_formula_spells_out_the_figures_in_both_languages() {
+        let w = InvoiceWithholding {
+            subtrahend_kind: SubtrahendKind::TaxUnitFactor,
+            subtrahend_factor: Some(83.3334),
+            tax_unit_value: Some(43.0),
+            ..islr(None, WithholdingBase::Subtotal)
+        };
+        crate::i18n::set_locale(Locale::Es);
+        assert_eq!(
+            subtrahend_formula(&w).as_deref(),
+            Some("Sustraendo: U.T. 43,00 \u{d7} 3 % \u{d7} 83,3334 = 107,50")
+        );
+        let ves = RateContext {
+            currency: "VES",
+            rate_currency: "USD",
+            exchange_rate: 40.0,
+        };
+        assert_eq!(
+            withholding_label(&w, &[], &ves, "Bs"),
+            "Ret. ISLR (3 % \u{2212} sustraendo Bs 107,50)"
+        );
+        crate::i18n::set_locale(Locale::En);
+        assert_eq!(
+            subtrahend_formula(&w).as_deref(),
+            Some("Subtrahend: T.U. 43,00 \u{d7} 3 % \u{d7} 83,3334 = 107,50")
+        );
+        crate::i18n::set_locale(Locale::Es);
+        let unknown = InvoiceWithholding {
+            tax_unit_value: None,
+            ..w.clone()
+        };
+        assert_eq!(subtrahend_formula(&unknown), None);
+        assert_eq!(
+            subtrahend_formula(&islr(Some(400.0), WithholdingBase::Subtotal)),
+            None
+        );
     }
 
     #[test]

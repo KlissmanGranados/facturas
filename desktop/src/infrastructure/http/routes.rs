@@ -24,6 +24,7 @@ pub const WITHHOLDINGS: &str = "/withholdings";
 pub const INVOICES: &str = "/invoices";
 pub const NEXT_NUMBER: &str = "/next-number";
 pub const EXCHANGE_RATE_SUGGESTION: &str = "/exchange-rates/suggestion";
+pub const TAX_UNIT_ON: &str = "/tax-units/on";
 pub const QUERY_FISCAL: &str = "fiscal";
 pub const QUERY_FROM: &str = "from";
 pub const QUERY_TO: &str = "to";

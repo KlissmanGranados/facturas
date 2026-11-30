@@ -27,6 +27,78 @@ impl WithholdingBase {
     }
 }
 
+/// How a withholding computes its subtrahend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SubtrahendKind {
+    #[default]
+    None,
+    /// A typed amount in `subtrahend_currency_code`.
+    Fixed,
+    /// `U.T. x rate / 100 x factor`, in bolivares, with the U.T. in force on
+    /// the issue date.
+    TaxUnitFactor,
+}
+
+impl SubtrahendKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SubtrahendKind::None => "none",
+            SubtrahendKind::Fixed => "fixed",
+            SubtrahendKind::TaxUnitFactor => "tax_unit_factor",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "fixed" => SubtrahendKind::Fixed,
+            "tax_unit_factor" => SubtrahendKind::TaxUnitFactor,
+            _ => SubtrahendKind::None,
+        }
+    }
+
+    /// Kind of a stored row that predates the field: an amount means `Fixed`.
+    pub fn infer_legacy(amount: Option<f64>) -> Self {
+        if amount.is_some_and(|value| value > 0.0) {
+            SubtrahendKind::Fixed
+        } else {
+            SubtrahendKind::None
+        }
+    }
+}
+
+/// Default factor of the ISLR subtrahend.
+pub const DEFAULT_TAX_UNIT_FACTOR: f64 = 83.3334;
+
+/// Currency the tax unit subtrahend is always expressed in.
+const TAX_UNIT_CURRENCY: &str = "VES";
+const TAX_UNIT_SYMBOL: &str = "Bs";
+
+/// Tax unit (U.T.) in force on a date, in bolivares.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaxUnit {
+    pub valid_from: String,
+    pub value: f64,
+    pub gazette_ref: Option<String>,
+}
+
+/// What the editor knows about the U.T. of the issue date.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TaxUnitFill {
+    Value(TaxUnit),
+    /// No value for the date (or the lookup failed): warn, never assume 0.
+    Unavailable,
+}
+
+/// A factor must be a finite number greater than zero.
+pub fn valid_factor(factor: f64) -> bool {
+    factor.is_finite() && factor > 0.0
+}
+
+/// `round(U.T. x rate / 100 x factor, 2)`; the server computes the same.
+pub fn tax_unit_subtrahend(tax_unit: f64, rate: f64, factor: f64) -> f64 {
+    super::round_money(tax_unit * rate / 100.0 * factor)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Withholding {
     pub id: Option<i64>,
@@ -39,6 +111,9 @@ pub struct Withholding {
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: String,
     pub subtrahend_currency_symbol: String,
+    pub subtrahend_kind: SubtrahendKind,
+    /// Factor of a `TaxUnitFactor` subtrahend.
+    pub subtrahend_factor: Option<f64>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -47,6 +122,20 @@ impl Withholding {
     /// The subtrahend when it actually subtracts something (zero means none).
     pub fn effective_subtrahend(&self) -> Option<f64> {
         self.subtrahend.filter(|value| *value > 0.0)
+    }
+
+    /// A tax unit subtrahend needs a valid factor to be saved.
+    pub fn factor_invalid(&self) -> bool {
+        self.subtrahend_kind == SubtrahendKind::TaxUnitFactor
+            && !self.subtrahend_factor.is_some_and(valid_factor)
+    }
+
+    /// Switches the kind, giving a tax unit subtrahend its default factor.
+    pub fn set_kind(&mut self, kind: SubtrahendKind) {
+        self.subtrahend_kind = kind;
+        if kind == SubtrahendKind::TaxUnitFactor && self.subtrahend_factor.is_none() {
+            self.subtrahend_factor = Some(DEFAULT_TAX_UNIT_FACTOR);
+        }
     }
 
     pub fn new() -> Self {
@@ -59,6 +148,8 @@ impl Withholding {
             subtrahend: None,
             subtrahend_currency_code: DEFAULT_SUBTRAHEND_CURRENCY.into(),
             subtrahend_currency_symbol: DEFAULT_SUBTRAHEND_SYMBOL.into(),
+            subtrahend_kind: SubtrahendKind::None,
+            subtrahend_factor: None,
             is_default: false,
             active: true,
         }
@@ -92,6 +183,9 @@ impl Withholding {
             subtrahend: self.subtrahend,
             subtrahend_currency_code: self.subtrahend_currency_code.clone(),
             subtrahend_currency_symbol: self.subtrahend_currency_symbol.clone(),
+            subtrahend_kind: self.subtrahend_kind,
+            subtrahend_factor: self.subtrahend_factor,
+            tax_unit_value: None,
         })
     }
 }
@@ -145,12 +239,47 @@ pub struct InvoiceWithholding {
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: String,
     pub subtrahend_currency_symbol: String,
+    pub subtrahend_kind: SubtrahendKind,
+    /// Factor snapshot of a `TaxUnitFactor` subtrahend.
+    pub subtrahend_factor: Option<f64>,
+    /// U.T. in force on the issue date; `None` until it is known.
+    pub tax_unit_value: Option<f64>,
 }
 
 impl InvoiceWithholding {
     /// The subtrahend when it actually subtracts something (zero means none).
+    /// A tax unit subtrahend is computed from the U.T.; the others are the
+    /// stored amount.
     pub fn effective_subtrahend(&self) -> Option<f64> {
-        self.subtrahend.filter(|value| *value > 0.0)
+        match self.subtrahend_kind {
+            SubtrahendKind::TaxUnitFactor => {
+                self.tax_unit_subtrahend().filter(|value| *value > 0.0)
+            }
+            _ => self.subtrahend.filter(|value| *value > 0.0),
+        }
+    }
+
+    /// `U.T. x rate / 100 x factor` once both the U.T. and a valid factor are
+    /// known.
+    pub fn tax_unit_subtrahend(&self) -> Option<f64> {
+        let factor = self.subtrahend_factor.filter(|f| valid_factor(*f))?;
+        Some(tax_unit_subtrahend(self.tax_unit_value?, self.rate, factor))
+    }
+
+    /// Symbol of the currency the subtrahend is expressed in.
+    pub fn subtrahend_symbol(&self) -> &str {
+        match self.subtrahend_kind {
+            SubtrahendKind::TaxUnitFactor => TAX_UNIT_SYMBOL,
+            _ => &self.subtrahend_currency_symbol,
+        }
+    }
+
+    /// Currency the subtrahend is expressed in.
+    pub fn subtrahend_currency(&self) -> &str {
+        match self.subtrahend_kind {
+            SubtrahendKind::TaxUnitFactor => TAX_UNIT_CURRENCY,
+            _ => self.subtrahend_currency_code.trim(),
+        }
     }
 
     /// Subtrahend in the invoice currency: as is when it is in the invoice
@@ -158,7 +287,7 @@ impl InvoiceWithholding {
     /// otherwise not convertible.
     pub fn converted_subtrahend(&self, ctx: &RateContext) -> Option<f64> {
         let subtrahend = self.effective_subtrahend()?;
-        let code = self.subtrahend_currency_code.trim();
+        let code = self.subtrahend_currency();
         if code.eq_ignore_ascii_case(ctx.currency.trim()) {
             Some(subtrahend)
         } else if code.eq_ignore_ascii_case(ctx.rate_currency.trim()) {
@@ -224,6 +353,9 @@ mod tests {
             subtrahend,
             subtrahend_currency_code: code.into(),
             subtrahend_currency_symbol: symbol.into(),
+            subtrahend_kind: SubtrahendKind::infer_legacy(subtrahend),
+            subtrahend_factor: None,
+            tax_unit_value: None,
         }
     }
 
@@ -422,7 +554,10 @@ mod tests {
     fn subtotal_and_taxes_bases_are_unchanged_by_the_tax_lines() {
         let taxes = [iva("t1", 16.0)];
         let c = ctx("VES", "USD", 40.0);
-        let sub = InvoiceWithholding { rate: 2.0, ..islr(None) };
+        let sub = InvoiceWithholding {
+            rate: 2.0,
+            ..islr(None)
+        };
         assert_eq!(sub.amount(1000.0, 160.0, &taxes, &c), 20.0);
         let on_taxes = InvoiceWithholding {
             base: WithholdingBase::Taxes,
@@ -430,7 +565,10 @@ mod tests {
             ..islr(Some(30.0))
         };
         assert_eq!(on_taxes.amount(1000.0, 160.0, &taxes, &c), 90.0);
-        assert_eq!(WithholdingBase::parse("subtotal"), WithholdingBase::Subtotal);
+        assert_eq!(
+            WithholdingBase::parse("subtotal"),
+            WithholdingBase::Subtotal
+        );
         assert_eq!(WithholdingBase::parse("taxes"), WithholdingBase::Taxes);
         assert_eq!(WithholdingBase::parse("tax"), WithholdingBase::Tax);
         assert_eq!(WithholdingBase::Tax.as_str(), "tax");
@@ -446,7 +584,10 @@ mod tests {
             ..Withholding::new()
         };
         let taxes = [
-            InvoiceTax { tax_id: Some(1), ..iva("t1", 8.0) },
+            InvoiceTax {
+                tax_id: Some(1),
+                ..iva("t1", 8.0)
+            },
             iva("t2", 16.0),
         ];
         let applied = catalog.to_invoice_withholding(&taxes).unwrap();
@@ -463,10 +604,22 @@ mod tests {
             ..Withholding::new()
         };
         assert_eq!(catalog.to_invoice_withholding(&[]), Err(BaseTaxMissing));
-        let unrelated = [InvoiceTax { tax_id: Some(1), ..iva("t1", 16.0) }];
-        assert_eq!(catalog.to_invoice_withholding(&unrelated), Err(BaseTaxMissing));
-        let orphan = Withholding { base_tax_id: None, ..catalog };
-        assert_eq!(orphan.to_invoice_withholding(&[iva("t1", 16.0)]), Err(BaseTaxMissing));
+        let unrelated = [InvoiceTax {
+            tax_id: Some(1),
+            ..iva("t1", 16.0)
+        }];
+        assert_eq!(
+            catalog.to_invoice_withholding(&unrelated),
+            Err(BaseTaxMissing)
+        );
+        let orphan = Withholding {
+            base_tax_id: None,
+            ..catalog
+        };
+        assert_eq!(
+            orphan.to_invoice_withholding(&[iva("t1", 16.0)]),
+            Err(BaseTaxMissing)
+        );
     }
 
     #[test]
@@ -478,5 +631,102 @@ mod tests {
         };
         let applied = catalog.to_invoice_withholding(&[]).unwrap();
         assert_eq!(applied.base_tax_key, None);
+    }
+
+    fn tuf(ut: Option<f64>, factor: Option<f64>, rate: f64) -> InvoiceWithholding {
+        InvoiceWithholding {
+            rate,
+            subtrahend_kind: SubtrahendKind::TaxUnitFactor,
+            subtrahend_factor: factor,
+            tax_unit_value: ut,
+            ..islr(None)
+        }
+    }
+
+    #[test]
+    fn tax_unit_factor_subtrahend_comes_from_the_tax_unit_value() {
+        let w = tuf(Some(43.0), Some(83.3334), 3.0);
+        assert_eq!(w.effective_subtrahend(), Some(107.5));
+        let c = ctx("VES", "USD", 40.0);
+        // 3% of 10000 = 300 - 107.50
+        assert_eq!(w.amount(10000.0, 0.0, &[], &c), 192.5);
+    }
+
+    #[test]
+    fn tax_unit_factor_clamps_a_small_base_to_zero() {
+        let w = tuf(Some(43.0), Some(83.3334), 3.0);
+        assert_eq!(w.amount(1000.0, 0.0, &[], &ctx("VES", "USD", 40.0)), 0.0);
+    }
+
+    #[test]
+    fn tax_unit_factor_converts_the_ves_subtrahend_to_the_invoice_currency() {
+        let w = tuf(Some(43.0), Some(83.3334), 3.0);
+        let c = ctx("USD", "VES", 0.025);
+        assert_eq!(w.converted_subtrahend(&c), Some(107.5 * 0.025));
+        assert!(!w.subtrahend_unavailable(&c));
+        assert!(w.subtrahend_unavailable(&ctx("USD", "EUR", 1.1)));
+    }
+
+    #[test]
+    fn tax_unit_factor_without_the_value_subtracts_nothing_and_is_flagged() {
+        let w = tuf(None, Some(83.3334), 3.0);
+        assert_eq!(w.effective_subtrahend(), None);
+        assert_eq!(w.amount(1000.0, 0.0, &[], &ctx("VES", "USD", 40.0)), 30.0);
+    }
+
+    #[test]
+    fn fixed_and_none_compute_exactly_as_before() {
+        let c = ctx("VES", "USD", 40.0);
+        let fixed = InvoiceWithholding {
+            subtrahend_kind: SubtrahendKind::Fixed,
+            // A stray factor and U.T. never change a fixed subtrahend.
+            subtrahend_factor: Some(83.3334),
+            tax_unit_value: Some(43.0),
+            ..islr(Some(400.0))
+        };
+        assert_eq!(fixed.effective_subtrahend(), Some(400.0));
+        assert_eq!(fixed.amount(20000.0, 0.0, &[], &c), 200.0);
+        let none = InvoiceWithholding {
+            subtrahend_kind: SubtrahendKind::None,
+            tax_unit_value: Some(43.0),
+            ..islr(None)
+        };
+        assert_eq!(none.effective_subtrahend(), None);
+        assert_eq!(none.amount(20000.0, 0.0, &[], &c), 600.0);
+    }
+
+    #[test]
+    fn factor_validation_accepts_only_finite_positive_numbers() {
+        assert!(valid_factor(83.3334));
+        assert!(valid_factor(0.0001));
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!valid_factor(bad), "{bad}");
+        }
+        assert_eq!(DEFAULT_TAX_UNIT_FACTOR, 83.3334);
+    }
+
+    #[test]
+    fn kind_parses_the_wire_names_and_falls_back_to_none() {
+        assert_eq!(SubtrahendKind::parse("fixed"), SubtrahendKind::Fixed);
+        assert_eq!(
+            SubtrahendKind::parse("tax_unit_factor"),
+            SubtrahendKind::TaxUnitFactor
+        );
+        assert_eq!(SubtrahendKind::parse("none"), SubtrahendKind::None);
+        assert_eq!(SubtrahendKind::parse(""), SubtrahendKind::None);
+        assert_eq!(SubtrahendKind::TaxUnitFactor.as_str(), "tax_unit_factor");
+    }
+
+    #[test]
+    fn snapshot_of_a_tax_unit_catalog_withholding_keeps_kind_and_factor_without_a_value() {
+        let catalog = Withholding {
+            subtrahend_kind: SubtrahendKind::TaxUnitFactor,
+            subtrahend_factor: Some(83.3334),
+            ..Withholding::new()
+        };
+        let applied = catalog.to_invoice_withholding(&[]).unwrap();
+        assert_eq!(applied.subtrahend_kind, SubtrahendKind::TaxUnitFactor);
+        assert_eq!(applied.subtrahend_factor, Some(83.3334));
+        assert_eq!(applied.tax_unit_value, None);
     }
 }

@@ -7,8 +7,8 @@ use crate::domain::bank::{
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
-    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, RateSuggestion, Tax, User,
-    Withholding,
+    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, RateSuggestion, Tax, TaxUnit,
+    User, Withholding,
 };
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -171,6 +171,10 @@ pub trait InvoicePort {
         rate_currency_code: &str,
         currency_code: &str,
     ) -> Option<RateSuggestion>;
+    /// Tax unit (U.T.) in force on `date` (`YYYY-MM-DD`). Any failure,
+    /// including `tax_unit.unavailable`, is `None`: the editor warns and
+    /// the server resolves it on save.
+    fn tax_unit_on(&self, date: &str) -> Option<TaxUnit>;
     fn create_invoice(&self, account_id: i64, invoice: &Invoice) -> AppResult<Invoice>;
     fn update_invoice(&self, account_id: i64, invoice: &Invoice) -> AppResult<Invoice>;
     fn delete_invoice(&self, account_id: i64, invoice_id: i64) -> AppResult<()>;

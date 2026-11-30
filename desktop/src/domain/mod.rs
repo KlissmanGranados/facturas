@@ -32,7 +32,8 @@ pub use locale::Locale;
 pub use settings::{AppSettings, ThemeMode};
 pub use tax::{InvoiceTax, Tax, push_tax};
 pub use withholding::{
-    InvoiceWithholding, RateContext, Withholding, WithholdingBase, prefixed_name,
+    DEFAULT_TAX_UNIT_FACTOR, InvoiceWithholding, RateContext, SubtrahendKind, TaxUnit, TaxUnitFill,
+    Withholding, WithholdingBase, prefixed_name,
 };
 
 const CENTS: f64 = 100.0;

@@ -305,6 +305,9 @@ fn create_invoice_sends_withholdings_in_the_body() {
             subtrahend: None,
             subtrahend_currency_code: String::new(),
             subtrahend_currency_symbol: String::new(),
+            subtrahend_kind: crate::domain::SubtrahendKind::None,
+            subtrahend_factor: None,
+            tax_unit_value: None,
         }],
         ..Invoice::new()
     };
@@ -1152,6 +1155,7 @@ fn withholding_subtrahend_round_trips_and_defaults_to_none() {
         subtrahend: Some(400.0),
         subtrahend_currency_code: "USD".into(),
         subtrahend_currency_symbol: "$".into(),
+        subtrahend_kind: crate::domain::SubtrahendKind::Fixed,
         ..Withholding::new()
     };
     let created = client.create_withholding(9, &with).unwrap();
@@ -1694,4 +1698,137 @@ fn withholding_catalog_round_trips_the_tax_base() {
     assert_eq!(body["base_tax_id"], 1);
     w.base = WithholdingBase::Taxes;
     assert_eq!(super::dto::WithholdingInput::from(&w).base_tax_id, None);
+}
+
+#[test]
+fn catalog_withholding_round_trips_the_subtrahend_kind_and_factor() {
+    use crate::domain::{SubtrahendKind, Withholding};
+    let (address, requests) = serve(vec![
+        json(
+            200,
+            r#"[{"id":1,"name":"ISLR","rate":3,"base":"subtotal","subtrahend":null,"subtrahend_currency_code":null,"subtrahend_currency_symbol":null,"subtrahend_kind":"tax_unit_factor","subtrahend_factor":83.3334,"is_default":false,"active":true},{"id":2,"name":"Old fixed","rate":2,"base":"subtotal","subtrahend":400,"subtrahend_currency_code":"VES","subtrahend_currency_symbol":"Bs","is_default":false,"active":true},{"id":3,"name":"Old plain","rate":2,"base":"subtotal","is_default":false,"active":true}]"#,
+        ),
+        json(
+            201,
+            r#"{"id":4,"name":"ISLR","rate":3,"base":"subtotal","subtrahend_kind":"tax_unit_factor","subtrahend_factor":90,"is_default":false,"active":true}"#,
+        ),
+        json(
+            201,
+            r#"{"id":5,"name":"Fixed","rate":3,"base":"subtotal","subtrahend":10,"subtrahend_currency_code":"USD","subtrahend_currency_symbol":"$","subtrahend_kind":"fixed","is_default":false,"active":true}"#,
+        ),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    let all = client.list_withholdings(9).unwrap();
+    assert_eq!(all[0].subtrahend_kind, SubtrahendKind::TaxUnitFactor);
+    assert_eq!(all[0].subtrahend_factor, Some(83.3334));
+    // Responses of an older server infer the kind from the amount.
+    assert_eq!(all[1].subtrahend_kind, SubtrahendKind::Fixed);
+    assert_eq!(all[2].subtrahend_kind, SubtrahendKind::None);
+    assert_eq!(all[2].subtrahend_factor, None);
+    let _ = requests.recv().unwrap();
+
+    let mut w = Withholding {
+        name: "ISLR".into(),
+        rate: 3.0,
+        // A leftover amount never travels with a tax unit kind.
+        subtrahend: Some(5.0),
+        ..Withholding::new()
+    };
+    w.set_kind(SubtrahendKind::TaxUnitFactor);
+    assert_eq!(w.subtrahend_factor, Some(83.3334));
+    w.subtrahend_factor = Some(90.0);
+    let created = client.create_withholding(9, &w).unwrap();
+    assert_eq!(created.subtrahend_factor, Some(90.0));
+    let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert_eq!(body["subtrahend_kind"], "tax_unit_factor");
+    assert_eq!(body["subtrahend_factor"], 90.0);
+    assert!(body["subtrahend"].is_null());
+    assert!(body["subtrahend_currency_code"].is_null());
+
+    let fixed = Withholding {
+        name: "Fixed".into(),
+        rate: 3.0,
+        subtrahend: Some(10.0),
+        subtrahend_currency_code: "USD".into(),
+        subtrahend_currency_symbol: "$".into(),
+        subtrahend_kind: SubtrahendKind::Fixed,
+        subtrahend_factor: Some(90.0),
+        ..Withholding::new()
+    };
+    client.create_withholding(9, &fixed).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert_eq!(body["subtrahend_kind"], "fixed");
+    assert_eq!(body["subtrahend"], 10.0);
+    assert_eq!(body["subtrahend_currency_code"], "USD");
+    assert!(body["subtrahend_factor"].is_null());
+}
+
+#[test]
+fn invoice_withholding_round_trips_kind_factor_and_tax_unit_value() {
+    use crate::domain::SubtrahendKind;
+    let (address, requests) = serve(vec![
+        json(
+            200,
+            r#"[{"id":1,"invoice_number":"1","date":"2026-11-20","client_id":4,"currency_code":"VES","exchange_rate":1.0,"rate_currency_code":"VES","withholdings":[{"name":"ISLR","rate":3,"base":"subtotal","subtrahend":107.5,"subtrahend_currency_code":"VES","subtrahend_currency_symbol":"Bs","subtrahend_kind":"tax_unit_factor","subtrahend_factor":83.3334,"tax_unit_value":43},{"name":"Old","rate":2,"base":"subtotal","subtrahend":400,"subtrahend_currency_code":"VES","subtrahend_currency_symbol":"Bs"},{"name":"Older","rate":2,"base":"subtotal"}]}]"#,
+        ),
+        json(
+            201,
+            r#"{"id":2,"invoice_number":"2","date":"2026-11-20","client_id":4,"currency_code":"VES","exchange_rate":1.0,"rate_currency_code":"VES","withholdings":[]}"#,
+        ),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    let invoice = client
+        .search_invoices(9, &InvoiceFilter::default())
+        .unwrap()
+        .remove(0);
+    let w = &invoice.withholdings;
+    assert_eq!(w[0].subtrahend_kind, SubtrahendKind::TaxUnitFactor);
+    assert_eq!(w[0].subtrahend_factor, Some(83.3334));
+    assert_eq!(w[0].tax_unit_value, Some(43.0));
+    assert_eq!(w[0].effective_subtrahend(), Some(107.5));
+    assert_eq!(w[1].subtrahend_kind, SubtrahendKind::Fixed);
+    assert_eq!(w[1].tax_unit_value, None);
+    assert_eq!(w[2].subtrahend_kind, SubtrahendKind::None);
+    let _ = requests.recv().unwrap();
+
+    client.create_invoice(9, &invoice).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    let sent = &body["withholdings"];
+    // The server computes the tax unit subtrahend: only kind and factor go.
+    assert_eq!(sent[0]["subtrahend_kind"], "tax_unit_factor");
+    assert_eq!(sent[0]["subtrahend_factor"], 83.3334);
+    assert!(sent[0]["subtrahend"].is_null());
+    assert!(sent[0].get("tax_unit_value").is_none());
+    assert_eq!(sent[1]["subtrahend_kind"], "fixed");
+    assert_eq!(sent[1]["subtrahend"], 400.0);
+    assert!(sent[1]["subtrahend_factor"].is_null());
+    assert_eq!(sent[2]["subtrahend_kind"], "none");
+}
+
+#[test]
+fn tax_unit_on_a_date_maps_a_value_and_treats_every_failure_as_unavailable() {
+    let (address, requests) = serve(vec![
+        json(
+            200,
+            r#"{"id":2,"valid_from":"2025-06-02","value":43,"gazette_ref":"Gaceta 43.140","source":"seed","created_at":"2025-06-02T00:00:00Z"}"#,
+        ),
+        json(
+            422,
+            r#"{"error":{"code":"tax_unit.unavailable","message":"x"}}"#,
+        ),
+        json(200, r#"{"id":1,"valid_from":"2023-01-01","value":0}"#),
+        json(200, "<html>nope</html>"),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    let unit = client.tax_unit_on("2026-11-20").unwrap();
+    assert_eq!(unit.value, 43.0);
+    assert_eq!(unit.valid_from, "2025-06-02");
+    assert_eq!(unit.gazette_ref.as_deref(), Some("Gaceta 43.140"));
+    assert_eq!(
+        requests.recv().unwrap().target,
+        "/api/v1/tax-units/on/2026-11-20"
+    );
+    for _ in 0..3 {
+        assert_eq!(client.tax_unit_on("2020-01-01"), None);
+    }
 }

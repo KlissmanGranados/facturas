@@ -606,10 +606,23 @@ fn totals(ui: &mut Ui, p: &Palette, invoice: &Invoice, width: f32) {
                     total_row(
                         ui,
                         p,
-                        &labels::withholding_label(w, &invoice.taxes, &ctx, &invoice.currency_symbol),
-                        RichText::new(money(-w.amount(subtotal, taxes_total, &invoice.taxes, &ctx))),
+                        &labels::withholding_label(
+                            w,
+                            &invoice.taxes,
+                            &ctx,
+                            &invoice.currency_symbol,
+                        ),
+                        RichText::new(money(-w.amount(
+                            subtotal,
+                            taxes_total,
+                            &invoice.taxes,
+                            &ctx,
+                        ))),
                         block,
                     );
+                    if let Some(formula) = labels::subtrahend_formula(w) {
+                        ui.label(RichText::new(formula).size(11.5).color(p.paper_muted));
+                    }
                 }
                 ui.add_space(SPACE_SM);
                 rule(ui, p, block);

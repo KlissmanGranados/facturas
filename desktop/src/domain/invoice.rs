@@ -180,13 +180,9 @@ impl Invoice {
         let subtotal = self.subtotal();
         let taxes = self.taxes_total();
         let ctx = self.rate_context();
-        super::round_money(
-            self.withholdings
-                .iter()
-                .fold(0.0, |acc, w| {
-                    acc + w.amount(subtotal, taxes, &self.taxes, &ctx)
-                }),
-        )
+        super::round_money(self.withholdings.iter().fold(0.0, |acc, w| {
+            acc + w.amount(subtotal, taxes, &self.taxes, &ctx)
+        }))
     }
 
     /// Withholdings whose subtrahend currency is neither the invoice currency
@@ -626,6 +622,9 @@ mod tests {
             subtrahend: None,
             subtrahend_currency_code: String::new(),
             subtrahend_currency_symbol: String::new(),
+            subtrahend_kind: crate::domain::SubtrahendKind::None,
+            subtrahend_factor: None,
+            tax_unit_value: None,
         }
     }
 

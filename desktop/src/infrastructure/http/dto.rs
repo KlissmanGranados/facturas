@@ -6,8 +6,8 @@ use crate::domain::backup::{BackupKind, BackupStatus, Frequency, Weekday};
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, ExportStatus,
     Grant, Invoice, InvoiceDirection, InvoiceItem, InvoicePayment, InvoiceStatus, InvoiceTax,
-    InvoiceWithholding, Locale, NewUser, Permission, RateSuggestion, Role, Tax, ThemeMode, User,
-    UserSummary, Withholding, WithholdingBase,
+    InvoiceWithholding, Locale, NewUser, Permission, RateSuggestion, Role, SubtrahendKind, Tax,
+    TaxUnit, ThemeMode, User, UserSummary, Withholding, WithholdingBase,
 };
 
 #[derive(Debug, Deserialize)]
@@ -398,6 +398,10 @@ pub struct WithholdingDto {
     #[serde(default)]
     pub subtrahend_currency_symbol: Option<String>,
     #[serde(default)]
+    pub subtrahend_kind: Option<String>,
+    #[serde(default)]
+    pub subtrahend_factor: Option<f64>,
+    #[serde(default)]
     pub is_default: bool,
     #[serde(default)]
     pub active: bool,
@@ -414,9 +418,20 @@ impl From<WithholdingDto> for Withholding {
             subtrahend: dto.subtrahend,
             subtrahend_currency_code: dto.subtrahend_currency_code.unwrap_or_default(),
             subtrahend_currency_symbol: dto.subtrahend_currency_symbol.unwrap_or_default(),
+            subtrahend_kind: kind_or_legacy(dto.subtrahend_kind.as_deref(), dto.subtrahend),
+            subtrahend_factor: dto.subtrahend_factor,
             is_default: dto.is_default,
             active: dto.active,
         }
+    }
+}
+
+/// The kind the server sent; a response without it (older server) is `Fixed`
+/// when it carries an amount.
+fn kind_or_legacy(kind: Option<&str>, subtrahend: Option<f64>) -> SubtrahendKind {
+    match kind {
+        Some(kind) => SubtrahendKind::parse(kind),
+        None => SubtrahendKind::infer_legacy(subtrahend),
     }
 }
 
@@ -429,12 +444,15 @@ pub struct WithholdingInput<'a> {
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<&'a str>,
     pub subtrahend_currency_symbol: Option<&'a str>,
+    pub subtrahend_kind: &'static str,
+    pub subtrahend_factor: Option<f64>,
     pub is_default: bool,
     pub active: bool,
 }
 
 impl<'a> From<&'a Withholding> for WithholdingInput<'a> {
     fn from(w: &'a Withholding) -> Self {
+        let fixed = w.subtrahend_kind == SubtrahendKind::Fixed;
         WithholdingInput {
             name: &w.name,
             rate: w.rate,
@@ -442,13 +460,23 @@ impl<'a> From<&'a Withholding> for WithholdingInput<'a> {
             base_tax_id: (w.base == WithholdingBase::Tax)
                 .then_some(w.base_tax_id)
                 .flatten(),
-            subtrahend: w.effective_subtrahend(),
-            subtrahend_currency_code: w
-                .effective_subtrahend()
-                .map(|_| w.subtrahend_currency_code.trim()),
-            subtrahend_currency_symbol: w
-                .effective_subtrahend()
-                .map(|_| w.subtrahend_currency_symbol.trim()),
+            subtrahend: fixed.then(|| w.effective_subtrahend()).flatten(),
+            subtrahend_currency_code: fixed
+                .then(|| {
+                    w.effective_subtrahend()
+                        .map(|_| w.subtrahend_currency_code.trim())
+                })
+                .flatten(),
+            subtrahend_currency_symbol: fixed
+                .then(|| {
+                    w.effective_subtrahend()
+                        .map(|_| w.subtrahend_currency_symbol.trim())
+                })
+                .flatten(),
+            subtrahend_kind: w.subtrahend_kind.as_str(),
+            subtrahend_factor: (w.subtrahend_kind == SubtrahendKind::TaxUnitFactor)
+                .then_some(w.subtrahend_factor)
+                .flatten(),
             is_default: w.is_default,
             active: w.active,
         }
@@ -482,6 +510,12 @@ pub struct InvoiceWithholdingDto {
     pub subtrahend_currency_code: Option<String>,
     #[serde(default)]
     pub subtrahend_currency_symbol: Option<String>,
+    #[serde(default)]
+    pub subtrahend_kind: Option<String>,
+    #[serde(default)]
+    pub subtrahend_factor: Option<f64>,
+    #[serde(default)]
+    pub tax_unit_value: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -598,6 +632,9 @@ impl From<InvoiceDto> for Invoice {
                     subtrahend: w.subtrahend,
                     subtrahend_currency_code: w.subtrahend_currency_code.unwrap_or_default(),
                     subtrahend_currency_symbol: w.subtrahend_currency_symbol.unwrap_or_default(),
+                    subtrahend_kind: kind_or_legacy(w.subtrahend_kind.as_deref(), w.subtrahend),
+                    subtrahend_factor: w.subtrahend_factor,
+                    tax_unit_value: w.tax_unit_value,
                 })
                 .collect(),
             status: InvoiceStatus::parse(&dto.status),
@@ -783,6 +820,8 @@ pub struct InvoiceWithholdingInput<'a> {
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<&'a str>,
     pub subtrahend_currency_symbol: Option<&'a str>,
+    pub subtrahend_kind: &'static str,
+    pub subtrahend_factor: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -847,21 +886,34 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
             withholdings: invoice
                 .withholdings
                 .iter()
-                .map(|w| InvoiceWithholdingInput {
-                    withholding_id: w.withholding_id,
-                    name: &w.name,
-                    rate: w.rate,
-                    base: w.base.as_str(),
-                    base_tax_key: (w.base == WithholdingBase::Tax)
-                        .then_some(w.base_tax_key.as_deref())
-                        .flatten(),
-                    subtrahend: w.effective_subtrahend(),
-                    subtrahend_currency_code: w
-                        .effective_subtrahend()
-                        .map(|_| w.subtrahend_currency_code.trim()),
-                    subtrahend_currency_symbol: w
-                        .effective_subtrahend()
-                        .map(|_| w.subtrahend_currency_symbol.trim()),
+                .map(|w| {
+                    let stored = w.subtrahend_kind != SubtrahendKind::TaxUnitFactor;
+                    InvoiceWithholdingInput {
+                        withholding_id: w.withholding_id,
+                        name: &w.name,
+                        rate: w.rate,
+                        base: w.base.as_str(),
+                        base_tax_key: (w.base == WithholdingBase::Tax)
+                            .then_some(w.base_tax_key.as_deref())
+                            .flatten(),
+                        // The server computes a tax unit subtrahend; only the
+                        // kind and the factor travel.
+                        subtrahend: stored.then(|| w.effective_subtrahend()).flatten(),
+                        subtrahend_currency_code: stored
+                            .then(|| {
+                                w.effective_subtrahend()
+                                    .map(|_| w.subtrahend_currency_code.trim())
+                            })
+                            .flatten(),
+                        subtrahend_currency_symbol: stored
+                            .then(|| {
+                                w.effective_subtrahend()
+                                    .map(|_| w.subtrahend_currency_symbol.trim())
+                            })
+                            .flatten(),
+                        subtrahend_kind: w.subtrahend_kind.as_str(),
+                        subtrahend_factor: (!stored).then_some(w.subtrahend_factor).flatten(),
+                    }
                 })
                 .collect(),
         }
@@ -871,6 +923,27 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
 #[derive(Debug, Deserialize)]
 pub struct NextNumberDto {
     pub invoice_number: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TaxUnitDto {
+    #[serde(default)]
+    pub valid_from: String,
+    #[serde(default)]
+    pub value: f64,
+    #[serde(default)]
+    pub gazette_ref: Option<String>,
+}
+
+impl TaxUnitDto {
+    /// A missing, zero or non-finite value is "no tax unit", never 0.
+    pub fn into_tax_unit(self) -> Option<TaxUnit> {
+        (self.value.is_finite() && self.value > 0.0).then_some(TaxUnit {
+            valid_from: self.valid_from,
+            value: self.value,
+            gazette_ref: self.gazette_ref.filter(|g| !g.is_empty()),
+        })
+    }
 }
 
 /// `available: false` (or any incomplete payload) is "no suggestion".

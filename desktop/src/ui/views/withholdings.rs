@@ -1,7 +1,9 @@
 use egui::{DragValue, Margin, RichText, Ui};
 
 use crate::domain::format;
-use crate::domain::{PRESET_CURRENCIES, Withholding, WithholdingBase};
+use crate::domain::{
+    DEFAULT_TAX_UNIT_FACTOR, PRESET_CURRENCIES, SubtrahendKind, Withholding, WithholdingBase,
+};
 use crate::i18n::{keys, t, t_with};
 use crate::ui::app::{Confirm, ConfirmAction, FacturadorApp, WithholdingFormState};
 use crate::ui::theme::{SPACE_LG, SPACE_MD, SPACE_SM};
@@ -99,15 +101,19 @@ impl FacturadorApp {
                         ui.label(RichText::new(&withholding.name).strong());
                         ui.label(format::percent(withholding.rate));
                         ui.label(labels::catalog_base_label(withholding, &self.taxes));
-                        match withholding.effective_subtrahend() {
-                            Some(value) => {
-                                ui.label(format::money(
-                                    value,
-                                    &withholding.subtrahend_currency_symbol,
-                                ));
-                            }
-                            None => {
-                                ui.label(icons::EMPTY_CELL);
+                        if withholding.subtrahend_kind == SubtrahendKind::TaxUnitFactor {
+                            ui.label(labels::tax_unit_factor_summary(withholding));
+                        } else {
+                            match withholding.effective_subtrahend() {
+                                Some(value) => {
+                                    ui.label(format::money(
+                                        value,
+                                        &withholding.subtrahend_currency_symbol,
+                                    ));
+                                }
+                                None => {
+                                    ui.label(icons::EMPTY_CELL);
+                                }
                             }
                         }
                         if withholding.is_default {
@@ -328,67 +334,111 @@ impl FacturadorApp {
                         });
                 }
                 ui.add_space(SPACE_SM);
-                widgets::field_label(ui, &p, &t(keys::WITHHOLDINGS_FIELD_SUBTRAHEND), false);
-                let mut subtrahend = withholding.subtrahend.unwrap_or(0.0);
-                ui.add_sized(
-                    [140.0, 32.0],
-                    DragValue::new(&mut subtrahend)
-                        .speed(1.0)
-                        .range(0.0..=f64::MAX)
-                        .max_decimals(2),
-                );
-                withholding.subtrahend = (subtrahend > 0.0).then_some(subtrahend);
-                ui.add_space(SPACE_SM);
-                widgets::field_label(ui, &p, &t(keys::SHEET_CURRENCY), false);
-                egui::ComboBox::from_id_salt(ids::WITHHOLDING_SUBTRAHEND_CURRENCY)
-                    .selected_text(format!(
-                        "{}  {}",
-                        withholding.subtrahend_currency_symbol,
-                        withholding.subtrahend_currency_code
-                    ))
+                widgets::field_label(ui, &p, &t(keys::WITHHOLDINGS_FIELD_SUBTRAHEND_KIND), false);
+                let mut kind = withholding.subtrahend_kind;
+                egui::ComboBox::from_id_salt(ids::WITHHOLDING_SUBTRAHEND_KIND)
+                    .selected_text(labels::subtrahend_kind_name(kind))
                     .width(260.0)
                     .show_ui(ui, |ui| {
-                        for (code, symbol) in PRESET_CURRENCIES {
-                            let selected = withholding
-                                .subtrahend_currency_code
-                                .eq_ignore_ascii_case(code);
-                            if ui
-                                .selectable_label(
-                                    selected,
-                                    format!(
-                                        "{symbol}  {code} \u{2014} {}",
-                                        labels::currency_name(code)
-                                    ),
-                                )
-                                .clicked()
-                            {
-                                withholding.subtrahend_currency_code = code.to_string();
-                                withholding.subtrahend_currency_symbol = symbol.to_string();
-                            }
+                        for option in [
+                            SubtrahendKind::None,
+                            SubtrahendKind::Fixed,
+                            SubtrahendKind::TaxUnitFactor,
+                        ] {
+                            ui.selectable_value(
+                                &mut kind,
+                                option,
+                                labels::subtrahend_kind_name(option),
+                            );
                         }
                     });
-                ui.add_space(SPACE_SM);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = SPACE_MD;
-                    widgets::text_field(
-                        ui,
-                        &p,
-                        &t(keys::SETTINGS_CODE),
-                        &mut withholding.subtrahend_currency_code,
-                        "USD",
-                        false,
-                        120.0,
+                if kind != withholding.subtrahend_kind {
+                    withholding.set_kind(kind);
+                }
+                if withholding.subtrahend_kind == SubtrahendKind::TaxUnitFactor {
+                    ui.add_space(SPACE_SM);
+                    widgets::field_label(ui, &p, &t(keys::WITHHOLDINGS_FIELD_FACTOR), true);
+                    let mut factor = withholding
+                        .subtrahend_factor
+                        .unwrap_or(DEFAULT_TAX_UNIT_FACTOR);
+                    ui.add_sized(
+                        [140.0, 32.0],
+                        DragValue::new(&mut factor)
+                            .speed(0.01)
+                            .range(0.0..=1_000_000.0)
+                            .max_decimals(4),
                     );
-                    widgets::text_field(
-                        ui,
-                        &p,
-                        &t(keys::SETTINGS_SYMBOL),
-                        &mut withholding.subtrahend_currency_symbol,
-                        "$",
-                        false,
-                        100.0,
+                    withholding.subtrahend_factor = Some(factor);
+                    ui.label(
+                        RichText::new(t(keys::WITHHOLDINGS_FACTOR_HINT))
+                            .size(12.5)
+                            .color(p.text_muted),
                     );
-                });
+                }
+                if withholding.subtrahend_kind == SubtrahendKind::Fixed {
+                    ui.add_space(SPACE_SM);
+                    widgets::field_label(ui, &p, &t(keys::WITHHOLDINGS_FIELD_SUBTRAHEND), false);
+                    let mut subtrahend = withholding.subtrahend.unwrap_or(0.0);
+                    ui.add_sized(
+                        [140.0, 32.0],
+                        DragValue::new(&mut subtrahend)
+                            .speed(1.0)
+                            .range(0.0..=f64::MAX)
+                            .max_decimals(2),
+                    );
+                    withholding.subtrahend = (subtrahend > 0.0).then_some(subtrahend);
+                    ui.add_space(SPACE_SM);
+                    widgets::field_label(ui, &p, &t(keys::SHEET_CURRENCY), false);
+                    egui::ComboBox::from_id_salt(ids::WITHHOLDING_SUBTRAHEND_CURRENCY)
+                        .selected_text(format!(
+                            "{}  {}",
+                            withholding.subtrahend_currency_symbol,
+                            withholding.subtrahend_currency_code
+                        ))
+                        .width(260.0)
+                        .show_ui(ui, |ui| {
+                            for (code, symbol) in PRESET_CURRENCIES {
+                                let selected = withholding
+                                    .subtrahend_currency_code
+                                    .eq_ignore_ascii_case(code);
+                                if ui
+                                    .selectable_label(
+                                        selected,
+                                        format!(
+                                            "{symbol}  {code} \u{2014} {}",
+                                            labels::currency_name(code)
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    withholding.subtrahend_currency_code = code.to_string();
+                                    withholding.subtrahend_currency_symbol = symbol.to_string();
+                                }
+                            }
+                        });
+                    ui.add_space(SPACE_SM);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = SPACE_MD;
+                        widgets::text_field(
+                            ui,
+                            &p,
+                            &t(keys::SETTINGS_CODE),
+                            &mut withholding.subtrahend_currency_code,
+                            "USD",
+                            false,
+                            120.0,
+                        );
+                        widgets::text_field(
+                            ui,
+                            &p,
+                            &t(keys::SETTINGS_SYMBOL),
+                            &mut withholding.subtrahend_currency_symbol,
+                            "$",
+                            false,
+                            100.0,
+                        );
+                    });
+                }
                 ui.add_space(SPACE_MD);
                 ui.checkbox(&mut withholding.active, t(keys::WITHHOLDINGS_ACTIVE_CHECK));
                 ui.add_enabled_ui(withholding.active, |ui| {
@@ -432,6 +482,10 @@ impl FacturadorApp {
         };
         if form.withholding.base == WithholdingBase::Tax && form.withholding.base_tax_id.is_none() {
             form.error = Some(t(keys::WITHHOLDINGS_BASE_TAX_REQUIRED));
+            return;
+        }
+        if form.withholding.factor_invalid() {
+            form.error = Some(t(keys::WITHHOLDINGS_FACTOR_INVALID));
             return;
         }
         let result = if editing {

@@ -592,13 +592,26 @@ impl FacturadorApp {
         }
     }
 
+    /// Resolves the U.T. of the issue date for the tax unit withholdings.
+    /// Synchronous like the rate suggestion: the lookup only runs when the
+    /// user applied one or changed the date.
+    fn sync_tax_unit(&mut self) {
+        self.editor.fill_known_tax_unit();
+        if let Some(date) = self.editor.tax_unit_lookup_due() {
+            let fill = self.invoice_service.tax_unit_for(&date);
+            self.editor.apply_tax_unit_fill(date, fill);
+        }
+    }
+
     fn editor_withholdings_card(&mut self, ui: &mut Ui) {
+        self.sync_tax_unit();
         let p = self.palette;
         let mut manage = false;
         let document = self.editor_document();
         let subtotal = document.subtotal();
         let taxes_total = document.taxes_total();
         let document_taxes = document.taxes.clone();
+        let tax_unit_unavailable = self.editor.tax_unit_unavailable;
         let symbol = self.editor.invoice.currency_symbol.clone();
         let currency = self.editor.invoice.currency_code.clone();
         let rate_currency = self.editor.invoice.rate_currency_code.clone();
@@ -639,10 +652,7 @@ impl FacturadorApp {
                             (None, Err(_)) => {
                                 let message = t_with(
                                     keys::EDITOR_WITHHOLDING_TAX_MISSING,
-                                    &[(
-                                        keys::P_TAX,
-                                        &labels::catalog_tax_name(w, &self.taxes),
-                                    )],
+                                    &[(keys::P_TAX, &labels::catalog_tax_name(w, &self.taxes))],
                                 );
                                 let label = format!(
                                     "{} ({})  ·  {}",
@@ -669,6 +679,8 @@ impl FacturadorApp {
                             && ((current.rate - w.rate).abs() > f64::EPSILON
                                 || current.base != w.base
                                 || current.subtrahend != w.subtrahend
+                                || current.subtrahend_kind != w.subtrahend_kind
+                                || current.subtrahend_factor != w.subtrahend_factor
                                 || current.subtrahend_currency_code != w.subtrahend_currency_code);
                         if changed_in_catalog {
                             response.clone().on_hover_text(t_with(
@@ -722,12 +734,27 @@ impl FacturadorApp {
                     }
                 },
             );
-            for w in applied.iter().filter(|w| w.base_tax_missing(&document_taxes)) {
+            for w in applied
+                .iter()
+                .filter(|w| w.base_tax_missing(&document_taxes))
+            {
                 ui.add_space(SPACE_SM);
                 ui.label(
                     RichText::new(labels::tax_unresolved_message(w))
                         .size(12.5)
                         .color(p.danger),
+                );
+            }
+            for formula in applied.iter().filter_map(labels::subtrahend_formula) {
+                ui.add_space(SPACE_SM);
+                ui.label(RichText::new(formula).size(12.5).color(p.text_muted));
+            }
+            if tax_unit_unavailable {
+                ui.add_space(SPACE_SM);
+                ui.label(
+                    RichText::new(t(keys::EDITOR_TAX_UNIT_UNAVAILABLE))
+                        .size(12.5)
+                        .color(p.warning),
                 );
             }
             for w in applied.iter().filter(|w| w.subtrahend_unavailable(&ctx)) {
@@ -1234,11 +1261,24 @@ pub(crate) fn totals_panel(ui: &mut Ui, p: &Palette, invoice: &Invoice) {
                 for w in &invoice.withholdings {
                     row(
                         ui,
-                        RichText::new(labels::withholding_label(w, &invoice.taxes, &ctx, &invoice.currency_symbol))
-                            .color(p.text_muted),
-                        RichText::new(money(-w.amount(subtotal, taxes_total, &invoice.taxes, &ctx))),
+                        RichText::new(labels::withholding_label(
+                            w,
+                            &invoice.taxes,
+                            &ctx,
+                            &invoice.currency_symbol,
+                        ))
+                        .color(p.text_muted),
+                        RichText::new(money(-w.amount(
+                            subtotal,
+                            taxes_total,
+                            &invoice.taxes,
+                            &ctx,
+                        ))),
                         20.0,
                     );
+                    if let Some(formula) = labels::subtrahend_formula(w) {
+                        ui.label(RichText::new(formula).size(12.5).color(p.text_muted));
+                    }
                 }
                 row(
                     ui,

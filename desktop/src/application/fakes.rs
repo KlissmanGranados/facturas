@@ -15,7 +15,7 @@ use crate::domain::bank::{
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, ExportStatus,
     Grant, Invoice, InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, Permission,
-    RateSuggestion, Role, Tax, User, UserSummary, Withholding,
+    RateSuggestion, Role, Tax, TaxUnit, User, UserSummary, Withholding,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +58,7 @@ pub enum Call {
     GetInvoice(i64, i64),
     NextNumber(i64, InvoiceDirection, bool),
     SuggestRate(String, String),
+    TaxUnitOn(String),
     CreateInvoice(i64, Invoice),
     UpdateInvoice(i64, Invoice),
     DeleteInvoice(i64, i64),
@@ -107,6 +108,8 @@ pub struct FakeApi {
     pub expires_at: RefCell<String>,
     pub settings: RefCell<AppSettings>,
     pub suggestion: RefCell<Option<RateSuggestion>>,
+    /// Answer of `tax_unit_on`; `None` means unavailable.
+    pub tax_unit: RefCell<Option<TaxUnit>>,
     /// What the movements list answers.
     pub movements: RefCell<Vec<BankMovement>>,
     /// What the invoice links answer.
@@ -532,6 +535,11 @@ impl InvoicePort for FakeApi {
         self.record(Call::SuggestRate(rate_code.into(), code.into()))
             .ok()?;
         self.suggestion.borrow().clone()
+    }
+
+    fn tax_unit_on(&self, date: &str) -> Option<TaxUnit> {
+        self.record(Call::TaxUnitOn(date.into())).ok()?;
+        self.tax_unit.borrow().clone()
     }
 
     fn create_invoice(&self, account_id: i64, invoice: &Invoice) -> AppResult<Invoice> {

@@ -25,7 +25,7 @@ use self::dto::{
     ExportRequest, GrantDto, GrantRequest, InvoiceDto, InvoiceInput, InvoiceStatusRequest,
     LoginRequest, LoginResponse, MfaCodeRequest, MfaDisableRequest, MfaEnableRequest, MfaSetupDto,
     MfaTokenRequest, NewUserRequest, NextNumberDto, RateSuggestionDto, RefreshRequest, SettingsDto,
-    TaxDto, TaxInput, UserDto, WithholdingDto, WithholdingInput,
+    TaxDto, TaxInput, TaxUnitDto, UserDto, WithholdingDto, WithholdingInput,
 };
 use crate::application::AppError;
 use crate::application::ports::{
@@ -39,8 +39,8 @@ use crate::domain::bank::{
 };
 use crate::domain::{
     AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, Grant, Invoice,
-    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, RateSuggestion, Tax, User,
-    Withholding,
+    InvoiceDirection, InvoiceFilter, InvoiceStatus, Locale, NewUser, RateSuggestion, Tax, TaxUnit,
+    User, Withholding,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -498,6 +498,15 @@ impl InvoicePort for HttpApi {
             .timeout(SUGGESTION_TIMEOUT);
         let dto = Self::read::<RateSuggestionDto>(self.send(request).ok()?).ok()?;
         dto.into_suggestion()
+    }
+
+    fn tax_unit_on(&self, date: &str) -> Option<TaxUnit> {
+        let request = self
+            .request(Method::GET, &format!("{}/{date}", routes::TAX_UNIT_ON))
+            .ok()?
+            .timeout(SUGGESTION_TIMEOUT);
+        let dto = Self::read::<TaxUnitDto>(self.send(request).ok()?).ok()?;
+        dto.into_tax_unit()
     }
 
     fn create_invoice(&self, account_id: i64, invoice: &Invoice) -> AppResult<Invoice> {

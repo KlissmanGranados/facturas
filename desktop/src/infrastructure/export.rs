@@ -255,6 +255,9 @@ mod tests {
             subtrahend: None,
             subtrahend_currency_code: String::new(),
             subtrahend_currency_symbol: String::new(),
+            subtrahend_kind: crate::domain::SubtrahendKind::None,
+            subtrahend_factor: None,
+            tax_unit_value: None,
         }];
         let render = |locale: Locale| {
             crate::i18n::set_locale(locale);
