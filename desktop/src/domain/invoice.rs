@@ -121,6 +121,9 @@ pub struct Invoice {
     pub exchange_rate: f64,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
+    /// Wire code (`bcv`, `frankfurter`, `binance_p2p`) of the suggested quote
+    /// the rate came from; `None` for a manual rate or an older server.
+    pub exchange_rate_source: Option<String>,
     pub items: Vec<InvoiceItem>,
     pub taxes: Vec<InvoiceTax>,
     pub withholdings: Vec<InvoiceWithholding>,
@@ -144,6 +147,7 @@ impl Invoice {
             exchange_rate: 1.0,
             rate_currency_code: DEFAULT_CURRENCY_CODE.to_string(),
             rate_currency_symbol: DEFAULT_CURRENCY_SYMBOL.to_string(),
+            exchange_rate_source: None,
             items: Vec::new(),
             taxes: Vec::new(),
             withholdings: Vec::new(),
@@ -682,6 +686,24 @@ mod tests {
         assert_eq!(own.converted, 90.0);
         let unknown = DisplayTotals::of([&other], "USD");
         assert_eq!(unknown.others[0].amount, 90.0);
+    }
+
+    #[test]
+    fn a_ves_note_referenced_to_usdt_totals_in_usdt_like_usd() {
+        for code in ["USD", "USDT"] {
+            let note = priced(("VES", "Bs"), 40.0, code, 1000.0);
+            assert!(note.needs_exchange_rate());
+            assert_eq!(note.total_in_rate_currency(), 25.0);
+            assert_eq!(note.total_in(code), Some(25.0));
+            assert_eq!(note.total_in("VES"), Some(1000.0));
+        }
+        let usdt = priced(("USDT", "USDT"), 1.0, "USDT", 10.0);
+        assert!(!usdt.needs_exchange_rate());
+        assert!(
+            priced(("VES", "Bs"), 40.0, "usdt", 1.0)
+                .total_in("USDT")
+                .is_some()
+        );
     }
 
     fn priced(currency: (&str, &str), rate: f64, rate_currency: &str, price: f64) -> Invoice {

@@ -9,7 +9,7 @@ pub const ERROR_CURRENCY_MISMATCH: &str = "reconciliation.currency_mismatch";
 
 pub const DEFAULT_BANK_CURRENCY: &str = "VES";
 pub const BANK_CODE_LENGTH: usize = 4;
-pub const CURRENCY_CODE_LENGTH: usize = 3;
+pub const CURRENCY_CODE_LENGTHS: std::ops::RangeInclusive<usize> = 3..=4;
 pub const MAX_ACCOUNT_MASK_CHARS: usize = 40;
 /// Page size of the movements list (the server default is 100, max 500).
 pub const MOVEMENTS_PAGE_SIZE: i64 = 100;
@@ -91,7 +91,7 @@ impl BankAccount {
             return Err(keys::BANKS_VALIDATION_ALIAS);
         }
         let currency = self.currency_code.trim();
-        if currency.chars().count() != CURRENCY_CODE_LENGTH
+        if !CURRENCY_CODE_LENGTHS.contains(&currency.chars().count())
             || !currency.chars().all(|c| c.is_ascii_alphabetic())
         {
             return Err(keys::BANKS_VALIDATION_CURRENCY);
@@ -430,6 +430,14 @@ mod tests {
         account.bank_code = "0134".into();
         account.currency_code = "V1".into();
         assert_eq!(account.validate(), Err(keys::BANKS_VALIDATION_CURRENCY));
+        account.currency_code = "VE".into();
+        assert_eq!(account.validate(), Err(keys::BANKS_VALIDATION_CURRENCY));
+        account.currency_code = "USDTX".into();
+        assert_eq!(account.validate(), Err(keys::BANKS_VALIDATION_CURRENCY));
+        account.currency_code = "USDT".into();
+        assert_eq!(account.validate(), Ok(()));
+        account.currency_code = "USD".into();
+        assert_eq!(account.validate(), Ok(()));
         account.currency_code = "VES".into();
         account.account_mask = "x".repeat(MAX_ACCOUNT_MASK_CHARS + 1);
         assert_eq!(account.validate(), Err(keys::BANKS_VALIDATION_MASK));

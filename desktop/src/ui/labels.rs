@@ -4,18 +4,19 @@ use crate::domain::client::{
 };
 use crate::domain::{
     ExportStatus, Invoice, InvoiceDirection, InvoiceStatus, InvoiceTax, InvoiceWithholding, Locale,
-    RateAge, RateContext, Role, SubtrahendKind, Tax, Withholding, WithholdingBase, format,
-    prefixed_name,
+    RATE_SOURCE_BCV, RATE_SOURCE_BINANCE_P2P, RATE_SOURCE_FRANKFURTER, RateAge, RateContext, Role,
+    SubtrahendKind, Tax, Withholding, WithholdingBase, format, prefixed_name,
 };
 use crate::i18n::{keys, t, t_with};
 
-const CURRENCY_NAMES: [(&str, &str); 6] = [
+const CURRENCY_NAMES: [(&str, &str); 7] = [
     ("USD", keys::CURRENCY_USD),
     ("VES", keys::CURRENCY_VES),
     ("EUR", keys::CURRENCY_EUR),
     ("COP", keys::CURRENCY_COP),
     ("ARS", keys::CURRENCY_ARS),
     ("GBP", keys::CURRENCY_GBP),
+    ("USDT", keys::CURRENCY_USDT),
 ];
 
 const DOCUMENT_TYPE_NAMES: [(&str, &str); 4] = [
@@ -184,6 +185,16 @@ pub fn currency_name(code: &str) -> String {
         .find(|(known, _)| known.eq_ignore_ascii_case(code))
         .map(|(_, key)| t(key))
         .unwrap_or_else(|| code.to_string())
+}
+
+/// Display name of a rate source wire code; an unknown code is shown as is.
+pub fn rate_source_name(code: &str) -> String {
+    match code {
+        RATE_SOURCE_BCV => t(keys::RATE_SOURCE_BCV),
+        RATE_SOURCE_FRANKFURTER => t(keys::RATE_SOURCE_FRANKFURTER),
+        RATE_SOURCE_BINANCE_P2P => t(keys::RATE_SOURCE_BINANCE_P2P),
+        other => other.to_string(),
+    }
 }
 
 pub fn document_type(value: &str) -> String {
@@ -570,6 +581,16 @@ mod tests {
             withholding_label(&w, &[], &c, "$"),
             "Ret. IVA (3 % of taxes \u{2212} subtrahend Bs 400,00 \u{2248} $10,00)"
         );
+        crate::i18n::set_locale(Locale::Es);
+    }
+
+    #[test]
+    fn rate_sources_have_display_names_and_unknown_codes_pass_through() {
+        crate::i18n::set_locale(Locale::En);
+        assert_eq!(rate_source_name("binance_p2p"), "Binance P2P");
+        assert_eq!(rate_source_name("bcv"), "BCV");
+        assert_eq!(rate_source_name("frankfurter"), "Frankfurter (ECB)");
+        assert_eq!(rate_source_name("other"), "other");
         crate::i18n::set_locale(Locale::Es);
     }
 

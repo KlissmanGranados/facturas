@@ -1136,6 +1136,7 @@ impl FacturadorApp {
         };
         let editing = self.editor.is_editing();
         let direction = self.editor.invoice.direction;
+        self.editor.sync_rate_source();
         let result = self.invoice_service.save(
             &account,
             &self.editor.invoice,

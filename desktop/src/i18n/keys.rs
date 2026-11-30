@@ -102,6 +102,7 @@ define_keys! {
     CURRENCY_GBP = "currency.gbp";
     CURRENCY_USD = "currency.usd";
     CURRENCY_VES = "currency.ves";
+    CURRENCY_USDT = "currency.usdt";
     DASHBOARD_AMOUNTS_IN = "dashboard.amounts_in";
     DASHBOARD_AMOUNTS_PARTIAL = "dashboard.amounts_partial";
     DASHBOARD_EXPORT_ALL = "dashboard.export_all";
@@ -322,6 +323,10 @@ define_keys! {
     SHEET_DETAILS = "sheet.details";
     SHEET_EQUIVALENT_IN = "sheet.equivalent_in";
     SHEET_EXCHANGE_RATE = "sheet.exchange_rate";
+    SHEET_RATE_SOURCE = "sheet.rate_source";
+    RATE_SOURCE_BCV = "rate_source.bcv";
+    RATE_SOURCE_FRANKFURTER = "rate_source.frankfurter";
+    RATE_SOURCE_BINANCE_P2P = "rate_source.binance_p2p";
     SHEET_ISSUER_HINT = "sheet.issuer_hint";
     SHEET_ISSUER_MISSING = "sheet.issuer_missing";
     SHEET_ISSUE_DATE = "sheet.issue_date";

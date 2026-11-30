@@ -27,6 +27,7 @@ use crate::domain::{
     AccountAccess, AppSettings, Attachment, Client, DisplayTotals, Export, Grant, Invoice,
     InvoiceDirection, InvoiceFilter, InvoiceItem, InvoiceStatus, Locale, NewUser, RateFill,
     RateSuggestion, SubtrahendKind, Tax, TaxUnitFill, ThemeMode, User, Withholding,
+    rate_source_code,
 };
 use crate::domain::{Backup, BackupSettings};
 use crate::i18n::{self, keys, t, t_with};
@@ -180,14 +181,20 @@ impl EditorState {
         self.rate_received_at = None;
         self.rate_unavailable = false;
         match fill {
-            RateFill::Same => self.invoice.exchange_rate = 1.0,
+            RateFill::Same => {
+                self.invoice.exchange_rate = 1.0;
+                self.invoice.exchange_rate_source = None;
+            }
             RateFill::Suggested(suggestion) => {
                 self.invoice.exchange_rate = suggestion.rate;
+                self.invoice.exchange_rate_source =
+                    rate_source_code(&suggestion.source).map(str::to_string);
                 self.rate_suggestion = Some(suggestion);
                 self.rate_received_at = Some(Instant::now());
             }
             RateFill::Manual => {
                 self.invoice.exchange_rate = 0.0;
+                self.invoice.exchange_rate_source = None;
                 self.rate_unavailable = true;
             }
         }
@@ -260,6 +267,22 @@ impl EditorState {
         self.rate_suggestion
             .as_ref()
             .filter(|s| s.rate == self.invoice.exchange_rate)
+    }
+
+    /// The source to send with the rate: the shown suggestion's, the stored
+    /// one while the rate and currencies are untouched, none for a manual
+    /// rate. Called before saving, since the rate field is edited directly.
+    pub fn sync_rate_source(&mut self) {
+        let stored = &self.snapshot.0;
+        let untouched = self.rate_suggestion.is_none()
+            && self.invoice.exchange_rate == stored.exchange_rate
+            && self.invoice.currency_code == stored.currency_code
+            && self.invoice.rate_currency_code == stored.rate_currency_code;
+        self.invoice.exchange_rate_source = match self.shown_suggestion() {
+            Some(suggestion) => rate_source_code(&suggestion.source).map(str::to_string),
+            None if untouched => stored.exchange_rate_source.clone(),
+            None => None,
+        };
     }
 
     /// Keeps an open invoice in step with a status changed elsewhere,
@@ -2118,6 +2141,63 @@ mod editor_rate_tests {
         assert_eq!(editor.invoice.exchange_rate, 36.5);
         assert_eq!(editor.shown_suggestion().map(|s| s.rate), Some(36.5));
         assert!(!editor.rate_unavailable);
+    }
+
+    fn quote_from(source: &str, rate: f64) -> RateSuggestion {
+        RateSuggestion {
+            source: source.into(),
+            ..quote(rate)
+        }
+    }
+
+    #[test]
+    fn applying_a_suggestion_records_its_source_code() {
+        let mut editor = EditorState::new(Invoice::new());
+        editor.apply_rate_fill(RateFill::Suggested(quote_from("Binance P2P", 40.0)));
+        editor.sync_rate_source();
+        assert_eq!(
+            editor.invoice.exchange_rate_source.as_deref(),
+            Some("binance_p2p")
+        );
+        editor.apply_rate_fill(RateFill::Suggested(quote_from("Unknown", 40.0)));
+        editor.sync_rate_source();
+        assert_eq!(editor.invoice.exchange_rate_source, None);
+    }
+
+    #[test]
+    fn a_manual_rate_sends_no_source() {
+        let mut editor = EditorState::new(Invoice::new());
+        editor.apply_rate_fill(RateFill::Suggested(quote_from("Binance P2P", 40.0)));
+        editor.invoice.exchange_rate = 41.0;
+        editor.sync_rate_source();
+        assert_eq!(editor.invoice.exchange_rate_source, None);
+        editor.apply_rate_fill(RateFill::Manual);
+        editor.sync_rate_source();
+        assert_eq!(editor.invoice.exchange_rate_source, None);
+        editor.apply_rate_fill(RateFill::Same);
+        editor.sync_rate_source();
+        assert_eq!(editor.invoice.exchange_rate_source, None);
+    }
+
+    #[test]
+    fn a_loaded_source_stays_until_the_rate_changes() {
+        let loaded = Invoice {
+            id: Some(3),
+            exchange_rate: 40.0,
+            exchange_rate_source: Some("binance_p2p".into()),
+            currency_code: "VES".into(),
+            rate_currency_code: "USDT".into(),
+            ..Invoice::new()
+        };
+        let mut editor = EditorState::editing(loaded, Vec::new());
+        editor.sync_rate_source();
+        assert_eq!(
+            editor.invoice.exchange_rate_source.as_deref(),
+            Some("binance_p2p")
+        );
+        editor.invoice.exchange_rate = 41.0;
+        editor.sync_rate_source();
+        assert_eq!(editor.invoice.exchange_rate_source, None);
     }
 
     #[test]

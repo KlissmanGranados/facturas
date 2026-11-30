@@ -391,6 +391,14 @@ fn details(ui: &mut Ui, p: &Palette, invoice: &Invoice) {
                 invoice.currency_code
             ),
         );
+        if let Some(source) = &invoice.exchange_rate_source {
+            detail_row(
+                ui,
+                p,
+                &t(keys::SHEET_RATE_SOURCE),
+                &labels::rate_source_name(source),
+            );
+        }
     }
 }
 

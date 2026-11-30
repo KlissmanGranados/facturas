@@ -1211,6 +1211,49 @@ fn invoice_withholding_subtrahend_is_read_and_sent() {
     assert_eq!(body["withholdings"][0]["subtrahend_currency_symbol"], "$");
 }
 
+#[test]
+fn invoice_rate_source_is_read_and_only_sent_when_set() {
+    let (address, requests) = serve(vec![
+        json(
+            200,
+            r#"[{"id":1,"invoice_number":"1","date":"2026-11-20","client_id":4,"currency_code":"VES","exchange_rate":40,"rate_currency_code":"USDT","exchange_rate_source":"binance_p2p"},{"id":2,"invoice_number":"2","date":"2026-11-20","client_id":4,"currency_code":"VES","exchange_rate":40,"rate_currency_code":"USD","exchange_rate_source":null},{"id":3,"invoice_number":"3","date":"2026-11-20","client_id":4,"currency_code":"VES","exchange_rate":40,"rate_currency_code":"USD"}]"#,
+        ),
+        json(
+            201,
+            r#"{"id":5,"invoice_number":"F1","date":"2026-11-20","client_id":2,"currency_code":"VES","exchange_rate":40,"rate_currency_code":"USDT","exchange_rate_source":"binance_p2p"}"#,
+        ),
+        json(
+            201,
+            r#"{"id":6,"invoice_number":"F2","date":"2026-11-20","client_id":2,"currency_code":"VES","exchange_rate":40,"rate_currency_code":"USDT"}"#,
+        ),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    let invoices = client
+        .search_invoices(9, &InvoiceFilter::default())
+        .unwrap();
+    assert_eq!(
+        invoices[0].exchange_rate_source.as_deref(),
+        Some("binance_p2p")
+    );
+    assert_eq!(invoices[1].exchange_rate_source, None);
+    assert_eq!(invoices[2].exchange_rate_source, None);
+    let _ = requests.recv().unwrap();
+
+    let created = client.create_invoice(9, &invoices[0]).unwrap();
+    assert_eq!(created.exchange_rate_source.as_deref(), Some("binance_p2p"));
+    let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert_eq!(body["exchange_rate_source"], "binance_p2p");
+    assert_eq!(body["rate_currency_code"], "USDT");
+
+    let manual = Invoice {
+        exchange_rate_source: None,
+        ..invoices[0].clone()
+    };
+    client.create_invoice(9, &manual).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert!(body.get("exchange_rate_source").is_none());
+}
+
 const BACKUP_JSON: &str = r#"{"id":4,"kind":"scheduled","status":"succeeded","file_name":"backup-20261125T020000Z.tar.gz","size_bytes":2048,"sha256":"abc","error":null,"created_by":null,"created_at":"2026-11-25T02:00:00Z","started_at":"2026-11-25T02:00:01Z","finished_at":"2026-11-25T02:00:09Z"}"#;
 
 const BACKUP_SETTINGS_JSON: &str = r#"{"enabled":true,"frequency":"weekly","weekday":"friday","day_of_month":null,"time":"03:30","timezone":"America/Caracas","retention":14,"next_run_at":"2026-11-27T07:30:00Z"}"#;

@@ -566,6 +566,9 @@ pub struct InvoiceDto {
     pub rate_currency_code: String,
     #[serde(default)]
     pub rate_currency_symbol: String,
+    /// Absent (an older server) or `null` is a manual rate.
+    #[serde(default)]
+    pub exchange_rate_source: Option<String>,
     #[serde(default)]
     pub items: Vec<InvoiceItemDto>,
     #[serde(default)]
@@ -597,6 +600,7 @@ impl From<InvoiceDto> for Invoice {
             exchange_rate: dto.exchange_rate,
             rate_currency_code: dto.rate_currency_code,
             rate_currency_symbol: dto.rate_currency_symbol,
+            exchange_rate_source: dto.exchange_rate_source.filter(|s| !s.is_empty()),
             items: dto
                 .items
                 .into_iter()
@@ -842,6 +846,9 @@ pub struct InvoiceInput<'a> {
     pub exchange_rate: f64,
     pub rate_currency_code: &'a str,
     pub rate_currency_symbol: &'a str,
+    /// Only sent for a rate applied from a suggestion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exchange_rate_source: Option<&'a str>,
     pub items: Vec<InvoiceItemInput<'a>>,
     pub taxes: Vec<InvoiceTaxInput<'a>>,
     pub withholdings: Vec<InvoiceWithholdingInput<'a>>,
@@ -864,6 +871,10 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
             exchange_rate: invoice.exchange_rate,
             rate_currency_code: &invoice.rate_currency_code,
             rate_currency_symbol: &invoice.rate_currency_symbol,
+            exchange_rate_source: invoice
+                .exchange_rate_source
+                .as_deref()
+                .filter(|_| invoice.needs_exchange_rate()),
             items: invoice
                 .items
                 .iter()

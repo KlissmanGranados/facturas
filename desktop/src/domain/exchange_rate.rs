@@ -15,6 +15,23 @@ pub struct RateSuggestion {
     pub stale: bool,
 }
 
+/// Wire code of a rate source, as the invoice request and response carry it.
+pub const RATE_SOURCE_BCV: &str = "bcv";
+pub const RATE_SOURCE_FRANKFURTER: &str = "frankfurter";
+pub const RATE_SOURCE_BINANCE_P2P: &str = "binance_p2p";
+
+/// Maps the display name the suggestion endpoint reports (`BCV`,
+/// `Frankfurter (ECB)`, `Binance P2P`) to the invoice wire code. An unknown
+/// name maps to `None`, so no source is sent rather than a wrong one.
+pub fn rate_source_code(display_name: &str) -> Option<&'static str> {
+    match display_name.trim() {
+        "BCV" => Some(RATE_SOURCE_BCV),
+        "Frankfurter (ECB)" => Some(RATE_SOURCE_FRANKFURTER),
+        "Binance P2P" => Some(RATE_SOURCE_BINANCE_P2P),
+        _ => None,
+    }
+}
+
 /// What the editor does with the rate when the invoice currency changes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RateFill {
@@ -81,6 +98,16 @@ mod tests {
         for (seconds, expected) in cases {
             assert_eq!(RateAge::from_seconds(seconds), expected, "{seconds} s");
         }
+    }
+
+    #[test]
+    fn display_names_map_to_the_wire_codes() {
+        assert_eq!(rate_source_code("BCV"), Some("bcv"));
+        assert_eq!(rate_source_code("Frankfurter (ECB)"), Some("frankfurter"));
+        assert_eq!(rate_source_code("Binance P2P"), Some("binance_p2p"));
+        assert_eq!(rate_source_code(" Binance P2P "), Some("binance_p2p"));
+        assert_eq!(rate_source_code("Other"), None);
+        assert_eq!(rate_source_code(""), None);
     }
 
     fn quote(age_seconds: Option<u64>) -> RateSuggestion {
