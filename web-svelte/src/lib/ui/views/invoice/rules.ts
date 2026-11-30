@@ -11,6 +11,7 @@ import {
 	toInvoiceTax,
 	withholdingsWithUnavailableCurrency,
 	toInvoiceWithholding,
+	withholdingApplicable,
 	type AppSettings,
 	type Client,
 	type Invoice,
@@ -49,11 +50,13 @@ export function draftInvoice(
 	suggestedNumber: string,
 	withholdings: Withholding[] = []
 ): Invoice {
-	const defaultTaxes = taxes.filter((tax) => tax.active && tax.isDefault).map(toInvoiceTax);
-	// A withholding computed on the taxes is meaningless (always zero) without a tax.
+	const defaultTaxes = taxes
+		.filter((tax) => tax.active && tax.isDefault)
+		.reduce<InvoiceTax[]>((lines, tax) => [...lines, toInvoiceTax(tax, lines)], []);
+	// A withholding computed on the taxes is meaningless (always zero) without a tax; one on a specific tax needs that tax.
 	const defaultWithholdings = withholdings
-		.filter((item) => item.active && item.isDefault && (item.base !== 'taxes' || defaultTaxes.length > 0))
-		.map(toInvoiceWithholding);
+		.filter((item) => item.active && item.isDefault && (item.base !== 'taxes' || defaultTaxes.length > 0) && withholdingApplicable(item, defaultTaxes))
+		.map((item) => toInvoiceWithholding(item, defaultTaxes));
 	return {
 		...newInvoice(direction),
 		invoiceNumber: suggestedNumber,
@@ -232,7 +235,23 @@ export function taxChoices(catalog: Tax[], applied: InvoiceTax[]): { catalog: Ca
 /** Removes the catalog tax from the applied ones, or applies it with the catalog rate. */
 export function toggleTax(applied: InvoiceTax[], tax: Tax): InvoiceTax[] {
 	const position = applied.findIndex((item) => item.taxId === tax.id);
-	return position >= 0 ? applied.filter((_, i) => i !== position) : [...applied, toInvoiceTax(tax)];
+	return position >= 0 ? applied.filter((_, i) => i !== position) : [...applied, toInvoiceTax(tax, applied)];
+}
+
+/**
+ * Removes the tax line at `index`. A withholding on that tax cannot stay without it, so it is removed
+ * too and returned in `dropped` (the editor tells the user).
+ */
+export function removeTaxLine(
+	taxes: InvoiceTax[],
+	withholdings: InvoiceWithholding[],
+	index: number
+): { taxes: InvoiceTax[]; withholdings: InvoiceWithholding[]; dropped: InvoiceWithholding[] } {
+	const removed = taxes[index];
+	const remaining = taxes.filter((_, i) => i !== index);
+	if (!removed) return { taxes, withholdings, dropped: [] };
+	const dependent = (item: InvoiceWithholding) => item.base === 'tax' && item.baseTaxKey === removed.key;
+	return { taxes: remaining, withholdings: withholdings.filter((item) => !dependent(item)), dropped: withholdings.filter(dependent) };
 }
 
 /** Enter in line `index`: focus the next line, adding one after the last. */
@@ -287,9 +306,17 @@ export function withholdingChoices(
 }
 
 /** Removes the catalog withholding from the applied ones, or applies it with the catalog values. */
-export function toggleWithholding(applied: InvoiceWithholding[], withholding: Withholding): InvoiceWithholding[] {
+export function toggleWithholding(applied: InvoiceWithholding[], withholding: Withholding, taxes: InvoiceTax[] = []): InvoiceWithholding[] {
 	const position = applied.findIndex((item) => item.withholdingId === withholding.id);
-	return position >= 0 ? applied.filter((_, i) => i !== position) : [...applied, toInvoiceWithholding(withholding)];
+	if (position >= 0) return applied.filter((_, i) => i !== position);
+	// One on a specific tax needs that tax on the document; without it nothing is applied.
+	return withholdingApplicable(withholding, taxes) ? [...applied, toInvoiceWithholding(withholding, taxes)] : applied;
+}
+
+/** The i18n key of why a catalog withholding cannot be applied, or null when it can. */
+export function withholdingBlockedReason(withholding: Withholding, taxes: InvoiceTax[]): 'editor.withholding_tax_deleted' | 'editor.withholding_tax_missing' | null {
+	if (withholdingApplicable(withholding, taxes)) return null;
+	return withholding.baseTaxId == null ? 'editor.withholding_tax_deleted' : 'editor.withholding_tax_missing';
 }
 
 /** Prefix of every withholding row; the same in every language. */
@@ -301,25 +328,35 @@ export function prefixedWithholdingName(name: string): string {
 	return trimmed.toLowerCase().startsWith(WITHHOLDING_PREFIX.toLowerCase()) ? trimmed : `${WITHHOLDING_PREFIX} ${trimmed}`;
 }
 
+/** Name of the tax line a withholding on one tax points to (its key when the line is gone). */
+export function baseTaxName(withholding: Pick<InvoiceWithholding, 'baseTaxKey'>, taxLines: Pick<InvoiceTax, 'key' | 'name'>[]): string {
+	return taxLines.find((tax) => tax.key === withholding.baseTaxKey)?.name ?? withholding.baseTaxKey ?? '';
+}
+
 /**
  * Row label of a withholding in the totals: `Ret. ISLR (2 %)`, `... (75 % de impuestos)` on taxes.
  * With a subtrahend in the invoice currency: `Ret. ISLR (3 % − sustraendo $10,00)`; in the rate
  * currency: `Ret. ISLR (3 % − sustraendo Bs 400,00 ≈ $10,00)`.
  */
 export function withholdingLabel(
-	withholding: Pick<InvoiceWithholding, 'name' | 'rate' | 'base' | 'subtrahend' | 'subtrahendCurrencyCode' | 'subtrahendCurrencySymbol'>,
+	withholding: Pick<InvoiceWithholding, 'name' | 'rate' | 'base' | 'baseTaxKey' | 'subtrahend' | 'subtrahendCurrencyCode' | 'subtrahendCurrencySymbol'>,
 	t: (key: string, params?: Params) => string,
-	invoice?: RateContext & { currencySymbol: string }
+	invoice?: RateContext & { currencySymbol: string },
+	taxLines: Pick<InvoiceTax, 'key' | 'name'>[] = []
 ): string {
 	const taxes = withholding.base === 'taxes';
+	const onTax = withholding.base === 'tax';
 	const common = { name: prefixedWithholdingName(withholding.name), percent: percent(withholding.rate) };
-	if (!invoice || !hasSubtrahend(withholding)) return t(taxes ? 'totals.withholding_taxes' : 'totals.withholding', common);
+	const kind = onTax ? 'tax' : taxes ? 'taxes' : '';
+	const key = (stem: string) => (kind ? `${stem}_${kind}` : stem);
+	const params = onTax ? { ...common, tax: baseTaxName(withholding, taxLines) } : common;
+	if (!invoice || !hasSubtrahend(withholding)) return t(key('totals.withholding'), params);
 	let subtrahend = money(withholding.subtrahend as number, withholding.subtrahendCurrencySymbol ?? withholding.subtrahendCurrencyCode ?? '');
 	if (!sameCurrency(withholding.subtrahendCurrencyCode ?? '', invoice.currencyCode)) {
 		const converted = subtrahendConverted(withholding, invoice);
 		if (converted !== null) subtrahend += ` ≈ ${money(converted, invoice.currencySymbol)}`;
 	}
-	return t(taxes ? 'totals.withholding_subtrahend_taxes' : 'totals.withholding_subtrahend', { ...common, subtrahend });
+	return t(key('totals.withholding_subtrahend'), { ...params, subtrahend });
 }
 
 /**

@@ -55,7 +55,7 @@ describe('recurring domain', () => {
 		// unit price round(0.333 * 1.005 = 0.334665) = 0.33, then 3 * 0.33 = 0.99
 		t.items = [{ id: null, invoiceId: null, description: 'x', quantity: 3, unitPrice: 0.333 }];
 		expect(previewConvertedTotal(t, 1.005)).toBe(0.99);
-		t.taxes = [{ id: null, taxId: null, name: 'IVA', rate: 16 }];
+		t.taxes = [{ id: null, taxId: null, key: 't1', name: 'IVA', rate: 16 }];
 		t.items = [{ id: null, invoiceId: null, description: 'S', quantity: 1, unitPrice: 100 }];
 		expect(previewConvertedTotal(t, 40)).toBe(4640);
 	});

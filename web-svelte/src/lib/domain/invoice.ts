@@ -1,7 +1,7 @@
 import { DEFAULT_CURRENCY_CODE, DEFAULT_CURRENCY_SYMBOL } from './currency';
 import { isoDate } from './format';
 import { roundMoney } from './money';
-import { taxAmount, type InvoiceTax } from './tax';
+import { taxAmount, taxAmountsByKey, type InvoiceTax } from './tax';
 import { hasSubtrahend, subtrahendConvertible, withholdingAmount, type InvoiceWithholding } from './withholding';
 
 /** Payment status; the wire values are the backend contract. */
@@ -186,7 +186,8 @@ export function totalInRateCurrency(invoice: Invoice): number {
 export function withholdingsTotal(invoice: Invoice): number {
 	const base = subtotal(invoice);
 	const taxes = taxesTotal(invoice);
-	return roundMoney(invoice.withholdings.reduce((acc, item) => acc + withholdingAmount(item, base, taxes, invoice), 0));
+	const lines = taxAmountsByKey(invoice.taxes, base);
+	return roundMoney(invoice.withholdings.reduce((acc, item) => acc + withholdingAmount(item, base, taxes, invoice, lines), 0));
 }
 
 /** Withholdings with a subtrahend in a currency that is neither the invoice's nor its rate currency. */

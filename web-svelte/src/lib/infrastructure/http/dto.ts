@@ -195,6 +195,7 @@ export interface WithholdingDto {
 	name: string;
 	rate: number;
 	base?: string;
+	base_tax_id?: number | null;
 	subtrahend?: number | null;
 	subtrahend_currency_code?: string | null;
 	subtrahend_currency_symbol?: string | null;
@@ -218,8 +219,8 @@ export interface InvoiceDto {
 	rate_currency_code: string;
 	rate_currency_symbol?: string;
 	items?: { id?: number | null; description: string; quantity: number; unit_price: number }[];
-	taxes?: { id?: number | null; tax_id?: number | null; name: string; rate: number }[];
-	withholdings?: { id?: number | null; withholding_id?: number | null; name: string; rate: number; base?: string; subtrahend?: number | null; subtrahend_currency_code?: string | null; subtrahend_currency_symbol?: string | null; subtrahend_converted?: number | null; amount?: number }[];
+	taxes?: { id?: number | null; tax_id?: number | null; key?: string; name: string; rate: number }[];
+	withholdings?: { id?: number | null; withholding_id?: number | null; name: string; rate: number; base?: string; base_tax_key?: string | null; subtrahend?: number | null; subtrahend_currency_code?: string | null; subtrahend_currency_symbol?: string | null; subtrahend_converted?: number | null; amount?: number }[];
 	status?: string;
 	emailed_at?: string | null;
 	emailed_to?: string | null;
@@ -438,6 +439,7 @@ export const toWithholding = (dto: WithholdingDto): Withholding => ({
 	name: dto.name,
 	rate: dto.rate,
 	base: parseWithholdingBase(dto.base ?? ''),
+	baseTaxId: dto.base_tax_id ?? null,
 	subtrahend: dto.subtrahend ?? null,
 	subtrahendCurrencyCode: dto.subtrahend_currency_code ?? null,
 	subtrahendCurrencySymbol: dto.subtrahend_currency_symbol ?? null,
@@ -449,6 +451,7 @@ export const fromWithholding = (withholding: Withholding) => ({
 	name: withholding.name,
 	rate: withholding.rate,
 	base: withholding.base,
+	base_tax_id: withholding.base === 'tax' ? (withholding.baseTaxId ?? null) : null,
 	subtrahend: withholding.subtrahend ?? null,
 	subtrahend_currency_code: withholding.subtrahendCurrencyCode ?? null,
 	subtrahend_currency_symbol: withholding.subtrahendCurrencySymbol ?? null,
@@ -470,9 +473,10 @@ export const toInvoiceItems = (items: ItemDto[] | undefined, invoiceId: number |
 	}));
 
 export const toInvoiceTaxes = (taxes: TaxLineDto[] | undefined): InvoiceTax[] =>
-	(taxes ?? []).map((tax) => ({
+	(taxes ?? []).map((tax, index) => ({
 		id: tax.id ?? null,
 		taxId: tax.tax_id ?? null,
+		key: tax.key || `t${index + 1}`,
 		name: tax.name,
 		rate: tax.rate
 	}));
@@ -484,6 +488,7 @@ export const toInvoiceWithholdings = (list: WithholdingLineDto[] | undefined): I
 		name: item.name,
 		rate: item.rate,
 		base: parseWithholdingBase(item.base ?? ''),
+		baseTaxKey: item.base_tax_key ?? null,
 		subtrahend: item.subtrahend ?? null,
 		subtrahendCurrencyCode: item.subtrahend_currency_code ?? null,
 		subtrahendCurrencySymbol: item.subtrahend_currency_symbol ?? null
@@ -493,7 +498,7 @@ export const fromInvoiceItems = (items: InvoiceItem[]) =>
 	items.map((item) => ({ description: item.description, quantity: item.quantity, unit_price: item.unitPrice }));
 
 export const fromInvoiceTaxes = (taxes: InvoiceTax[]) =>
-	taxes.map((tax) => ({ tax_id: tax.taxId, name: tax.name, rate: tax.rate }));
+	taxes.map((tax) => ({ tax_id: tax.taxId, key: tax.key, name: tax.name, rate: tax.rate }));
 
 export const fromInvoiceWithholdings = (list: InvoiceWithholding[]) =>
 	list.map((item) => ({
@@ -501,6 +506,7 @@ export const fromInvoiceWithholdings = (list: InvoiceWithholding[]) =>
 		name: item.name,
 		rate: item.rate,
 		base: item.base,
+		base_tax_key: item.base === 'tax' ? (item.baseTaxKey ?? null) : null,
 		subtrahend: item.subtrahend ?? null,
 		subtrahend_currency_code: item.subtrahendCurrencyCode ?? null,
 		subtrahend_currency_symbol: item.subtrahendCurrencySymbol ?? null

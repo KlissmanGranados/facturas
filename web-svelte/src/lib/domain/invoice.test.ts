@@ -87,8 +87,8 @@ describe('invoice', () => {
 				{ ...newInvoiceItem(), description: 'b', quantity: 1, unitPrice: 100 }
 			],
 			taxes: [
-				{ id: null, taxId: 1, name: 'IVA', rate: 16 },
-				{ id: null, taxId: null, name: 'Otro', rate: 1.5 }
+				{ id: null, taxId: 1, key: 't1', name: 'IVA', rate: 16 },
+				{ id: null, taxId: null, key: 't2', name: 'Otro', rate: 1.5 }
 			],
 			currencyCode: 'USD',
 			exchangeRate: 1 / 40,
@@ -186,7 +186,7 @@ describe('invoice direction', () => {
 describe('withholdings and net due', () => {
 	const withheld: Invoice = {
 		...priced(['VES', 'Bs'], 40, 'USD', 1000),
-		taxes: [{ id: null, taxId: 1, name: 'IVA', rate: 16 }],
+		taxes: [{ id: null, taxId: 1, key: 't1', name: 'IVA', rate: 16 }],
 		withholdings: [
 			{ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'taxes' },
 			{ id: null, withholdingId: 2, name: 'Ret. ISLR', rate: 2, base: 'subtotal' }

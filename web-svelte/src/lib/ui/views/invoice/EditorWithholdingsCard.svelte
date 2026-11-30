@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { money, percent, subtotal, taxesTotal, toInvoiceWithholding, hasSubtrahend, subtrahendConvertible, withholdingAmount, type Withholding } from '#lib/domain';
+	import { money, percent, subtotal, taxAmountsByKey, taxesTotal, toInvoiceWithholding, hasSubtrahend, subtrahendConvertible, withholdingAmount, type Withholding } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import type { EditorState } from '#lib/ui/editor.svelte';
 	import { paths } from '#lib/ui/paths';
-	import { editorDocument, subtrahendAlertVisible, toggleWithholding, withholdingChoices } from './rules';
+	import { baseTaxName, editorDocument, subtrahendAlertVisible, toggleWithholding, withholdingBlockedReason, withholdingChoices } from './rules';
 
 	/** The editor to bind to; the invoice editor when omitted (the recurring template form passes its own). */
 	let { editor: given }: { editor?: EditorState } = $props();
@@ -15,12 +15,30 @@
 	const draft = $derived(editorDocument(editor.invoice, editor.items));
 	const base = $derived(subtotal(draft));
 	const taxesBase = $derived(taxesTotal(draft));
+	const lines = $derived(taxAmountsByKey(editor.invoice.taxes, base));
 	const choices = $derived(withholdingChoices(store.withholdings, editor.invoice.withholdings));
 	const alertsShown = $derived(subtrahendAlertVisible(editor.items, editor.invoice.currencyCode, editor.initialCurrencyCode));
 	const empty = $derived(choices.catalog.length === 0 && editor.invoice.withholdings.length === 0);
 
-	function toggle(withholding: Withholding) {
-		editor.invoice.withholdings = toggleWithholding(editor.invoice.withholdings, withholding);
+	/** Why the last tick was refused (a withholding on a tax the document lacks); empty when none. */
+	let refused = $state('');
+
+	function toggle(withholding: Withholding, event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const applied = editor.invoice.withholdings.some((item) => item.withholdingId === withholding.id);
+		const reason = applied ? null : withholdingBlockedReason(withholding, editor.invoice.taxes);
+		if (reason) {
+			refused = t(reason, { name: withholding.name });
+			input.checked = false;
+			return;
+		}
+		refused = '';
+		editor.invoice.withholdings = toggleWithholding(editor.invoice.withholdings, withholding, editor.invoice.taxes);
+	}
+
+	/** `Name (75 %)`, with `de IVA` for a withholding on one tax. */
+	function title(name: string, rate: number, item: { base: string; baseTaxKey?: string | null }): string {
+		return item.base === 'tax' ? t('totals.withholding_tax', { name, percent: percent(rate), tax: baseTaxName(item, editor.invoice.taxes) }) : `${name} (${percent(rate)})`;
 	}
 
 	function remove(index: number) {
@@ -40,14 +58,14 @@
 		<div class="chips">
 			{#each choices.catalog as choice (choice.withholding.id)}
 				{@const applied = editor.invoice.withholdings.find((item) => item.withholdingId === choice.withholding.id)}
-				{@const shown = applied ?? toInvoiceWithholding(choice.withholding)}
-				{@const amount = money(withholdingAmount({ ...shown, rate: choice.rate }, base, taxesBase, editor.invoice), symbol)}
+				{@const shown = applied ?? toInvoiceWithholding(choice.withholding, editor.invoice.taxes)}
+				{@const amount = money(withholdingAmount({ ...shown, rate: choice.rate }, base, taxesBase, editor.invoice, lines), symbol)}
 				<label
 					class="checkbox"
 					title={choice.changed ? t('editor.withholding_rate_changed', { rate: percent(choice.rate), catalog: percent(choice.withholding.rate) }) : undefined}
 				>
-					<input type="checkbox" checked={choice.on} onchange={() => toggle(choice.withholding)} />
-					{choice.withholding.name} ({percent(choice.rate)})  ·  {amount}
+					<input type="checkbox" checked={choice.on} onchange={(event) => toggle(choice.withholding, event)} />
+					{title(choice.withholding.name, choice.rate, shown)}  ·  {amount}
 				</label>
 				{#if alertsShown && applied && hasSubtrahend(applied) && !subtrahendConvertible(applied, editor.invoice)}
 					<p class="alert" role="alert">{t('editor.subtrahend_currency_unavailable', { name: choice.withholding.name, currency: applied.subtrahendCurrencyCode ?? '' })}</p>
@@ -56,13 +74,16 @@
 			{#each choices.extra as choice (choice.index)}
 				<label class="checkbox" title={t('editor.withholding_inactive')}>
 					<input type="checkbox" checked onchange={() => remove(choice.index)} />
-					{choice.withholding.name} ({percent(choice.withholding.rate)})  ·  {money(withholdingAmount(choice.withholding, base, taxesBase, editor.invoice), symbol)}
+					{title(choice.withholding.name, choice.withholding.rate, choice.withholding)}  ·  {money(withholdingAmount(choice.withholding, base, taxesBase, editor.invoice, lines), symbol)}
 				</label>
 				{#if alertsShown && hasSubtrahend(choice.withholding) && !subtrahendConvertible(choice.withholding, editor.invoice)}
 					<p class="alert" role="alert">{t('editor.subtrahend_currency_unavailable', { name: choice.withholding.name, currency: choice.withholding.subtrahendCurrencyCode ?? '' })}</p>
 				{/if}
 			{/each}
 		</div>
+		{#if refused}
+			<p class="alert" role="alert">{refused}</p>
+		{/if}
 	{/if}
 </section>
 

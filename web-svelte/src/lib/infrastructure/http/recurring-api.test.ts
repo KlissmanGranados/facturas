@@ -22,7 +22,7 @@ const dto = {
 	rate_currency_code: 'VES',
 	rate_currency_symbol: 'Bs',
 	items: [{ description: 'Service', quantity: 2, unit_price: 50 }],
-	taxes: [{ tax_id: null, name: 'IVA', rate: 16 }],
+	taxes: [{ tax_id: null, key: 't1', name: 'IVA', rate: 16 }],
 	withholdings: [],
 	frequency: 'monthly',
 	weekday: null,
@@ -95,6 +95,18 @@ describe('recurring dto mapping', () => {
 			amounts_in: 'invoice',
 			fiscal: true
 		});
+	});
+
+	it('round-trips the tax keys and base_tax_key of a template', () => {
+		const wire = {
+			...dto,
+			taxes: [{ tax_id: 1, key: 't4', name: 'IVA', rate: 16 }],
+			withholdings: [{ withholding_id: 2, name: 'Ret. IVA', rate: 100, base: 'tax', base_tax_key: 't4', subtrahend: null, subtrahend_currency_code: null, subtrahend_currency_symbol: null }]
+		};
+		const r = toRecurring(wire);
+		expect(r.template.taxes[0].key).toBe('t4');
+		expect(r.template.withholdings[0]).toMatchObject({ base: 'tax', baseTaxKey: 't4' });
+		expect(fromRecurring(r)).toMatchObject({ taxes: wire.taxes, withholdings: wire.withholdings });
 	});
 
 	it('round-trips fiscal, defaulting to true', () => {

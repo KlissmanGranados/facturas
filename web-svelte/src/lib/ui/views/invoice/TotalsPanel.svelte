@@ -12,6 +12,7 @@
 		taxesTotal,
 		total,
 		totalInRateCurrency,
+		taxAmountsByKey,
 		withholdingAmount,
 		type Invoice
 	} from '#lib/domain';
@@ -24,6 +25,7 @@
 	const cash = (value: number) => money(value, invoice.currencySymbol);
 	const base = $derived(subtotal(invoice));
 	const taxesBase = $derived(taxesTotal(invoice));
+	const taxLines = $derived(taxAmountsByKey(invoice.taxes, base));
 	const withheld = $derived(invoice.withholdings.length > 0);
 </script>
 
@@ -45,8 +47,8 @@
 	{#if withheld}
 		{#each invoice.withholdings as item, i (i)}
 			<div class="line">
-				<span class="muted">{withholdingLabel(item, t, invoice)}</span>
-				<span class="num">{deduction(withholdingAmount(item, base, taxesBase, invoice), cash)}</span>
+				<span class="muted">{withholdingLabel(item, t, invoice, invoice.taxes)}</span>
+				<span class="num">{deduction(withholdingAmount(item, base, taxesBase, invoice, taxLines), cash)}</span>
 			</div>
 		{/each}
 		<div class="line grand">

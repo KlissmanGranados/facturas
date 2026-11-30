@@ -1155,5 +1155,16 @@
   "sheet.stamp_ref": "Ref. {reference}",
   "invoice.supplier_ref": "Ref. {reference}",
   "status.collected": "Collected",
-  "dashboard.month_count_payable": "Payment notes this month"
+  "dashboard.month_count_payable": "Payment notes this month",
+  "totals.withholding_tax": "{name} ({percent} of {tax})",
+  "totals.withholding_subtrahend_tax": "{name} ({percent} of {tax} − subtrahend {subtrahend})",
+  "withholdings.base_tax": "On a specific tax",
+  "withholdings.base_tax_named": "On {tax}",
+  "withholdings.field_base_tax": "Tax",
+  "withholdings.base_tax_pick": "Pick a tax",
+  "withholdings.base_tax_deleted": "Tax deleted: edit this withholding",
+  "withholdings.base_tax_required": "Pick the tax the withholding applies to.",
+  "editor.withholding_tax_deleted": "{name}: the tax of this withholding was deleted. Edit the withholding in the catalog before applying it.",
+  "editor.withholding_tax_missing": "{name}: add the tax it withholds on first. It cannot be applied without it.",
+  "editor.withholding_dropped": "Removed the withholding {names} because it depends on the tax you removed."
 }

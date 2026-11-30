@@ -4,7 +4,7 @@
 	import { app } from '#lib/ui/app.svelte';
 	import type { EditorState } from '#lib/ui/editor.svelte';
 	import { paths } from '#lib/ui/paths';
-	import { editorDocument, taxChoices, toggleTax } from './rules';
+	import { editorDocument, removeTaxLine, taxChoices, toggleTax } from './rules';
 
 	/** The editor to bind to; the invoice editor when omitted (the recurring template form passes its own). */
 	let { editor: given }: { editor?: EditorState } = $props();
@@ -17,11 +17,17 @@
 	const empty = $derived(choices.catalog.length === 0 && editor.invoice.taxes.length === 0);
 
 	function toggle(tax: Tax) {
-		editor.invoice.taxes = toggleTax(editor.invoice.taxes, tax);
+		const position = editor.invoice.taxes.findIndex((item) => item.taxId === tax.id);
+		if (position >= 0) remove(position);
+		else editor.invoice.taxes = toggleTax(editor.invoice.taxes, tax);
 	}
 
+	/** A withholding on the removed tax goes with it, and the user is told. */
 	function remove(index: number) {
-		editor.invoice.taxes = editor.invoice.taxes.filter((_, i) => i !== index);
+		const result = removeTaxLine(editor.invoice.taxes, editor.invoice.withholdings, index);
+		editor.invoice.taxes = result.taxes;
+		editor.invoice.withholdings = result.withholdings;
+		if (result.dropped.length > 0) store.toastOk(t('editor.withholding_dropped', { names: result.dropped.map((item) => item.name).join(', ') }));
 	}
 </script>
 
@@ -36,7 +42,7 @@
 		<p class="hint muted">{t('editor.taxes_hint')}</p>
 		<div class="chips">
 			{#each choices.catalog as choice (choice.tax.id)}
-				{@const amount = money(taxAmount({ ...toInvoiceTax(choice.tax), rate: choice.rate }, base), symbol)}
+				{@const amount = money(taxAmount({ ...toInvoiceTax(choice.tax, editor.invoice.taxes), rate: choice.rate }, base), symbol)}
 				<label
 					class="checkbox"
 					title={choice.changed ? t('editor.tax_rate_changed', { rate: percent(choice.rate), catalog: percent(choice.tax.rate) }) : undefined}

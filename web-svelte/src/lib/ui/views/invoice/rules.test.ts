@@ -24,6 +24,8 @@ import {
 	taxChoices,
 	toggleTax,
 	toggleWithholding,
+	removeTaxLine,
+	withholdingBlockedReason,
 	withholdingChoices,
 	prefixedWithholdingName,
 	withholdingLabel,
@@ -129,7 +131,7 @@ describe('taxChoices', () => {
 	const old = tax({ id: 3, name: 'Old', rate: 5, active: false });
 
 	it('offers the active catalog taxes with the rate applied on the invoice', () => {
-		const applied: InvoiceTax[] = [{ id: 10, taxId: 1, name: 'IVA', rate: 12 }];
+		const applied: InvoiceTax[] = [{ id: 10, taxId: 1, key: 't1', name: 'IVA', rate: 12 }];
 		const { catalog, extra } = taxChoices([iva, igtf, old], applied);
 		expect(catalog).toEqual([
 			{ tax: iva, on: true, rate: 12, changed: true },
@@ -140,15 +142,15 @@ describe('taxChoices', () => {
 
 	it('keeps applied taxes that are no longer in the active catalog apart', () => {
 		const applied: InvoiceTax[] = [
-			{ id: 11, taxId: 3, name: 'Old', rate: 5 },
-			{ id: 12, taxId: null, name: 'Manual', rate: 1 }
+			{ id: 11, taxId: 3, key: 't1', name: 'Old', rate: 5 },
+			{ id: 12, taxId: null, key: 't2', name: 'Manual', rate: 1 }
 		];
 		const { extra } = taxChoices([iva, old], applied);
 		expect(extra.map((choice) => choice.index)).toEqual([0, 1]);
 	});
 
 	it('keeps every applied tax, with its own rate, when the catalog is empty or the row was deleted', () => {
-		const applied: InvoiceTax[] = [{ id: 10, taxId: 99, name: 'IVA', rate: 16 }];
+		const applied: InvoiceTax[] = [{ id: 10, taxId: 99, key: 't1', name: 'IVA', rate: 16 }];
 		for (const catalogRows of [[], [iva, igtf], [tax({ id: 99, rate: 15, active: false })]]) {
 			const { catalog, extra } = taxChoices(catalogRows, applied);
 			expect(extra).toEqual([{ tax: applied[0], index: 0 }]);
@@ -159,7 +161,7 @@ describe('taxChoices', () => {
 
 	it('toggles a catalog tax on and off', () => {
 		const on = toggleTax([], iva);
-		expect(on).toEqual([{ id: null, taxId: 1, name: 'IVA', rate: 16 }]);
+		expect(on).toEqual([{ id: null, taxId: 1, key: 't1', name: 'IVA', rate: 16 }]);
 		expect(toggleTax(on, iva)).toEqual([]);
 	});
 });
@@ -271,7 +273,7 @@ describe('withholdings in the editor', () => {
 
 	it('toggles a withholding keeping its base and flags inactive applied ones', () => {
 		const on = toggleWithholding([], withholding());
-		expect(on).toEqual([{ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: null, subtrahendCurrencyCode: null, subtrahendCurrencySymbol: null }]);
+		expect(on).toEqual([{ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'taxes', baseTaxKey: null, subtrahend: null, subtrahendCurrencyCode: null, subtrahendCurrencySymbol: null }]);
 		expect(toggleWithholding(on, withholding())).toEqual([]);
 		const choices = withholdingChoices([withholding({ active: false })], on);
 		expect(choices.catalog).toEqual([]);
@@ -294,6 +296,46 @@ describe('withholdings in the editor', () => {
 		const t = (key: string, params?: Record<string, string | number>) => `${key}:${params?.percent}`;
 		expect(withholdingLabel({ name: 'Ret. X', rate: 2, base: 'subtotal' }, t)).toBe('totals.withholding:2 %');
 		expect(withholdingLabel({ name: 'Ret. X', rate: 75, base: 'taxes' }, t)).toBe('totals.withholding_taxes:75 %');
+	});
+
+	it('refuses to apply a withholding on a tax the document does not have', () => {
+		const onIva = withholding({ base: 'tax', baseTaxId: 5 });
+		expect(toggleWithholding([], onIva, [])).toEqual([]);
+		expect(withholdingBlockedReason(onIva, [])).toBe('editor.withholding_tax_missing');
+		expect(withholdingBlockedReason({ ...onIva, baseTaxId: null }, [])).toBe('editor.withholding_tax_deleted');
+		const iva: InvoiceTax = { id: null, taxId: 5, key: 't3', name: 'IVA', rate: 16 };
+		expect(withholdingBlockedReason(onIva, [iva])).toBeNull();
+		expect(toggleWithholding([], onIva, [iva])).toMatchObject([{ base: 'tax', baseTaxKey: 't3' }]);
+	});
+
+	it('preselects a default withholding on a tax only with its tax, keyed to the tax line', () => {
+		const onIva = withholding({ base: 'tax', baseTaxId: 1, isDefault: true });
+		expect(draftInvoice('issued', settings, [], '1', [onIva]).withholdings).toEqual([]);
+		const defaults = [tax({ id: 2, name: 'IGTF', isDefault: true, active: true }), tax({ id: 1, name: 'IVA', rate: 16, isDefault: true, active: true })];
+		const draft = draftInvoice('issued', settings, defaults, '1', [onIva]);
+		expect(draft.taxes.map((item) => item.key)).toEqual(['t1', 't2']);
+		expect(draft.withholdings).toMatchObject([{ base: 'tax', baseTaxKey: 't2' }]);
+	});
+
+	it('removing a tax line removes the withholdings that depend on it', () => {
+		const taxes: InvoiceTax[] = [
+			{ id: null, taxId: 1, key: 't1', name: 'IVA', rate: 16 },
+			{ id: null, taxId: 2, key: 't2', name: 'IGTF', rate: 3 }
+		];
+		const onIva = { id: null, withholdingId: 1, name: 'Ret. IVA', rate: 100, base: 'tax' as const, baseTaxKey: 't1' };
+		const onSubtotal = { id: null, withholdingId: 2, name: 'Ret. ISLR', rate: 2, base: 'subtotal' as const, baseTaxKey: null };
+		const result = removeTaxLine(taxes, [onIva, onSubtotal], 0);
+		expect(result.taxes.map((item) => item.key)).toEqual(['t2']);
+		expect(result.withholdings).toEqual([onSubtotal]);
+		expect(result.dropped).toEqual([onIva]);
+		expect(removeTaxLine(taxes, [onIva], 1).dropped).toEqual([]);
+	});
+
+	it('labels a withholding on one tax with the name of that tax', () => {
+		const t = (key: string, params?: Record<string, string | number>) => `${key}:${params?.tax}`;
+		const lines = [{ key: 't1', name: 'IVA' }];
+		expect(withholdingLabel({ name: 'Ret. IVA', rate: 100, base: 'tax', baseTaxKey: 't1' }, t, undefined, lines)).toBe('totals.withholding_tax:IVA');
+		expect(withholdingLabel({ name: 'Ret. IVA', rate: 100, base: 'tax', baseTaxKey: 't9' }, t, undefined, lines)).toBe('totals.withholding_tax:t9');
 	});
 
 	it('prefixes every withholding row with "Ret." unless the name already has it', () => {

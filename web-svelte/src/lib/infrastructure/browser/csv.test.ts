@@ -17,7 +17,7 @@ describe('CSV export', () => {
 			{ ...newInvoiceItem(), description: 'a', quantity: 2, unitPrice: 50 },
 			{ ...newInvoiceItem(), description: 'b', quantity: 1, unitPrice: 100 }
 		],
-		taxes: [{ id: null, taxId: 1, name: 'IVA', rate: 16 }]
+		taxes: [{ id: null, taxId: 1, key: 't1', name: 'IVA', rate: 16 }]
 	};
 
 	it('writes one row per line in the active language with a BOM', () => {

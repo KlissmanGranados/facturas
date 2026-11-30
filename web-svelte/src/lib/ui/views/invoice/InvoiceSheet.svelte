@@ -15,6 +15,7 @@
 		taxesTotal,
 		total,
 		totalInRateCurrency,
+		taxAmountsByKey,
 		withholdingAmount,
 		type AppSettings,
 		type Client,
@@ -35,6 +36,7 @@
 	const cash = (value: number) => money(value, invoice.currencySymbol);
 	const base = $derived(subtotal(invoice));
 	const taxesBase = $derived(taxesTotal(invoice));
+	const taxLines = $derived(taxAmountsByKey(invoice.taxes, base));
 	const withheld = $derived(invoice.withholdings.length > 0);
 	const received = $derived(invoice.direction === 'received');
 	const nonFiscal = $derived(!received && !invoice.fiscal);
@@ -168,8 +170,8 @@
 			{/if}
 			{#each invoice.withholdings as item, i (i)}
 				<div class="total-row">
-					<span class="paper-muted">{withholdingLabel(item, t, invoice)}</span>
-					<span class="num">{deduction(withholdingAmount(item, base, taxesBase, invoice), cash)}</span>
+					<span class="paper-muted">{withholdingLabel(item, t, invoice, invoice.taxes)}</span>
+					<span class="num">{deduction(withholdingAmount(item, base, taxesBase, invoice, taxLines), cash)}</span>
 				</div>
 			{/each}
 			<div class="total-row grand">

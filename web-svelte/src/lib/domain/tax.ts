@@ -16,14 +16,30 @@ export function newTax(): Tax {
 export interface InvoiceTax {
 	id: number | null;
 	taxId: number | null;
+	/** Document-local key (t1, t2...), unique per document; withholdings on one tax point to it. */
+	key: string;
 	name: string;
 	rate: number;
 }
 
-export function toInvoiceTax(tax: Tax): InvoiceTax {
-	return { id: null, taxId: tax.id, name: tax.name, rate: tax.rate };
+/** The first `t<n>` (n from 1) not used by `taxes`. */
+export function nextTaxKey(taxes: Pick<InvoiceTax, 'key'>[]): string {
+	const used = new Set(taxes.map((tax) => tax.key));
+	let n = 1;
+	while (used.has(`t${n}`)) n++;
+	return `t${n}`;
+}
+
+/** The catalog tax as a document line; `existing` are the lines already on the document. */
+export function toInvoiceTax(tax: Tax, existing: Pick<InvoiceTax, 'key'>[] = []): InvoiceTax {
+	return { id: null, taxId: tax.id, key: nextTaxKey(existing), name: tax.name, rate: tax.rate };
 }
 
 export function taxAmount(tax: InvoiceTax, base: number): number {
 	return roundMoney((base * tax.rate) / 100);
+}
+
+/** Rounded amount of each tax line by key, on the subtotal `base`. */
+export function taxAmountsByKey(taxes: InvoiceTax[], base: number): Map<string, number> {
+	return new Map(taxes.map((tax) => [tax.key, taxAmount(tax, base)]));
 }

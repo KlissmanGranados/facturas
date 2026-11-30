@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { DEFAULT_SUBTRAHEND_CURRENCY, PRESET_CURRENCIES } from '#lib/domain';
+	import { DEFAULT_SUBTRAHEND_CURRENCY, PRESET_CURRENCIES, percent } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { currencyName } from '../labels';
@@ -44,6 +44,10 @@
 		const current = store.withholdingForm;
 		if (!account || !current || busy) return;
 		commitRate();
+		if (form.withholding.base === 'tax' && form.withholding.baseTaxId == null) {
+			form.error = t('withholdings.base_tax_required');
+			return;
+		}
 		const has = subtrahend !== null && Number.isFinite(subtrahend) && subtrahend > 0;
 		form.withholding.subtrahend = has ? subtrahend : null;
 		form.withholding.subtrahendCurrencyCode = has ? currencyCode.trim().toUpperCase() : null;
@@ -83,8 +87,23 @@
 			<select id="withholding-form-base" class="select" bind:value={form.withholding.base}>
 				<option value="subtotal">{t('withholdings.base_subtotal')}</option>
 				<option value="taxes">{t('withholdings.base_taxes')}</option>
+				<option value="tax">{t('withholdings.base_tax')}</option>
 			</select>
 		</div>
+		{#if form.withholding.base === 'tax'}
+			<div class="field">
+				<label class="field-label" for="withholding-form-base-tax">{t('withholdings.field_base_tax')}<span class="required" aria-hidden="true">*</span></label>
+				<select id="withholding-form-base-tax" class="select" bind:value={form.withholding.baseTaxId}>
+					<option value={null}>{t('withholdings.base_tax_pick')}</option>
+					{#each store.taxes as tax (tax.id)}
+						<option value={tax.id}>{tax.name} ({percent(tax.rate)})</option>
+					{/each}
+				</select>
+				{#if editing && form.withholding.baseTaxId == null}
+					<p class="alert" role="alert">{t('withholdings.base_tax_deleted')}</p>
+				{/if}
+			</div>
+		{/if}
 		<div class="field rate">
 			<label class="field-label" for="withholding-form-subtrahend">{t('withholdings.field_subtrahend')}</label>
 			<input id="withholding-form-subtrahend" class="input" type="number" min="0" step="0.01" bind:value={subtrahend} />

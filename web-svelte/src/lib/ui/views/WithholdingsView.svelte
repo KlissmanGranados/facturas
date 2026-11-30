@@ -48,11 +48,19 @@
 			}
 		});
 	}
+
+	/** `Sobre IVA` for a withholding on one tax; its name is not known once the tax was deleted. */
+	function baseLabel(withholding: Withholding): string {
+		if (withholding.base === 'taxes') return t('withholdings.base_taxes');
+		if (withholding.base !== 'tax') return t('withholdings.base_subtotal');
+		const tax = store.taxes.find((item) => item.id === withholding.baseTaxId);
+		return tax ? t('withholdings.base_tax_named', { tax: tax.name }) : t('withholdings.base_tax_deleted');
+	}
 </script>
 
 {#snippet name(withholding: Withholding)}<span class="strong">{withholding.name}</span>{/snippet}
 {#snippet rate(withholding: Withholding)}{percent(withholding.rate)}{/snippet}
-{#snippet base(withholding: Withholding)}<span class="muted">{t(withholding.base === 'taxes' ? 'withholdings.base_taxes' : 'withholdings.base_subtotal')}</span>{/snippet}
+{#snippet base(withholding: Withholding)}<span class="muted">{baseLabel(withholding)}</span>{/snippet}
 {#snippet subtrahend(withholding: Withholding)}
 	<span class="muted">{(withholding.subtrahend ?? 0) > 0 ? money(withholding.subtrahend ?? 0, withholding.subtrahendCurrencySymbol ?? withholding.subtrahendCurrencyCode ?? '') : icons.emptyCell}</span>
 {/snippet}

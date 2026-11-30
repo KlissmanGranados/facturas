@@ -1155,5 +1155,16 @@
   "sheet.stamp_ref": "Ref. {reference}",
   "invoice.supplier_ref": "Ref. {reference}",
   "status.collected": "Cobrada",
-  "dashboard.month_count_payable": "Notas de pago del mes"
+  "dashboard.month_count_payable": "Notas de pago del mes",
+  "totals.withholding_tax": "{name} ({percent} de {tax})",
+  "totals.withholding_subtrahend_tax": "{name} ({percent} de {tax} − sustraendo {subtrahend})",
+  "withholdings.base_tax": "Sobre un impuesto específico",
+  "withholdings.base_tax_named": "Sobre {tax}",
+  "withholdings.field_base_tax": "Impuesto",
+  "withholdings.base_tax_pick": "Elige un impuesto",
+  "withholdings.base_tax_deleted": "Impuesto eliminado: edita esta retención",
+  "withholdings.base_tax_required": "Elige el impuesto sobre el que se retiene.",
+  "editor.withholding_tax_deleted": "{name}: el impuesto de esta retención fue eliminado. Edita la retención en el catálogo antes de aplicarla.",
+  "editor.withholding_tax_missing": "{name}: agrega primero el impuesto sobre el que retiene. No se puede aplicar sin él.",
+  "editor.withholding_dropped": "Se quitó la retención {names} porque depende del impuesto que quitaste."
 }
