@@ -17,6 +17,7 @@
 	import EditorTaxesCard from './invoice/EditorTaxesCard.svelte';
 	import EditorWithholdingsCard from './invoice/EditorWithholdingsCard.svelte';
 	import InvoiceSheet from './invoice/InvoiceSheet.svelte';
+	import SheetFit from './invoice/SheetFit.svelte';
 	import { contactLine, editorDocument, liveTotalText, supplierReferenceMissing, saveBlockedReason, saveBlockedReasonShown, subtrahendAlertVisible } from './invoice/rules';
 
 	const store = app();
@@ -237,7 +238,9 @@
 				<strong class="muted">{t('editor.pane_preview')}</strong>
 				<span class="faint small">{t('editor.preview_hint')}</span>
 			</div>
-			<InvoiceSheet invoice={draft} client={picked} settings={store.settings} />
+			<SheetFit>
+				<InvoiceSheet invoice={draft} client={picked} settings={store.settings} />
+			</SheetFit>
 		</div>
 	</div>
 
@@ -334,8 +337,8 @@
 	/* Two panes from 1210px; below that one pane at a time, chosen by the toggle. */
 	@media (min-width: 1210px) {
 		.panes {
-			/* The preview keeps room for a readable sheet (about 480-520 px); a fixed 420 px column clipped it. */
-			grid-template-columns: minmax(520px, 1fr) minmax(440px, 0.85fr);
+			/* The form keeps room for the item description; the preview gets the rest and SheetFit scales the 700 px detail sheet into it. */
+			grid-template-columns: minmax(560px, 1.2fr) minmax(440px, 1fr);
 		}
 
 		.panes[data-collapsed='true'] {

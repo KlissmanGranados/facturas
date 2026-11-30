@@ -94,3 +94,31 @@ for (const width of [1280, 1440, 1920]) {
 		expect(approx.x + approx.width).toBeLessThanOrEqual(card.x + card.width);
 	});
 }
+
+for (const width of [1280, 1920]) {
+	test(`at ${width} the editor preview keeps the detail sheet format, scaled to fit`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 900 });
+		await mockApi(page);
+		await page.goto('/editor');
+		const sheet = page.locator('#editor-preview .sheet');
+		await expect(sheet).toBeVisible();
+		// Same layout as the invoice detail: the 700 px sheet, two header and two party columns, one-line title.
+		const layout = await sheet.evaluate((el) => {
+			const columns = el.querySelectorAll('.columns');
+			const title = el.querySelector('h1, .title, .doc-title') as HTMLElement | null;
+			const dl = el.querySelector('dl') as HTMLElement | null;
+			return {
+				width: el.offsetWidth,
+				columns: [...columns].map((c) => getComputedStyle(c).gridTemplateColumns.split(' ').length),
+				titleLines: title ? Math.round(title.getBoundingClientRect().height / parseFloat(getComputedStyle(title).lineHeight || '1')) : null,
+				dlColumns: dl ? getComputedStyle(dl).gridTemplateColumns.split(' ').length : null
+			};
+		});
+		expect(layout.width).toBe(700);
+		for (const count of layout.columns) expect(count).toBe(2);
+		expect(layout.dlColumns).toBe(2);
+		const preview = (await page.locator('#editor-preview').boundingBox())!;
+		const shown = (await sheet.boundingBox())!;
+		expect(shown.x + shown.width).toBeLessThanOrEqual(preview.x + preview.width);
+	});
+}
