@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { tick } from 'svelte';
-	import { itemSubtotal, money, newInvoiceItem } from '#lib/domain';
+	import { convertedUnitPrice, itemSubtotal, money, newInvoiceItem, pricedInvoice } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import type { EditorState } from '#lib/ui/editor.svelte';
@@ -17,10 +17,15 @@
 
 	const store = app();
 	const editor = $derived(given ?? store.editor);
+	/** A base note prices each line in the rate currency; the server converts it, so the lines and totals show the converted price. */
+	const noteBase = $derived(given === undefined && editor.invoice.amountsIn === 'base');
 	/** Base-currency templates price the lines in the rate currency; totals then stay in it, unconverted. */
-	const symbol = $derived(pricesInBase ? editor.invoice.rateCurrencySymbol : editor.invoice.currencySymbol);
+	const inputInBase = $derived(pricesInBase || noteBase);
+	const symbol = $derived(inputInBase ? editor.invoice.rateCurrencySymbol : editor.invoice.currencySymbol);
+	const noteSymbol = $derived(editor.invoice.currencySymbol);
+	const converted = (item: (typeof editor.items)[number]) => convertedUnitPrice(item.baseUnitPrice ?? 0, editor.invoice.exchangeRate);
 	const draft = $derived.by(() => {
-		const document = editorDocument(editor.invoice, editor.items);
+		const document = pricedInvoice(editorDocument(editor.invoice, editor.items));
 		return pricesInBase
 			? { ...document, currencyCode: document.rateCurrencyCode, currencySymbol: document.rateCurrencySymbol, exchangeRate: 1 }
 			: document;
@@ -88,19 +93,34 @@
 					<span class="cell-label">{t('col.unit_price')}</span>
 					<span class="price">
 					<span class="symbol muted">{symbol.trim()}</span>
-					<AmountInput
-						class="input num"
-						max={MAX_PRICE}
-						step="0.01"
-						title={t('editor.drag_hint')}
-						aria-label={t('col.unit_price')}
-						bind:value={item.unitPrice}
-					/>
+					{#if noteBase}
+						<AmountInput
+							class="input num"
+							max={MAX_PRICE}
+							step="0.01"
+							title={t('editor.drag_hint')}
+							aria-label={t('col.unit_price')}
+							data-testid="editor-base-price"
+							bind:value={item.baseUnitPrice}
+						/>
+					{:else}
+						<AmountInput
+							class="input num"
+							max={MAX_PRICE}
+							step="0.01"
+							title={t('editor.drag_hint')}
+							aria-label={t('col.unit_price')}
+							bind:value={item.unitPrice}
+						/>
+					{/if}
+					{#if noteBase}
+						<span class="converted muted num" data-testid="editor-converted-price">= {money(converted(item), noteSymbol)}</span>
+					{/if}
 					</span>
 				</label>
 				<div class="cell total">
 					<span class="cell-label">{t('col.amount')}</span>
-					<strong class="num">{money(itemSubtotal(item), symbol)}</strong>
+					<strong class="num">{noteBase ? money(itemSubtotal({ ...item, unitPrice: converted(item) }), noteSymbol) : money(itemSubtotal(item), symbol)}</strong>
 				</div>
 				<button
 					type="button"
@@ -163,6 +183,13 @@
 
 	.price :global(.input) {
 		padding-left: 30px;
+	}
+
+	.converted {
+		display: block;
+		margin-top: 2px;
+		font-size: 11.5px;
+		text-align: right;
 	}
 
 	.symbol {

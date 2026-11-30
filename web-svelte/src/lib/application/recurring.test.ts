@@ -55,3 +55,12 @@ describe('RecurringService', () => {
 		expect(p.createRecurring).not.toHaveBeenCalled();
 	});
 });
+
+describe('amounts-in error codes', () => {
+	it('map to the editor messages', async () => {
+		const { AppError, AMOUNTS_IN_CODE_KEYS } = await import('./errors');
+		const error = new AppError({ kind: 'server', status: 422, code: 'invoice.base_currency_same', message: 'x' });
+		expect(error.messageKey()[0]).toBe('editor.err_base_same');
+		expect(AMOUNTS_IN_CODE_KEYS['invoice.base_price_required']).toBe('editor.err_base_price');
+	});
+});

@@ -10,6 +10,12 @@ export type AppErrorKind =
 	| { kind: 'nothing_selected' }
 	| { kind: 'unexpected_response'; status: number };
 
+/** Server error codes of a note's amounts-in rules, and the message the editor shows for each. */
+export const AMOUNTS_IN_CODE_KEYS: Readonly<Record<string, string>> = {
+	'invoice.base_currency_same': 'editor.err_base_same',
+	'invoice.base_price_required': 'editor.err_base_price'
+};
+
 export class AppError extends Error {
 	constructor(readonly detail: AppErrorKind) {
 		super(detail.kind);
@@ -46,7 +52,7 @@ export class AppError extends Error {
 		const detail = this.detail;
 		switch (detail.kind) {
 			case 'server':
-				return ['err.server'];
+				return [AMOUNTS_IN_CODE_KEYS[detail.code] ?? 'err.server'];
 			case 'unauthorized':
 				return ['err.session_expired'];
 			case 'transport':

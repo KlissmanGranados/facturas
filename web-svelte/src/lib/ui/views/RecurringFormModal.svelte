@@ -4,7 +4,6 @@
 		COMMON_TIMEZONES,
 		MAX_RECURRING_DAY,
 		MIN_RECURRING_DAY,
-		AMOUNTS_IN,
 		RECURRING_FREQUENCIES,
 		baseCurrencySame,
 		money,
@@ -29,8 +28,9 @@
 	import EditorItemsCard from './invoice/EditorItemsCard.svelte';
 	import EditorTaxesCard from './invoice/EditorTaxesCard.svelte';
 	import EditorWithholdingsCard from './invoice/EditorWithholdingsCard.svelte';
-	import { currencyOptions, editorDocument, sameCurrency } from './invoice/rules';
+	import { currencyOptions, editorDocument } from './invoice/rules';
 	import { applyTemplateEditor, weekdayLabel } from './parts/recurring';
+	import CurrencyAmountsFields from './parts/CurrencyAmountsFields.svelte';
 
 	const FORM_ID = 'recurring-form';
 
@@ -62,7 +62,6 @@
 
 	const isBase = $derived(form.recurring.amountsIn === 'base');
 	const sameBase = $derived(baseCurrencySame({ ...form.recurring, template: invoice }));
-	const amountsKeys = { invoice: 'recurring.amounts_invoice', base: 'recurring.amounts_base' } as const;
 
 	/** Today's rate (units of the final currency per base unit) for the preview; null when unavailable. */
 	let todayRate = $state<{ pair: string; value: number | null } | null>(null);
@@ -241,44 +240,17 @@
 		</section>
 
 		<section class="card stack">
-			<fieldset class="amounts" data-testid="recurring-amounts-in">
-				<legend class="field-label">{t('recurring.amounts_in')}</legend>
-				{#each AMOUNTS_IN as choice (choice)}
-					<label class="checkbox">
-						<input type="radio" name="recurring-amounts-in" value={choice} bind:group={form.recurring.amountsIn} />
-						{t(amountsKeys[choice])}
-					</label>
-				{/each}
-			</fieldset>
-			<div class="fields">
-				<div class="field">
-					<label class="field-label" for="recurring-currency">{t(isBase ? 'recurring.currency_final' : 'recurring.currency')}</label>
-					<select
-						id="recurring-currency"
-						class="select"
-						value={options.find((option) => sameCurrency(option.code, invoice.currencyCode))?.code}
-						onchange={(event) => pick('currency', event.currentTarget.value)}
-					>
-						{#each options as option (option.code)}
-							<option value={option.code}>{option.symbol}  {option.code} — {option.name}</option>
-						{/each}
-					</select>
-				</div>
-				<div class="field">
-					<label class="field-label" for="recurring-rate-currency">{t(isBase ? 'recurring.rate_currency_base' : 'recurring.rate_currency')}</label>
-					<select
-						id="recurring-rate-currency"
-						class="select"
-						value={options.find((option) => sameCurrency(option.code, invoice.rateCurrencyCode))?.code}
-						onchange={(event) => pick('rate', event.currentTarget.value)}
-					>
-						{#each options as option (option.code)}
-							<option value={option.code}>{option.symbol}  {option.code} — {option.name}</option>
-						{/each}
-					</select>
-				</div>
-			</div>
-			<p class="muted hint">{t(isBase ? 'recurring.base_note' : 'recurring.rate_note')}</p>
+			<CurrencyAmountsFields
+				id="recurring"
+				testid="recurring-amounts-in"
+				amountsIn={form.recurring.amountsIn}
+				{options}
+				currencyCode={invoice.currencyCode}
+				rateCurrencyCode={invoice.rateCurrencyCode}
+				onamounts={(value) => (form.recurring.amountsIn = value)}
+				onpick={pick}
+				note={t(isBase ? 'recurring.base_note' : 'recurring.rate_note')}
+			/>
 			{#if isBase}
 				{#if sameBase}
 					<div class="alert" role="alert" data-testid="recurring-base-same">{t('recurring.err_base_same')}</div>
@@ -322,16 +294,6 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 		gap: var(--space-md);
-	}
-
-	.amounts {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-xs, 6px);
-		margin: 0;
-		padding: 0;
-		border: 0;
-		min-width: 0;
 	}
 
 	.notice {

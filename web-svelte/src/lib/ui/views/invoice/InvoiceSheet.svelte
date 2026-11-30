@@ -33,6 +33,7 @@
 	/** The printable invoice document: the detail view and the editor's live preview. */
 	let { invoice, client, settings }: Props = $props();
 
+	const baseNote = $derived(invoice.amountsIn === 'base');
 	const cash = (value: number) => money(value, invoice.currencySymbol);
 	const base = $derived(subtotal(invoice));
 	const taxesBase = $derived(taxesTotal(invoice));
@@ -103,6 +104,10 @@
 				<dd>{displayDate(invoice.date)}</dd>
 				<dt>{t('sheet.currency')}</dt>
 				<dd>{invoice.currencyCode}</dd>
+				{#if baseNote}
+					<dt>{t('sheet.amounts_in')}</dt>
+					<dd data-testid="sheet-amounts-base">{t('sheet.amounts_base', { code: invoice.rateCurrencyCode })}</dd>
+				{/if}
 				{#if withRate}
 					<dt>{t('sheet.exchange_rate')}</dt>
 					<dd>1 {invoice.rateCurrencyCode} = {rate(invoice.exchangeRate)} {invoice.currencyCode}{#if invoice.exchangeRateSource} ({t(`rate_source.${invoice.exchangeRateSource}`)}){/if}</dd>
@@ -126,7 +131,10 @@
 				<tr>
 					<td class="description">{item.description}</td>
 					<td class="num">{amount(item.quantity)}</td>
-					<td class="num">{cash(item.unitPrice)}</td>
+					<td class="num">
+						{cash(item.unitPrice)}
+						{#if baseNote && item.baseUnitPrice != null}<div class="paper-muted base-price" data-testid="sheet-base-price">{money(item.baseUnitPrice, invoice.rateCurrencySymbol)}</div>{/if}
+					</td>
 					<td class="num">{cash(itemSubtotal(item))}</td>
 				</tr>
 			{:else}

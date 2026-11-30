@@ -1,0 +1,53 @@
+import type { Invoice, InvoiceItem } from './invoice';
+import { roundMoney } from './money';
+
+/** Whether item prices are in the invoice currency or in a base currency converted at the rate. */
+export const AMOUNTS_IN = ['invoice', 'base'] as const;
+export type AmountsIn = (typeof AMOUNTS_IN)[number];
+
+/** Unknown or missing values (an older server) read as `invoice`. */
+export function parseAmountsIn(value: string | null | undefined): AmountsIn {
+	return (value ?? '').trim().toLowerCase() === 'base' ? 'base' : 'invoice';
+}
+
+const sameCode = (a: string, b: string): boolean => a.trim().toUpperCase() === b.trim().toUpperCase();
+
+/** A base-currency document needs a final currency different from its base (the rate currency). */
+export const baseCurrencyConflict = (amountsIn: AmountsIn, currencyCode: string, rateCurrencyCode: string): boolean =>
+	amountsIn === 'base' && sameCode(currencyCode, rateCurrencyCode);
+
+/** The unit price in the invoice currency of a base price, rounded to cents like the server. */
+export const convertedUnitPrice = (base: number, rate: number): number => roundMoney(base * rate);
+
+/** The invoice with its lines priced as the server prices them: a base note converts every base price. */
+export function pricedInvoice(invoice: Invoice): Invoice {
+	if (invoice.amountsIn !== 'base') return invoice;
+	return {
+		...invoice,
+		items: invoice.items.map((item) => ({ ...item, unitPrice: convertedUnitPrice(item.baseUnitPrice ?? 0, invoice.exchangeRate) }))
+	};
+}
+
+/**
+ * The lines after switching the mode at `rate`. To `invoice`, the converted prices become the unit
+ * prices. To `base`, each base price is seeded as `unit price / rate` (empty while there is no rate).
+ */
+export function switchAmountsIn(items: InvoiceItem[], to: AmountsIn, rate: number): InvoiceItem[] {
+	if (to === 'invoice') {
+		return items.map((item) => ({
+			...item,
+			unitPrice: item.baseUnitPrice == null ? item.unitPrice : convertedUnitPrice(item.baseUnitPrice, rate),
+			baseUnitPrice: null
+		}));
+	}
+	return items.map((item) => ({ ...item, baseUnitPrice: rate > 0 ? roundMoney(item.unitPrice / rate) : null }));
+}
+
+export type AmountsInProblem = 'editor.err_base_same' | 'editor.err_base_price';
+
+/** i18n key of the first amounts-in problem the server would reject (`invoice.base_*`), or null. */
+export function amountsInProblem(invoice: Invoice, items: InvoiceItem[]): AmountsInProblem | null {
+	if (baseCurrencyConflict(invoice.amountsIn, invoice.currencyCode, invoice.rateCurrencyCode)) return 'editor.err_base_same';
+	if (invoice.amountsIn === 'base' && items.some((item) => item.description.trim() !== '' && item.baseUnitPrice == null)) return 'editor.err_base_price';
+	return null;
+}

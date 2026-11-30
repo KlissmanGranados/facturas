@@ -1216,5 +1216,11 @@
   "currency.usdt": "Tether (USDT)",
   "rate_source.bcv": "BCV",
   "rate_source.frankfurter": "Frankfurter (ECB)",
-  "rate_source.binance_p2p": "Binance P2P"
+  "rate_source.binance_p2p": "Binance P2P",
+  "editor.base_note": "Item prices are set in the base currency; on save they are converted to the note currency with the rate shown.",
+  "editor.err_base_same": "The base currency and the note currency must be different.",
+  "editor.err_base_price": "Enter the base price of every line.",
+  "sheet.amounts_base": "Amounts set in {code}",
+  "sheet.amounts_in": "Amounts",
+  "sheet.base_price": "Base price"
 }

@@ -1,4 +1,5 @@
 import { DEFAULT_CURRENCY_CODE, DEFAULT_CURRENCY_SYMBOL, type ExchangeRateSource } from './currency';
+import type { AmountsIn } from './amounts-in';
 import { isoDate } from './format';
 import { roundMoney } from './money';
 import { taxAmount, taxAmountsByKey, type InvoiceTax } from './tax';
@@ -35,10 +36,12 @@ export interface InvoiceItem {
 	description: string;
 	quantity: number;
 	unitPrice: number;
+	/** Base-currency price of a base note's line (the server derives `unitPrice` from it); null otherwise. */
+	baseUnitPrice?: number | null;
 }
 
 export function newInvoiceItem(): InvoiceItem {
-	return { id: null, invoiceId: null, description: '', quantity: 1, unitPrice: 0 };
+	return { id: null, invoiceId: null, description: '', quantity: 1, unitPrice: 0, baseUnitPrice: null };
 }
 
 export function itemSubtotal(item: InvoiceItem): number {
@@ -74,6 +77,8 @@ export interface Invoice {
 	rateCurrencySymbol: string;
 	/** Where the rate came from when it was a suggestion; null when typed by hand or on older notes. */
 	exchangeRateSource: ExchangeRateSource | null;
+	/** `invoice`: prices are in the note currency. `base`: prices are fixed in the rate (base) currency and converted at `exchangeRate`. */
+	amountsIn: AmountsIn;
 	items: InvoiceItem[];
 	taxes: InvoiceTax[];
 	withholdings: InvoiceWithholding[];
@@ -150,6 +155,7 @@ export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTI
 		rateCurrencyCode: DEFAULT_CURRENCY_CODE,
 		rateCurrencySymbol: DEFAULT_CURRENCY_SYMBOL,
 		exchangeRateSource: null,
+		amountsIn: 'invoice',
 		items: [],
 		taxes: [],
 		withholdings: [],

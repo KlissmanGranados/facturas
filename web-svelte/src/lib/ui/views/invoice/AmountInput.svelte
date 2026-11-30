@@ -3,8 +3,8 @@
 	import { clampAmount } from './rules';
 
 	interface Props extends Omit<HTMLInputAttributes, 'value' | 'type' | 'min' | 'max'> {
-		/** Bindable amount, always within `[0, max]`. */
-		value: number;
+		/** Bindable amount, always within `[0, max]`; null (an unset price) shows an empty field until typed in. */
+		value: number | null | undefined;
 		max: number;
 	}
 
@@ -17,8 +17,8 @@
 	let input: HTMLInputElement | undefined = $state();
 
 	$effect(() => {
-		const current = value;
-		if (input && input.valueAsNumber !== current) input.value = String(current);
+		const current = value ?? null;
+		if (input && (current ?? NaN) !== input.valueAsNumber && !(current === null && input.value === '')) input.value = current === null ? '' : String(current);
 	});
 
 	function oninput() {
@@ -27,6 +27,7 @@
 
 	function onchange() {
 		if (!input) return;
+		if ((value ?? null) === null && !Number.isFinite(input.valueAsNumber)) return;
 		value = clampAmount(Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : 0, max);
 		input.value = String(value);
 	}

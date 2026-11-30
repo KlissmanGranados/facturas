@@ -48,7 +48,7 @@ import {
 	type ThemeMode,
 	type User
 } from '#lib/domain';
-import { AppError, toAppError } from '#lib/application/errors';
+import { AMOUNTS_IN_CODE_KEYS, AppError, toAppError } from '#lib/application/errors';
 import {
 	AccountService,
 	ClientService,
@@ -181,6 +181,8 @@ function legacyStorage(): Storage | null {
 /** The text shown for an error: the server message when there is one. */
 export function errorText(error: unknown): string {
 	const appError = toAppError(error);
+	const known = appError.detail.kind === 'server' ? AMOUNTS_IN_CODE_KEYS[appError.detail.code] : undefined;
+	if (known) return t(known);
 	const message = appError.serverMessage();
 	if (message && message.trim()) return message;
 	const [key, params] = appError.messageKey();

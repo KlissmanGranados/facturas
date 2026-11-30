@@ -138,3 +138,35 @@ test('a paid payment note reads PAGADA and a voided note carries the ANULADA wat
 	await expect(sheet.getByTestId('sheet-stamp')).toHaveCount(0);
 	await expect(sheet.getByText('PAGADO A')).toBeVisible();
 });
+
+test('a note can fix its amounts in a base currency: converted line price, totals and payload', async ({ page }) => {
+	let created: Record<string, unknown> | null = null;
+	await page.route('**/api/v1/accounts/*/invoices', (route) => {
+		if (route.request().method() !== 'POST') return route.fallback();
+		created = route.request().postDataJSON();
+		return route.fulfill({
+			status: 201,
+			contentType: 'application/json',
+			body: JSON.stringify({ id: 98, direction: 'issued', invoice_number: 'F-000009', date: '2026-11-27', client_id: 1, currency_code: 'VES', exchange_rate: 40, rate_currency_code: 'USD', amounts_in: 'base' })
+		});
+	});
+	await page.goto('/editor');
+	await expect(page.getByTestId('editor-amounts-in')).toBeVisible();
+
+	await page.getByLabel('En una moneda base y convertir al generar').check();
+	await expect(page.getByTestId('editor-base-same')).toBeVisible();
+	await page.locator('#editor-rate-currency').selectOption('USD');
+	await expect(page.getByTestId('editor-base-same')).toHaveCount(0);
+	await page.locator('#editor-rate').fill('40');
+
+	await page.locator('[data-line="0"]').fill('Servicio');
+	await page.getByTestId('editor-base-price').first().fill('10');
+	await expect(page.getByTestId('editor-converted-price').first()).toContainText('400');
+
+	await page.locator('button[aria-haspopup="listbox"]').click();
+	await page.getByRole('option').first().click();
+	await page.getByRole('button', { name: 'Guardar nota' }).locator('visible=true').first().click();
+	await expect(page.getByText('F-000009').first()).toBeVisible();
+	expect(created).toMatchObject({ amounts_in: 'base', rate_currency_code: 'USD', exchange_rate: 40 });
+	expect((created as unknown as { items: unknown[] }).items[0]).toEqual({ description: 'Servicio', quantity: 1, unit_price: 400, base_unit_price: 10 });
+});

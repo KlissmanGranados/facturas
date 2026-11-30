@@ -5,6 +5,7 @@ export * from './backup';
 export * from './bank-sync';
 export * from './client';
 export * from './currency';
+export * from './amounts-in';
 export * from './exchange-rate';
 export * from './export';
 export * from './filter';

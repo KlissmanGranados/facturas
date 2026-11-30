@@ -1216,5 +1216,11 @@
   "currency.usdt": "Tether (USDT)",
   "rate_source.bcv": "BCV",
   "rate_source.frankfurter": "Frankfurter (ECB)",
-  "rate_source.binance_p2p": "Binance P2P"
+  "rate_source.binance_p2p": "Binance P2P",
+  "editor.base_note": "Los precios de los renglones se fijan en la moneda base; al guardar se convierten a la moneda de la nota con la tasa indicada.",
+  "editor.err_base_same": "La moneda base y la de la nota deben ser distintas.",
+  "editor.err_base_price": "Indica el precio base de cada renglón.",
+  "sheet.amounts_base": "Montos fijados en {code}",
+  "sheet.amounts_in": "Montos",
+  "sheet.base_price": "Precio base"
 }

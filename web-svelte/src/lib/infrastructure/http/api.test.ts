@@ -98,7 +98,7 @@ describe('HttpApi', () => {
 		});
 		const invoice = await api.getInvoice(2, 1);
 		expect(invoice.status).toBe('PENDIENTE');
-		expect(invoice.items[0]).toEqual({ id: 2, invoiceId: 1, description: 'x', quantity: 2, unitPrice: 5 });
+		expect(invoice.items[0]).toEqual({ id: 2, invoiceId: 1, description: 'x', quantity: 2, unitPrice: 5, baseUnitPrice: null });
 		const { calls, api: writer } = fakeServer(200, { ...invoice, id: 1, invoice_number: '1', date: '', client_id: 0, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' });
 		await writer.updateInvoiceStatus(2, 1, 'PAGADA');
 		expect(calls[0]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/invoices/1/status', method: 'PUT', body: { status: 'PAGADA' } });

@@ -3,7 +3,7 @@
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { parseInvoiceDirection, withholdingsWithUnavailableCurrency } from '#lib/domain';
+	import { amountsInProblem, parseInvoiceDirection, pricedInvoice, withholdingsWithUnavailableCurrency } from '#lib/domain';
 	import { AppError } from '#lib/application/errors';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, errorText } from '#lib/ui/app.svelte';
@@ -21,7 +21,7 @@
 
 	const store = app();
 	const editor = $derived(store.editor);
-	const draft = $derived(editorDocument(editor.invoice, editor.items));
+	const draft = $derived(pricedInvoice(editorDocument(editor.invoice, editor.items)));
 	const picked = $derived(store.client(editor.invoice.clientId));
 	const contact = $derived(picked ? contactLine(picked) : '');
 	const received = $derived(editor.invoice.direction === 'received');
@@ -74,6 +74,13 @@
 		const editing = target.isEditing;
 		if (supplierReferenceMissing(target.invoice)) {
 			const text = t('editor.supplier_reference_required');
+			target.error = text;
+			store.toastError(text);
+			return;
+		}
+		const amountsProblem = amountsInProblem(target.invoice, target.items);
+		if (amountsProblem) {
+			const text = t(amountsProblem);
 			target.error = text;
 			store.toastError(text);
 			return;

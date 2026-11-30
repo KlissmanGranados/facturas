@@ -174,3 +174,26 @@ describe('invoice exchange_rate_source', () => {
 		expect(fromInvoice(mapped).exchange_rate_source).toBeNull();
 	});
 });
+
+describe('note amounts-in', () => {
+	const legacy = { id: 1, direction: 'issued', invoice_number: '1', date: '2026-01-01', client_id: 1, currency_code: 'VES', currency_symbol: 'Bs', exchange_rate: 40, rate_currency_code: 'USD', rate_currency_symbol: '$', items: [{ description: 'a', quantity: 1, unit_price: 400 }], taxes: [], status: 'PENDIENTE' } as unknown as Parameters<typeof toInvoice>[0];
+
+	it('defaults a legacy response to invoice and null base prices', () => {
+		const mapped = toInvoice(legacy);
+		expect(mapped.amountsIn).toBe('invoice');
+		expect(mapped.items[0].baseUnitPrice).toBeNull();
+		const body = fromInvoice(mapped);
+		expect(body.amounts_in).toBe('invoice');
+		expect(body.items[0]).toEqual({ description: 'a', quantity: 1, unit_price: 400, base_unit_price: null });
+	});
+
+	it('round-trips a base note and sends the converted price beside the base one', () => {
+		const dto = { ...legacy, amounts_in: 'base', items: [{ description: 'a', quantity: 1, unit_price: 400, base_unit_price: 10 }] } as typeof legacy;
+		const mapped = toInvoice(dto);
+		expect(mapped).toMatchObject({ amountsIn: 'base' });
+		expect(mapped.items[0]).toMatchObject({ unitPrice: 400, baseUnitPrice: 10 });
+		const body = fromInvoice(mapped);
+		expect(body.amounts_in).toBe('base');
+		expect(body.items[0]).toEqual({ description: 'a', quantity: 1, unit_price: 400, base_unit_price: 10 });
+	});
+});

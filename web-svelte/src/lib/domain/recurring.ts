@@ -11,9 +11,9 @@ export const RECURRING_RUN_STATUSES = ['created', 'failed', 'skipped'] as const;
 /** `failed` also stands for any status this client does not know. */
 export type RecurringRunStatus = (typeof RECURRING_RUN_STATUSES)[number];
 
-/** Whether item prices are in the invoice currency or in a base currency converted at generation. */
-export const AMOUNTS_IN = ['invoice', 'base'] as const;
-export type AmountsIn = (typeof AMOUNTS_IN)[number];
+import { AMOUNTS_IN, baseCurrencyConflict, parseAmountsIn, type AmountsIn } from './amounts-in';
+
+export { AMOUNTS_IN, parseAmountsIn, type AmountsIn };
 
 export const MIN_RECURRING_DAY = 1;
 export const MAX_RECURRING_DAY = 31;
@@ -98,10 +98,6 @@ export function parseRunStatus(value: string | null | undefined): RecurringRunSt
 	return RECURRING_RUN_STATUSES.find((status) => status === lower) ?? 'failed';
 }
 
-export function parseAmountsIn(value: string | null | undefined): AmountsIn {
-	return (value ?? '').trim().toLowerCase() === 'base' ? 'base' : 'invoice';
-}
-
 export function newRecurring(clientId: number): RecurringInvoice {
 	const template = newInvoice('issued');
 	return {
@@ -137,11 +133,9 @@ export const clampsToMonthEnd = (day: number | null): boolean => day !== null &&
 /** Automatic emailing needs the client's billing address. */
 export const autoSendBlocked = (billingEmail: string): boolean => billingEmail.trim() === '';
 
-const sameCode = (a: string, b: string): boolean => a.trim().toUpperCase() === b.trim().toUpperCase();
-
 /** A base-currency template needs a final currency different from its base. */
 export const baseCurrencySame = (recurring: RecurringInvoice): boolean =>
-	recurring.amountsIn === 'base' && sameCode(recurring.template.currencyCode, recurring.template.rateCurrencyCode);
+	baseCurrencyConflict(recurring.amountsIn, recurring.template.currencyCode, recurring.template.rateCurrencyCode);
 
 /**
  * Total in the final currency of a base-currency template at `rate`, converting
