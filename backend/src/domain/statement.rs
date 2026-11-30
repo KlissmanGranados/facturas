@@ -246,42 +246,28 @@ impl ParsedStatement {
         Ok(())
     }
 
-    /// The idempotency key of each row, in row order. Identical rows of one
-    /// file get an occurrence index so none is collapsed into another.
+    /// The idempotency key of each row, in row order: sha256 of
+    /// `booked_on|reference|amount_cents|occurrence`. The running balance is
+    /// not part of it (the bank reorders a day's movements between exports, so
+    /// it changes). The occurrence counts, from 0, the rows of this file that
+    /// share date, reference and amount, so identical rows are not collapsed.
     pub fn fingerprints(&self) -> Vec<String> {
-        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut seen: HashMap<(NaiveDate, &str, i64), usize> = HashMap::new();
         self.rows
             .iter()
             .map(|row| {
-                let base = fingerprint_base(
-                    row.booked_on,
-                    &row.reference,
-                    row.amount_cents,
-                    row.balance_cents,
-                );
-                let occurrence = seen.entry(base.clone()).or_insert(0);
+                let occurrence = seen
+                    .entry((row.booked_on, row.reference.as_str(), row.amount_cents))
+                    .or_insert(0);
                 let index = *occurrence;
                 *occurrence += 1;
-                if row.balance_cents.is_none() || index > 0 {
-                    hash_hex(&format!("{base}|{index}"))
-                } else {
-                    hash_hex(&base)
-                }
+                hash_hex(&format!(
+                    "{}|{}|{}|{index}",
+                    row.booked_on, row.reference, row.amount_cents
+                ))
             })
             .collect()
     }
-}
-
-fn fingerprint_base(
-    booked_on: NaiveDate,
-    reference: &str,
-    amount_cents: i64,
-    balance_cents: Option<i64>,
-) -> String {
-    let balance = balance_cents
-        .map(|value| value.to_string())
-        .unwrap_or_default();
-    format!("{booked_on}|{reference}|{amount_cents}|{balance}")
 }
 
 pub fn hash_hex(text: &str) -> String {
@@ -631,9 +617,10 @@ mod tests {
         assert_eq!(prints[0].len(), 64);
         assert_eq!(
             prints[0],
-            hash_hex("2026-09-02|1001|-500|9500"),
+            hash_hex("2026-09-02|1001|-500|0"),
             "documented format"
         );
+        assert_eq!(prints[1], hash_hex("2026-09-02|1001|-500|1"));
         let twins = statement(vec![row(1, "7", 0, Some(10)), row(2, "7", 0, Some(10))]);
         let twin_prints = twins.fingerprints();
         assert_ne!(twin_prints[0], twin_prints[1]);

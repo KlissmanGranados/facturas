@@ -799,18 +799,15 @@ async fn migration_0028_moves_ignored_movements_to_unmatched_and_forbids_the_sta
     }
 
     MIGRATOR.run(&pool).await.expect("migrations 0028+");
-    let statuses: Vec<(String, String)> = sqlx::query_as(
-        "SELECT fingerprint, reconciliation_status FROM bank_movements ORDER BY fingerprint",
+    let statuses: Vec<String> = sqlx::query_scalar(
+        "SELECT reconciliation_status FROM bank_movements ORDER BY line_no, reconciliation_status",
     )
     .fetch_all(&pool)
     .await
     .unwrap();
     assert_eq!(
         statuses,
-        vec![
-            ("f-ignored".to_string(), "UNMATCHED".to_string()),
-            ("f-matched".to_string(), "MATCHED".to_string()),
-        ]
+        vec!["MATCHED".to_string(), "UNMATCHED".to_string()]
     );
     let rejected = sqlx::query(insert)
         .bind(owner)
@@ -958,4 +955,355 @@ async fn the_latest_movement_reference_is_the_newest_booked_row_of_the_account()
             .unwrap(),
         None
     );
+}
+
+#[tokio::test]
+async fn a_movement_listed_in_another_order_with_other_balances_is_not_imported_twice() {
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "reorder").await;
+    let account = bank_account(&app, &owner, "0134", "Main").await;
+    let header = "Fecha Referencia Descripción Monto Saldo";
+    let morning = format!(
+        "{header}\r\n\
+         24/11/2026 100000000001 PAGO UNO -1,00 9,00\r\n\
+         24/11/2026 100000000002 PAGO DOS -2,00 7,00\r\n\
+         24/11/2026 100000000003 MOVISTAR -3,00 4,00\r\n\
+         24/11/2026 100000000003 MOVISTAR -3,00 1,00\r\n"
+    );
+    let evening = format!(
+        "{header}\r\n\
+         24/11/2026 100000000002 PAGO DOS 4508 -2,00 8,00\r\n\
+         24/11/2026 100000000001 PAGO UNO -1,00 7,00\r\n\
+         24/11/2026 100000000003 MOVISTAR -3,00 4,00\r\n\
+         24/11/2026 100000000003 MOVISTAR -3,00 1,00\r\n\
+         24/11/2026 100000000004 PAGO TRES -1,00 0,00\r\n"
+    );
+    let first = upload(&app, &owner, account, "", "am.txt", morning.as_bytes()).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json());
+    assert_eq!(first.json()["rows_inserted"], 4);
+
+    let preview = upload(
+        &app,
+        &owner,
+        account,
+        "?dry_run=true",
+        "pm.txt",
+        evening.as_bytes(),
+    )
+    .await;
+    assert_eq!(preview.status, StatusCode::OK, "{:?}", preview.json());
+    assert_eq!(preview.json()["rows_duplicated"], 4);
+    assert_eq!(preview.json()["rows"][0]["is_duplicate"], true);
+    assert_eq!(preview.json()["rows"][4]["is_duplicate"], false);
+
+    let second = upload(&app, &owner, account, "", "pm.txt", evening.as_bytes()).await;
+    assert_eq!(second.status, StatusCode::CREATED, "{:?}", second.json());
+    assert_eq!(second.json()["rows_inserted"], 1);
+    assert_eq!(second.json()["rows_duplicated"], 4);
+    assert_eq!(count(&app, "bank_movements", owner.id).await, 5);
+    let same_day_repeats: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM bank_movements WHERE owner_id = $1 AND reference = '100000000003'",
+    )
+    .bind(owner.id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(same_day_repeats, 2);
+    app.cleanup().await;
+}
+
+struct Scratch {
+    admin: sqlx::PgPool,
+    pool: sqlx::PgPool,
+    name: String,
+    url: String,
+    owner: i64,
+    account: i64,
+}
+
+impl Scratch {
+    async fn at_0033() -> Option<Scratch> {
+        let url = std::env::var(crate::support::TEST_DATABASE_URL).ok()?;
+        let admin = connect(&url, 2).await.expect("test database");
+        let name = format!("fingerprint_{}", uuid::Uuid::new_v4().simple());
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+            .execute(&admin)
+            .await
+            .expect("create database");
+        let (base, _) = url.rsplit_once('/').expect("database url");
+        let pool = connect(&format!("{base}/{name}"), 4)
+            .await
+            .expect("fresh database");
+        MIGRATOR
+            .run_to(33, &pool)
+            .await
+            .expect("migrations up to 0033");
+        let owner: i64 = sqlx::query_scalar(
+            "INSERT INTO users (username, display_name, password_hash, role) \
+             VALUES ('legacy', 'legacy', 'x', 'user') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let account: i64 = sqlx::query_scalar(
+            "INSERT INTO bank_accounts (owner_id, bank_code, alias, account_mask, currency_code) \
+             VALUES ($1, '0134', 'Main', '0134****0001', 'VES') RETURNING id",
+        )
+        .bind(owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        Some(Scratch {
+            admin,
+            pool,
+            url: format!("{base}/{name}"),
+            name,
+            owner,
+            account,
+        })
+    }
+
+    /// An import with its rows `(day, reference, amount_cents, balance_cents)`,
+    /// stored the way the old code did (old fingerprints are opaque here).
+    async fn import(&self, rows: &[(&str, &str, i64, i64)]) -> i64 {
+        let import: i64 = sqlx::query_scalar(
+            "INSERT INTO statement_imports (owner_id, bank_account_id, file_name, file_sha256, \
+             format, status, rows_total, rows_inserted) \
+             VALUES ($1, $2, 'a.txt', gen_random_uuid()::text, 'BANESCO_TXT', 'COMPLETED', $3, $3) \
+             RETURNING id",
+        )
+        .bind(self.owner)
+        .bind(self.account)
+        .bind(rows.len() as i32)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        for (index, (day, reference, amount, balance)) in rows.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO bank_movements (owner_id, bank_account_id, import_id, booked_on, \
+                 reference, description, amount_cents, balance_cents, line_no, fingerprint) \
+                 VALUES ($1, $2, $3, $4::date, $5, 'D', $6, $7, $8, gen_random_uuid()::text)",
+            )
+            .bind(self.owner)
+            .bind(self.account)
+            .bind(import)
+            .bind(day)
+            .bind(reference)
+            .bind(amount)
+            .bind(balance)
+            .bind(index as i32 + 1)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+        import
+    }
+
+    /// Runs the pending migrations on their own connection: a failed run
+    /// leaves the migrator's advisory lock on its session, so the next run
+    /// needs a new one.
+    async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
+        let pool = connect(&self.url, 2).await.expect("migration pool");
+        let result = MIGRATOR.run(&pool).await;
+        pool.close().await;
+        result
+    }
+
+    async fn close(self) {
+        self.pool.close().await;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE {} WITH (FORCE)",
+            self.name
+        )))
+        .execute(&self.admin)
+        .await
+        .expect("drop database");
+    }
+}
+
+fn rust_fingerprint(rows: &[(&str, &str, i64, i64)], position: usize) -> String {
+    use facturas_backend::domain::statement::{ParsedRow, ParsedStatement, StatementFormat};
+    let statement = ParsedStatement {
+        format: StatementFormat::BanescoTxt,
+        period_from: None,
+        period_to: None,
+        opening_balance_cents: None,
+        closing_balance_cents: None,
+        declared: None,
+        rows: rows
+            .iter()
+            .enumerate()
+            .map(|(index, (day, reference, amount, balance))| ParsedRow {
+                line_no: index + 1,
+                booked_on: day.parse().unwrap(),
+                reference: (*reference).into(),
+                description: "D".into(),
+                amount_cents: *amount,
+                balance_cents: Some(*balance),
+                bank_tx_code: None,
+                raw_line: String::new(),
+            })
+            .collect(),
+    };
+    statement.fingerprints()[position].clone()
+}
+
+#[tokio::test]
+async fn migration_0039_drops_cross_import_duplicates_and_rewrites_fingerprints_like_rust() {
+    let Some(db) = Scratch::at_0033().await else {
+        eprintln!("skipping Postgres migration test: TEST_DATABASE_URL is not set");
+        return;
+    };
+    let d = "2026-11-24";
+    // Import 1: a manual upload. The MOVISTAR pair is two real charges.
+    let first = [
+        (d, "R1", -100, 900),
+        (d, "R2", -200, 700),
+        ("2026-01-08", "MOV", -20_000, 56_477),
+        ("2026-01-08", "MOV", -20_000, 36_477),
+    ];
+    // Import 2: the same day pulled later, reordered balances; R3 is new and
+    // the MOV pair appears again plus a third charge.
+    let second = [
+        (d, "R2", -200, 800),
+        (d, "R1", -100, 600),
+        (d, "R3", -300, 300),
+        ("2026-01-08", "MOV", -20_000, 10),
+        ("2026-01-08", "MOV", -20_000, 11),
+        ("2026-01-08", "MOV", -20_000, 12),
+    ];
+    // Import 3: repeats R3 and R1 again.
+    let third = [(d, "R3", -300, 50), (d, "R1", -100, 1)];
+    let one = db.import(&first).await;
+    let two = db.import(&second).await;
+    let three = db.import(&third).await;
+    // An old fingerprint that equals a new one (balance 0 stood in for the
+    // occurrence) must not trip the UNIQUE constraint mid-migration.
+    sqlx::query(
+        "UPDATE bank_movements SET fingerprint = $1 WHERE import_id = $2 AND reference = 'R3'",
+    )
+    .bind(facturas_backend::domain::statement::hash_hex(
+        "2026-11-24|R1|-100|0",
+    ))
+    .bind(two)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    db.migrate().await.expect("migration 0039");
+
+    // Survivors: all of import 1; import 2 keeps R3 and the third MOV; import 3 none.
+    let survivors: Vec<(i64, String, i32, String)> = sqlx::query_as(
+        "SELECT import_id, reference, line_no, fingerprint FROM bank_movements \
+         ORDER BY import_id, line_no",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    let shape: Vec<(i64, &str, i32)> = survivors
+        .iter()
+        .map(|(import, reference, line, _)| (*import, reference.as_str(), *line))
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            (one, "R1", 1),
+            (one, "R2", 2),
+            (one, "MOV", 3),
+            (one, "MOV", 4),
+            (two, "R3", 3),
+            (two, "MOV", 6),
+        ]
+    );
+    let _ = three;
+    let expected = [
+        rust_fingerprint(&first, 0),
+        rust_fingerprint(&first, 1),
+        rust_fingerprint(&first, 2),
+        rust_fingerprint(&first, 3),
+        rust_fingerprint(&second, 2),
+        rust_fingerprint(&second, 5),
+    ];
+    let actual: Vec<&String> = survivors.iter().map(|row| &row.3).collect();
+    assert_eq!(actual, expected.iter().collect::<Vec<_>>());
+
+    let counters: Vec<(i64, i32, i32, i32)> = sqlx::query_as(
+        "SELECT id, rows_total, rows_inserted, rows_duplicated FROM statement_imports ORDER BY id",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        counters,
+        vec![(one, 4, 4, 0), (two, 6, 2, 4), (three, 2, 0, 2)]
+    );
+    db.close().await;
+}
+
+#[tokio::test]
+async fn migration_0039_aborts_when_a_duplicate_to_delete_is_matched_or_linked() {
+    let Some(db) = Scratch::at_0033().await else {
+        eprintln!("skipping Postgres migration test: TEST_DATABASE_URL is not set");
+        return;
+    };
+    let rows = [("2026-11-24", "R1", -100, 900)];
+    db.import(&rows).await;
+    let later = db.import(&[("2026-11-24", "R1", -100, 5)]).await;
+
+    sqlx::query("UPDATE bank_movements SET reconciliation_status = 'MATCHED' WHERE import_id = $1")
+        .bind(later)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let matched = db.migrate().await.unwrap_err();
+    assert!(
+        matched.to_string().contains("matched or linked"),
+        "{matched}"
+    );
+
+    // Linked while still UNMATCHED: the link alone blocks the delete.
+    sqlx::query(
+        "UPDATE bank_movements SET reconciliation_status = 'UNMATCHED' WHERE import_id = $1",
+    )
+    .bind(later)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let client: i64 = sqlx::query_scalar(
+        "INSERT INTO clients (owner_id, name, document_type, document_number) \
+         VALUES ($1, 'C', 'V', '1') RETURNING id",
+    )
+    .bind(db.owner)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let invoice: i64 = sqlx::query_scalar(
+        "INSERT INTO invoices (owner_id, invoice_number, date, client_id, currency_code, \
+         currency_symbol, exchange_rate, rate_currency_code, rate_currency_symbol) \
+         VALUES ($1, 'F-1', '2026-11-24', $2, 'VES', 'Bs', 1, 'USD', '$') RETURNING id",
+    )
+    .bind(db.owner)
+    .bind(client)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO invoice_bank_links (owner_id, invoice_id, bank_movement_id) \
+         SELECT $1, $2, id FROM bank_movements WHERE import_id = $3",
+    )
+    .bind(db.owner)
+    .bind(invoice)
+    .bind(later)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let linked = db.migrate().await.unwrap_err();
+    assert!(linked.to_string().contains("matched or linked"), "{linked}");
+
+    let untouched: i64 = sqlx::query_scalar("SELECT count(*) FROM bank_movements")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(untouched, 2);
+    db.close().await;
 }

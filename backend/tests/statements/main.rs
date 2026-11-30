@@ -276,3 +276,91 @@ fn overlapping_files_share_fingerprints() {
     let full_prints = full.fingerprints();
     assert_eq!(&full_prints[2..], partial.fingerprints().as_slice());
 }
+
+fn parsed_row(
+    line_no: usize,
+    reference: &str,
+    description: &str,
+    amount_cents: i64,
+    balance_cents: Option<i64>,
+) -> facturas_backend::domain::statement::ParsedRow {
+    facturas_backend::domain::statement::ParsedRow {
+        line_no,
+        booked_on: chrono::NaiveDate::from_ymd_opt(2026, 11, 24).unwrap(),
+        reference: reference.into(),
+        description: description.into(),
+        amount_cents,
+        balance_cents,
+        bank_tx_code: None,
+        raw_line: String::new(),
+    }
+}
+
+fn parsed(rows: Vec<facturas_backend::domain::statement::ParsedRow>) -> ParsedStatement {
+    ParsedStatement {
+        format: StatementFormat::BanescoTxt,
+        period_from: None,
+        period_to: None,
+        opening_balance_cents: None,
+        closing_balance_cents: None,
+        declared: None,
+        rows,
+    }
+}
+
+#[test]
+fn the_same_movement_keeps_its_fingerprint_whatever_the_running_balance_or_description() {
+    let first = parsed(vec![parsed_row(1, "0363", "PAGO MOVIL", -500, Some(9_500))]);
+    let reordered = parsed(vec![parsed_row(
+        7,
+        "0363",
+        "PAGO MOVIL 4508",
+        -500,
+        Some(1_200),
+    )]);
+    assert_eq!(first.fingerprints(), reordered.fingerprints());
+    let other_amount = parsed(vec![parsed_row(1, "0363", "PAGO MOVIL", -501, Some(9_500))]);
+    assert_ne!(first.fingerprints(), other_amount.fingerprints());
+}
+
+#[test]
+fn identical_rows_of_one_file_stay_distinct_through_an_occurrence_index() {
+    let file = parsed(vec![
+        parsed_row(1, "0424", "MOVISTAR", -20_000, Some(56_477)),
+        parsed_row(2, "0424", "MOVISTAR", -20_000, Some(36_477)),
+    ]);
+    let prints = file.fingerprints();
+    assert_ne!(prints[0], prints[1]);
+    // A later file that carries only the first charge dedupes against it.
+    let later = parsed(vec![parsed_row(4, "0424", "MOVISTAR", -20_000, Some(99))]);
+    assert_eq!(later.fingerprints()[0], prints[0]);
+}
+
+#[test]
+fn rows_without_a_balance_dedupe_against_themselves_and_later_imports() {
+    let bare = parsed(vec![
+        parsed_row(1, "9", "A", -100, None),
+        parsed_row(2, "9", "A", -100, None),
+    ]);
+    let prints = bare.fingerprints();
+    assert_ne!(prints[0], prints[1]);
+    let again = parsed(vec![
+        parsed_row(5, "9", "A", -100, None),
+        parsed_row(6, "9", "A", -100, None),
+    ]);
+    assert_eq!(again.fingerprints(), prints);
+    let with_balance = parsed(vec![parsed_row(1, "9", "A", -100, Some(5))]);
+    assert_eq!(with_balance.fingerprints()[0], prints[0]);
+}
+
+#[test]
+fn the_fingerprint_is_the_sha256_of_date_reference_amount_and_occurrence() {
+    use facturas_backend::domain::statement::hash_hex;
+    let file = parsed(vec![
+        parsed_row(1, "R", "D", -100, Some(1)),
+        parsed_row(2, "R", "D", -100, Some(2)),
+    ]);
+    let prints = file.fingerprints();
+    assert_eq!(prints[0], hash_hex("2026-11-24|R|-100|0"));
+    assert_eq!(prints[1], hash_hex("2026-11-24|R|-100|1"));
+}

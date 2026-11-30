@@ -194,6 +194,16 @@ Retention: the same worker loop runs `ExportWorker::expire_due` at start and eve
 - `archive.rs`: layout and naming in the account `locale` (see the API contract). In memory at any time: the workbook, one receipt PDF and one 64 KiB attachment chunk.
 - `files.rs`: archive files on disk; `queue.rs`: the worker loop.
 
+## Bank statements
+
+Importing a statement (or a bank-sync run) stores each row once per bank account. The idempotency key is `bank_movements.fingerprint`, enforced by `UNIQUE (bank_account_id, fingerprint)` with `ON CONFLICT DO NOTHING`:
+
+- `fingerprint = sha256_hex(booked_on|reference|amount_cents|occurrence)`, lowercase hex. The running balance is deliberately not part of it: BanescOnline lists a day's movements in a different order depending on when the export is pulled, so every row's balance changes and a balance-based key stored the same movement again.
+- `occurrence` is the 0-based position of the row among the rows of the same file that share date, reference and amount. Two identical charges of one file (two MOVISTAR payments of the same amount) keep different keys and are both stored; a later file that carries only the first one dedupes against it, and one that carries both stores only the second.
+- Limitation: a movement that is genuinely repeated across files cannot be told from a re-export of the same row. The index only separates repeats inside one file.
+- Migration `0039_bank_movement_fingerprint` recomputes every key with `encode(sha256(convert_to(..., 'UTF8')), 'hex')` (a test compares it with the Rust function). First it deletes the cross-import duplicates: within each (account, date, reference, amount) group a row of a later import is deleted when an earlier import already holds that occurrence; same-import repeats stay. It raises an exception, changing nothing, if any row to delete is not `UNMATCHED` or has an `invoice_bank_links` row. For each affected import `rows_inserted` drops and `rows_duplicated` grows by the number of rows deleted, so the counters match what the new code would have recorded.
+- sqlx 0.9 applies pending migrations in version order even when a higher version is already applied (it only fails when an applied version is missing from the binary), so 0039 may be merged before or after 0034-0038.
+
 ## Exchange rate direction
 
 `exchange_rate` is invoice-currency units per 1 rate-currency unit (`1 USD = 36.50 VES`), and `total_in_rate_currency = total / exchange_rate`. Migration `0002_invert_exchange_rate` inverts rates stored with the previous direction (`1 VES = 0.0274 USD`), which keeps every converted total unchanged.
