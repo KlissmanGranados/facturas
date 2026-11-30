@@ -9,6 +9,7 @@
 	import { paths } from '#lib/ui/paths';
 	import ConfirmDialog from '#lib/ui/components/ConfirmDialog.svelte';
 	import ExpiryDialog from '#lib/ui/components/ExpiryDialog.svelte';
+	import PageSkeleton from '#lib/ui/components/PageSkeleton.svelte';
 	import Shell from '#lib/ui/components/Shell.svelte';
 	import Toasts from '#lib/ui/components/Toasts.svelte';
 	import ClientFormModal from '#lib/ui/views/ClientFormModal.svelte';
@@ -55,7 +56,9 @@
 	<title>{t('app.name')}</title>
 </svelte:head>
 
-{#if !store.ready}
+{#if !store.ready && store.restoring}
+	<PageSkeleton />
+{:else if !store.ready}
 	<div class="boot muted">{t('app.name')}…</div>
 {:else if onLogin || !store.signedIn}
 	{@render children()}

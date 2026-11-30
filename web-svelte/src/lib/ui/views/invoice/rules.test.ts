@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { defaultSettings, newClient, newInvoice, newInvoiceItem, newTax, type Invoice, type InvoiceTax, type Tax, type Withholding } from '#lib/domain';
 import {
 	addPendingFiles,
+	appliedSummary,
+	attachmentsSummary,
+	notesSummary,
+	sectionExpanded,
 	clampAmount,
 	clientMatches,
 	contactLine,
@@ -512,5 +516,68 @@ describe('lineAmounts', () => {
 
 	it('shows the base amount first and the converted note amount below it', () => {
 		expect(lineAmounts(item, { noteBase: true, symbol: 'USDT', noteSymbol: 'Bs', exchangeRate: 100 })).toEqual({ primary: 'USDT 20,00', secondary: '≈ Bs 2.000,00' });
+	});
+});
+
+const labels = (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key);
+const keys = { none: 'none', one: 'one', many: 'many' };
+
+describe('appliedSummary', () => {
+	it('says none when nothing is applied', () => {
+		expect(appliedSummary([], keys, labels)).toBe('none');
+	});
+
+	it('names one applied item in the singular form and several in the plural', () => {
+		expect(appliedSummary(['IVA 16 %'], keys, labels)).toBe('one:{"list":"IVA 16 %"}');
+		expect(appliedSummary(['IVA 16 %', 'IGTF 3 %'], keys, labels)).toBe('many:{"list":"IVA 16 %, IGTF 3 %"}');
+	});
+});
+
+describe('notesSummary', () => {
+	it('says none for blank notes', () => {
+		expect(notesSummary('  \n ', 'Sin notas')).toBe('Sin notas');
+	});
+
+	it('keeps the first words on one line and marks the cut', () => {
+		expect(notesSummary('Pago\nsegun acuerdo con el cliente para el mes de noviembre', 'Sin notas', 5)).toBe('Pago segun acuerdo con el…');
+		expect(notesSummary('Pago neto', 'Sin notas', 5)).toBe('Pago neto');
+	});
+});
+
+describe('attachmentsSummary', () => {
+	it('says none with no files', () => {
+		expect(attachmentsSummary(0, false, labels)).toBe('editor.summary_attachments_none');
+	});
+
+	it('counts the files and adds the PDF flag only when set', () => {
+		expect(attachmentsSummary(1, true, labels)).toBe('editor.summary_attachments_one:{"count":1} · editor.summary_pdf_by_email');
+		expect(attachmentsSummary(2, false, labels)).toBe('editor.summary_attachments_many:{"count":2}');
+	});
+
+	it('shows the PDF flag even with no files', () => {
+		expect(attachmentsSummary(0, true, labels)).toBe('editor.summary_attachments_none · editor.summary_pdf_by_email');
+	});
+});
+
+describe('sectionExpanded', () => {
+	const base = { desktop: false, hasContent: false, alert: false, choice: null };
+
+	it('collapses an untouched section on a phone', () => {
+		expect(sectionExpanded(base)).toBe(false);
+	});
+
+	it('expands a section with content or an alert', () => {
+		expect(sectionExpanded({ ...base, hasContent: true })).toBe(true);
+		expect(sectionExpanded({ ...base, alert: true })).toBe(true);
+	});
+
+	it('lets the user choice win over the content, but never over an alert', () => {
+		expect(sectionExpanded({ ...base, hasContent: true, choice: false })).toBe(false);
+		expect(sectionExpanded({ ...base, alert: true, choice: false })).toBe(true);
+		expect(sectionExpanded({ ...base, choice: true })).toBe(true);
+	});
+
+	it('always expands on desktop', () => {
+		expect(sectionExpanded({ ...base, desktop: true, choice: false })).toBe(true);
 	});
 });

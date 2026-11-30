@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { displayDate, isFilterActive, isUnsent, total, totalIn, type Invoice, type InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, PAGE_SIZE } from '#lib/ui/app.svelte';
@@ -18,6 +19,8 @@
 
 	const store = app();
 	const received = $derived(direction === 'received');
+	// Same phone breakpoint as DataList's cards: there the whole card opens the note, so "Ver" is not repeated.
+	const phone = new MediaQuery('max-width: 639px');
 
 	const filtered = $derived(isFilterActive(store.invoiceFilter));
 	const results = $derived(store.invoiceResults);
@@ -101,16 +104,18 @@
 
 {#snippet totalCell(invoice: Invoice)}
 	{@const other = converted(invoice)}
-	<strong>{store.invoiceMoney(invoice, total(invoice))}</strong>
+	<strong class="total-main">{store.invoiceMoney(invoice, total(invoice))}</strong>
 	{#if other !== null}
-		<div class="muted small">≈ {store.money(other)}</div>
+		<div class="muted small equivalent">≈ {store.money(other)}</div>
 	{/if}
 {/snippet}
 
 {#snippet actions(invoice: Invoice)}
 	{@const id = invoice.id ?? 0}
 	<div class="row nowrap-row actions">
-		<button type="button" class="btn" title={t('action.view_invoice')} onclick={() => store.openDetail(id)}>{t('action.view')}</button>
+		{#if !phone.current}
+			<button type="button" class="btn" title={t('action.view_invoice')} onclick={() => store.openDetail(id)}>{t('action.view')}</button>
+		{/if}
 		<ActionMenu label={t('action.more')} title={`${invoice.invoiceNumber} · ${store.clientLabel(invoice.clientId, direction)}`}>
 			{#snippet trigger()}<strong><Icon name="more" /></strong>{/snippet}
 			<button type="button" role="menuitem" onclick={() => store.downloadInvoicePdf(invoice)}><Icon name="download" /> {t('action.download')}</button>
@@ -160,7 +165,7 @@
 			/>
 		{/if}
 	{:else}
-		<DataList {rows} presorted bind:sort onsort={() => (store.invoicePage = 0)} key={(invoice) => invoice.id ?? 0} {columns} {actions} selection={store.invoiceSelection} {bulkActions} caption={t(received ? 'payables.table_caption' : 'invoices.table_caption')} />
+		<DataList {rows} presorted bind:sort onsort={() => (store.invoicePage = 0)} key={(invoice) => invoice.id ?? 0} {columns} {actions} onCardClick={(invoice) => store.openDetail(invoice.id ?? 0)} selection={store.invoiceSelection} {bulkActions} caption={t(received ? 'payables.table_caption' : 'invoices.table_caption')} />
 		{#if results.length > PAGE_SIZE}
 			<Pagination bind:page={store.invoicePage} pageSize={PAGE_SIZE} total={results.length} />
 		{/if}
@@ -215,6 +220,18 @@
 	}
 
 	@media (max-width: 639px) {
+		/* Amount hierarchy on cards: the total at 16px, its equivalence at 12px below, both right-aligned. */
+		.total-main {
+			font-size: 16px;
+			line-height: 1.3;
+		}
+
+		.equivalent {
+			font-size: 12px;
+			font-weight: 400;
+			text-align: right;
+		}
+
 		.status {
 			flex-wrap: nowrap;
 			justify-content: flex-end;

@@ -14,11 +14,13 @@ test.describe('editor on desktop', () => {
 
 	test('the editor uses the same container width as the other pages', async ({ page, viewport }) => {
 		test.skip((viewport?.width ?? 0) < 1280, 'the container only caps on wide screens');
+		// `main#main` is the real page; the skeleton shown while the session resumes has its own `main`.
 		await page.goto('/invoices');
-		const list = (await page.locator('main').boundingBox())!;
+		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+		const list = (await page.locator('main#main').boundingBox())!;
 		await page.goto('/editor');
 		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-		const editor = (await page.locator('main').boundingBox())!;
+		const editor = (await page.locator('main#main').boundingBox())!;
 		expect(editor.width).toBeLessThanOrEqual(list.width + 1);
 		const scroll = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 		expect(scroll).toBe(true);

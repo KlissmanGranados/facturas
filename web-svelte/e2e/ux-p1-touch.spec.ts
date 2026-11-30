@@ -55,6 +55,10 @@ test('checkboxes and radios in the editor have a 44 px target', async ({ page })
 	test.skip(width(page) >= 900, 'touch layouts only');
 	await page.goto('/editor');
 	await expect(page.getByRole('radio').first()).toBeVisible();
+	// Phones fold Impuestos, Retenciones, Notas and Adjuntos: open them so their controls are measured too.
+	// The list shrinks as sections open, so always take the first still-folded toggle.
+	const folded = page.locator('button.toggle[aria-expanded="false"]');
+	while ((await folded.count()) > 0) await folded.first().click();
 	expect(await undersized(page)).toEqual([]);
 });
 

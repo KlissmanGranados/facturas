@@ -61,3 +61,34 @@ describe('collection loading flags', () => {
 		expect(store.sharingLoaded).toBe(true);
 	});
 });
+
+describe('session restore flags', () => {
+	function restoring(stored: { token: string; expiresAt: string } | null, resume?: Promise<unknown>) {
+		const store = new AppStore();
+		const internals = store as unknown as { tokens: { resumable: () => unknown; clear: () => void }; auth: { resume: () => Promise<unknown> } };
+		vi.spyOn(internals.tokens, 'resumable').mockReturnValue(stored);
+		vi.spyOn(internals.auth, 'resume').mockImplementation(() => resume ?? Promise.reject(new Error('unused')));
+		return store;
+	}
+
+	it('a stored token shows the app frame (restoring) while the session loads', async () => {
+		const gate = deferred<unknown>();
+		const store = restoring({ token: 't', expiresAt: '2999-01-01T00:00:00Z' }, gate.promise);
+		const pending = store.restore();
+		expect(store.restoring).toBe(true);
+		expect(store.ready).toBe(false);
+		gate.resolve({ session: null, settings: null });
+		await pending.catch(() => undefined);
+		expect(store.restoring).toBe(false);
+		expect(store.ready).toBe(true);
+	});
+
+	it('without a stored token there is nothing to restore, so the shell never shows and login takes over', async () => {
+		const store = restoring(null);
+		const pending = store.restore();
+		expect(store.restoring).toBe(false);
+		await pending;
+		expect(store.ready).toBe(true);
+		expect(store.signedIn).toBe(false);
+	});
+});

@@ -35,6 +35,12 @@ export function rowTap(state: { phone: boolean; selecting: boolean; hasRowClick:
 	return state.hasRowClick ? 'open' : 'none';
 }
 
+/** What a tap on a phone card does: taps that start on a control inside it (such as the "⋯" menu) are left to that control. */
+export function cardTap(state: { phone: boolean; selecting: boolean; hasRowClick: boolean; fromControl: boolean }): 'toggle' | 'open' | 'none' {
+	if (state.fromControl) return 'none';
+	return rowTap(state);
+}
+
 export type SortDirection = 'asc' | 'desc';
 /** The active sort of a list: null keeps the order the rows came in. */
 export type SortState = { id: string; direction: SortDirection } | null;

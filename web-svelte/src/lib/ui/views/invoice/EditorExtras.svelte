@@ -2,12 +2,16 @@
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
-	import { addPendingFiles } from './rules';
+	import EditorSection from './EditorSection.svelte';
+	import { addPendingFiles, attachmentsSummary, notesSummary } from './rules';
 
 	/** Notes and attachments of the draft; new files upload and removals apply on save. */
 	const store = app();
 	const editor = $derived(store.editor);
 	let picker: HTMLInputElement | undefined = $state();
+
+	const fileCount = $derived(editor.attachments.length + editor.pendingFiles.length);
+	const pdfFlag = $derived(editor.invoice.direction === 'issued' && editor.invoice.attachPdf);
 
 	function attach(event: Event & { currentTarget: HTMLInputElement }) {
 		const input = event.currentTarget;
@@ -29,17 +33,21 @@
 </script>
 
 <div class="extras">
-	<section class="card">
-		<label class="section-title" for="editor-notes">{t('sheet.notes')}</label>
-		<textarea id="editor-notes" class="textarea" rows="5" bind:value={editor.invoice.notes} placeholder={t('editor.notes_hint')}></textarea>
-	</section>
+	<EditorSection id="editor-notes-section" title={t('sheet.notes')} summary={notesSummary(editor.invoice.notes, t('editor.summary_notes_none'))} collapsible hasContent={editor.invoice.notes.trim() !== ''}>
+		<textarea id="editor-notes" class="textarea" rows="5" aria-labelledby="editor-notes-section-title" bind:value={editor.invoice.notes} placeholder={t('editor.notes_hint')}></textarea>
+	</EditorSection>
 
-	<section class="card">
-		<div class="head">
-			<h2 class="section-title">{t('attachments.title')}</h2>
+	<EditorSection
+		id="editor-attachments"
+		title={t('attachments.title')}
+		summary={attachmentsSummary(fileCount, pdfFlag, t)}
+		collapsible
+		hasContent={fileCount > 0}
+	>
+		{#snippet actions()}
 			<button type="button" class="btn" onclick={() => picker?.click()}><Icon name="attach" /> {t('attachments.add')}</button>
-			<input bind:this={picker} type="file" multiple hidden onchange={attach} />
-		</div>
+		{/snippet}
+		<input bind:this={picker} type="file" multiple hidden onchange={attach} />
 		{#if editor.attachments.length === 0 && editor.pendingFiles.length === 0}
 			<p class="muted">{t('attachments.empty')}</p>
 		{/if}
@@ -89,7 +97,7 @@
 				</li>
 			{/each}
 		</ul>
-	</section>
+	</EditorSection>
 </div>
 
 <style>
@@ -97,22 +105,6 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
 		gap: var(--space-md);
-	}
-
-	.section-title {
-		display: block;
-	}
-
-	.head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-sm);
-		margin-bottom: var(--space-sm);
-	}
-
-	.head .section-title {
-		margin: 0;
 	}
 
 	p {

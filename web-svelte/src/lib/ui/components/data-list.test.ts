@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardLayout, nextSort, rowTap, sortByColumn, sortRows, type CardColumn, type SortState } from './data-list';
+import { cardLayout, cardTap, nextSort, rowTap, sortByColumn, sortRows, type CardColumn, type SortState } from './data-list';
 
 const col = (id: string, extra: Partial<CardColumn> = {}): CardColumn => ({ id, ...extra });
 
@@ -46,6 +46,24 @@ describe('rowTap', () => {
 
 	it('does nothing without a handler outside selection mode', () => {
 		expect(rowTap({ phone: false, selecting: false, hasRowClick: false })).toBe('none');
+	});
+});
+
+describe('cardTap', () => {
+	const base = { phone: true, selecting: false, hasRowClick: true, fromControl: false };
+
+	it('ignores taps that come from a control inside the card, such as the more menu', () => {
+		expect(cardTap({ ...base, fromControl: true })).toBe('none');
+		expect(cardTap({ ...base, selecting: true, fromControl: true })).toBe('none');
+	});
+
+	it('opens the card from its body and toggles it in selection mode', () => {
+		expect(cardTap(base)).toBe('open');
+		expect(cardTap({ ...base, selecting: true })).toBe('toggle');
+	});
+
+	it('does nothing on a card without an open handler', () => {
+		expect(cardTap({ ...base, hasRowClick: false })).toBe('none');
 	});
 });
 

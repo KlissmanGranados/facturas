@@ -99,7 +99,7 @@
 			onchange={handleChange}
 			onblur={() => (touched = true)}
 		/>
-		<button type="button" class="btn date-field-open" {disabled} aria-label={t('date.open_calendar')} title={t('date.open_calendar')} onclick={openPicker}><Icon name="calendar" /></button>
+		<button type="button" class="date-field-open" {disabled} aria-label={t('date.open_calendar')} title={t('date.open_calendar')} onclick={openPicker}><Icon name="calendar" /></button>
 		<input bind:this={picker} class="date-field-native" type="date" tabindex="-1" aria-hidden="true" {min} {max} {disabled} onchange={pick} />
 	</div>
 	{#if message}
@@ -108,18 +108,44 @@
 </div>
 
 <style>
+	/* One control: the calendar button sits inside the input box, at its right end. */
 	.date-field-box {
 		position: relative;
 		display: flex;
-		gap: 4px;
+	}
+	.date-field-box :global(.input) {
+		padding-right: 40px;
 	}
 	.date-field-open {
-		min-height: 34px;
-		padding: 0 8px;
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 36px;
+		padding: 0;
+		border: 0;
+		border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+		background: none;
+		color: var(--text-muted);
+		cursor: pointer;
+	}
+	.date-field-open:hover:not(:disabled) {
+		color: var(--text);
+		background: var(--surface-alt);
+	}
+	.date-field-open:disabled {
+		cursor: not-allowed;
+		opacity: 0.5;
 	}
 	@media (pointer: coarse) {
+		.date-field-box :global(.input) {
+			padding-right: 48px;
+		}
 		.date-field-open {
-			min-width: 44px;
+			width: 44px;
 			min-height: 44px;
 		}
 	}

@@ -76,6 +76,12 @@
 		if (accountOpen && event.key === 'Escape') accountOpen = false;
 	}
 
+	// Moves focus to the main region; the href alone would only scroll in a router that owns the hash.
+	function skipToMain(event: MouseEvent) {
+		event.preventDefault();
+		document.getElementById('main')?.focus();
+	}
+
 	const LAST_CREATE_KEY = 'facturas.lastCreate';
 	let createOpen = $state(false);
 	let lastCreate = $state<CreateOption | null>(null);
@@ -154,6 +160,8 @@
 	{/if}
 {/snippet}
 
+<a href="#main" class="skip-link" onclick={skipToMain}>{t('a11y.skip_to_content')}</a>
+
 <header class="nav nav-desktop" class:has-draft={draft !== null && showsDraftTab(pathname, true)}>
 	<div class="nav-inner">
 		<span class="brand" title={brandTip}>{icons.brand}</span>
@@ -218,7 +226,7 @@
 	</div>
 </header>
 
-<main class:no-bottom-nav={bottomNavHidden}>
+<main id="main" tabindex="-1" class:no-bottom-nav={bottomNavHidden}>
 	{@render children()}
 </main>
 
@@ -247,6 +255,28 @@
 {/if}
 
 <style>
+	.skip-link {
+		position: fixed;
+		top: 8px;
+		left: 8px;
+		z-index: 100;
+		padding: 10px 16px;
+		border-radius: var(--radius-md);
+		background: var(--accent);
+		color: var(--on-accent);
+		font-weight: 700;
+		text-decoration: none;
+		transform: translateY(-200%);
+	}
+
+	.skip-link:focus {
+		transform: none;
+	}
+
+	main:focus {
+		outline: none;
+	}
+
 	.create-options {
 		display: flex;
 		flex-direction: column;

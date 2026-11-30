@@ -31,7 +31,7 @@ test.describe('compact cards on phones', () => {
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 	});
 
-	test('selection, Ver and the more menu still work on a phone card', async ({ page }) => {
+	test('selection, opening the card and the more menu still work on a phone card', async ({ page }) => {
 		await page.goto('/invoices');
 		const first = page.locator('ul.cards > li').first();
 		// Phone cards have no permanent checkbox (audit 1.3): selection starts with the "Seleccionar" button.
@@ -42,7 +42,8 @@ test.describe('compact cards on phones', () => {
 		await first.getByRole('button', { name: 'Más acciones' }).click();
 		await expect(page.getByRole('menuitem', { name: /Editar/ })).toBeVisible();
 		await page.keyboard.press('Escape');
-		await first.getByRole('button', { name: 'Ver', exact: true }).click();
+		// The whole card opens the note (audit 3.6): there is no separate "Ver" button on phones.
+		await first.locator('.subtitle').click();
 		await expect(page.getByRole('dialog')).toBeVisible();
 	});
 

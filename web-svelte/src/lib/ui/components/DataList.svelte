@@ -23,7 +23,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { t } from '#lib/i18n/index.svelte';
 	import type { Selection } from '../selection.svelte';
-	import { cardLayout, nextSort, rowTap, sortByColumn, type SortState } from './data-list';
+	import { cardLayout, cardTap, nextSort, rowTap, sortByColumn, type SortState } from './data-list';
 
 	interface Props {
 		rows: T[];
@@ -36,6 +36,8 @@
 		/** Buttons of the action bar shown while the selection has items. */
 		bulkActions?: Snippet;
 		onRowClick?: (row: T) => void;
+		/** Opens a row from its phone card (the whole card is the target; controls inside keep their own behaviour). Falls back to `onRowClick`. */
+		onCardClick?: (row: T) => void;
 		/** Shown instead of the list when there are no rows. */
 		empty?: Snippet;
 		/** Accessible name of the desktop table, read out but not shown. */
@@ -48,7 +50,7 @@
 		onsort?: (state: SortState) => void;
 	}
 
-	let { rows, key, columns, actions, selection, bulkActions, onRowClick, empty, caption, sort = $bindable(null), presorted = false, onsort }: Props = $props();
+	let { rows, key, columns, actions, selection, bulkActions, onRowClick, onCardClick, empty, caption, sort = $bindable(null), presorted = false, onsort }: Props = $props();
 
 	// Matches the 640px phone breakpoint (--bp-sm) of theme.css.
 	const phone = new MediaQuery('max-width: 639px');
@@ -82,13 +84,16 @@
 	/** Phone cards show their checkbox only while the list is in selection mode. */
 	const selecting = $derived(phone.current && !!selection?.selecting);
 
+	const cardOpens = $derived(phone.current && !!(onCardClick ?? onRowClick));
+
 	function clicked(event: MouseEvent, row: T) {
-		const tap = rowTap({ phone: phone.current, selecting: !!selection?.selecting, hasRowClick: !!onRowClick });
-		if (tap === 'none') return;
-		// Controls inside the row (buttons, links, checkboxes) keep their own behaviour.
-		if ((event.target as HTMLElement).closest('button, a, input, select, textarea, label')) return;
+		const open = phone.current ? (onCardClick ?? onRowClick) : onRowClick;
+		// Controls inside the row (buttons, links, checkboxes) keep their own behaviour, and so does an overlay it hosts
+		// (the "⋯" bottom sheet renders inside the card: a tap on its backdrop must not bubble up as a tap on the card).
+		const fromControl = !!(event.target as HTMLElement).closest('button, a, input, select, textarea, label, [role="dialog"], [role="presentation"], [role="menu"]');
+		const tap = cardTap({ phone: phone.current, selecting: !!selection?.selecting, hasRowClick: !!open, fromControl });
 		if (tap === 'toggle') selection?.toggle(rowId(row));
-		else onRowClick?.(row);
+		else if (tap === 'open') open?.(row);
 	}
 </script>
 
@@ -112,7 +117,7 @@
 	<ul class="cards">
 		{#each rows as row (key(row))}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-			<li class="item compact" class:clickable={onRowClick || selecting} class:picked={selecting && selection?.isSelected(rowId(row))} onclick={(event) => clicked(event, row)}>
+			<li class="item compact" class:clickable={cardOpens || selecting} class:picked={selecting && selection?.isSelected(rowId(row))} onclick={(event) => clicked(event, row)}>
 				<div class="item-head">
 					{#if selection && selecting}
 						<label class="check">
@@ -152,7 +157,7 @@
 	<ul class="cards">
 		{#each rows as row (key(row))}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-			<li class="item" class:clickable={onRowClick || selecting} class:picked={selecting && selection?.isSelected(rowId(row))} onclick={(event) => clicked(event, row)}>
+			<li class="item" class:clickable={cardOpens || selecting} class:picked={selecting && selection?.isSelected(rowId(row))} onclick={(event) => clicked(event, row)}>
 				<div class="item-head">
 					{#if selection && selecting}
 						<label class="check">
@@ -208,7 +213,7 @@
 							{/if}
 						</th>
 					{/each}
-					{#if actions}<th></th>{/if}
+					{#if actions}<th class="actions-col"></th>{/if}
 				</tr>
 			</thead>
 			<tbody>
@@ -328,6 +333,17 @@
 	.actions-col {
 		white-space: nowrap;
 		text-align: right;
+	}
+
+	/* Between the tablet and wide-desktop widths the table can outgrow the viewport: the actions column stays pinned at the right edge. */
+	@media (max-width: 1199px) {
+		.actions-col {
+			position: sticky;
+			right: 0;
+			z-index: 1;
+			background: var(--surface);
+			box-shadow: -8px 0 8px -8px rgb(0 0 0 / 0.3);
+		}
 	}
 
 	@media (pointer: coarse), (max-width: 899px) {

@@ -27,8 +27,8 @@ test('S16 settings on a phone: sticky chips of at least 44 px scroll to the sect
 	expect((await chip.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 	await chip.click();
 	await expect(page.locator('#issuer')).toBeInViewport();
-	// Still stuck to the top after scrolling.
-	expect((await index.boundingBox())!.y).toBeLessThan(120);
+	// Still stuck to the top once the smooth scroll settles (the section is in view while it is still moving).
+	await expect.poll(async () => (await index.boundingBox())!.y).toBeLessThan(120);
 	for (const choice of await page.locator('.choices .choice').all()) expect((await choice.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
 

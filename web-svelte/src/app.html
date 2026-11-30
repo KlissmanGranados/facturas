@@ -6,9 +6,23 @@
 		<meta name="text-scale" content="scale" />
 		<link rel="icon" href="%sveltekit.assets%/favicon.svg" type="image/svg+xml" />
 		<link rel="apple-touch-icon" href="%sveltekit.assets%/apple-touch-icon.png" />
+		<style>
+			/* Pre-JS splash: the shell's colors and header height, so the page does not jump when the app mounts. */
+			html { background: rgb(17 19 23); }
+			body { margin: 0; }
+			#boot { height: 56px; background: rgb(23 26 31); border-bottom: 1px solid rgb(48 53 62); }
+			#boot span { display: inline-block; width: 30px; height: 30px; margin: 13px 20px; border-radius: 8px; background: rgb(35 39 46); }
+			#app-root:not(:empty) + #boot { display: none; }
+			@media (prefers-color-scheme: light) {
+				html { background: rgb(245 247 250); }
+				#boot { background: #fff; border-bottom-color: rgb(225 229 236); }
+				#boot span { background: rgb(232 236 242); }
+			}
+		</style>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">
-		<div style="display: contents">%sveltekit.body%</div>
+		<div id="app-root" style="display: contents">%sveltekit.body%</div>
+		<div id="boot"><span></span></div>
 	</body>
 </html>

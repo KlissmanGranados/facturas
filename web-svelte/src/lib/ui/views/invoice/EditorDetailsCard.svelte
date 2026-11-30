@@ -319,9 +319,31 @@
 
 	.rate :global(.rate-input) {
 		width: 150px;
-		max-width: 100%;
+		max-width: min(200px, 100%);
 		flex: 1 1 120px;
 		min-width: 0;
+		text-align: right;
+	}
+
+	/* With room, the equation "1 USDT = [____] VES" and its source line share one row. */
+	@media (min-width: 640px) {
+		.rate {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			column-gap: var(--space-md);
+		}
+
+		.rate > :global(.field-label),
+		.rate > :global(.hint),
+		.rate > :global(.use-suggested) {
+			flex-basis: 100%;
+		}
+
+		.rate > .meta {
+			flex: 1 1 0;
+			margin-top: 0;
+		}
 	}
 
 	.meta {

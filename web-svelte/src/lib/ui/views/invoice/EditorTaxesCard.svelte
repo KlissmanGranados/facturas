@@ -4,10 +4,12 @@
 	import { app } from '#lib/ui/app.svelte';
 	import type { EditorState } from '#lib/ui/editor.svelte';
 	import { paths } from '#lib/ui/paths';
-	import { editorDocument, removeTaxLine, taxChoices, toggleTax } from './rules';
+	import EditorSection from './EditorSection.svelte';
+	import { appliedSummary, editorDocument, removeTaxLine, taxChoices, toggleTax } from './rules';
 
 	/** The editor to bind to; the invoice editor when omitted (the recurring template form passes its own). */
-	let { editor: given }: { editor?: EditorState } = $props();
+	/** `collapsible` folds the card on phones (the invoice editor); the recurring form keeps it always open. */
+	let { editor: given, collapsible = false }: { editor?: EditorState; collapsible?: boolean } = $props();
 
 	const store = app();
 	const editor = $derived(given ?? store.editor);
@@ -15,6 +17,14 @@
 	const base = $derived(subtotal(editorDocument(editor.invoice, editor.items)));
 	const choices = $derived(taxChoices(store.taxes, editor.invoice.taxes));
 	const empty = $derived(choices.catalog.length === 0 && editor.invoice.taxes.length === 0);
+
+	const summary = $derived(
+		appliedSummary(
+			editor.invoice.taxes.map((tax) => `${tax.name} ${percent(tax.rate)}`),
+			{ none: 'editor.summary_taxes_none', one: 'editor.summary_taxes_one', many: 'editor.summary_taxes_many' },
+			t
+		)
+	);
 
 	function toggle(tax: Tax) {
 		const position = editor.invoice.taxes.findIndex((item) => item.taxId === tax.id);
@@ -31,11 +41,10 @@
 	}
 </script>
 
-<section class="card">
-	<div class="head">
-		<h2 class="section-title">{t('nav.taxes')}</h2>
+<EditorSection id="editor-taxes" title={t('nav.taxes')} {summary} {collapsible} hasContent={(editor.isEditing || editor.isDirty) && editor.invoice.taxes.length > 0}>
+	{#snippet actions()}
 		<a href={paths.taxes}>{t('editor.manage_taxes')}</a>
-	</div>
+	{/snippet}
 	{#if empty}
 		<p class="muted">{t('editor.no_taxes')}</p>
 	{:else}
@@ -59,16 +68,9 @@
 			{/each}
 		</div>
 	{/if}
-</section>
+</EditorSection>
 
 <style>
-	.head {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: var(--space-sm);
-	}
-
 	p {
 		margin: 0;
 	}

@@ -222,6 +222,8 @@ export class AppStore {
 
 	/** True once a stored session was restored or discarded. */
 	ready = $state(false);
+	/** True while a stored session is being resumed: the app frame shows with placeholders instead of a blank splash. */
+	restoring = $state(false);
 	user = $state<User | null>(null);
 	accounts = $state<AccountAccess[]>([]);
 	account = $state<AccountAccess | null>(null);
@@ -431,6 +433,7 @@ export class AppStore {
 			this.ready = true;
 			return;
 		}
+		this.restoring = true;
 		try {
 			const { session, settings } = await this.auth.resume(stored.token, stored.expiresAt, this.loginLocale);
 			this.startSession(session, settings);
@@ -438,6 +441,7 @@ export class AppStore {
 			this.tokens.clear();
 			if (!toAppError(error).isUnauthorized) this.loginError = errorText(error);
 		} finally {
+			this.restoring = false;
 			this.ready = true;
 		}
 	}

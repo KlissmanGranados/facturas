@@ -3,6 +3,14 @@ import { mockApi } from './fixtures/session';
 
 const RATE = 1077.75;
 
+/** On phones the Impuestos/Retenciones cards start folded: unfold the one titled `name`. */
+async function unfold(page: Page, name: string) {
+	// The editor renders after its data loads: wait for the title, then fold state decides (desktop has no toggle).
+	await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+	const toggle = page.getByRole('button', { name, exact: true });
+	if ((await toggle.count()) > 0 && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+}
+
 async function openBaseNote(page: Page) {
 	await mockApi(page);
 	await page.route('**/exchange-rates/suggestion*', (route) =>
@@ -48,6 +56,8 @@ test('a withholding on a tax the note lacks never shows an empty tax name and ca
 		})
 	);
 	await page.goto('/editor');
+	await unfold(page, 'Impuestos');
+	await unfold(page, 'Retenciones');
 	const card = page.locator('section.card', { has: page.getByRole('heading', { name: 'Retenciones' }) });
 	await expect(card).toBeVisible();
 	await page.getByRole('checkbox', { name: /IVA General/ }).first().uncheck();

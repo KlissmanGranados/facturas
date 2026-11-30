@@ -130,8 +130,15 @@
 {#snippet size(item: Export)}<span class="muted">{sizeText(item, store.locale)}</span>{/snippet}
 {#snippet until(item: Export)}<span class="muted nowrap">{availableUntil(item)}</span>{/snippet}
 {#snippet status(item: Export)}
-	<span class="badge {exportStatusTone(item.status)}">{exportStatusLabel(item.status)}</span>
-	{#if statusTip(item)}<div class="muted tip">{statusTip(item)}</div>{/if}
+	<!-- A polite live region: the state changes (preparing, ready, failed) are announced without taking focus. -->
+	<div class="state" data-testid="export-state" aria-live="polite">
+		<span class="badge {exportStatusTone(item.status)}">{exportStatusLabel(item.status)}</span>
+		{#if item.status === 'processing'}
+			<progress class="preparing" aria-label={t('exports.preparing')} data-testid="export-progress"></progress>
+			<span class="sr-only">{t('exports.preparing')}</span>
+		{/if}
+		{#if statusTip(item)}<div class="muted tip">{statusTip(item)}</div>{/if}
+	</div>
 {/snippet}
 {#snippet rowActions(item: Export)}
 	<div class="row actions">
@@ -179,6 +186,31 @@
 	}
 
 	.nowrap {
+		white-space: nowrap;
+	}
+
+	.state {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
+	}
+
+	/* Indeterminate bar (no value): the browser animates it while the ZIP is prepared. */
+	.preparing {
+		width: 96px;
+		height: 6px;
+		accent-color: var(--accent);
+	}
+
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
 		white-space: nowrap;
 	}
 

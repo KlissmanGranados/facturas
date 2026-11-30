@@ -228,8 +228,8 @@
 			</section>
 			<EditorDetailsCard />
 			<EditorItemsCard />
-			<EditorTaxesCard />
-			<EditorWithholdingsCard />
+			<EditorTaxesCard collapsible />
+			<EditorWithholdingsCard collapsible attempted={attemptedOn === editor} />
 			<EditorExtras />
 		</div>
 		<div class="preview" id="editor-preview">

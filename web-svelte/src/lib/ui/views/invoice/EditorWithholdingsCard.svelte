@@ -1,14 +1,19 @@
 <script lang="ts">
-	import { money, percent, subtotal, taxAmountsByKey, taxesTotal, toInvoiceWithholding, hasSubtrahend, withholdingApplicable, subtrahendConvertible, withholdingAmount, displayDate, parseDate, type Withholding } from '#lib/domain';
+	import { money, percent, subtotal, taxAmountsByKey, taxesTotal, toInvoiceWithholding, hasSubtrahend, withholdingApplicable, withholdingsWithUnavailableCurrency, subtrahendConvertible, withholdingAmount, displayDate, parseDate, type Withholding } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import type { EditorState } from '#lib/ui/editor.svelte';
 	import { paths } from '#lib/ui/paths';
-	import { baseTaxName, editorDocument, subtrahendAlertVisible, taxUnitFormula, toggleWithholding, withholdingBlockedReason, withholdingChoices } from './rules';
+	import EditorSection from './EditorSection.svelte';
+	import { appliedSummary, baseTaxName, editorDocument, subtrahendAlertVisible, taxUnitFormula, toggleWithholding, withholdingBlockedReason, withholdingChoices } from './rules';
 	import { applyTaxUnit, needsTaxUnit, TaxUnitResolver } from './tax-unit-preview';
 
 	/** The editor to bind to; the invoice editor when omitted (the recurring template form passes its own). */
-	let { editor: given }: { editor?: EditorState } = $props();
+	/**
+	 * `collapsible` folds the card on phones (the invoice editor); the recurring form keeps it always open.
+	 * `attempted` is a save the editor refused: a blocking alert in the card then opens it.
+	 */
+	let { editor: given, collapsible = false, attempted = false }: { editor?: EditorState; collapsible?: boolean; attempted?: boolean } = $props();
 
 	const store = app();
 	const editor = $derived(given ?? store.editor);
@@ -18,8 +23,17 @@
 	const taxesBase = $derived(taxesTotal(draft));
 	const lines = $derived(taxAmountsByKey(editor.invoice.taxes, base));
 	const choices = $derived(withholdingChoices(store.withholdings, editor.invoice.withholdings));
-	const alertsShown = $derived(subtrahendAlertVisible(editor.items, editor.invoice.currencyCode, editor.initialCurrencyCode));
+	const alertsShown = $derived(attempted || subtrahendAlertVisible(editor.items, editor.invoice.currencyCode, editor.initialCurrencyCode));
 	const empty = $derived(choices.catalog.length === 0 && editor.invoice.withholdings.length === 0);
+
+	const blocked = $derived(withholdingsWithUnavailableCurrency(editor.invoice).length > 0);
+	const summary = $derived(
+		appliedSummary(
+			editor.invoice.withholdings.map((item) => item.name),
+			{ none: 'editor.summary_withholdings_none', one: 'editor.summary_withholdings_one', many: 'editor.summary_withholdings_many' },
+			t
+		)
+	);
 
 	// The U.T. of the issue date, for the preview of a subtrahend from the U.T.: cached per date. The
 	// recurring template form (a given editor) has no issue date: the server resolves it on each run.
@@ -79,11 +93,17 @@
 	}
 </script>
 
-<section class="card">
-	<div class="head">
-		<h2 class="section-title">{t('nav.withholdings')}</h2>
+<EditorSection
+	id="editor-withholdings"
+	title={t('nav.withholdings')}
+	{summary}
+	{collapsible}
+	alert={blocked && alertsShown}
+	hasContent={(editor.isEditing || editor.isDirty) && editor.invoice.withholdings.length > 0}
+>
+	{#snippet actions()}
 		<a href={paths.withholdings}>{t('editor.manage_withholdings')}</a>
-	</div>
+	{/snippet}
 	{#if empty}
 		<p class="muted">{t('editor.no_withholdings')}</p>
 	{:else}
@@ -134,16 +154,9 @@
 			<p class="alert" role="alert">{refused}</p>
 		{/if}
 	{/if}
-</section>
+</EditorSection>
 
 <style>
-	.head {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: var(--space-sm);
-	}
-
 	p {
 		margin: 0;
 	}

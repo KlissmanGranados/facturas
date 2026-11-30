@@ -436,3 +436,31 @@ export function lineAmounts(
 	const converted = itemSubtotal({ ...item, unitPrice: convertedUnitPrice(item.baseUnitPrice ?? 0, options.exchangeRate) });
 	return { primary: money(itemSubtotal({ ...item, unitPrice: item.baseUnitPrice ?? 0 }), options.symbol), secondary: `≈ ${money(converted, options.noteSymbol)}` };
 }
+
+/** The collapsed one-line summary of a section that applies a list of items (taxes, withholdings). */
+export function appliedSummary(labels: string[], keys: { none: string; one: string; many: string }, t: (key: string, params?: Params) => string): string {
+	if (labels.length === 0) return t(keys.none);
+	return t(labels.length === 1 ? keys.one : keys.many, { list: labels.join(', ') });
+}
+
+/** The collapsed summary of the notes: their first words on one line, or `none` when blank. */
+export function notesSummary(notes: string, none: string, words = 6): string {
+	const parts = notes.split(/\s+/).filter((part) => part !== '');
+	if (parts.length === 0) return none;
+	return parts.slice(0, words).join(' ') + (parts.length > words ? '…' : '');
+}
+
+/** The collapsed summary of the attachments: how many files, plus "PDF by email" when that flag is on. */
+export function attachmentsSummary(count: number, attachPdf: boolean, t: (key: string, params?: Params) => string): string {
+	const files = count === 0 ? t('editor.summary_attachments_none') : t(count === 1 ? 'editor.summary_attachments_one' : 'editor.summary_attachments_many', { count });
+	return attachPdf ? `${files} · ${t('editor.summary_pdf_by_email')}` : files;
+}
+
+/**
+ * Whether a collapsible editor section is open: always on desktop (no toggle there), else an alert
+ * forces it open, then the user's own choice, else whether it holds content.
+ */
+export function sectionExpanded(state: { desktop: boolean; hasContent: boolean; alert: boolean; choice: boolean | null }): boolean {
+	if (state.desktop || state.alert) return true;
+	return state.choice ?? state.hasContent;
+}
