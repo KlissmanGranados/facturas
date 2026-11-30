@@ -7,7 +7,7 @@
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import Modal from '../components/Modal.svelte';
-	import { amountsSummary, autoSendToggle, runEmailLabel, runErrorLabel, runRateLabel, scheduleSummary } from './parts/recurring';
+	import { amountsSummary, autoSendPdfWarning, autoSendToggle, runEmailLabel, runErrorLabel, runRateLabel, scheduleSummary } from './parts/recurring';
 
 	const store = app();
 	// Mounted by the root layout only while `store.recurringPanel` is set.
@@ -104,6 +104,8 @@
 		{t('recurring.auto_send')}
 	</label>
 	{#if state.reason}<div class="muted small" id="recurring-auto-send-reason">{t(state.reason)}</div>{/if}
+	{@const pdfWarning = autoSendPdfWarning(template)}
+	{#if pdfWarning}<div class="muted small" role="status" data-testid="recurring-auto-send-pdf-warning">{t(pdfWarning)}</div>{/if}
 {/snippet}
 
 {#snippet rowActions(template: RecurringInvoice)}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { text, type Params } from '#lib/i18n/catalog';
 import { autoSendWithoutPdf, newRecurring, type RecurringSchedule } from '#lib/domain';
-import { amountsSummary, applyTemplateEditor, autoSendToggle, runEmailLabel, runErrorLabel, runRateLabel, scheduleSummary, templateEditor } from './recurring';
+import { amountsSummary, applyTemplateEditor, autoSendToggle, autoSendPdfWarning, runEmailLabel, runErrorLabel, runRateLabel, scheduleSummary, templateEditor } from './recurring';
 import { EditorState } from '../../editor.svelte';
 import { newInvoice } from '#lib/domain';
 
@@ -110,5 +110,14 @@ describe('skipped run email', () => {
 		expect(runErrorLabel('nothing_to_send', en)).toBe('Nothing to send: the note has no PDF and no attachments.');
 		expect(runErrorLabel('boom', es)).toBe('boom');
 		expect(runErrorLabel(null, es)).toBeNull();
+	});
+});
+
+describe('autoSendPdfWarning', () => {
+	it('gives the warning key for a template with auto-send on and the PDF off, and never blocks', () => {
+		expect(autoSendPdfWarning({ autoSend: true, attachPdf: false })).toBe('recurring.attach_pdf_warning');
+		expect(es('recurring.attach_pdf_warning')).toContain('no enviará nada');
+		expect(autoSendPdfWarning({ autoSend: true, attachPdf: true })).toBeNull();
+		expect(autoSendPdfWarning({ autoSend: false, attachPdf: false })).toBeNull();
 	});
 });

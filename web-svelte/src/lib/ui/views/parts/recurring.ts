@@ -1,4 +1,4 @@
-import { amount, autoSendBlocked, billableItems, clampsToMonthEnd, rate as formatRate, total, type Invoice, type InvoiceItem, type RecurringInvoice, type RecurringSchedule, type Weekday } from '#lib/domain';
+import { amount, autoSendBlocked, autoSendWithoutPdf, billableItems, clampsToMonthEnd, rate as formatRate, total, type Invoice, type InvoiceItem, type RecurringInvoice, type RecurringSchedule, type Weekday } from '#lib/domain';
 import type { Params } from '#lib/i18n/catalog';
 import { EditorState } from '../../editor.svelte';
 
@@ -47,6 +47,11 @@ export function runEmailLabel(status: string | null, translate: Translate): stri
 	if (status === null || status === '') return '-';
 	const key = EMAIL_STATUS_KEYS[status];
 	return key ? translate(key) : status;
+}
+
+/** i18n key of the non-blocking warning shown where auto-send is on but the PDF is left out; null otherwise. */
+export function autoSendPdfWarning(recurring: Pick<RecurringInvoice, 'autoSend' | 'attachPdf'>): string | null {
+	return autoSendWithoutPdf(recurring) ? 'recurring.attach_pdf_warning' : null;
 }
 
 /** Localized reason of a run; `nothing_to_send` (auto-send with no PDF and no attachments) has its own text, anything else is shown as the server sent it. */
