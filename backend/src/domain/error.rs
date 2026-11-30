@@ -111,6 +111,12 @@ pub enum ErrorCode {
     BackupRetentionInvalid,
     ExchangeRateCurrencyInvalid,
     ExchangeRateSameCurrency,
+    TaxUnitNotFound,
+    TaxUnitDateDuplicated,
+    TaxUnitValueInvalid,
+    TaxUnitGazetteTooLong,
+    TaxUnitDateInvalid,
+    TaxUnitUnavailable,
     BankAccountNotFound,
     StatementNotFound,
     BankMovementNotFound,
@@ -343,6 +349,12 @@ impl ErrorCode {
             Self::BankSyncImportInvalid => "bank_sync.run.import_invalid",
             Self::ExchangeRateCurrencyInvalid => "exchange_rate.currency_invalid",
             Self::ExchangeRateSameCurrency => "exchange_rate.same_currency",
+            Self::TaxUnitNotFound => "tax_unit.not_found",
+            Self::TaxUnitDateDuplicated => "tax_unit.date_duplicated",
+            Self::TaxUnitValueInvalid => "tax_unit.value_invalid",
+            Self::TaxUnitGazetteTooLong => "tax_unit.gazette_too_long",
+            Self::TaxUnitDateInvalid => "tax_unit.date_invalid",
+            Self::TaxUnitUnavailable => "tax_unit.unavailable",
             Self::BankAccountNotFound => "bank_account.not_found",
             Self::StatementNotFound => "statement.not_found",
             Self::BankMovementNotFound => "bank_movement.not_found",
@@ -458,6 +470,7 @@ impl ErrorCode {
             | Self::AttachmentNotFound
             | Self::ExportNotFound
             | Self::BackupNotFound
+            | Self::TaxUnitNotFound
             | Self::BankSyncConfigNotFound
             | Self::BankSyncRunNotFound
             | Self::BankSyncCycleNotFound
@@ -483,6 +496,7 @@ impl ErrorCode {
             | Self::ExportFailed
             | Self::BackupAlreadyRunning
             | Self::BackupInProgress
+            | Self::TaxUnitDateDuplicated
             | Self::BankSyncAlreadyRunning
             | Self::EmailTaken
             | Self::MfaAlreadyEnabled
@@ -578,6 +592,10 @@ impl ErrorCode {
             | Self::BankSyncImportInvalid
             | Self::ExchangeRateCurrencyInvalid
             | Self::ExchangeRateSameCurrency
+            | Self::TaxUnitValueInvalid
+            | Self::TaxUnitGazetteTooLong
+            | Self::TaxUnitDateInvalid
+            | Self::TaxUnitUnavailable
             | Self::ReconciliationDirectionMismatch
             | Self::ReconciliationAmountMismatch
             | Self::ReconciliationCurrencyMismatch

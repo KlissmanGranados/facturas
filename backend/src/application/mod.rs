@@ -24,6 +24,7 @@ pub mod smtp;
 pub mod smtp_microsoft;
 pub mod statement_imports;
 pub mod statements;
+pub mod tax_units;
 pub mod taxes;
 pub mod users;
 pub mod withholdings;
@@ -55,8 +56,8 @@ use ports::{
     MailSenderRepository, MailTemplateRepository, Mailer, MailerFactory, MicrosoftOAuth,
     PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider, ReconciliationRepository,
     RecurringInvoiceRepository, SecretSealer, SecurityRepository, SessionRepository,
-    SettingsRepository, SmtpOAuthRepository, StatementRepository, TaxRepository, TokenService,
-    TotpEngine, UserRepository, WithholdingRepository,
+    SettingsRepository, SmtpOAuthRepository, StatementRepository, TaxRepository, TaxUnitRepository,
+    TokenService, TotpEngine, UserRepository, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
 use recurring::RecurringInvoiceService;
@@ -66,6 +67,7 @@ use smtp::SmtpService;
 use smtp_microsoft::MicrosoftSmtp;
 use statement_imports::StatementImportService;
 use statements::ParserRegistry;
+use tax_units::TaxUnitService;
 use taxes::TaxService;
 use users::UserService;
 use withholdings::WithholdingService;
@@ -99,6 +101,7 @@ pub struct Ports {
     pub backup_archiver: Arc<dyn BackupArchiver>,
     pub backup_queue: Arc<dyn BackupQueue>,
     pub exchange_rates: Arc<dyn ExchangeRateRepository>,
+    pub tax_units: Arc<dyn TaxUnitRepository>,
     pub bank_accounts: Arc<dyn BankAccountRepository>,
     pub statements: Arc<dyn StatementRepository>,
     pub reconciliation: Arc<dyn ReconciliationRepository>,
@@ -147,6 +150,7 @@ pub struct Services {
     pub backups: BackupService,
     pub backup_worker: Arc<BackupWorker>,
     pub exchange_rates: Arc<ExchangeRateService>,
+    pub tax_units: TaxUnitService,
     pub bank_accounts: BankAccountService,
     pub statement_imports: Arc<StatementImportService>,
     pub bank_sync_admin: BankSyncAdminService,
@@ -334,6 +338,7 @@ impl Services {
                 ports.backup_files.clone(),
             )),
             exchange_rates,
+            tax_units: TaxUnitService::new(ports.tax_units.clone()),
             bank_accounts: BankAccountService::new(access.clone(), ports.bank_accounts.clone()),
             bank_movements: BankMovementService::new(access.clone(), ports.statements.clone()),
             reconciliation: ReconciliationService::new(

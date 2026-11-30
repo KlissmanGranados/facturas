@@ -7,6 +7,7 @@ mod recurring;
 mod recurring_generator;
 mod smtp;
 mod smtp_microsoft;
+mod tax_units;
 
 use facturas_backend::application::Services;
 use facturas_backend::application::auth::{AuthService, ClientContext, LoginOutcome, Session};

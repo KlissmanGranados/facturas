@@ -15,8 +15,8 @@ use tower_http::trace::TraceLayer;
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
     accounts, attachments, auth, backups, bank_sync, banks, clients, exchange_rates, exports,
-    health, invoices, mail_senders, mail_templates, recurring, security, settings, taxes, users,
-    withholdings,
+    health, invoices, mail_senders, mail_templates, recurring, security, settings, tax_units,
+    taxes, users, withholdings,
 };
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENT_SEND_BY_EMAIL, ATTACHMENTS, BACKUP,
@@ -33,8 +33,8 @@ use super::routes::{
     MAIL_TEMPLATE_VARIABLES, MAIL_TEMPLATES, ME, MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS,
     MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP, RECURRING_INVOICE,
     RECURRING_INVOICE_ACTIVE, RECURRING_INVOICE_AUTO_SEND, RECURRING_INVOICE_GENERATE,
-    RECURRING_INVOICE_RUNS, RECURRING_INVOICES, REFRESH, SETTINGS, STATEMENT, TAX, TAXES, USERS,
-    WITHHOLDING, WITHHOLDINGS,
+    RECURRING_INVOICE_RUNS, RECURRING_INVOICES, REFRESH, SETTINGS, STATEMENT, TAX, TAX_UNIT,
+    TAX_UNITS, TAX_UNITS_ON, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -110,6 +110,9 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
         .route(BANK_SYNC_CYCLE_ACTIVE, get(bank_sync::active_cycle))
         .route(BANK_SYNC_CYCLE, get(bank_sync::get_cycle))
         .route(EXCHANGE_RATE_SUGGESTION, get(exchange_rates::suggestion))
+        .route(TAX_UNITS, get(tax_units::list).post(tax_units::create))
+        .route(TAX_UNITS_ON, get(tax_units::on))
+        .route(TAX_UNIT, delete(tax_units::delete))
         .route(ACCOUNTS, get(accounts::list))
         .route(SETTINGS, get(settings::get).put(settings::save))
         .route(

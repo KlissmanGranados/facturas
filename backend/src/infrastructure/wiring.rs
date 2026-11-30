@@ -137,6 +137,7 @@ pub fn postgres_services(
         backup_archiver: backups.archiver,
         backup_queue: backups.queue,
         exchange_rates: repositories.exchange_rates,
+        tax_units: repositories.tax_units,
         bank_accounts: repositories.bank_accounts,
         statements: repositories.statements,
         reconciliation: repositories.reconciliation,

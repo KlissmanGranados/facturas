@@ -246,6 +246,19 @@ Exports are processed in the background (see `POST /invoices/export`). Each expo
 
 Rules: each file at most `MAX_UPLOAD_BYTES` (413 otherwise); the original file name is kept for display and download only, stored files use generated names; an upload with no `file` part: 400.
 
+## Tax unit (U.T.)
+
+Global registry of the Venezuelan Unidad Tributaria value in bolivares, with history by date, so the ISLR subtrahend can use the U.T. in force on a document's issue date. SENIAT publishes no API: an admin enters each value by hand. Not account-scoped. Migration `0035_tax_units` seeds Bs 9 from 2023-01-01 (the start date is approximate; an admin can correct it by deleting the row and entering it again) and Bs 43 from 2025-06-02 (Gaceta Oficial 43.140, Providencia SNAT/2025/000048).
+
+`TaxUnit`: `{ "id": 2, "valid_from": "2025-06-02", "value": 43.0, "gazette_ref": "Gaceta Oficial 43.140, Providencia SNAT/2025/000048", "source": "seed", "created_at": "2026-01-01T00:00:00Z" }`. `source` is `seed` for the migration rows and `manual` for entries created through the API.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/tax-units` | Any signed-in user. `200 [TaxUnit]`, newest `valid_from` first |
+| GET | `/tax-units/on/{date}` | Any signed-in user. `{date}` is `YYYY-MM-DD`. `200 TaxUnit`: the entry with the greatest `valid_from` not after the date. 422 `tax_unit.date_invalid` for a malformed date. 422 `tax_unit.unavailable` when the date is earlier than the first entry (never a value of 0) |
+| POST | `/tax-units` | Admin only (403 `access.admin_required`). Body `{ "valid_from": "2026-03-01", "value": 60.0, "gazette_ref": "optional" }`. `201 TaxUnit` with `source: "manual"`. 422 `tax_unit.value_invalid` unless `value` is finite and > 0. 422 `tax_unit.gazette_too_long` over 200 characters (a blank one is stored as null). 409 `tax_unit.date_duplicated` when an entry already starts on `valid_from` |
+| DELETE | `/tax-units/{id}` | Admin only. `204`; 404 `tax_unit.not_found`. Entries are never edited: to correct one, delete it and enter it again. A later phase snapshots the value into each document, so deleting an entry never changes an issued document |
+
 ## Backend configuration
 
 | Variable | Default | Meaning |

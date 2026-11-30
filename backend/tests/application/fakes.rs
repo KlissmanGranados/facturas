@@ -15,8 +15,9 @@ use facturas_backend::application::ports::{
     OAuthSession, OAuthTokenLock, PasswordHasher, PdfTextExtractor, RateProvider,
     ReconciliationRepository, RecurringInvoiceRepository, SecretSealer, SecurityRecord,
     SecurityRepository, SessionRepository, SettingsRepository, SmtpOAuthRepository,
-    StatementRepository, StoredEmailCode, StoredSession, TaxRepository, TokenClaims, TokenService,
-    UploadSource, UserCredentials, UserRepository, WithholdingRepository,
+    StatementRepository, StoredEmailCode, StoredSession, TaxRepository, TaxUnitRepository,
+    TokenClaims, TokenService, UploadSource, UserCredentials, UserRepository,
+    WithholdingRepository,
 };
 use facturas_backend::application::ports::{
     MailTemplateRepository, SenderDeletion, TemplateDeletion,
@@ -53,6 +54,7 @@ use facturas_backend::domain::statement::{
     BankMovement, MovementFilter, NewImport, NewMovement, StatementImport,
 };
 use facturas_backend::domain::tax::{Tax, TaxDraft};
+use facturas_backend::domain::tax_unit::{TaxUnit, TaxUnitDraft};
 use facturas_backend::domain::user::{Role, User, UserSummary};
 use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
 use facturas_backend::infrastructure::bank_sync::redis_queue::UnavailableBankSyncPublisher;
@@ -100,6 +102,76 @@ pub struct NoRates;
 impl RateProvider for NoRates {
     async fn fetch(&self, _from: &str, _to: &str) -> Result<RateQuote, RateError> {
         Err(RateError::SourceUnavailable)
+    }
+}
+
+/// An in-memory U.T. registry.
+#[derive(Clone, Default)]
+pub struct FakeTaxUnits {
+    units: Arc<Mutex<Vec<TaxUnit>>>,
+}
+
+impl FakeTaxUnits {
+    /// The two seeded values: 9 from 2023-01-01 and 43 from 2025-06-02.
+    pub fn seeded() -> Self {
+        let fake = Self::default();
+        for (id, (year, month, day), value) in [(1, (2023, 1, 1), 9.0), (2, (2025, 6, 2), 43.0)] {
+            fake.units.lock().unwrap().push(TaxUnit {
+                id,
+                valid_from: NaiveDate::from_ymd_opt(year, month, day).unwrap(),
+                value,
+                gazette_ref: None,
+                source: Some("seed".into()),
+                created_at: Utc::now(),
+            });
+        }
+        fake
+    }
+
+    pub fn repository(&self) -> Arc<dyn TaxUnitRepository> {
+        Arc::new(self.clone())
+    }
+}
+
+#[async_trait]
+impl TaxUnitRepository for FakeTaxUnits {
+    async fn list(&self) -> DomainResult<Vec<TaxUnit>> {
+        let mut units = self.units.lock().unwrap().clone();
+        units.sort_by_key(|unit| std::cmp::Reverse(unit.valid_from));
+        Ok(units)
+    }
+
+    async fn insert(&self, draft: &TaxUnitDraft) -> DomainResult<TaxUnit> {
+        let mut units = self.units.lock().unwrap();
+        if units.iter().any(|unit| unit.valid_from == draft.valid_from) {
+            return Err(ErrorCode::TaxUnitDateDuplicated.into());
+        }
+        let unit = TaxUnit {
+            id: units.iter().map(|unit| unit.id).max().unwrap_or(0) + 1,
+            valid_from: draft.valid_from,
+            value: draft.value,
+            gazette_ref: draft.gazette_ref.clone(),
+            source: Some(draft.source.clone()),
+            created_at: Utc::now(),
+        };
+        units.push(unit.clone());
+        Ok(unit)
+    }
+
+    async fn value_on(&self, date: NaiveDate) -> DomainResult<Option<TaxUnit>> {
+        let units = self.units.lock().unwrap();
+        Ok(units
+            .iter()
+            .filter(|unit| unit.valid_from <= date)
+            .max_by_key(|unit| unit.valid_from)
+            .cloned())
+    }
+
+    async fn delete(&self, id: i64) -> DomainResult<bool> {
+        let mut units = self.units.lock().unwrap();
+        let before = units.len();
+        units.retain(|unit| unit.id != id);
+        Ok(units.len() < before)
     }
 }
 
@@ -727,6 +799,7 @@ impl Memory {
             backup_archiver: backups.archiver(),
             backup_queue: backups.queue(),
             exchange_rates: Arc::new(NoRateHistory),
+            tax_units: FakeTaxUnits::seeded().repository(),
             bank_accounts: Arc::new(NoBank),
             statements: Arc::new(NoBank),
             reconciliation: Arc::new(NoBank),

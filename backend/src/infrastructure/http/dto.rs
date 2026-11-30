@@ -1,4 +1,4 @@
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::application::auth::{MfaChallenge, Session};
@@ -21,6 +21,7 @@ use crate::domain::mail_template::{MailTemplate, MailTemplateInput};
 use crate::domain::settings::{Settings, SettingsInput};
 use crate::domain::smtp::{AccountSmtpInput, MailSender, SmtpAuthMethod};
 use crate::domain::tax::{Tax, TaxInput};
+use crate::domain::tax_unit::{TaxUnit, TaxUnitInput};
 use crate::domain::user::{User, UserInput, UserSummary};
 use crate::domain::withholding::{Withholding, WithholdingBase, WithholdingInput};
 
@@ -370,6 +371,59 @@ impl From<ClientRequest> for ClientInput {
             city: request.city,
         }
     }
+}
+
+/// A U.T. value. `valid_from` is `YYYY-MM-DD`.
+#[derive(Serialize)]
+pub struct TaxUnitDto {
+    pub id: i64,
+    pub valid_from: NaiveDate,
+    pub value: f64,
+    pub gazette_ref: Option<String>,
+    pub source: Option<String>,
+    pub created_at: String,
+}
+
+impl From<TaxUnit> for TaxUnitDto {
+    fn from(unit: TaxUnit) -> Self {
+        Self {
+            id: unit.id,
+            valid_from: unit.valid_from,
+            value: unit.value,
+            gazette_ref: unit.gazette_ref,
+            source: unit.source,
+            created_at: timestamp(unit.created_at),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TaxUnitRequest {
+    pub valid_from: NaiveDate,
+    pub value: f64,
+    #[serde(default)]
+    pub gazette_ref: Option<String>,
+}
+
+impl From<TaxUnitRequest> for TaxUnitInput {
+    fn from(request: TaxUnitRequest) -> Self {
+        Self {
+            valid_from: request.valid_from,
+            value: request.value,
+            gazette_ref: request.gazette_ref,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TaxUnitPath {
+    pub id: i64,
+}
+
+/// `date` is parsed by the handler so a malformed one is `tax_unit.date_invalid`.
+#[derive(Deserialize)]
+pub struct TaxUnitDatePath {
+    pub date: String,
 }
 
 #[derive(Serialize)]

@@ -12,6 +12,7 @@ mod recurring;
 mod smtp;
 mod smtp_microsoft;
 mod support;
+mod tax_units;
 
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{Method, StatusCode};

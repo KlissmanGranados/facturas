@@ -34,6 +34,7 @@ use crate::domain::statement::{
     BankMovement, MovementFilter, NewImport, NewMovement, StatementImport,
 };
 use crate::domain::tax::{Tax, TaxDraft};
+use crate::domain::tax_unit::{TaxUnit, TaxUnitDraft};
 use crate::domain::user::{Role, User, UserSummary};
 use crate::domain::withholding::{Withholding, WithholdingDraft};
 
@@ -1126,6 +1127,20 @@ pub trait ExchangeRateRepository: Send + Sync {
         from: DateTime<Utc>,
         to: DateTime<Utc>,
     ) -> DomainResult<Vec<RateQuote>>;
+}
+
+/// The U.T. history. Rows are global (not per owner) and append-only: an
+/// entry is added or, while nothing references it, deleted; never edited.
+#[async_trait]
+pub trait TaxUnitRepository: Send + Sync {
+    /// Newest `valid_from` first.
+    async fn list(&self) -> DomainResult<Vec<TaxUnit>>;
+    /// `tax_unit.date_duplicated` when an entry already starts on that date.
+    async fn insert(&self, draft: &TaxUnitDraft) -> DomainResult<TaxUnit>;
+    /// The entry with the greatest `valid_from` not after `date`.
+    async fn value_on(&self, date: NaiveDate) -> DomainResult<Option<TaxUnit>>;
+    /// Whether an entry was deleted.
+    async fn delete(&self, id: i64) -> DomainResult<bool>;
 }
 
 #[async_trait]

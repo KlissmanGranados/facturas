@@ -18,6 +18,7 @@ pub mod sessions;
 pub mod settings;
 pub mod smtp_oauth;
 pub mod statements;
+pub mod tax_units;
 pub mod taxes;
 pub mod users;
 pub mod withholdings;
@@ -61,6 +62,7 @@ pub struct PostgresRepositories {
     pub exports: Arc<exports::PgExportRepository>,
     pub backups: Arc<backups::PgBackupRepository>,
     pub exchange_rates: Arc<exchange_rates::PgExchangeRateRepository>,
+    pub tax_units: Arc<tax_units::PgTaxUnitRepository>,
     pub bank_accounts: Arc<bank_accounts::PgBankAccountRepository>,
     pub statements: Arc<statements::PgStatementRepository>,
     pub reconciliation: Arc<reconciliation::PgReconciliationRepository>,
@@ -88,6 +90,7 @@ impl PostgresRepositories {
             exports: Arc::new(exports::PgExportRepository::new(pool.clone())),
             backups: Arc::new(backups::PgBackupRepository::new(pool.clone())),
             exchange_rates: Arc::new(exchange_rates::PgExchangeRateRepository::new(pool.clone())),
+            tax_units: Arc::new(tax_units::PgTaxUnitRepository::new(pool.clone())),
             bank_accounts: Arc::new(bank_accounts::PgBankAccountRepository::new(pool.clone())),
             reconciliation: Arc::new(reconciliation::PgReconciliationRepository::new(
                 pool.clone(),

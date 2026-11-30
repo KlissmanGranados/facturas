@@ -21,5 +21,6 @@ pub mod settings;
 pub mod smtp;
 pub mod statement;
 pub mod tax;
+pub mod tax_unit;
 pub mod user;
 pub mod withholding;

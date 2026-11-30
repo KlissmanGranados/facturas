@@ -200,6 +200,10 @@ Retention: the same worker loop runs `ExportWorker::expire_due` at start and eve
 
 `exchange_rate` is invoice-currency units per 1 rate-currency unit (`1 USD = 36.50 VES`), and `total_in_rate_currency = total / exchange_rate`. Migration `0002_invert_exchange_rate` inverts rates stored with the previous direction (`1 VES = 0.0274 USD`), which keeps every converted total unchanged.
 
+## Tax unit registry
+
+`TaxUnitService` (`application/tax_units.rs`) keeps the U.T. history in the global, append-only `tax_units` table (`valid_from` UNIQUE, `value > 0`). The port `TaxUnitRepository` has `list`, `insert`, `value_on(date)` (greatest `valid_from` <= date) and `delete`; the Postgres adapter is `postgres/tax_units.rs`. Reads are open to any signed-in user; `create` and `delete` use the same `require_admin` guard as backups (`access.admin_required`). `value_on` fails with `tax_unit.unavailable` when no entry covers the date, so callers can never get a silent 0. A duplicate `valid_from` maps from the `tax_units_valid_from_key` constraint to `tax_unit.date_duplicated`. Deletion is unconditional for now because no document references an entry yet: a later phase snapshots the U.T. value into each document, which keeps deletes safe by design. Endpoints are in `api-contract.md`.
+
 ## Contract interpretations
 
 These are choices where the contract was silent; none changes a path, a JSON shape or a documented status.

@@ -14,6 +14,7 @@ pub mod mail_templates;
 pub mod recurring;
 pub mod security;
 pub mod settings;
+pub mod tax_units;
 pub mod taxes;
 pub mod users;
 pub mod withholdings;
