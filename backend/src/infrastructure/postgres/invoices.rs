@@ -11,7 +11,7 @@ use crate::domain::invoice::{
     EmailMode, Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceItem,
     InvoicePayment, InvoiceStatus, InvoiceTax, InvoiceWithholding, format_invoice_number,
 };
-use crate::domain::withholding::WithholdingBase;
+use crate::domain::withholding::{SubtrahendKind, WithholdingBase};
 
 use super::errors::{failure, with_conflict_detail};
 
@@ -121,7 +121,7 @@ impl PgInvoiceRepository {
         .await
         .map_err(failure)?;
         let withholding_rows = sqlx::query(
-            "SELECT id, invoice_id, withholding_id, name, rate, base, base_tax_key, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol FROM invoice_withholdings \
+            "SELECT id, invoice_id, withholding_id, name, rate, base, base_tax_key, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, tax_unit_value FROM invoice_withholdings \
              WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY id",
         )
         .bind(owner_id)
@@ -171,6 +171,12 @@ impl PgInvoiceRepository {
                     subtrahend_currency_symbol: row
                         .try_get("subtrahend_currency_symbol")
                         .map_err(failure)?,
+                    subtrahend_kind: SubtrahendKind::parse(
+                        row.try_get("subtrahend_kind").map_err(failure)?,
+                    )
+                    .ok_or_else(|| Failure::internal("unknown subtrahend kind in storage"))?,
+                    subtrahend_factor: row.try_get("subtrahend_factor").map_err(failure)?,
+                    tax_unit_value: row.try_get("tax_unit_value").map_err(failure)?,
                 });
         }
         for view in views.iter_mut() {
@@ -366,8 +372,8 @@ async fn insert_lines(
     }
     for withholding in &draft.withholdings {
         sqlx::query(
-            "INSERT INTO invoice_withholdings (owner_id, invoice_id, withholding_id, name, rate, base, base_tax_key, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            "INSERT INTO invoice_withholdings (owner_id, invoice_id, withholding_id, name, rate, base, base_tax_key, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, tax_unit_value) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
         .bind(owner_id)
         .bind(invoice_id)
@@ -379,6 +385,9 @@ async fn insert_lines(
         .bind(withholding.subtrahend)
         .bind(&withholding.subtrahend_currency_code)
         .bind(&withholding.subtrahend_currency_symbol)
+        .bind(withholding.subtrahend_kind.as_str())
+        .bind(withholding.subtrahend_factor)
+        .bind(withholding.tax_unit_value)
         .execute(&mut **transaction)
         .await
         .map_err(failure)?;

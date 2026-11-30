@@ -900,6 +900,8 @@ async fn generated_after(change: CatalogChange) -> facturas_backend::domain::inv
         subtrahend: None,
         subtrahend_currency_code: None,
         subtrahend_currency_symbol: None,
+        subtrahend_kind: None,
+        subtrahend_factor: None,
         is_default: false,
         active,
     };
@@ -933,6 +935,9 @@ async fn generated_after(change: CatalogChange) -> facturas_backend::domain::inv
             subtrahend: None,
             subtrahend_currency_code: None,
             subtrahend_currency_symbol: None,
+            subtrahend_kind: None,
+            subtrahend_factor: None,
+            tax_unit_value: None,
         }];
     }
     let services = &f.w.services;
@@ -1010,4 +1015,83 @@ fn assert_snapshot(invoice: &facturas_backend::domain::invoice::Invoice) {
     assert_eq!(totals.taxes_total, 16.0);
     assert_eq!(totals.withholdings_total, 12.0);
     assert_eq!(totals.amount_due, 104.0);
+}
+
+/// A template with a tax unit withholding keeps only the kind and the factor;
+/// every run resolves the U.T. in force on its own date.
+#[tokio::test]
+async fn generation_resolves_the_tax_unit_on_the_generation_date() {
+    use facturas_backend::domain::invoice::{InvoiceItemInput, InvoiceWithholdingInput};
+    use facturas_backend::domain::tax_unit::TaxUnitInput;
+    use facturas_backend::domain::withholding::{SubtrahendKind, WithholdingBase};
+
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    // 43 holds until a new value starts on the very day of the run.
+    let admin =
+        f.w.memory
+            .clone()
+            .add_user("tax-admin", facturas_backend::domain::user::Role::Admin);
+    f.w.services
+        .tax_units
+        .create(
+            &admin,
+            &TaxUnitInput {
+                valid_from: chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap(),
+                value: 50.0,
+                gazette_ref: None,
+            },
+        )
+        .await
+        .unwrap();
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        let template = &mut store.templates[0].template;
+        template.items = vec![InvoiceItemInput {
+            description: "Service".into(),
+            quantity: 2.0,
+            unit_price: 5000.0,
+        }];
+        template.withholdings = vec![InvoiceWithholdingInput {
+            name: "Ret. ISLR".into(),
+            rate: 3.0,
+            base: WithholdingBase::Subtotal,
+            subtrahend_kind: Some(SubtrahendKind::TaxUnitFactor),
+            subtrahend_factor: Some(83.3334),
+            ..InvoiceWithholdingInput::default()
+        }];
+    }
+    assert!(f.generator.run_once(f.now).await.unwrap());
+    assert_eq!(f.recurring.runs()[0].status, RunStatus::Created);
+    let invoice = f.invoices().await.remove(0).invoice;
+    let withholding = &invoice.withholdings[0];
+    assert_eq!(withholding.subtrahend_kind, SubtrahendKind::TaxUnitFactor);
+    assert_eq!(withholding.tax_unit_value, Some(50.0));
+    assert_eq!(withholding.subtrahend, Some(125.0));
+    assert_eq!(invoice.totals().withholdings_total, 175.0);
+}
+
+#[tokio::test]
+async fn generation_without_a_tax_unit_for_the_date_fails_the_run() {
+    use facturas_backend::domain::invoice::InvoiceWithholdingInput;
+    use facturas_backend::domain::withholding::{SubtrahendKind, WithholdingBase};
+
+    // Before the first registered U.T. (2023-01-01).
+    let f = fixture(utc(2022, 12, 5, 9)).await;
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        store.templates[0].next_run_at = Some(utc(2022, 12, 5, 8));
+        store.templates[0].template.withholdings = vec![InvoiceWithholdingInput {
+            name: "Ret. ISLR".into(),
+            rate: 3.0,
+            base: WithholdingBase::Subtotal,
+            subtrahend_kind: Some(SubtrahendKind::TaxUnitFactor),
+            subtrahend_factor: Some(83.3334),
+            ..InvoiceWithholdingInput::default()
+        }];
+    }
+    f.generator.run_once(f.now).await.unwrap();
+    assert!(f.invoices().await.is_empty());
+    let runs = f.recurring.runs();
+    assert_eq!(runs[0].status, RunStatus::Failed);
+    assert_eq!(runs[0].error.as_deref(), Some("tax_unit.unavailable"));
 }

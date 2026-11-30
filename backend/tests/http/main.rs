@@ -13,6 +13,7 @@ mod smtp;
 mod smtp_microsoft;
 mod support;
 mod tax_units;
+mod withholding_tax_unit;
 
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{Method, StatusCode};
@@ -898,7 +899,7 @@ async fn withholdings_follow_the_tax_rules_and_reduce_the_amount_due() {
     let withholding_id = created.json()["id"].as_i64().unwrap();
     assert_eq!(
         created.json(),
-        json!({ "id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "base_tax_id": null, "subtrahend": null, "subtrahend_currency_code": null, "subtrahend_currency_symbol": null, "is_default": true, "active": true })
+        json!({ "id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "base_tax_id": null, "subtrahend": null, "subtrahend_currency_code": null, "subtrahend_currency_symbol": null, "subtrahend_kind": "none", "subtrahend_factor": null, "is_default": true, "active": true })
     );
     let defaulted = app
         .send(

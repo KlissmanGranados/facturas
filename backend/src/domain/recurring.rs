@@ -17,6 +17,7 @@ use super::invoice::{
 use super::money::round_money;
 use super::recipients::normalize_recipients;
 use super::schedule::{Frequency, Schedule};
+use super::withholding::SubtrahendKind;
 
 pub const MAX_DAY_OF_MONTH: u32 = 31;
 const MAX_CATCH_UP_STEPS: usize = 5_000;
@@ -272,15 +273,25 @@ impl InvoiceTemplate {
             withholdings: draft
                 .withholdings
                 .iter()
-                .map(|withholding| InvoiceWithholdingInput {
-                    withholding_id: withholding.withholding_id,
-                    name: withholding.name.clone(),
-                    rate: withholding.rate,
-                    base: withholding.base,
-                    base_tax_key: withholding.base_tax_key.clone(),
-                    subtrahend: withholding.subtrahend,
-                    subtrahend_currency_code: withholding.subtrahend_currency_code.clone(),
-                    subtrahend_currency_symbol: withholding.subtrahend_currency_symbol.clone(),
+                .map(|withholding| {
+                    // A tax unit subtrahend is derived: the template keeps the
+                    // kind and the factor, and each run resolves the U.T. of
+                    // its own date instead of the one of the day it was saved.
+                    let derived = withholding.subtrahend_kind == SubtrahendKind::TaxUnitFactor;
+                    let fixed = |value: &Option<String>| value.clone().filter(|_| !derived);
+                    InvoiceWithholdingInput {
+                        withholding_id: withholding.withholding_id,
+                        name: withholding.name.clone(),
+                        rate: withholding.rate,
+                        base: withholding.base,
+                        base_tax_key: withholding.base_tax_key.clone(),
+                        subtrahend: withholding.subtrahend.filter(|_| !derived),
+                        subtrahend_currency_code: fixed(&withholding.subtrahend_currency_code),
+                        subtrahend_currency_symbol: fixed(&withholding.subtrahend_currency_symbol),
+                        subtrahend_kind: Some(withholding.subtrahend_kind),
+                        subtrahend_factor: withholding.subtrahend_factor,
+                        tax_unit_value: None,
+                    }
                 })
                 .collect(),
         }
@@ -1086,5 +1097,44 @@ mod tests {
         let template: InvoiceTemplate = serde_json::from_str(old).unwrap();
         assert_eq!(template.taxes[0].key, None);
         assert_eq!(template.withholdings[0].base_tax_key, None);
+    }
+
+    #[test]
+    fn a_tax_unit_withholding_is_stored_in_the_template_as_kind_and_factor_only() {
+        let mut value = input();
+        value.withholdings = vec![InvoiceWithholdingInput {
+            name: "Ret. ISLR".into(),
+            rate: 3.0,
+            subtrahend_kind: Some(SubtrahendKind::TaxUnitFactor),
+            subtrahend_factor: Some(83.3334),
+            // A client cannot pin the U.T. or the amount of the template.
+            tax_unit_value: Some(1.0),
+            ..InvoiceWithholdingInput::default()
+        }];
+        let draft = value.prepare(true).unwrap();
+        let stored = &draft.template.withholdings[0];
+        assert_eq!(stored.subtrahend_factor, Some(83.3334));
+        assert_eq!(stored.tax_unit_value, None);
+        assert_eq!(stored.subtrahend, None);
+        let json = serde_json::to_string(&draft.template).unwrap();
+        let reloaded: InvoiceTemplate = serde_json::from_str(&json).unwrap();
+        assert_eq!(reloaded, draft.template);
+    }
+
+    #[test]
+    fn an_old_template_without_the_subtrahend_kind_keeps_its_fixed_subtrahend() {
+        let old = r#"{"notes":"","currency_code":"VES","currency_symbol":"Bs","rate_currency_code":"USD","rate_currency_symbol":"$","items":[{"description":"S","quantity":1.0,"unit_price":10.0}],"taxes":[],"withholdings":[{"withholding_id":null,"name":"Ret. ISLR","rate":3.0,"base":"subtotal","subtrahend":400.0,"subtrahend_currency_code":"VES","subtrahend_currency_symbol":"Bs"}]}"#;
+        let template: InvoiceTemplate = serde_json::from_str(old).unwrap();
+        let stored = &template.withholdings[0];
+        assert_eq!(stored.subtrahend_kind, None);
+        assert_eq!(stored.subtrahend_factor, None);
+        assert_eq!(stored.tax_unit_value, None);
+        let input = template.to_input("1".into(), date(2026, 12, 1), 3, 36.5);
+        let invoice = input.prepare(true).unwrap();
+        assert_eq!(
+            invoice.withholdings[0].subtrahend_kind,
+            SubtrahendKind::Fixed
+        );
+        assert_eq!(invoice.withholdings[0].subtrahend, Some(400.0));
     }
 }

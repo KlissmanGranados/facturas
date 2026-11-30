@@ -4,7 +4,7 @@ use sqlx::{PgPool, Row};
 
 use crate::application::ports::WithholdingRepository;
 use crate::domain::error::{DomainResult, Failure};
-use crate::domain::withholding::{Withholding, WithholdingBase, WithholdingDraft};
+use crate::domain::withholding::{SubtrahendKind, Withholding, WithholdingBase, WithholdingDraft};
 
 use super::errors::{failure, with_conflict_detail};
 
@@ -29,6 +29,9 @@ fn map_withholding(row: &PgRow) -> DomainResult<Withholding> {
         subtrahend: row.try_get("subtrahend").map_err(failure)?,
         subtrahend_currency_code: row.try_get("subtrahend_currency_code").map_err(failure)?,
         subtrahend_currency_symbol: row.try_get("subtrahend_currency_symbol").map_err(failure)?,
+        subtrahend_kind: SubtrahendKind::parse(row.try_get("subtrahend_kind").map_err(failure)?)
+            .ok_or_else(|| Failure::internal("unknown subtrahend kind in storage"))?,
+        subtrahend_factor: row.try_get("subtrahend_factor").map_err(failure)?,
         is_default: row.try_get("is_default").map_err(failure)?,
         active: row.try_get("active").map_err(failure)?,
     })
@@ -38,7 +41,7 @@ fn map_withholding(row: &PgRow) -> DomainResult<Withholding> {
 impl WithholdingRepository for PgWithholdingRepository {
     async fn list(&self, owner_id: i64) -> DomainResult<Vec<Withholding>> {
         let rows = sqlx::query(
-            "SELECT id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, is_default, active FROM withholdings WHERE owner_id = $1 ORDER BY lower(name), id",
+            "SELECT id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, is_default, active FROM withholdings WHERE owner_id = $1 ORDER BY lower(name), id",
         )
         .bind(owner_id)
         .fetch_all(&self.pool)
@@ -78,9 +81,9 @@ impl WithholdingRepository for PgWithholdingRepository {
 
     async fn create(&self, owner_id: i64, draft: &WithholdingDraft) -> DomainResult<Withholding> {
         let row = sqlx::query(
-            "INSERT INTO withholdings (owner_id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, is_default, active) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
-             RETURNING id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, is_default, active",
+            "INSERT INTO withholdings (owner_id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, is_default, active) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+             RETURNING id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, is_default, active",
         )
         .bind(owner_id)
         .bind(&draft.name)
@@ -90,6 +93,8 @@ impl WithholdingRepository for PgWithholdingRepository {
         .bind(draft.subtrahend)
         .bind(&draft.subtrahend_currency_code)
         .bind(&draft.subtrahend_currency_symbol)
+        .bind(draft.subtrahend_kind.as_str())
+        .bind(draft.subtrahend_factor)
         .bind(draft.is_default)
         .bind(draft.active)
         .fetch_one(&self.pool)
@@ -105,9 +110,9 @@ impl WithholdingRepository for PgWithholdingRepository {
         draft: &WithholdingDraft,
     ) -> DomainResult<Option<Withholding>> {
         let row = sqlx::query(
-            "UPDATE withholdings SET name = $3, rate = $4, base = $5, base_tax_id = $6, subtrahend = $7, subtrahend_currency_code = $8, subtrahend_currency_symbol = $9, is_default = $10, active = $11 \
+            "UPDATE withholdings SET name = $3, rate = $4, base = $5, base_tax_id = $6, subtrahend = $7, subtrahend_currency_code = $8, subtrahend_currency_symbol = $9, subtrahend_kind = $10, subtrahend_factor = $11, is_default = $12, active = $13 \
              WHERE owner_id = $1 AND id = $2 \
-             RETURNING id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, is_default, active",
+             RETURNING id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, is_default, active",
         )
         .bind(owner_id)
         .bind(id)
@@ -118,6 +123,8 @@ impl WithholdingRepository for PgWithholdingRepository {
         .bind(draft.subtrahend)
         .bind(&draft.subtrahend_currency_code)
         .bind(&draft.subtrahend_currency_symbol)
+        .bind(draft.subtrahend_kind.as_str())
+        .bind(draft.subtrahend_factor)
         .bind(draft.is_default)
         .bind(draft.active)
         .fetch_optional(&self.pool)

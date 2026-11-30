@@ -83,6 +83,7 @@ All tables live in one migration. Every business table has `owner_id BIGINT REFE
 | `invoice_items`, `invoice_taxes`, `invoice_attachments` | `(invoice_id, owner_id)` references `invoices (id, owner_id)` with `ON DELETE CASCADE` |
 | `withholdings.base_tax_id` | Nullable, only with `base = 'tax'`; `(base_tax_id, owner_id)` references `taxes` with `ON DELETE SET NULL (base_tax_id)` (migration 0034) |
 | `invoice_taxes.key`, `invoice_withholdings.base_tax_key` | Document-local snapshot: `key` is `NOT NULL` and unique per invoice (backfilled `t1`, `t2`... by position); `base_tax_key` is set exactly when `base = 'tax'`. No foreign key to the catalog |
+| `withholdings.subtrahend_kind`, `subtrahend_factor`; `invoice_withholdings.subtrahend_kind`, `subtrahend_factor`, `tax_unit_value` | Migration 0036. Kind is `none` / `fixed` / `tax_unit_factor` (CHECK), `NOT NULL DEFAULT 'none'`; existing rows with a `subtrahend` are backfilled `fixed`, the rest `none`. `subtrahend_factor` is set exactly for `tax_unit_factor` and is > 0; on document lines `tax_unit_value` (> 0) is set exactly for that kind too, while `subtrahend` keeps the resulting bolivar amount so conversion and the amount stay unchanged |
 | `invoice_taxes.tax_id` | Nullable; `(tax_id, owner_id)` references `taxes` with `ON DELETE SET NULL (tax_id)` (PostgreSQL 15+) |
 
 Composite foreign keys make cross-account references impossible even if a service bug slipped through. Money, quantity and rates are `DOUBLE PRECISION` to keep parity with the original `f64` rules (assumption A4).
@@ -237,3 +238,9 @@ HTTP tests need `TEST_DATABASE_URL` and print a skip message when it is unset. T
 - Argon2 runs on the async worker thread; fine for this load, move it to `spawn_blocking` if logins become frequent.
 - Attachments use the local filesystem, so running more than one backend instance needs a shared volume.
 - Money uses `f64` with per-line rounding for parity with the desktop app; switching to decimals would be a schema and contract change.
+
+### Tax unit subtrahend
+
+`SubtrahendKind { None, Fixed, TaxUnitFactor }` (`domain/withholding.rs`, serialized `none` / `fixed` / `tax_unit_factor`) is structured on purpose: there is no expression engine. `SubtrahendKind::infer` keeps older clients and stored templates working (an amount without a kind is `fixed`). `tax_unit_subtrahend(ut, rate, factor) = round_money(ut * rate / 100 * factor)`.
+
+`InvoiceInput::prepare` stays synchronous and pure: for a `tax_unit_factor` line it validates the factor (`invoice.withholding_invalid`) and computes `subtrahend` in VES/Bs from `InvoiceWithholdingInput.tax_unit_value`, ignoring any sent `subtrahend*`; it checks VES is convertible even when no U.T. is known yet (recurring templates are validated before any run, and keep only kind and factor). `InvoiceService::prepare` (create, update and `generated_draft`, so recurring generation too) first calls `resolve_tax_unit`: when any line is `tax_unit_factor` and the date parses, it reads `TaxUnitService::value_on(date)` (`tax_unit.unavailable` when none) and overwrites `tax_unit_value` on every line (`None` for other kinds), so the server value is authoritative and the HTTP request has no `tax_unit_value` field. The PDF (`pdf/invoice.rs`, `subtrahend_tax_unit` label) spells out `U.T. x % x factor = amount` for those rows.

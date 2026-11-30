@@ -6,7 +6,11 @@ use serde::{Deserialize, Serialize};
 use super::client::normalize_document;
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use super::money::round_money;
-use super::withholding::{SubtrahendFault, WithholdingBase, resolve_subtrahend};
+use super::withholding::{
+    SubtrahendFault, SubtrahendKind, SubtrahendParts, TAX_UNIT_CURRENCY_CODE,
+    TAX_UNIT_CURRENCY_SYMBOL, WithholdingBase, is_valid_factor, normalize_subtrahend,
+    resolve_subtrahend, tax_unit_subtrahend,
+};
 
 pub const DATE_FORMAT: &str = "%Y-%m-%d";
 pub const SAME_CURRENCY_RATE: f64 = 1.0;
@@ -118,6 +122,12 @@ pub struct InvoiceWithholding {
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
+    pub subtrahend_kind: SubtrahendKind,
+    /// Present exactly when `subtrahend_kind` is `tax_unit_factor`.
+    pub subtrahend_factor: Option<f64>,
+    /// The U.T. (bolivares) in force on the issue date that `subtrahend` was
+    /// computed with; present exactly when the kind is `tax_unit_factor`.
+    pub tax_unit_value: Option<f64>,
 }
 
 impl InvoiceWithholding {
@@ -137,6 +147,9 @@ impl InvoiceWithholding {
             subtrahend: None,
             subtrahend_currency_code: None,
             subtrahend_currency_symbol: None,
+            subtrahend_kind: SubtrahendKind::None,
+            subtrahend_factor: None,
+            tax_unit_value: None,
         }
     }
 
@@ -150,6 +163,26 @@ impl InvoiceWithholding {
         self.subtrahend = subtrahend;
         self.subtrahend_currency_code = subtrahend.map(|_| code.to_uppercase());
         self.subtrahend_currency_symbol = subtrahend.map(|_| symbol.to_string());
+        self.subtrahend_kind = if subtrahend.is_some() {
+            SubtrahendKind::Fixed
+        } else {
+            SubtrahendKind::None
+        };
+        self
+    }
+
+    /// A subtrahend computed from the U.T.: `ut x rate / 100 x factor` in
+    /// bolivares, with the figures it came from kept as the snapshot.
+    pub fn with_tax_unit(mut self, tax_unit_value: f64, factor: f64) -> Self {
+        let amount = tax_unit_subtrahend(tax_unit_value, self.rate, factor);
+        self = self.with_subtrahend(
+            Some(amount),
+            TAX_UNIT_CURRENCY_CODE,
+            TAX_UNIT_CURRENCY_SYMBOL,
+        );
+        self.subtrahend_kind = SubtrahendKind::TaxUnitFactor;
+        self.subtrahend_factor = Some(factor);
+        self.tax_unit_value = Some(tax_unit_value);
         self
     }
 
@@ -480,6 +513,15 @@ pub struct InvoiceWithholdingInput {
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
+    /// `None` infers it from `subtrahend` (fixed when sent, else none), for
+    /// clients and stored templates that predate the kind.
+    pub subtrahend_kind: Option<SubtrahendKind>,
+    /// Required (finite, greater than 0) for `tax_unit_factor`.
+    pub subtrahend_factor: Option<f64>,
+    /// Set by the server only: the U.T. on the issue date. Whatever a client
+    /// sends is overwritten, and a `tax_unit_factor` subtrahend is always
+    /// computed from it, never taken from `subtrahend`.
+    pub tax_unit_value: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -673,20 +715,63 @@ impl InvoiceInput {
                 WithholdingBase::Subtotal | WithholdingBase::Taxes => None,
             });
             subtrahends.push(
-                resolve_subtrahend(
-                    withholding.subtrahend,
-                    withholding.subtrahend_currency_code.as_deref(),
-                    withholding.subtrahend_currency_symbol.as_deref(),
-                )
-                .map_err(|fault| match fault {
-                    SubtrahendFault::Invalid | SubtrahendFault::CurrencyRequired => invalid(),
-                })?,
+                match SubtrahendKind::infer(withholding.subtrahend_kind, withholding.subtrahend) {
+                    SubtrahendKind::None => {
+                        (SubtrahendKind::None, SubtrahendParts::default(), None)
+                    }
+                    SubtrahendKind::Fixed => {
+                        let parts = resolve_subtrahend(
+                            withholding.subtrahend,
+                            withholding.subtrahend_currency_code.as_deref(),
+                            withholding.subtrahend_currency_symbol.as_deref(),
+                        )
+                        .map_err(|fault| match fault {
+                            SubtrahendFault::Invalid | SubtrahendFault::CurrencyRequired => {
+                                invalid()
+                            }
+                        })?;
+                        let kind = if parts.amount.is_some() {
+                            SubtrahendKind::Fixed
+                        } else {
+                            SubtrahendKind::None
+                        };
+                        (kind, parts, None)
+                    }
+                    SubtrahendKind::TaxUnitFactor => {
+                        let factor = withholding
+                            .subtrahend_factor
+                            .filter(|factor| is_valid_factor(*factor))
+                            .ok_or_else(invalid)?;
+                        // The U.T. is resolved by the application on the issue
+                        // date; a template is validated before there is one.
+                        let unit = withholding
+                            .tax_unit_value
+                            .filter(|value| is_valid_factor(*value));
+                        let parts = match unit
+                            .map(|unit| tax_unit_subtrahend(unit, withholding.rate, factor))
+                            .and_then(|amount| normalize_subtrahend(Some(amount)))
+                        {
+                            Some(amount) => SubtrahendParts {
+                                amount: Some(amount),
+                                currency_code: Some(TAX_UNIT_CURRENCY_CODE.to_string()),
+                                currency_symbol: Some(TAX_UNIT_CURRENCY_SYMBOL.to_string()),
+                            },
+                            None => SubtrahendParts::default(),
+                        };
+                        (SubtrahendKind::TaxUnitFactor, parts, Some((factor, unit)))
+                    }
+                },
             );
         }
         let pricing = Pricing::new(&currency_code, &rate_currency_code, exchange_rate);
-        for (withholding, subtrahend) in self.withholdings.iter().zip(&subtrahends) {
-            if let (Some(amount), Some(code)) = (subtrahend.amount, &subtrahend.currency_code)
-                && pricing.subtrahend_in_currency(amount, code).is_none()
+        for (withholding, (kind, subtrahend, _)) in self.withholdings.iter().zip(&subtrahends) {
+            let code = match (&subtrahend.currency_code, kind) {
+                (Some(code), _) => Some(code.as_str()),
+                (None, SubtrahendKind::TaxUnitFactor) => Some(TAX_UNIT_CURRENCY_CODE),
+                (None, _) => None,
+            };
+            if let Some(code) = code
+                && pricing.subtrahend_in_currency(0.0, code).is_none()
             {
                 return Err(
                     Failure::new(ErrorCode::InvoiceSubtrahendCurrencyUnavailable)
@@ -724,19 +809,26 @@ impl InvoiceInput {
             .into_iter()
             .zip(subtrahends)
             .zip(base_tax_keys)
-            .map(|((withholding, subtrahend), base_tax_key)| {
-                let mut row = InvoiceWithholding::new(
-                    withholding.withholding_id,
-                    withholding.name,
-                    withholding.rate,
-                    withholding.base,
-                );
-                row.base_tax_key = base_tax_key;
-                row.subtrahend = subtrahend.amount;
-                row.subtrahend_currency_code = subtrahend.currency_code;
-                row.subtrahend_currency_symbol = subtrahend.currency_symbol;
-                row
-            })
+            .map(
+                |((withholding, (kind, subtrahend, tax_unit)), base_tax_key)| {
+                    let mut row = InvoiceWithholding::new(
+                        withholding.withholding_id,
+                        withholding.name,
+                        withholding.rate,
+                        withholding.base,
+                    );
+                    row.base_tax_key = base_tax_key;
+                    row.subtrahend = subtrahend.amount;
+                    row.subtrahend_currency_code = subtrahend.currency_code;
+                    row.subtrahend_currency_symbol = subtrahend.currency_symbol;
+                    row.subtrahend_kind = kind;
+                    if let Some((factor, unit)) = tax_unit {
+                        row.subtrahend_factor = Some(factor);
+                        row.tax_unit_value = unit;
+                    }
+                    row
+                },
+            )
             .collect();
         Ok(InvoiceDraft {
             direction: self.direction,
@@ -1219,6 +1311,9 @@ mod tests {
                 subtrahend,
                 subtrahend_currency_code: sub_code.map(Into::into),
                 subtrahend_currency_symbol: sub_code.map(|_| "S".into()),
+                subtrahend_kind: None,
+                subtrahend_factor: None,
+                tax_unit_value: None,
             }],
             ..valid_input()
         };
@@ -1361,6 +1456,9 @@ mod tests {
                 subtrahend: None,
                 subtrahend_currency_code: None,
                 subtrahend_currency_symbol: None,
+                subtrahend_kind: None,
+                subtrahend_factor: None,
+                tax_unit_value: None,
             }],
             ..valid_input()
         };
@@ -1866,5 +1964,161 @@ mod tests {
             prepared(taxes(), vec![stray]).unwrap().withholdings[0].base_tax_key,
             None
         );
+    }
+
+    fn tax_unit_input(
+        currency: &str,
+        rate_currency: &str,
+        unit: Option<f64>,
+        factor: Option<f64>,
+    ) -> InvoiceInput {
+        InvoiceInput {
+            currency_code: currency.into(),
+            rate_currency_code: rate_currency.into(),
+            exchange_rate: 36.5,
+            withholdings: vec![InvoiceWithholdingInput {
+                name: "Ret. ISLR".into(),
+                rate: 3.0,
+                base: WithholdingBase::Subtotal,
+                // What a client sends is never used for this kind.
+                subtrahend: Some(999.0),
+                subtrahend_currency_code: Some("USD".into()),
+                subtrahend_currency_symbol: Some("$".into()),
+                subtrahend_kind: Some(SubtrahendKind::TaxUnitFactor),
+                subtrahend_factor: factor,
+                tax_unit_value: unit,
+                ..InvoiceWithholdingInput::default()
+            }],
+            ..valid_input()
+        }
+    }
+
+    #[test]
+    fn a_tax_unit_subtrahend_comes_from_the_tax_unit_and_ignores_the_client_amount() {
+        let draft = tax_unit_input("VES", "USD", Some(43.0), Some(83.3334))
+            .prepare(true)
+            .unwrap();
+        let row = &draft.withholdings[0];
+        assert_eq!(row.subtrahend_kind, SubtrahendKind::TaxUnitFactor);
+        assert_eq!(row.subtrahend_factor, Some(83.3334));
+        assert_eq!(row.tax_unit_value, Some(43.0));
+        assert_eq!(row.subtrahend, Some(107.5));
+        assert_eq!(row.subtrahend_currency_code.as_deref(), Some("VES"));
+        assert_eq!(row.subtrahend_currency_symbol.as_deref(), Some("Bs"));
+    }
+
+    #[test]
+    fn a_tax_unit_withholding_of_10000_bs_withholds_300_less_107_50() {
+        let invoice = Invoice {
+            withholdings: vec![
+                InvoiceWithholding::new(None, "Ret. ISLR", 3.0, WithholdingBase::Subtotal)
+                    .with_tax_unit(43.0, 83.3334),
+            ],
+            ..priced(("VES", "Bs"), 1.0, "VES", 10_000.0)
+        };
+        let withholding = &invoice.withholdings[0];
+        assert_eq!(withholding.subtrahend, Some(107.5));
+        assert_eq!(invoice.subtrahend_converted(withholding), Some(107.5));
+        assert_eq!(invoice.totals().withholdings_total, 192.5);
+    }
+
+    #[test]
+    fn a_base_too_small_to_cover_the_tax_unit_subtrahend_withholds_zero() {
+        let invoice = Invoice {
+            withholdings: vec![
+                InvoiceWithholding::new(None, "Ret. ISLR", 3.0, WithholdingBase::Subtotal)
+                    .with_tax_unit(43.0, 83.3334),
+            ],
+            ..priced(("VES", "Bs"), 1.0, "VES", 1_000.0)
+        };
+        assert_eq!(invoice.totals().withholdings_total, 0.0);
+        assert_eq!(
+            invoice.totals().amount_due,
+            1_000.0 + invoice.totals().taxes_total
+        );
+    }
+
+    #[test]
+    fn the_tax_unit_subtrahend_follows_the_ut_it_was_computed_with() {
+        let on = |unit: f64| {
+            tax_unit_input("VES", "USD", Some(unit), Some(83.3334))
+                .prepare(true)
+                .unwrap()
+                .withholdings[0]
+                .subtrahend
+        };
+        assert_eq!(on(9.0), Some(22.5));
+        assert_eq!(on(43.0), Some(107.5));
+    }
+
+    #[test]
+    fn a_tax_unit_withholding_needs_a_valid_factor_and_a_convertible_ves() {
+        for bad in [
+            None,
+            Some(0.0),
+            Some(-1.0),
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+        ] {
+            assert_eq!(
+                tax_unit_input("VES", "USD", Some(43.0), bad)
+                    .prepare(true)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::InvoiceWithholdingInvalid,
+                "{bad:?}"
+            );
+        }
+        // VES is neither the invoice currency nor the rate currency.
+        let failure = tax_unit_input("USD", "EUR", Some(43.0), Some(83.3334))
+            .prepare(true)
+            .unwrap_err();
+        assert_eq!(
+            failure.code,
+            ErrorCode::InvoiceSubtrahendCurrencyUnavailable
+        );
+        // A template is saved before any U.T. is known; it still validates.
+        let template = tax_unit_input("USD", "VES", None, Some(83.3334))
+            .prepare(true)
+            .unwrap();
+        assert_eq!(template.withholdings[0].subtrahend, None);
+        assert_eq!(template.withholdings[0].tax_unit_value, None);
+        assert_eq!(
+            template.withholdings[0].subtrahend_kind,
+            SubtrahendKind::TaxUnitFactor
+        );
+    }
+
+    #[test]
+    fn fixed_and_none_withholdings_compute_exactly_as_before() {
+        let with = |kind: Option<SubtrahendKind>, amount: Option<f64>| InvoiceInput {
+            currency_code: "VES".into(),
+            rate_currency_code: "USD".into(),
+            exchange_rate: 36.5,
+            withholdings: vec![InvoiceWithholdingInput {
+                name: "Ret. ISLR".into(),
+                rate: 3.0,
+                subtrahend: amount,
+                subtrahend_currency_code: amount.map(|_| "ves".into()),
+                subtrahend_currency_symbol: amount.map(|_| "Bs".into()),
+                subtrahend_kind: kind,
+                // Ignored by these kinds.
+                subtrahend_factor: Some(83.3334),
+                tax_unit_value: Some(43.0),
+                ..InvoiceWithholdingInput::default()
+            }],
+            ..valid_input()
+        };
+        for kind in [None, Some(SubtrahendKind::Fixed)] {
+            let row = &with(kind, Some(400.0)).prepare(true).unwrap().withholdings[0].clone();
+            assert_eq!(row.subtrahend_kind, SubtrahendKind::Fixed);
+            assert_eq!(row.subtrahend, Some(400.0));
+            assert_eq!(row.subtrahend_currency_code.as_deref(), Some("VES"));
+            assert_eq!((row.subtrahend_factor, row.tax_unit_value), (None, None));
+        }
+        let row = &with(None, None).prepare(true).unwrap().withholdings[0].clone();
+        assert_eq!(row.subtrahend_kind, SubtrahendKind::None);
+        assert_eq!(row.subtrahend, None);
+        assert_eq!((row.subtrahend_factor, row.tax_unit_value), (None, None));
     }
 }

@@ -54,6 +54,7 @@
   "withholding.rate_invalid": "The rate must be between 0 and 100 %",
   "withholding.base_tax_required": "Choose the tax this withholding applies to",
   "withholding.subtrahend_invalid": "The subtrahend must be a number greater than or equal to 0",
+  "withholding.factor_invalid": "The subtrahend factor must be a number greater than 0",
   "withholding.subtrahend_currency_required": "The subtrahend needs its currency code and symbol",
   "invoice.number_required": "The invoice number is required",
   "invoice.supplier_reference_required": "The supplier reference is required",

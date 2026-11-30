@@ -5,16 +5,18 @@ use crate::domain::client::Client;
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::invoice::{
     InvoiceDirection, InvoiceDraft, InvoiceFilterInput, InvoiceInput, InvoiceStatus,
-    format_invoice_number,
+    format_invoice_number, parse_date,
 };
 use crate::domain::settings::Settings;
 use crate::domain::user::User;
+use crate::domain::withholding::SubtrahendKind;
 
 use super::access::AccessService;
 use super::ports::{
     ClientRepository, FileStorage, InvoiceRepository, InvoiceView, SettingsRepository,
     TaxRepository, WithholdingRepository,
 };
+use super::tax_units::TaxUnitService;
 
 /// Everything needed to render an invoice as a standalone document.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,9 +34,11 @@ pub struct InvoiceService {
     withholdings: Arc<dyn WithholdingRepository>,
     settings: Arc<dyn SettingsRepository>,
     storage: Arc<dyn FileStorage>,
+    tax_units: TaxUnitService,
 }
 
 impl InvoiceService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         access: Arc<AccessService>,
         invoices: Arc<dyn InvoiceRepository>,
@@ -43,6 +47,7 @@ impl InvoiceService {
         withholdings: Arc<dyn WithholdingRepository>,
         settings: Arc<dyn SettingsRepository>,
         storage: Arc<dyn FileStorage>,
+        tax_units: TaxUnitService,
     ) -> Self {
         Self {
             access,
@@ -52,6 +57,7 @@ impl InvoiceService {
             withholdings,
             settings,
             storage,
+            tax_units,
         }
     }
 
@@ -232,12 +238,35 @@ impl InvoiceService {
             .ok_or(ErrorCode::InvoiceNotFound.into())
     }
 
+    /// Stamps every `tax_unit_factor` withholding with the U.T. in force on
+    /// the issue date, whatever the client (or the stored template) sent; the
+    /// other kinds carry none. An unparseable date is left for the invoice
+    /// validation to reject.
+    async fn resolve_tax_unit(&self, input: &mut InvoiceInput) -> DomainResult<()> {
+        let uses_tax_unit =
+            |kind: Option<SubtrahendKind>| kind == Some(SubtrahendKind::TaxUnitFactor);
+        let needed = input
+            .withholdings
+            .iter()
+            .any(|withholding| uses_tax_unit(withholding.subtrahend_kind));
+        let value = match parse_date(&input.date) {
+            Some(date) if needed => Some(self.tax_units.value_on(date).await?.value),
+            _ => None,
+        };
+        for withholding in &mut input.withholdings {
+            withholding.tax_unit_value =
+                value.filter(|_| uses_tax_unit(withholding.subtrahend_kind));
+        }
+        Ok(())
+    }
+
     async fn prepare(
         &self,
         account_id: i64,
-        input: InvoiceInput,
+        mut input: InvoiceInput,
         exclude_id: Option<i64>,
     ) -> DomainResult<InvoiceDraft> {
+        self.resolve_tax_unit(&mut input).await?;
         let client_belongs = input.client_id > 0
             && self
                 .clients

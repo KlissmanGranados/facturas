@@ -70,6 +70,7 @@ pub enum ErrorCode {
     WithholdingRateInvalid,
     WithholdingBaseTaxRequired,
     WithholdingSubtrahendInvalid,
+    WithholdingFactorInvalid,
     WithholdingSubtrahendCurrencyRequired,
     InvoiceNumberRequired,
     SupplierReferenceRequired,
@@ -281,6 +282,7 @@ impl ErrorCode {
             Self::WithholdingRateInvalid => "withholding.rate_invalid",
             Self::WithholdingBaseTaxRequired => "withholding.base_tax_required",
             Self::WithholdingSubtrahendInvalid => "withholding.subtrahend_invalid",
+            Self::WithholdingFactorInvalid => "withholding.factor_invalid",
             Self::WithholdingSubtrahendCurrencyRequired => {
                 "withholding.subtrahend_currency_required"
             }
@@ -552,6 +554,7 @@ impl ErrorCode {
             | Self::WithholdingRateInvalid
             | Self::WithholdingBaseTaxRequired
             | Self::WithholdingSubtrahendInvalid
+            | Self::WithholdingFactorInvalid
             | Self::WithholdingSubtrahendCurrencyRequired
             | Self::InvoiceNumberRequired
             | Self::SupplierReferenceRequired

@@ -5,7 +5,7 @@ use crate::application::invoices::InvoiceDocument;
 use crate::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceItem, InvoiceStatus, InvoiceWithholding,
 };
-use crate::domain::withholding::{WithholdingBase, prefixed_name};
+use crate::domain::withholding::{SubtrahendKind, WithholdingBase, prefixed_name};
 
 use super::document::{Color, Page, PdfDocument};
 use super::fonts::Font;
@@ -349,10 +349,26 @@ impl InvoiceLayout<'_> {
         };
         let mut label = label;
         label.pop();
+        let amount = self.labels.money(subtrahend, symbol);
+        let spelled_out = match (
+            withholding.subtrahend_kind,
+            withholding.tax_unit_value,
+            withholding.subtrahend_factor,
+        ) {
+            (SubtrahendKind::TaxUnitFactor, Some(unit), Some(factor)) => Some(fill(
+                self.labels.subtrahend_tax_unit,
+                &[
+                    ("unit", &self.labels.rate(unit)),
+                    ("percent", &self.labels.percent(withholding.rate)),
+                    ("factor", &self.labels.rate(factor)),
+                    ("amount", &amount),
+                ],
+            )),
+            _ => None,
+        };
         label.push_str(&format!(
-            " - {} {}",
-            self.labels.subtrahend,
-            self.labels.money(subtrahend, symbol)
+            " - {}",
+            spelled_out.unwrap_or_else(|| format!("{} {amount}", self.labels.subtrahend))
         ));
         if !invoice.currency_code.eq_ignore_ascii_case(code)
             && let Some(converted) = invoice.subtrahend_converted(withholding)
@@ -1417,6 +1433,28 @@ mod tests {
                 (x - subtotal).abs() < 0.01,
                 "{needle} at x={x}, subtotal at {subtotal}"
             );
+        }
+    }
+
+    #[test]
+    fn a_tax_unit_subtrahend_spells_out_its_figures_in_both_locales() {
+        for (locale, expected) in [
+            (
+                Language::Es,
+                "(Ret. ISLR \\(3\u{a0}% - sustraendo U.T. 43,00 \u{d7} 3\u{a0}% \u{d7} 83,3334 = Bs 107,50\\))",
+            ),
+            (
+                Language::En,
+                "(Ret. ISLR \\(3% - subtrahend T.U. 43.00 \u{d7} 3% \u{d7} 83.3334 = Bs 107.50\\))",
+            ),
+        ] {
+            let mut document = sample(2, locale);
+            document.view.invoice.withholdings = vec![
+                InvoiceWithholding::new(None, "Ret. ISLR", 3.0, WithholdingBase::Subtotal)
+                    .with_tax_unit(43.0, 83.3334),
+            ];
+            let content = text(&render(&document));
+            assert!(content.contains(expected), "{locale:?}");
         }
     }
 

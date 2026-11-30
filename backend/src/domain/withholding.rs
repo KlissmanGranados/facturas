@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use super::invoice::is_valid_tax_rate;
+use super::money::round_money;
 
 /// What a withholding rate is applied to: the invoice subtotal, the total of
 /// its taxes, or one specific tax line of the invoice.
@@ -12,6 +13,62 @@ pub enum WithholdingBase {
     Subtotal,
     Taxes,
     Tax,
+}
+
+/// How a withholding's subtrahend is obtained. Structured on purpose: there is
+/// no free-form expression, just these three shapes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtrahendKind {
+    /// No subtrahend.
+    #[default]
+    None,
+    /// A fixed amount in a currency.
+    Fixed,
+    /// `U.T. x rate / 100 x factor`, in bolivares, with the U.T. in force on
+    /// the document's issue date.
+    TaxUnitFactor,
+}
+
+impl SubtrahendKind {
+    pub const ALL: [Self; 3] = [Self::None, Self::Fixed, Self::TaxUnitFactor];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Fixed => "fixed",
+            Self::TaxUnitFactor => "tax_unit_factor",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
+    }
+
+    /// Clients that predate the kind send only an amount: that is a fixed
+    /// subtrahend, and no amount is none.
+    pub fn infer(kind: Option<Self>, amount: Option<f64>) -> Self {
+        kind.unwrap_or(if normalize_subtrahend(amount).is_some() {
+            Self::Fixed
+        } else {
+            Self::None
+        })
+    }
+}
+
+/// The factor the U.T. subtrahend of the ISLR uses by default.
+pub const DEFAULT_SUBTRAHEND_FACTOR: f64 = 83.3334;
+/// A tax unit subtrahend is always expressed in bolivares.
+pub const TAX_UNIT_CURRENCY_CODE: &str = "VES";
+pub const TAX_UNIT_CURRENCY_SYMBOL: &str = "Bs";
+
+pub fn is_valid_factor(value: f64) -> bool {
+    value.is_finite() && value > 0.0
+}
+
+/// `U.T. x (rate / 100) x factor`, rounded to cents.
+pub fn tax_unit_subtrahend(tax_unit: f64, rate: f64, factor: f64) -> f64 {
+    round_money(tax_unit * (rate / 100.0) * factor)
 }
 
 pub fn is_valid_subtrahend(value: f64) -> bool {
@@ -99,6 +156,9 @@ pub struct Withholding {
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
+    pub subtrahend_kind: SubtrahendKind,
+    /// Present exactly when `subtrahend_kind` is `tax_unit_factor`.
+    pub subtrahend_factor: Option<f64>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -113,6 +173,11 @@ pub struct WithholdingInput {
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
+    /// `None` infers it from `subtrahend`, for clients that predate the kind.
+    pub subtrahend_kind: Option<SubtrahendKind>,
+    /// Required (finite, greater than 0) for `tax_unit_factor`; clients
+    /// default it to 83.3334.
+    pub subtrahend_factor: Option<f64>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -127,6 +192,9 @@ pub struct WithholdingDraft {
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
+    pub subtrahend_kind: SubtrahendKind,
+    /// Present exactly when `subtrahend_kind` is `tax_unit_factor`.
+    pub subtrahend_factor: Option<f64>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -148,15 +216,40 @@ impl WithholdingInput {
             ),
             WithholdingBase::Subtotal | WithholdingBase::Taxes => None,
         };
-        let subtrahend = resolve_subtrahend(
-            self.subtrahend,
-            self.subtrahend_currency_code.as_deref(),
-            self.subtrahend_currency_symbol.as_deref(),
-        )
-        .map_err(|fault| match fault {
-            SubtrahendFault::Invalid => ErrorCode::WithholdingSubtrahendInvalid,
-            SubtrahendFault::CurrencyRequired => ErrorCode::WithholdingSubtrahendCurrencyRequired,
-        })?;
+        let kind = SubtrahendKind::infer(self.subtrahend_kind, self.subtrahend);
+        let (subtrahend, subtrahend_kind, subtrahend_factor) = match kind {
+            SubtrahendKind::None => (SubtrahendParts::default(), SubtrahendKind::None, None),
+            SubtrahendKind::Fixed => {
+                let parts = resolve_subtrahend(
+                    self.subtrahend,
+                    self.subtrahend_currency_code.as_deref(),
+                    self.subtrahend_currency_symbol.as_deref(),
+                )
+                .map_err(|fault| match fault {
+                    SubtrahendFault::Invalid => ErrorCode::WithholdingSubtrahendInvalid,
+                    SubtrahendFault::CurrencyRequired => {
+                        ErrorCode::WithholdingSubtrahendCurrencyRequired
+                    }
+                })?;
+                let kind = if parts.amount.is_some() {
+                    SubtrahendKind::Fixed
+                } else {
+                    SubtrahendKind::None
+                };
+                (parts, kind, None)
+            }
+            SubtrahendKind::TaxUnitFactor => {
+                let factor = self
+                    .subtrahend_factor
+                    .filter(|factor| is_valid_factor(*factor))
+                    .ok_or(ErrorCode::WithholdingFactorInvalid)?;
+                (
+                    SubtrahendParts::default(),
+                    SubtrahendKind::TaxUnitFactor,
+                    Some(factor),
+                )
+            }
+        };
         Ok(WithholdingDraft {
             name,
             rate: self.rate,
@@ -165,6 +258,8 @@ impl WithholdingInput {
             subtrahend: subtrahend.amount,
             subtrahend_currency_code: subtrahend.currency_code,
             subtrahend_currency_symbol: subtrahend.currency_symbol,
+            subtrahend_kind,
+            subtrahend_factor,
             is_default: self.is_default && self.active,
             active: self.active,
         })
@@ -206,6 +301,8 @@ mod tests {
             subtrahend: None,
             subtrahend_currency_code: None,
             subtrahend_currency_symbol: None,
+            subtrahend_kind: None,
+            subtrahend_factor: None,
             is_default: true,
             active: true,
         }
@@ -245,6 +342,8 @@ mod tests {
             subtrahend: None,
             subtrahend_currency_code: None,
             subtrahend_currency_symbol: None,
+            subtrahend_kind: SubtrahendKind::None,
+            subtrahend_factor: None,
             is_default: false,
             active: true,
         };
@@ -334,6 +433,99 @@ mod tests {
         .prepare()
         .unwrap();
         assert_eq!(zero.subtrahend_currency_code, None);
+    }
+
+    #[test]
+    fn the_subtrahend_kind_round_trips_and_is_inferred_for_old_clients() {
+        for kind in SubtrahendKind::ALL {
+            assert_eq!(SubtrahendKind::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(
+            serde_json::to_string(&SubtrahendKind::TaxUnitFactor).unwrap(),
+            "\"tax_unit_factor\""
+        );
+        assert_eq!(SubtrahendKind::parse("other"), None);
+        assert_eq!(
+            SubtrahendKind::infer(None, Some(5.0)),
+            SubtrahendKind::Fixed
+        );
+        assert_eq!(SubtrahendKind::infer(None, Some(0.0)), SubtrahendKind::None);
+        assert_eq!(SubtrahendKind::infer(None, None), SubtrahendKind::None);
+        assert_eq!(
+            SubtrahendKind::infer(Some(SubtrahendKind::None), Some(5.0)),
+            SubtrahendKind::None
+        );
+    }
+
+    #[test]
+    fn a_fixed_and_a_none_withholding_prepare_exactly_as_before() {
+        let fixed = WithholdingInput {
+            subtrahend: Some(400.0),
+            subtrahend_currency_code: Some("ves".into()),
+            subtrahend_currency_symbol: Some("Bs".into()),
+            ..input("X", 3.0)
+        };
+        let draft = fixed.clone().prepare().unwrap();
+        assert_eq!(draft.subtrahend_kind, SubtrahendKind::Fixed);
+        assert_eq!(draft.subtrahend, Some(400.0));
+        assert_eq!(draft.subtrahend_currency_code.as_deref(), Some("VES"));
+        assert_eq!(draft.subtrahend_factor, None);
+        let explicit = WithholdingInput {
+            subtrahend_kind: Some(SubtrahendKind::Fixed),
+            subtrahend_factor: Some(9.0),
+            ..fixed.clone()
+        };
+        assert_eq!(explicit.prepare().unwrap(), draft);
+        let none = WithholdingInput {
+            subtrahend_kind: Some(SubtrahendKind::None),
+            ..fixed
+        }
+        .prepare()
+        .unwrap();
+        assert_eq!(none.subtrahend_kind, SubtrahendKind::None);
+        assert_eq!(none.subtrahend, None);
+        assert_eq!(none.subtrahend_currency_code, None);
+        assert_eq!(
+            input("X", 3.0).prepare().unwrap().subtrahend_kind,
+            SubtrahendKind::None
+        );
+    }
+
+    #[test]
+    fn a_tax_unit_factor_needs_a_finite_factor_above_zero_and_ignores_the_fixed_amount() {
+        let with = |factor: Option<f64>| WithholdingInput {
+            subtrahend_kind: Some(SubtrahendKind::TaxUnitFactor),
+            subtrahend_factor: factor,
+            subtrahend: Some(400.0),
+            subtrahend_currency_code: Some("USD".into()),
+            subtrahend_currency_symbol: Some("$".into()),
+            ..input("X", 3.0)
+        };
+        for bad in [
+            None,
+            Some(0.0),
+            Some(-1.0),
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+        ] {
+            assert_eq!(
+                with(bad).prepare().unwrap_err().code,
+                ErrorCode::WithholdingFactorInvalid,
+                "{bad:?}"
+            );
+        }
+        let draft = with(Some(DEFAULT_SUBTRAHEND_FACTOR)).prepare().unwrap();
+        assert_eq!(draft.subtrahend_kind, SubtrahendKind::TaxUnitFactor);
+        assert_eq!(draft.subtrahend_factor, Some(83.3334));
+        assert_eq!(draft.subtrahend, None);
+        assert_eq!(draft.subtrahend_currency_code, None);
+        assert_eq!(draft.subtrahend_currency_symbol, None);
+    }
+
+    #[test]
+    fn the_tax_unit_subtrahend_is_rounded_to_cents() {
+        assert_eq!(tax_unit_subtrahend(43.0, 3.0, 83.3334), 107.5);
+        assert_eq!(tax_unit_subtrahend(9.0, 3.0, 83.3334), 22.5);
     }
 
     #[test]

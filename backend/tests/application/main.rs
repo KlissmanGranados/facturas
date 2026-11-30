@@ -647,6 +647,8 @@ async fn withholding_names_are_unique_case_insensitively_per_account_and_owner_o
         subtrahend: None,
         subtrahend_currency_code: None,
         subtrahend_currency_symbol: None,
+        subtrahend_kind: None,
+        subtrahend_factor: None,
         is_default: true,
         active: true,
     };
@@ -729,6 +731,8 @@ async fn invoice_withholdings_keep_only_own_catalog_links_and_reduce_the_amount_
                 subtrahend: None,
                 subtrahend_currency_code: None,
                 subtrahend_currency_symbol: None,
+                subtrahend_kind: None,
+                subtrahend_factor: None,
                 is_default: false,
                 active: true,
             },
@@ -757,6 +761,9 @@ async fn invoice_withholdings_keep_only_own_catalog_links_and_reduce_the_amount_
                     subtrahend: None,
                     subtrahend_currency_code: None,
                     subtrahend_currency_symbol: None,
+                    subtrahend_kind: None,
+                    subtrahend_factor: None,
+                    tax_unit_value: None,
                 }],
                 ..invoice_input("1", own.id)
             },
@@ -800,6 +807,9 @@ async fn subtrahend_currency_must_be_the_invoice_or_the_rate_currency_on_create_
             subtrahend: Some(amount),
             subtrahend_currency_code: Some(code.into()),
             subtrahend_currency_symbol: Some(symbol.into()),
+            subtrahend_kind: None,
+            subtrahend_factor: None,
+            tax_unit_value: None,
         }],
         ..invoice_input(number, client.id)
     };
@@ -901,6 +911,9 @@ async fn subtrahend_in_the_rate_currency_or_the_invoice_currency_is_converted_or
             subtrahend: Some(sub.0),
             subtrahend_currency_code: Some(sub.1.into()),
             subtrahend_currency_symbol: Some(sub.2.into()),
+            subtrahend_kind: None,
+            subtrahend_factor: None,
+            tax_unit_value: None,
         }],
         ..invoice_input(number, client.id)
     };
@@ -950,6 +963,8 @@ async fn withholding_subtrahend_needs_its_currency_and_clears_it_without_a_subtr
             subtrahend,
             subtrahend_currency_code: code.map(Into::into),
             subtrahend_currency_symbol: symbol.map(Into::into),
+            subtrahend_kind: None,
+            subtrahend_factor: None,
             is_default: false,
             active: true,
         };
@@ -2341,4 +2356,128 @@ async fn second_factor_login_and_email_recovery() {
         ),
         ErrorCode::MfaTokenInvalid
     );
+}
+
+fn tax_unit_withholding(rate: f64, factor: Option<f64>) -> InvoiceWithholdingInput {
+    InvoiceWithholdingInput {
+        name: "Ret. ISLR".into(),
+        rate,
+        base: WithholdingBase::Subtotal,
+        // Both are ignored for this kind: the server computes them.
+        subtrahend: Some(999.0),
+        subtrahend_currency_code: Some("VES".into()),
+        subtrahend_currency_symbol: Some("Bs".into()),
+        subtrahend_kind: Some(facturas_backend::domain::withholding::SubtrahendKind::TaxUnitFactor),
+        subtrahend_factor: factor,
+        tax_unit_value: Some(1.0),
+        ..InvoiceWithholdingInput::default()
+    }
+}
+
+async fn tax_unit_invoice(
+    date: &str,
+    factor: Option<f64>,
+) -> Result<facturas_backend::domain::invoice::Invoice, ErrorCode> {
+    let w = world();
+    let client = w
+        .services
+        .clients
+        .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    let input = InvoiceInput {
+        date: date.into(),
+        currency_code: "VES".into(),
+        currency_symbol: "Bs".into(),
+        rate_currency_code: "USD".into(),
+        rate_currency_symbol: "$".into(),
+        exchange_rate: 36.5,
+        items: vec![InvoiceItemInput {
+            description: "Service".into(),
+            quantity: 1.0,
+            unit_price: 10_000.0,
+        }],
+        withholdings: vec![tax_unit_withholding(3.0, factor)],
+        ..invoice_input("1", client.id)
+    };
+    w.services
+        .invoices
+        .create(&w.owner, w.owner.id, input)
+        .await
+        .map(|created| created.invoice)
+        .map_err(|failure| failure.code)
+}
+
+#[tokio::test]
+async fn a_tax_unit_withholding_subtracts_ut_times_rate_times_factor_from_the_amount() {
+    let invoice = tax_unit_invoice("2026-11-29", Some(83.3334)).await.unwrap();
+    let withholding = &invoice.withholdings[0];
+    assert_eq!(withholding.tax_unit_value, Some(43.0));
+    assert_eq!(withholding.subtrahend, Some(107.5));
+    assert_eq!(withholding.subtrahend_currency_code.as_deref(), Some("VES"));
+    assert_eq!(invoice.totals().withholdings_total, 192.5);
+}
+
+#[tokio::test]
+async fn a_date_before_the_current_tax_unit_uses_the_one_then_in_force() {
+    // 9 held until 2025-06-02: 9 x 3 % x 83.3334 = 22.50, and 300 - 22.50.
+    let invoice = tax_unit_invoice("2025-06-01", Some(83.3334)).await.unwrap();
+    assert_eq!(invoice.withholdings[0].tax_unit_value, Some(9.0));
+    assert_eq!(invoice.withholdings[0].subtrahend, Some(22.5));
+    assert_eq!(invoice.totals().withholdings_total, 277.5);
+}
+
+#[tokio::test]
+async fn a_date_without_a_tax_unit_is_an_error_never_zero() {
+    assert_eq!(
+        tax_unit_invoice("2022-12-31", Some(83.3334))
+            .await
+            .unwrap_err(),
+        ErrorCode::TaxUnitUnavailable
+    );
+}
+
+#[tokio::test]
+async fn a_tax_unit_withholding_needs_a_valid_factor_on_create() {
+    for bad in [None, Some(0.0), Some(-2.0)] {
+        assert_eq!(
+            tax_unit_invoice("2026-11-29", bad).await.unwrap_err(),
+            ErrorCode::InvoiceWithholdingInvalid,
+            "{bad:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_small_base_withholds_zero_when_the_subtrahend_exceeds_the_amount() {
+    let w = world();
+    let client = w
+        .services
+        .clients
+        .create(&w.owner, w.owner.id, &client_input("Acme", "J-1"))
+        .await
+        .unwrap();
+    let input = InvoiceInput {
+        date: "2026-11-29".into(),
+        currency_code: "VES".into(),
+        currency_symbol: "Bs".into(),
+        rate_currency_code: "VES".into(),
+        rate_currency_symbol: "Bs".into(),
+        exchange_rate: 1.0,
+        items: vec![InvoiceItemInput {
+            description: "Service".into(),
+            quantity: 1.0,
+            unit_price: 1_000.0,
+        }],
+        withholdings: vec![tax_unit_withholding(3.0, Some(83.3334))],
+        ..invoice_input("1", client.id)
+    };
+    let created = w
+        .services
+        .invoices
+        .create(&w.owner, w.owner.id, input)
+        .await
+        .unwrap();
+    // 1000 x 3 % = 30, less 107.50 would be negative.
+    assert_eq!(created.invoice.totals().withholdings_total, 0.0);
 }

@@ -54,6 +54,7 @@
   "withholding.rate_invalid": "La tasa debe estar entre 0 y 100 %",
   "withholding.base_tax_required": "Elige el impuesto sobre el que aplica la retención",
   "withholding.subtrahend_invalid": "El sustraendo debe ser un número mayor o igual a 0",
+  "withholding.factor_invalid": "El factor del sustraendo debe ser un número mayor que 0",
   "withholding.subtrahend_currency_required": "El sustraendo necesita el código y el símbolo de su moneda",
   "invoice.number_required": "El número de factura es obligatorio",
   "invoice.supplier_reference_required": "La referencia del proveedor es obligatoria",

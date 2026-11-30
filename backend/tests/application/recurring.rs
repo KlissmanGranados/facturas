@@ -550,3 +550,94 @@ async fn existing_templates_migrate_as_invoice_amounts_and_runs_without_a_rate()
     assert_eq!(rate, None);
     drop_database(admin, pool, &name).await;
 }
+
+#[tokio::test]
+async fn existing_subtrahends_migrate_as_fixed_and_the_rest_as_none() {
+    let Ok(url) = std::env::var(TEST_DATABASE_URL) else {
+        eprintln!("skipping Postgres migration test: {TEST_DATABASE_URL} is not set");
+        return;
+    };
+    let admin = connect(&url, 2).await.expect("test database");
+    let name = format!("subtrahend_{}", uuid::Uuid::new_v4().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+        .execute(&admin)
+        .await
+        .expect("create database");
+    let (base, _) = url.rsplit_once('/').expect("database url");
+    let pool = connect(&format!("{base}/{name}"), 4)
+        .await
+        .expect("fresh database");
+    // 0035 is the last migration before the subtrahend kind.
+    MIGRATOR
+        .run_to(35, &pool)
+        .await
+        .expect("migrations up to 0035");
+    let (owner, client) = user_with_client(&pool, "legacy").await;
+    for (label, amount) in [("fixed", Some(400.0)), ("none", None)] {
+        sqlx::query(
+            "INSERT INTO withholdings (owner_id, name, rate, subtrahend, \
+             subtrahend_currency_code, subtrahend_currency_symbol) \
+             VALUES ($1, $2, 3, $3, $4, $5)",
+        )
+        .bind(owner)
+        .bind(label)
+        .bind(amount)
+        .bind(amount.map(|_| "VES"))
+        .bind(amount.map(|_| "Bs"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let invoice_id: i64 = sqlx::query_scalar(
+        "INSERT INTO invoices (owner_id, invoice_number, date, client_id, currency_code, \
+         currency_symbol, exchange_rate, rate_currency_code, rate_currency_symbol) \
+         VALUES ($1, '1', '2026-01-01', $2, 'VES', 'Bs', 1, 'VES', 'Bs') RETURNING id",
+    )
+    .bind(owner)
+    .bind(client)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for (label, amount) in [("fixed", Some(400.0)), ("none", None)] {
+        sqlx::query(
+            "INSERT INTO invoice_withholdings (owner_id, invoice_id, name, rate, base, \
+             subtrahend, subtrahend_currency_code, subtrahend_currency_symbol) \
+             VALUES ($1, $2, $3, 3, 'subtotal', $4, $5, $6)",
+        )
+        .bind(owner)
+        .bind(invoice_id)
+        .bind(label)
+        .bind(amount)
+        .bind(amount.map(|_| "VES"))
+        .bind(amount.map(|_| "Bs"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    migrate(&pool).await.expect("migrations 0036+");
+    for table in ["withholdings", "invoice_withholdings"] {
+        let rows: Vec<(String, String, Option<f64>)> = sqlx::query_as(sqlx::AssertSqlSafe(
+            format!("SELECT name, subtrahend_kind, subtrahend_factor FROM {table} ORDER BY name"),
+        ))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("fixed".to_string(), "fixed".to_string(), None),
+                ("none".to_string(), "none".to_string(), None),
+            ],
+            "{table}"
+        );
+    }
+    // The kind and its figures stay consistent from now on.
+    let inconsistent = sqlx::query(
+        "UPDATE withholdings SET subtrahend_kind = 'tax_unit_factor' WHERE name = 'none'",
+    )
+    .execute(&pool)
+    .await;
+    assert!(inconsistent.is_err());
+    drop_database(admin, pool, &name).await;
+}

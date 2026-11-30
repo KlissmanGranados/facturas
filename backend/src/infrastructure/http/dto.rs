@@ -23,7 +23,7 @@ use crate::domain::smtp::{AccountSmtpInput, MailSender, SmtpAuthMethod};
 use crate::domain::tax::{Tax, TaxInput};
 use crate::domain::tax_unit::{TaxUnit, TaxUnitInput};
 use crate::domain::user::{User, UserInput, UserSummary};
-use crate::domain::withholding::{Withholding, WithholdingBase, WithholdingInput};
+use crate::domain::withholding::{SubtrahendKind, Withholding, WithholdingBase, WithholdingInput};
 
 pub const HEALTH_OK: &str = "ok";
 
@@ -484,6 +484,8 @@ pub struct WithholdingDto {
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
+    pub subtrahend_kind: SubtrahendKind,
+    pub subtrahend_factor: Option<f64>,
     pub is_default: bool,
     pub active: bool,
 }
@@ -499,6 +501,8 @@ impl From<Withholding> for WithholdingDto {
             subtrahend: withholding.subtrahend,
             subtrahend_currency_code: withholding.subtrahend_currency_code,
             subtrahend_currency_symbol: withholding.subtrahend_currency_symbol,
+            subtrahend_kind: withholding.subtrahend_kind,
+            subtrahend_factor: withholding.subtrahend_factor,
             is_default: withholding.is_default,
             active: withholding.active,
         }
@@ -521,6 +525,12 @@ pub struct WithholdingRequest {
     pub subtrahend_currency_code: Option<String>,
     #[serde(default)]
     pub subtrahend_currency_symbol: Option<String>,
+    /// `none`, `fixed` or `tax_unit_factor`; inferred from `subtrahend` when
+    /// missing.
+    #[serde(default)]
+    pub subtrahend_kind: Option<SubtrahendKind>,
+    #[serde(default)]
+    pub subtrahend_factor: Option<f64>,
     #[serde(default)]
     pub is_default: bool,
     #[serde(default = "active_by_default")]
@@ -537,6 +547,8 @@ impl From<WithholdingRequest> for WithholdingInput {
             subtrahend: request.subtrahend,
             subtrahend_currency_code: request.subtrahend_currency_code,
             subtrahend_currency_symbol: request.subtrahend_currency_symbol,
+            subtrahend_kind: request.subtrahend_kind,
+            subtrahend_factor: request.subtrahend_factor,
             is_default: request.is_default,
             active: request.active,
         }
@@ -574,6 +586,9 @@ pub struct InvoiceWithholdingDto {
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
     pub subtrahend_converted: Option<f64>,
+    pub subtrahend_kind: SubtrahendKind,
+    pub subtrahend_factor: Option<f64>,
+    pub tax_unit_value: Option<f64>,
     pub amount: f64,
 }
 
@@ -775,6 +790,9 @@ impl From<InvoiceView> for InvoiceDto {
                         subtrahend: withholding.subtrahend,
                         subtrahend_currency_code: withholding.subtrahend_currency_code,
                         subtrahend_currency_symbol: withholding.subtrahend_currency_symbol,
+                        subtrahend_kind: withholding.subtrahend_kind,
+                        subtrahend_factor: withholding.subtrahend_factor,
+                        tax_unit_value: withholding.tax_unit_value,
                         withholding_id: withholding.withholding_id,
                         name: withholding.name,
                         rate: withholding.rate,
@@ -839,6 +857,10 @@ pub struct InvoiceWithholdingRequest {
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
+    pub subtrahend_kind: Option<SubtrahendKind>,
+    pub subtrahend_factor: Option<f64>,
+    // `tax_unit_value` is not read from clients: the server resolves the
+    // U.T. on the issue date.
 }
 
 #[derive(Deserialize, Default)]
@@ -912,6 +934,9 @@ impl From<InvoiceRequest> for InvoiceInput {
                     subtrahend: withholding.subtrahend,
                     subtrahend_currency_code: withholding.subtrahend_currency_code,
                     subtrahend_currency_symbol: withholding.subtrahend_currency_symbol,
+                    subtrahend_kind: withholding.subtrahend_kind,
+                    subtrahend_factor: withholding.subtrahend_factor,
+                    tax_unit_value: None,
                 })
                 .collect(),
         }
