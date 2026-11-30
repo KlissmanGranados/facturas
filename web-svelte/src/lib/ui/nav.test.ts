@@ -18,8 +18,12 @@ describe('nav', () => {
 
 	it('groups catalogs and administration', () => {
 		const groups = moreGroups(true);
-		expect(groups.find((g) => g.id === 'catalogs')?.links).toHaveLength(3);
-		expect(groups.find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing, paths.taxUnits, paths.users, paths.backups, paths.bankSync]);
+		expect(groups.find((g) => g.id === 'catalogs')?.links).toHaveLength(4);
+		expect(groups.find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing, paths.users, paths.backups, paths.bankSync]);
+	});
+
+	it('keeps a non-admin Administration group to the single Compartir link, so it renders as a direct link', () => {
+		expect(moreGroups(false).find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing]);
 	});
 
 	it('maps routes to sections', () => {
