@@ -57,6 +57,7 @@
 	const agent = $derived(withholdingAgent(invoice.direction, settings, client));
 </script>
 
+<div class="sheet-frame">
 <article class="sheet">
 	{#if voided}
 		<div class="watermark" aria-hidden="true" data-testid="sheet-void"><span>{t('sheet.stamp_void')}</span></div>
@@ -215,8 +216,16 @@
 		</div>
 	{/if}
 </article>
+</div>
 
 <style>
+	/* The sheet adapts to the width it is given (editor preview column, modal, phone), not to the viewport. */
+	.sheet-frame {
+		container: sheet / inline-size;
+		width: 100%;
+		min-width: 0;
+	}
+
 	.sheet {
 		box-sizing: border-box;
 		width: 100%;
@@ -490,7 +499,7 @@
 		overflow-wrap: anywhere;
 	}
 
-	@media (max-width: 639px) {
+	@container sheet (max-width: 459px) {
 		.columns {
 			grid-template-columns: minmax(0, 1fr);
 		}
@@ -525,14 +534,14 @@
 		}
 	}
 
-	@media (max-width: 560px) {
+	@container sheet (max-width: 519px) {
 		.sheet {
 			padding: 20px;
 		}
 	}
 
-	/* Narrow phones: tighter cells let the four columns, "Importe" included, fit without sideways scrolling. */
-	@media (max-width: 420px) {
+	/* Narrow sheets: tighter cells let the four columns, "Importe" included, fit without sideways scrolling. */
+	@container sheet (max-width: 399px) {
 		.sheet {
 			padding: 14px;
 		}

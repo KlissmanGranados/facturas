@@ -52,3 +52,45 @@ test('at 360 the live total follows the first price and the save button flags un
 	await expect(live).toHaveText(/Total.*[1-9]/);
 	await expect(page.getByTestId('save-unsaved-dot')).toBeVisible();
 });
+
+for (const width of [1280, 1440, 1920]) {
+	test(`at ${width} the preview sheet fits its column without clipping`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 900 });
+		await mockApi(page);
+		await page.goto('/editor');
+		await page.locator('#editor-currency').selectOption('VES');
+		await page.getByLabel('En una moneda base y convertir al generar').check();
+		await page.locator('#editor-rate-currency').selectOption('USD');
+		await page.locator('#editor-rate').fill('1083.6445');
+		await page.locator('[data-line="0"]').fill('Servicio de consultoría mensual');
+		await page.getByTestId('editor-base-price').first().fill('1250');
+		const sheet = page.locator('#editor-preview .sheet');
+		await expect(sheet).toBeVisible();
+		await expect(sheet).toContainText('Servicio de consultoría mensual');
+		const overflow = await sheet.evaluate((el) => el.scrollWidth - el.clientWidth);
+		expect(overflow).toBeLessThanOrEqual(0);
+		const preview = await page.locator('#editor-preview').boundingBox();
+		expect(preview!.width).toBeGreaterThanOrEqual(440);
+	});
+
+	test(`at ${width} a base-currency item line keeps its amount and remove button on one row inside the card`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 900 });
+		await mockApi(page);
+		await page.goto('/editor');
+		await page.locator('#editor-currency').selectOption('VES');
+		await page.getByLabel('En una moneda base y convertir al generar').check();
+		await page.locator('#editor-rate-currency').selectOption('USD');
+		await page.locator('#editor-rate').fill('1083.6445');
+		const line = page.locator('.lines .line:not(.head)').first();
+		await line.locator('[data-line="0"]').fill('Servicio');
+		await line.getByTestId('editor-base-price').fill('1250');
+		const description = (await line.locator('[data-line="0"]').boundingBox())!;
+		const remove = (await line.getByRole('button', { name: 'Quitar línea' }).boundingBox())!;
+		expect(Math.abs(remove.y + remove.height / 2 - (description.y + description.height / 2))).toBeLessThan(12);
+		const card = (await line.locator('xpath=ancestor::section[1]').boundingBox())!;
+		const amount = (await line.getByTestId('editor-line-amount').boundingBox())!;
+		const approx = (await line.getByTestId('editor-line-approx').boundingBox())!;
+		expect(amount.x + amount.width).toBeLessThanOrEqual(card.x + card.width);
+		expect(approx.x + approx.width).toBeLessThanOrEqual(card.x + card.width);
+	});
+}

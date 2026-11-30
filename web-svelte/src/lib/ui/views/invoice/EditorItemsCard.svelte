@@ -170,6 +170,16 @@
 		display: none;
 	}
 
+	/* The amount cell holds the amount and, in base mode, its "≈" line: one grid column, stacked. */
+	.cell.total {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		min-width: 0;
+		text-align: right;
+		overflow-wrap: anywhere;
+	}
+
 	.head {
 		font-size: 11.5px;
 		font-weight: 700;

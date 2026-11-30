@@ -334,7 +334,8 @@
 	/* Two panes from 1210px; below that one pane at a time, chosen by the toggle. */
 	@media (min-width: 1210px) {
 		.panes {
-			grid-template-columns: minmax(560px, 1fr) minmax(360px, 420px);
+			/* The preview keeps room for a readable sheet (about 480-520 px); a fixed 420 px column clipped it. */
+			grid-template-columns: minmax(520px, 1fr) minmax(440px, 0.85fr);
 		}
 
 		.panes[data-collapsed='true'] {
@@ -351,6 +352,12 @@
 			top: calc(var(--nav-height) + 96px);
 			max-height: calc(100vh - var(--nav-height) - 112px);
 			overflow-y: auto;
+			scrollbar-gutter: stable;
+			/* A fade at the bottom edge shows the sheet continues below; it disappears at the end of the scroll. */
+			background:
+				linear-gradient(transparent, var(--canvas) 70%) center bottom / 100% 40px no-repeat local,
+				linear-gradient(transparent, rgb(0 0 0 / 35%)) center bottom / 100% 28px no-repeat scroll,
+				var(--canvas);
 		}
 
 		.header-toggle {
