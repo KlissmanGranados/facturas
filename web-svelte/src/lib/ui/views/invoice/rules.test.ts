@@ -12,6 +12,7 @@ import {
 	saveBlockedReason,
 	saveBlockedReasonShown,
 	subtrahendAlertVisible,
+	taxUnitFormula,
 	suggestionShown,
 	locationLine,
 	nextLine,
@@ -273,7 +274,7 @@ describe('withholdings in the editor', () => {
 
 	it('toggles a withholding keeping its base and flags inactive applied ones', () => {
 		const on = toggleWithholding([], withholding());
-		expect(on).toEqual([{ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'taxes', baseTaxKey: null, subtrahend: null, subtrahendCurrencyCode: null, subtrahendCurrencySymbol: null }]);
+		expect(on).toEqual([{ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'taxes', baseTaxKey: null, subtrahend: null, subtrahendCurrencyCode: null, subtrahendCurrencySymbol: null, subtrahendKind: 'none', subtrahendFactor: null, taxUnitValue: null }]);
 		expect(toggleWithholding(on, withholding())).toEqual([]);
 		const choices = withholdingChoices([withholding({ active: false })], on);
 		expect(choices.catalog).toEqual([]);
@@ -435,5 +436,24 @@ describe('saveBlockedReasonShown', () => {
 	it('always shows a save in flight, and nothing without a reason', () => {
 		expect(saveBlockedReasonShown('editor.save_blocked_saving', false, false)).toBe(true);
 		expect(saveBlockedReasonShown(null, true, true)).toBe(false);
+	});
+});
+
+describe('taxUnitFormula', () => {
+	const t = (key: string, params?: Record<string, string | number>) => `${key}|${params?.unit}|${params?.percent}|${params?.factor}|${params?.amount}`;
+	const base = { name: 'ISLR', rate: 3, base: 'subtotal' as const, subtrahendKind: 'tax_unit_factor' as const, subtrahendFactor: 83.3334, taxUnitValue: 43 };
+
+	it('spells out U.T. 43,00 × 3 % × 83,3334 = 107,50', () => {
+		expect(taxUnitFormula(base, t)).toBe('editor.subtrahend_tax_unit|43,00|3 %|83,3334|107,50');
+	});
+
+	it('is absent for the other kinds and while the U.T. is unknown', () => {
+		expect(taxUnitFormula({ ...base, subtrahendKind: 'fixed', subtrahend: 5, subtrahendCurrencyCode: 'USD' }, t)).toBeNull();
+		expect(taxUnitFormula({ ...base, taxUnitValue: null }, t)).toBeNull();
+	});
+
+	it('labels the row with the computed subtrahend in bolivares', () => {
+		const tt = (key: string, params?: Record<string, string | number>) => `${key}|${params?.subtrahend}`;
+		expect(withholdingLabel(base, tt, { currencyCode: 'VES', currencySymbol: 'Bs', rateCurrencyCode: 'USD', exchangeRate: 40 })).toBe('totals.withholding_subtrahend|Bs 107,50');
 	});
 });

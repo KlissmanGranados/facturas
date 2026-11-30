@@ -22,7 +22,7 @@
 		type Invoice
 	} from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { sheetParties, withholdingAgent, withholdingLabel } from './rules';
+	import { sheetParties, taxUnitFormula, withholdingAgent, withholdingLabel } from './rules';
 
 	interface Props {
 		invoice: Invoice;
@@ -173,6 +173,10 @@
 					<span class="paper-muted">{withholdingLabel(item, t, invoice, invoice.taxes)}</span>
 					<span class="num">{deduction(withholdingAmount(item, base, taxesBase, invoice, taxLines), cash)}</span>
 				</div>
+				{@const formula = taxUnitFormula(item, t)}
+				{#if formula}
+					<div class="total-row"><span class="paper-muted">{formula}</span></div>
+				{/if}
 			{/each}
 			<div class="total-row grand">
 				<strong>{t('totals.net_due', { code: invoice.currencyCode })}</strong>

@@ -260,7 +260,7 @@ describe('HttpApi', () => {
 
 	describe('withholdings', () => {
 		const wire = { id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, subtrahend_currency_code: 'USD', subtrahend_currency_symbol: '$', is_default: true, active: true };
-		const item: Withholding = { id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', baseTaxId: null, subtrahend: 400, subtrahendCurrencyCode: 'USD', subtrahendCurrencySymbol: '$', isDefault: true, active: true };
+		const item: Withholding = { id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', baseTaxId: null, subtrahend: 400, subtrahendCurrencyCode: 'USD', subtrahendCurrencySymbol: '$', subtrahendKind: 'fixed', subtrahendFactor: null, isDefault: true, active: true };
 
 		it('lists, creates, updates and deletes catalog withholdings', async () => {
 			const list = fakeServer(200, [wire]);
@@ -330,7 +330,7 @@ describe('HttpApi', () => {
 				withholdings: [{ id: null, withholdingId: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, subtrahendCurrencyCode: 'USD', subtrahendCurrencySymbol: '$' }]
 			});
 			expect(calls[0].body).toMatchObject({ withholdings: [{ withholding_id: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', subtrahend: 400, subtrahend_currency_code: 'USD', subtrahend_currency_symbol: '$' }] });
-			expect(saved.withholdings).toEqual([{ id: 9, withholdingId: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', baseTaxKey: null, subtrahend: 400, subtrahendCurrencyCode: 'USD', subtrahendCurrencySymbol: '$' }]);
+			expect(saved.withholdings).toEqual([{ id: 9, withholdingId: 4, name: 'Ret. IVA', rate: 75, base: 'taxes', baseTaxKey: null, subtrahend: 400, subtrahendCurrencyCode: 'USD', subtrahendCurrencySymbol: '$', subtrahendKind: 'fixed', subtrahendFactor: null, taxUnitValue: null }]);
 		});
 	});
 	describe('session', () => {

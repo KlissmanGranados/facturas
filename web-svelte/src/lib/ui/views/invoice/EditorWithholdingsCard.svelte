@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { money, percent, subtotal, taxAmountsByKey, taxesTotal, toInvoiceWithholding, hasSubtrahend, subtrahendConvertible, withholdingAmount, type Withholding } from '#lib/domain';
+	import { money, percent, subtotal, taxAmountsByKey, taxesTotal, toInvoiceWithholding, hasSubtrahend, subtrahendConvertible, withholdingAmount, displayDate, parseDate, type Withholding } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import type { EditorState } from '#lib/ui/editor.svelte';
 	import { paths } from '#lib/ui/paths';
-	import { baseTaxName, editorDocument, subtrahendAlertVisible, toggleWithholding, withholdingBlockedReason, withholdingChoices } from './rules';
+	import { baseTaxName, editorDocument, subtrahendAlertVisible, taxUnitFormula, toggleWithholding, withholdingBlockedReason, withholdingChoices } from './rules';
+	import { applyTaxUnit, needsTaxUnit, TaxUnitResolver } from './tax-unit-preview';
 
 	/** The editor to bind to; the invoice editor when omitted (the recurring template form passes its own). */
 	let { editor: given }: { editor?: EditorState } = $props();
@@ -19,6 +20,33 @@
 	const choices = $derived(withholdingChoices(store.withholdings, editor.invoice.withholdings));
 	const alertsShown = $derived(subtrahendAlertVisible(editor.items, editor.invoice.currencyCode, editor.initialCurrencyCode));
 	const empty = $derived(choices.catalog.length === 0 && editor.invoice.withholdings.length === 0);
+
+	// The U.T. of the issue date, for the preview of a subtrahend from the U.T.: cached per date. The
+	// recurring template form (a given editor) has no issue date: the server resolves it on each run.
+	const resolver = new TaxUnitResolver((date) => store.taxUnitService.taxUnitOn(date));
+	/** The issue date with no U.T. (422 `tax_unit.unavailable`); empty when there is none missing. */
+	let missingOn = $state('');
+
+	$effect(() => {
+		const date = editor.invoice.date;
+		const list = editor.invoice.withholdings;
+		// A loaded document keeps the U.T. the server stored while its date is unchanged.
+		const keep = editor.isEditing && date === editor.initialDate;
+		if (given || !needsTaxUnit(list, keep) || parseDate(date) === null) {
+			missingOn = '';
+			return;
+		}
+		let stale = false;
+		void resolver.resolve(date).then((result) => {
+			if (stale || result.status === 'failed') return;
+			missingOn = result.status === 'unavailable' ? date : '';
+			const next = applyTaxUnit(editor.invoice.withholdings, result.status === 'ok' ? result.value : null, keep, editor.storedTaxUnits);
+			if (next !== editor.invoice.withholdings) editor.invoice.withholdings = next;
+		});
+		return () => {
+			stale = true;
+		};
+	});
 
 	/** Why the last tick was refused (a withholding on a tax the document lacks); empty when none. */
 	let refused = $state('');
@@ -67,6 +95,10 @@
 					<input type="checkbox" checked={choice.on} onchange={(event) => toggle(choice.withholding, event)} />
 					{title(choice.withholding.name, choice.rate, shown)}  ·  {amount}
 				</label>
+				{@const formula = taxUnitFormula(shown, t)}
+				{#if formula && choice.on}
+					<p class="formula muted">{formula}</p>
+				{/if}
 				{#if alertsShown && applied && hasSubtrahend(applied) && !subtrahendConvertible(applied, editor.invoice)}
 					<p class="alert" role="alert">{t('editor.subtrahend_currency_unavailable', { name: choice.withholding.name, currency: applied.subtrahendCurrencyCode ?? '' })}</p>
 				{/if}
@@ -76,11 +108,18 @@
 					<input type="checkbox" checked onchange={() => remove(choice.index)} />
 					{title(choice.withholding.name, choice.withholding.rate, choice.withholding)}  ·  {money(withholdingAmount(choice.withholding, base, taxesBase, editor.invoice, lines), symbol)}
 				</label>
+				{@const formula = taxUnitFormula(choice.withholding, t)}
+				{#if formula}
+					<p class="formula muted">{formula}</p>
+				{/if}
 				{#if alertsShown && hasSubtrahend(choice.withholding) && !subtrahendConvertible(choice.withholding, editor.invoice)}
 					<p class="alert" role="alert">{t('editor.subtrahend_currency_unavailable', { name: choice.withholding.name, currency: choice.withholding.subtrahendCurrencyCode ?? '' })}</p>
 				{/if}
 			{/each}
 		</div>
+		{#if missingOn}
+			<p class="alert" role="alert">{t('editor.tax_unit_unavailable', { date: displayDate(missingOn), name: editor.invoice.withholdings.filter((item) => item.subtrahendKind === 'tax_unit_factor').map((item) => item.name).join(', ') })}</p>
+		{/if}
 		{#if refused}
 			<p class="alert" role="alert">{refused}</p>
 		{/if}
@@ -108,6 +147,11 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-sm) var(--space-lg);
+	}
+
+	.formula {
+		flex-basis: 100%;
+		font-size: 12.5px;
 	}
 
 	.checkbox {

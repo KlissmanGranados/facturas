@@ -18,6 +18,10 @@ export class EditorState {
 	private snapshot = $state('');
 	/** The currency the editor opened with, to tell whether the user changed it. */
 	readonly initialCurrencyCode: string;
+	/** The issue date the editor opened with: a loaded document keeps its stored U.T. while it is unchanged. */
+	readonly initialDate: string;
+	/** The U.T. the server stored for each saved withholding line, by line id. */
+	readonly storedTaxUnits: ReadonlyMap<number, number | null>;
 
 	constructor(invoice: Invoice, attachments: Attachment[] = [], suggestedNumber?: string) {
 		const items = invoice.id === null || invoice.items.length === 0 ? [newInvoiceItem()] : structuredClone($state.snapshot(invoice.items));
@@ -26,6 +30,8 @@ export class EditorState {
 		this.attachments = attachments;
 		this.suggestedNumber = suggestedNumber ?? invoice.invoiceNumber;
 		this.initialCurrencyCode = this.invoice.currencyCode;
+		this.initialDate = this.invoice.date;
+		this.storedTaxUnits = new Map(this.invoice.withholdings.filter((item) => item.id != null).map((item) => [item.id as number, item.taxUnitValue ?? null]));
 		this.snapshot = snapshotOf(this.invoice, this.items);
 	}
 

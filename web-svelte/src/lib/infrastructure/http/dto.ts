@@ -41,6 +41,7 @@ import {
 	type Tax,
 	type Withholding,
 	parseWithholdingBase,
+	inferSubtrahendKind,
 	type User,
 	type UserSummary
 } from '#lib/domain';
@@ -199,6 +200,8 @@ export interface WithholdingDto {
 	subtrahend?: number | null;
 	subtrahend_currency_code?: string | null;
 	subtrahend_currency_symbol?: string | null;
+	subtrahend_kind?: string;
+	subtrahend_factor?: number | null;
 	is_default?: boolean;
 	active?: boolean;
 }
@@ -220,7 +223,7 @@ export interface InvoiceDto {
 	rate_currency_symbol?: string;
 	items?: { id?: number | null; description: string; quantity: number; unit_price: number }[];
 	taxes?: { id?: number | null; tax_id?: number | null; key?: string; name: string; rate: number }[];
-	withholdings?: { id?: number | null; withholding_id?: number | null; name: string; rate: number; base?: string; base_tax_key?: string | null; subtrahend?: number | null; subtrahend_currency_code?: string | null; subtrahend_currency_symbol?: string | null; subtrahend_converted?: number | null; amount?: number }[];
+	withholdings?: { id?: number | null; withholding_id?: number | null; name: string; rate: number; base?: string; base_tax_key?: string | null; subtrahend?: number | null; subtrahend_currency_code?: string | null; subtrahend_currency_symbol?: string | null; subtrahend_converted?: number | null; subtrahend_kind?: string; subtrahend_factor?: number | null; tax_unit_value?: number | null; amount?: number }[];
 	status?: string;
 	emailed_at?: string | null;
 	emailed_to?: string | null;
@@ -443,21 +446,29 @@ export const toWithholding = (dto: WithholdingDto): Withholding => ({
 	subtrahend: dto.subtrahend ?? null,
 	subtrahendCurrencyCode: dto.subtrahend_currency_code ?? null,
 	subtrahendCurrencySymbol: dto.subtrahend_currency_symbol ?? null,
+	subtrahendKind: inferSubtrahendKind(dto.subtrahend_kind, dto.subtrahend),
+	subtrahendFactor: dto.subtrahend_factor ?? null,
 	isDefault: dto.is_default ?? false,
 	active: dto.active ?? false
 });
 
-export const fromWithholding = (withholding: Withholding) => ({
-	name: withholding.name,
-	rate: withholding.rate,
-	base: withholding.base,
-	base_tax_id: withholding.base === 'tax' ? (withholding.baseTaxId ?? null) : null,
-	subtrahend: withholding.subtrahend ?? null,
-	subtrahend_currency_code: withholding.subtrahendCurrencyCode ?? null,
-	subtrahend_currency_symbol: withholding.subtrahendCurrencySymbol ?? null,
-	is_default: withholding.isDefault,
-	active: withholding.active
-});
+export const fromWithholding = (withholding: Withholding) => {
+	const kind = inferSubtrahendKind(withholding.subtrahendKind, withholding.subtrahend);
+	const fixed = kind === 'fixed';
+	return {
+		name: withholding.name,
+		rate: withholding.rate,
+		base: withholding.base,
+		base_tax_id: withholding.base === 'tax' ? (withholding.baseTaxId ?? null) : null,
+		subtrahend: fixed ? (withholding.subtrahend ?? null) : null,
+		subtrahend_currency_code: fixed ? (withholding.subtrahendCurrencyCode ?? null) : null,
+		subtrahend_currency_symbol: fixed ? (withholding.subtrahendCurrencySymbol ?? null) : null,
+		subtrahend_kind: kind,
+		subtrahend_factor: kind === 'tax_unit_factor' ? (withholding.subtrahendFactor ?? null) : null,
+		is_default: withholding.isDefault,
+		active: withholding.active
+	};
+};
 
 type ItemDto = NonNullable<InvoiceDto['items']>[number];
 type TaxLineDto = NonNullable<InvoiceDto['taxes']>[number];
@@ -491,7 +502,10 @@ export const toInvoiceWithholdings = (list: WithholdingLineDto[] | undefined): I
 		baseTaxKey: item.base_tax_key ?? null,
 		subtrahend: item.subtrahend ?? null,
 		subtrahendCurrencyCode: item.subtrahend_currency_code ?? null,
-		subtrahendCurrencySymbol: item.subtrahend_currency_symbol ?? null
+		subtrahendCurrencySymbol: item.subtrahend_currency_symbol ?? null,
+		subtrahendKind: inferSubtrahendKind(item.subtrahend_kind, item.subtrahend),
+		subtrahendFactor: item.subtrahend_factor ?? null,
+		taxUnitValue: item.tax_unit_value ?? null
 	}));
 
 export const fromInvoiceItems = (items: InvoiceItem[]) =>
@@ -509,7 +523,9 @@ export const fromInvoiceWithholdings = (list: InvoiceWithholding[]) =>
 		base_tax_key: item.base === 'tax' ? (item.baseTaxKey ?? null) : null,
 		subtrahend: item.subtrahend ?? null,
 		subtrahend_currency_code: item.subtrahendCurrencyCode ?? null,
-		subtrahend_currency_symbol: item.subtrahendCurrencySymbol ?? null
+		subtrahend_currency_symbol: item.subtrahendCurrencySymbol ?? null,
+		subtrahend_kind: inferSubtrahendKind(item.subtrahendKind, item.subtrahend),
+		subtrahend_factor: item.subtrahendKind === 'tax_unit_factor' ? (item.subtrahendFactor ?? null) : null
 	}));
 
 export const toInvoice = (dto: InvoiceDto): Invoice => ({

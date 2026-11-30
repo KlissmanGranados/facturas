@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { DEFAULT_SUBTRAHEND_CURRENCY, PRESET_CURRENCIES, percent } from '#lib/domain';
+	import { DEFAULT_SUBTRAHEND_CURRENCY, DEFAULT_TAX_UNIT_FACTOR, PRESET_CURRENCIES, inferSubtrahendKind, percent, validateSubtrahendFactor, type SubtrahendKind } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { currencyName } from '../labels';
@@ -17,6 +17,9 @@
 	const editing = form.withholding.id !== null;
 	/** The rate as typed; it is kept between 0 and 100 % when it is committed. */
 	let rate = $state<number | null>(form.withholding.rate);
+	let kind = $state<SubtrahendKind>(inferSubtrahendKind(form.withholding.subtrahendKind, form.withholding.subtrahend));
+	/** The U.T. factor as typed. */
+	let factor = $state<number | null>(form.withholding.subtrahendFactor ?? DEFAULT_TAX_UNIT_FACTOR);
 	/** The subtrahend as typed; empty or 0 means none. */
 	let subtrahend = $state<number | null>(form.withholding.subtrahend ?? null);
 	/** Currency of the subtrahend; VES / Bs until the user picks another. */
@@ -48,7 +51,16 @@
 			form.error = t('withholdings.base_tax_required');
 			return;
 		}
-		const has = subtrahend !== null && Number.isFinite(subtrahend) && subtrahend > 0;
+		if (kind === 'tax_unit_factor') {
+			const problem = validateSubtrahendFactor(factor);
+			if (problem) {
+				form.error = t(problem);
+				return;
+			}
+		}
+		const has = kind === 'fixed' && subtrahend !== null && Number.isFinite(subtrahend) && subtrahend > 0;
+		form.withholding.subtrahendKind = kind === 'fixed' && !has ? 'none' : kind;
+		form.withholding.subtrahendFactor = kind === 'tax_unit_factor' ? factor : null;
 		form.withholding.subtrahend = has ? subtrahend : null;
 		form.withholding.subtrahendCurrencyCode = has ? currencyCode.trim().toUpperCase() : null;
 		form.withholding.subtrahendCurrencySymbol = has ? currencySymbol.trim() : null;
@@ -104,6 +116,22 @@
 				{/if}
 			</div>
 		{/if}
+		<div class="field">
+			<label class="field-label" for="withholding-form-kind">{t('withholdings.field_subtrahend_kind')}</label>
+			<select id="withholding-form-kind" class="select" bind:value={kind}>
+				<option value="none">{t('withholdings.kind_none')}</option>
+				<option value="fixed">{t('withholdings.kind_fixed')}</option>
+				<option value="tax_unit_factor">{t('withholdings.kind_tax_unit')}</option>
+			</select>
+		</div>
+		{#if kind === 'tax_unit_factor'}
+			<div class="field rate">
+				<label class="field-label" for="withholding-form-factor">{t('withholdings.field_factor')}<span class="required" aria-hidden="true">*</span></label>
+				<input id="withholding-form-factor" class="input" type="number" min="0" step="any" bind:value={factor} />
+				<p class="muted hint">{t('withholdings.factor_hint')}</p>
+			</div>
+		{/if}
+		{#if kind === 'fixed'}
 		<div class="field rate">
 			<label class="field-label" for="withholding-form-subtrahend">{t('withholdings.field_subtrahend')}</label>
 			<input id="withholding-form-subtrahend" class="input" type="number" min="0" step="0.01" bind:value={subtrahend} />
@@ -124,6 +152,7 @@
 			</div>
 			<p class="muted hint">{t('withholdings.subtrahend_hint')}</p>
 		</div>
+		{/if}
 		<label class="checkbox"><input type="checkbox" bind:checked={form.withholding.active} /> {t('withholdings.active_check')}</label>
 		<label class="checkbox" class:disabled={!form.withholding.active}>
 			<input type="checkbox" bind:checked={form.withholding.isDefault} disabled={!form.withholding.active} />

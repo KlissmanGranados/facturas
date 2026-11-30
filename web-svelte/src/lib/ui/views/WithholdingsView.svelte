@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { money, percent, type Withholding } from '#lib/domain';
+	import { money, percent, rate as formatRate, type Withholding } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
@@ -62,7 +62,7 @@
 {#snippet rate(withholding: Withholding)}{percent(withholding.rate)}{/snippet}
 {#snippet base(withholding: Withholding)}<span class="muted">{baseLabel(withholding)}</span>{/snippet}
 {#snippet subtrahend(withholding: Withholding)}
-	<span class="muted">{(withholding.subtrahend ?? 0) > 0 ? money(withholding.subtrahend ?? 0, withholding.subtrahendCurrencySymbol ?? withholding.subtrahendCurrencyCode ?? '') : icons.emptyCell}</span>
+	<span class="muted">{withholding.subtrahendKind === 'tax_unit_factor' ? t('withholdings.subtrahend_tax_unit_list', { factor: formatRate(withholding.subtrahendFactor ?? 0) }) : (withholding.subtrahend ?? 0) > 0 ? money(withholding.subtrahend ?? 0, withholding.subtrahendCurrencySymbol ?? withholding.subtrahendCurrencyCode ?? '') : icons.emptyCell}</span>
 {/snippet}
 {#snippet isDefault(withholding: Withholding)}{withholding.isDefault ? t('yes.') : icons.emptyCell}{/snippet}
 {#snippet status(withholding: Withholding)}

@@ -1,6 +1,9 @@
 import {
 	billableItems,
+	amount,
+	effectiveSubtrahend,
 	hasSubtrahend,
+	rate as formatRate,
 	money,
 	subtrahendConverted,
 	type RateContext,
@@ -339,7 +342,7 @@ export function baseTaxName(withholding: Pick<InvoiceWithholding, 'baseTaxKey'>,
  * currency: `Ret. ISLR (3 % − sustraendo Bs 400,00 ≈ $10,00)`.
  */
 export function withholdingLabel(
-	withholding: Pick<InvoiceWithholding, 'name' | 'rate' | 'base' | 'baseTaxKey' | 'subtrahend' | 'subtrahendCurrencyCode' | 'subtrahendCurrencySymbol'>,
+	withholding: Pick<InvoiceWithholding, 'name' | 'rate' | 'base' | 'baseTaxKey' | 'subtrahend' | 'subtrahendCurrencyCode' | 'subtrahendCurrencySymbol' | 'subtrahendKind' | 'subtrahendFactor' | 'taxUnitValue'>,
 	t: (key: string, params?: Params) => string,
 	invoice?: RateContext & { currencySymbol: string },
 	taxLines: Pick<InvoiceTax, 'key' | 'name'>[] = []
@@ -351,12 +354,29 @@ export function withholdingLabel(
 	const key = (stem: string) => (kind ? `${stem}_${kind}` : stem);
 	const params = onTax ? { ...common, tax: baseTaxName(withholding, taxLines) } : common;
 	if (!invoice || !hasSubtrahend(withholding)) return t(key('totals.withholding'), params);
-	let subtrahend = money(withholding.subtrahend as number, withholding.subtrahendCurrencySymbol ?? withholding.subtrahendCurrencyCode ?? '');
-	if (!sameCurrency(withholding.subtrahendCurrencyCode ?? '', invoice.currencyCode)) {
+	const effective = effectiveSubtrahend(withholding);
+	let subtrahend = money(effective.subtrahend as number, effective.symbol ?? effective.code ?? '');
+	if (!sameCurrency(effective.code ?? '', invoice.currencyCode)) {
 		const converted = subtrahendConverted(withholding, invoice);
 		if (converted !== null) subtrahend += ` ≈ ${money(converted, invoice.currencySymbol)}`;
 	}
 	return t(key('totals.withholding_subtrahend'), { ...params, subtrahend });
+}
+
+/**
+ * `Sustraendo: U.T. 43,00 × 3 % × 83,3334 = 107,50` for a subtrahend from the U.T.; null for any other
+ * kind or while the U.T. is not known.
+ */
+export function taxUnitFormula(withholding: Parameters<typeof withholdingLabel>[0], t: (key: string, params?: Params) => string): string | null {
+	if (withholding.subtrahendKind !== 'tax_unit_factor') return null;
+	const { subtrahend } = effectiveSubtrahend(withholding);
+	if (subtrahend === null || withholding.taxUnitValue == null || withholding.subtrahendFactor == null) return null;
+	return t('editor.subtrahend_tax_unit', {
+		unit: amount(withholding.taxUnitValue),
+		percent: percent(withholding.rate),
+		factor: formatRate(withholding.subtrahendFactor),
+		amount: amount(subtrahend)
+	});
 }
 
 /**

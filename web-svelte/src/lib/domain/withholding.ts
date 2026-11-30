@@ -12,6 +12,28 @@ export function parseWithholdingBase(value: string): WithholdingBase {
 	return WITHHOLDING_BASES.find((base) => base === lower) ?? DEFAULT_WITHHOLDING_BASE;
 }
 
+/** How a withholding's subtrahend is computed; the wire values are the backend contract. */
+export const SUBTRAHEND_KINDS = ['none', 'fixed', 'tax_unit_factor'] as const;
+export type SubtrahendKind = (typeof SUBTRAHEND_KINDS)[number];
+
+/** Factor of the ISLR subtrahend: `U.T. × rate % × 83,3334`. */
+export const DEFAULT_TAX_UNIT_FACTOR = 83.3334;
+
+/** The subtrahend of a line that predates the kind: an amount is fixed, otherwise none. */
+export function inferSubtrahendKind(kind: string | null | undefined, subtrahend: number | null | undefined): SubtrahendKind {
+	return SUBTRAHEND_KINDS.find((item) => item === kind) ?? ((subtrahend ?? 0) > 0 ? 'fixed' : 'none');
+}
+
+/** i18n key of why the factor is invalid (it must be finite and greater than 0), or null. */
+export function validateSubtrahendFactor(factor: number | null | undefined): string | null {
+	return factor != null && Number.isFinite(factor) && factor > 0 ? null : 'withholdings.err_factor';
+}
+
+/** `round_money(U.T. × rate / 100 × factor)`, in bolivares: the same formula as the server. */
+export function taxUnitSubtrahend(taxUnitValue: number, rate: number, factor: number): number {
+	return roundMoney((taxUnitValue * rate * factor) / 100);
+}
+
 export interface Withholding {
 	id: number | null;
 	name: string;
@@ -23,6 +45,10 @@ export interface Withholding {
 	subtrahend?: number | null;
 	subtrahendCurrencyCode?: string | null;
 	subtrahendCurrencySymbol?: string | null;
+	/** Missing reads as `fixed` with an amount, else `none`. */
+	subtrahendKind?: SubtrahendKind;
+	/** Factor of `tax_unit_factor`; null for the other kinds. */
+	subtrahendFactor?: number | null;
 	isDefault: boolean;
 	active: boolean;
 }
@@ -31,7 +57,7 @@ export interface Withholding {
 export const DEFAULT_SUBTRAHEND_CURRENCY = ['VES', 'Bs'] as const;
 
 export function newWithholding(): Withholding {
-	return { id: null, name: '', rate: 0, base: DEFAULT_WITHHOLDING_BASE, baseTaxId: null, subtrahend: null, subtrahendCurrencyCode: DEFAULT_SUBTRAHEND_CURRENCY[0], subtrahendCurrencySymbol: DEFAULT_SUBTRAHEND_CURRENCY[1], isDefault: false, active: true };
+	return { id: null, name: '', rate: 0, base: DEFAULT_WITHHOLDING_BASE, baseTaxId: null, subtrahend: null, subtrahendCurrencyCode: DEFAULT_SUBTRAHEND_CURRENCY[0], subtrahendCurrencySymbol: DEFAULT_SUBTRAHEND_CURRENCY[1], subtrahendKind: 'none', subtrahendFactor: null, isDefault: false, active: true };
 }
 
 /** A copy of a catalog withholding stored on an invoice. */
@@ -47,6 +73,11 @@ export interface InvoiceWithholding {
 	subtrahend?: number | null;
 	subtrahendCurrencyCode?: string | null;
 	subtrahendCurrencySymbol?: string | null;
+	subtrahendKind?: SubtrahendKind;
+	/** Factor of `tax_unit_factor`; null for the other kinds. */
+	subtrahendFactor?: number | null;
+	/** The U.T. (Bs) in force on the issue date, snapshotted by the server or fetched by the editor; null while unknown. */
+	taxUnitValue?: number | null;
 }
 
 /**
@@ -64,6 +95,7 @@ export function withholdingApplicable(withholding: Pick<Withholding, 'base' | 'b
 }
 
 export function toInvoiceWithholding(withholding: Withholding, taxes: InvoiceTax[] = []): InvoiceWithholding {
+	const kind = inferSubtrahendKind(withholding.subtrahendKind, withholding.subtrahend);
 	return {
 		id: null,
 		withholdingId: withholding.id,
@@ -71,9 +103,12 @@ export function toInvoiceWithholding(withholding: Withholding, taxes: InvoiceTax
 		rate: withholding.rate,
 		base: withholding.base,
 		baseTaxKey: baseTaxKeyFor(withholding, taxes),
-		subtrahend: withholding.subtrahend ?? null,
-		subtrahendCurrencyCode: withholding.subtrahendCurrencyCode ?? null,
-		subtrahendCurrencySymbol: withholding.subtrahendCurrencySymbol ?? null
+		subtrahend: kind === 'fixed' ? (withholding.subtrahend ?? null) : null,
+		subtrahendCurrencyCode: kind === 'fixed' ? (withholding.subtrahendCurrencyCode ?? null) : null,
+		subtrahendCurrencySymbol: kind === 'fixed' ? (withholding.subtrahendCurrencySymbol ?? null) : null,
+		subtrahendKind: kind,
+		subtrahendFactor: kind === 'tax_unit_factor' ? (withholding.subtrahendFactor ?? DEFAULT_TAX_UNIT_FACTOR) : null,
+		taxUnitValue: null
 	};
 }
 
@@ -85,25 +120,43 @@ export interface RateContext {
 	exchangeRate: number;
 }
 
-type SubtrahendFields = Pick<InvoiceWithholding, 'subtrahend' | 'subtrahendCurrencyCode'>;
+type SubtrahendFields = Pick<InvoiceWithholding, 'rate' | 'subtrahend' | 'subtrahendCurrencyCode' | 'subtrahendCurrencySymbol' | 'subtrahendKind' | 'subtrahendFactor' | 'taxUnitValue'>;
+
+/** Currency of a subtrahend from the U.T.: always bolivares. */
+export const TAX_UNIT_SUBTRAHEND_CURRENCY = DEFAULT_SUBTRAHEND_CURRENCY;
+
+/**
+ * The subtrahend a line effectively has: one from the U.T. is computed from its `taxUnitValue` (none
+ * while that is unknown), any other kind uses its own amount and currency.
+ */
+export function effectiveSubtrahend(withholding: SubtrahendFields): { subtrahend: number | null; code: string | null; symbol: string | null } {
+	if (withholding.subtrahendKind === 'tax_unit_factor') {
+		const { taxUnitValue: value, subtrahendFactor: factor } = withholding;
+		if (value == null || factor == null || !Number.isFinite(value) || !Number.isFinite(factor)) return { subtrahend: null, code: null, symbol: null };
+		return { subtrahend: taxUnitSubtrahend(value, withholding.rate, factor), code: TAX_UNIT_SUBTRAHEND_CURRENCY[0], symbol: TAX_UNIT_SUBTRAHEND_CURRENCY[1] };
+	}
+	if (withholding.subtrahendKind === 'none') return { subtrahend: null, code: null, symbol: null };
+	return { subtrahend: withholding.subtrahend ?? null, code: withholding.subtrahendCurrencyCode ?? null, symbol: withholding.subtrahendCurrencySymbol ?? null };
+}
 
 const sameCode = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
 
-export function hasSubtrahend(withholding: Pick<InvoiceWithholding, 'subtrahend'>): boolean {
-	return (withholding.subtrahend ?? 0) > 0;
+export function hasSubtrahend(withholding: SubtrahendFields): boolean {
+	return (effectiveSubtrahend(withholding).subtrahend ?? 0) > 0;
 }
 
 /** The subtrahend is in the invoice currency or in its rate currency, so it converts. */
 export function subtrahendConvertible(withholding: SubtrahendFields, context: RateContext): boolean {
-	const code = withholding.subtrahendCurrencyCode ?? '';
+	const code = effectiveSubtrahend(withholding).code ?? '';
 	return code.trim() !== '' && (sameCode(code, context.currencyCode) || sameCode(code, context.rateCurrencyCode));
 }
 
 /** The subtrahend in the invoice currency, unrounded; null when there is none or it cannot be converted. */
 export function subtrahendConvertedRaw(withholding: SubtrahendFields, context: RateContext): number | null {
 	if (!hasSubtrahend(withholding) || !subtrahendConvertible(withholding, context)) return null;
-	const value = withholding.subtrahend as number;
-	const code = withholding.subtrahendCurrencyCode as string;
+	const { subtrahend, code: currency } = effectiveSubtrahend(withholding);
+	const value = subtrahend as number;
+	const code = currency as string;
 	return sameCode(code, context.currencyCode) ? value : value * context.exchangeRate;
 }
 
