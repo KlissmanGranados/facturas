@@ -127,6 +127,23 @@ Rules (ported from `desktop/src/services/client_service.rs`): trim every field; 
 
 Rules: trimmed name required (422); rate finite and within 0..=100 (422); an inactive tax is stored with `is_default = false`; name unique inside the account, case-insensitive (409).
 
+### Withholdings
+
+`Withholding`: `{ "id": 1, "name": "Ret. IVA", "rate": 75.0, "base": "tax", "base_tax_id": 1, "subtrahend": null, "subtrahend_currency_code": null, "subtrahend_currency_symbol": null, "is_default": false, "active": true }`. Request body without `id`; `GET/POST /withholdings`, `PUT/DELETE /withholdings/{id}` like taxes.
+
+`base` is `subtotal`, `taxes` (the total of the invoice taxes) or `tax` (one specific tax, for example 75 % or 100 % of the VAT). A `tax` base needs `base_tax_id`, a tax of the same account: missing or not positive is `422 withholding.base_tax_required`, a tax of another account or a missing one is `404 tax.not_found`. For the other bases `base_tax_id` is ignored and stored as `null`. Deleting the catalog tax sets `base_tax_id` to `null` (`ON DELETE SET NULL`); that withholding then reports `withholding.base_tax_required` the next time it is saved and must not be applied until edited.
+
+Invoices and recurring templates never use the catalog ids for the calculation. Each invoice tax line has a document-local `key`, and an invoice withholding line of base `tax` points to it with `base_tax_key`:
+
+```json
+"taxes": [ { "id": 1, "tax_id": 1, "key": "t1", "name": "IVA", "rate": 16.0, "amount": 160.0 } ],
+"withholdings": [ { "id": 1, "withholding_id": 1, "name": "Ret. IVA", "rate": 75.0, "base": "tax", "base_tax_key": "t1",
+                    "subtrahend": null, "subtrahend_currency_code": null, "subtrahend_currency_symbol": null,
+                    "subtrahend_converted": null, "amount": 120.0 } ]
+```
+
+Request bodies (invoices and recurring templates): `taxes: [{ tax_id | null, key?, name, rate }]` and `withholdings: [{ withholding_id | null, name, rate, base, base_tax_key?, subtrahend?, ... }]`. `key` is optional: a missing or blank key becomes the first free `t<position>` (`t1`, `t2`... by position), and a sent key is trimmed. Keys must be unique within the document and at most 64 characters (`422 invoice.tax_key_invalid`). `base_tax_key` is required when `base` is `tax` and must match a `key` of the same document (`422 invoice.withholding_base_tax_invalid`, param `name`); for other bases it is dropped (`null`). Amount of a `tax` base: `max(round(tax_line_amount * rate / 100) - subtrahend_converted, 0)`, rounded to cents. Old recurring templates without `key` / `base_tax_key` still load. The PDF labels such a row "Ret. IVA (75 % de IVA)" ("of IVA" in English).
+
 ### Invoices
 
 `Invoice`:
@@ -139,7 +156,7 @@ Rules: trimmed name required (422); rate finite and within 0..=100 (422); an ina
   "currency_code": "VES", "currency_symbol": "Bs", "exchange_rate": 40.0,
   "rate_currency_code": "USD", "rate_currency_symbol": "$",
   "items": [ { "id": 1, "description": "Service", "quantity": 2.0, "unit_price": 2000.0, "subtotal": 4000.0 } ],
-  "taxes": [ { "id": 1, "tax_id": 1, "name": "IVA", "rate": 16.0, "amount": 640.0 } ],
+  "taxes": [ { "id": 1, "tax_id": 1, "key": "t1", "name": "IVA", "rate": 16.0, "amount": 640.0 } ],
   "subtotal": 4000.0, "taxes_total": 640.0, "total": 4640.0, "total_in_rate_currency": 116.0,
   "attachment_count": 0, "status": "PENDIENTE"
 }
@@ -151,7 +168,7 @@ Rules: trimmed name required (422); rate finite and within 0..=100 (422); an ina
 
 `exchange_rate` is the number of invoice-currency units worth 1 unit of the rate currency: `1 USD = 40.00 VES` above. `total_in_rate_currency = total / exchange_rate`. Databases created before migration `0002_invert_exchange_rate` stored the inverse; that migration inverts every stored rate so converted totals do not change.
 
-Request body (`InvoiceInput`): `direction` (optional), `invoice_number`, `date`, `client_id`, `notes`, `currency_code`, `currency_symbol`, `exchange_rate`, `rate_currency_code`, `rate_currency_symbol`, `items: [{ description, quantity, unit_price }]`, `taxes: [{ tax_id | null, name, rate }]`.
+Request body (`InvoiceInput`): `direction` (optional), `invoice_number`, `date`, `client_id`, `notes`, `currency_code`, `currency_symbol`, `exchange_rate`, `rate_currency_code`, `rate_currency_symbol`, `items: [{ description, quantity, unit_price }]`, `taxes: [{ tax_id | null, key?, name, rate }]`, `withholdings` (see Withholdings).
 
 | Method | Path | Response |
 | --- | --- | --- |

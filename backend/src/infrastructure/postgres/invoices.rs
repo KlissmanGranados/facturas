@@ -112,7 +112,7 @@ impl PgInvoiceRepository {
         .await
         .map_err(failure)?;
         let tax_rows = sqlx::query(
-            "SELECT id, invoice_id, tax_id, name, rate FROM invoice_taxes \
+            "SELECT id, invoice_id, tax_id, key, name, rate FROM invoice_taxes \
              WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY id",
         )
         .bind(owner_id)
@@ -121,7 +121,7 @@ impl PgInvoiceRepository {
         .await
         .map_err(failure)?;
         let withholding_rows = sqlx::query(
-            "SELECT id, invoice_id, withholding_id, name, rate, base, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol FROM invoice_withholdings \
+            "SELECT id, invoice_id, withholding_id, name, rate, base, base_tax_key, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol FROM invoice_withholdings \
              WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY id",
         )
         .bind(owner_id)
@@ -145,6 +145,7 @@ impl PgInvoiceRepository {
             taxes.entry(invoice_id).or_default().push(InvoiceTax {
                 id: Some(row.try_get("id").map_err(failure)?),
                 tax_id: row.try_get("tax_id").map_err(failure)?,
+                key: row.try_get("key").map_err(failure)?,
                 name: row.try_get("name").map_err(failure)?,
                 rate: row.try_get("rate").map_err(failure)?,
             });
@@ -162,6 +163,7 @@ impl PgInvoiceRepository {
                     rate: row.try_get("rate").map_err(failure)?,
                     base: WithholdingBase::parse(row.try_get("base").map_err(failure)?)
                         .ok_or_else(|| Failure::internal("unknown withholding base in storage"))?,
+                    base_tax_key: row.try_get("base_tax_key").map_err(failure)?,
                     subtrahend: row.try_get("subtrahend").map_err(failure)?,
                     subtrahend_currency_code: row
                         .try_get("subtrahend_currency_code")
@@ -350,11 +352,12 @@ async fn insert_lines(
     }
     for tax in &draft.taxes {
         sqlx::query(
-            "INSERT INTO invoice_taxes (owner_id, invoice_id, tax_id, name, rate) VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO invoice_taxes (owner_id, invoice_id, tax_id, key, name, rate) VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(owner_id)
         .bind(invoice_id)
         .bind(tax.tax_id)
+        .bind(&tax.key)
         .bind(&tax.name)
         .bind(tax.rate)
         .execute(&mut **transaction)
@@ -363,8 +366,8 @@ async fn insert_lines(
     }
     for withholding in &draft.withholdings {
         sqlx::query(
-            "INSERT INTO invoice_withholdings (owner_id, invoice_id, withholding_id, name, rate, base, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            "INSERT INTO invoice_withholdings (owner_id, invoice_id, withholding_id, name, rate, base, base_tax_key, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(owner_id)
         .bind(invoice_id)
@@ -372,6 +375,7 @@ async fn insert_lines(
         .bind(&withholding.name)
         .bind(withholding.rate)
         .bind(withholding.base.as_str())
+        .bind(&withholding.base_tax_key)
         .bind(withholding.subtrahend)
         .bind(&withholding.subtrahend_currency_code)
         .bind(&withholding.subtrahend_currency_symbol)

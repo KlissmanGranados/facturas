@@ -426,6 +426,7 @@ pub struct WithholdingDto {
     pub name: String,
     pub rate: f64,
     pub base: WithholdingBase,
+    pub base_tax_id: Option<i64>,
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
@@ -440,6 +441,7 @@ impl From<Withholding> for WithholdingDto {
             name: withholding.name,
             rate: withholding.rate,
             base: withholding.base,
+            base_tax_id: withholding.base_tax_id,
             subtrahend: withholding.subtrahend,
             subtrahend_currency_code: withholding.subtrahend_currency_code,
             subtrahend_currency_symbol: withholding.subtrahend_currency_symbol,
@@ -458,6 +460,8 @@ pub struct WithholdingRequest {
     #[serde(default)]
     pub base: WithholdingBase,
     #[serde(default)]
+    pub base_tax_id: Option<i64>,
+    #[serde(default)]
     pub subtrahend: Option<f64>,
     #[serde(default)]
     pub subtrahend_currency_code: Option<String>,
@@ -475,6 +479,7 @@ impl From<WithholdingRequest> for WithholdingInput {
             name: request.name,
             rate: request.rate,
             base: request.base,
+            base_tax_id: request.base_tax_id,
             subtrahend: request.subtrahend,
             subtrahend_currency_code: request.subtrahend_currency_code,
             subtrahend_currency_symbol: request.subtrahend_currency_symbol,
@@ -497,6 +502,7 @@ pub struct InvoiceItemDto {
 pub struct InvoiceTaxDto {
     pub id: Option<i64>,
     pub tax_id: Option<i64>,
+    pub key: String,
     pub name: String,
     pub rate: f64,
     pub amount: f64,
@@ -509,6 +515,7 @@ pub struct InvoiceWithholdingDto {
     pub name: String,
     pub rate: f64,
     pub base: WithholdingBase,
+    pub base_tax_key: Option<String>,
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
@@ -697,6 +704,7 @@ impl From<InvoiceView> for InvoiceDto {
                     id: tax.id,
                     amount: tax.amount(totals.subtotal),
                     tax_id: tax.tax_id,
+                    key: tax.key,
                     name: tax.name,
                     rate: tax.rate,
                 })
@@ -717,6 +725,7 @@ impl From<InvoiceView> for InvoiceDto {
                         name: withholding.name,
                         rate: withholding.rate,
                         base: withholding.base,
+                        base_tax_key: withholding.base_tax_key,
                     },
                 )
                 .collect(),
@@ -760,6 +769,7 @@ pub struct InvoiceItemRequest {
 #[serde(default)]
 pub struct InvoiceTaxRequest {
     pub tax_id: Option<i64>,
+    pub key: Option<String>,
     pub name: String,
     pub rate: f64,
 }
@@ -771,6 +781,7 @@ pub struct InvoiceWithholdingRequest {
     pub name: String,
     pub rate: f64,
     pub base: WithholdingBase,
+    pub base_tax_key: Option<String>,
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
@@ -830,6 +841,7 @@ impl From<InvoiceRequest> for InvoiceInput {
                 .into_iter()
                 .map(|tax| InvoiceTaxInput {
                     tax_id: tax.tax_id,
+                    key: tax.key,
                     name: tax.name,
                     rate: tax.rate,
                 })
@@ -842,6 +854,7 @@ impl From<InvoiceRequest> for InvoiceInput {
                     name: withholding.name,
                     rate: withholding.rate,
                     base: withholding.base,
+                    base_tax_key: withholding.base_tax_key,
                     subtrahend: withholding.subtrahend,
                     subtrahend_currency_code: withholding.subtrahend_currency_code,
                     subtrahend_currency_symbol: withholding.subtrahend_currency_symbol,

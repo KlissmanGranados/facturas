@@ -3,14 +3,15 @@ use serde::{Deserialize, Serialize};
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use super::invoice::is_valid_tax_rate;
 
-/// What a withholding rate is applied to: the invoice subtotal or the total
-/// of its taxes.
+/// What a withholding rate is applied to: the invoice subtotal, the total of
+/// its taxes, or one specific tax line of the invoice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WithholdingBase {
     #[default]
     Subtotal,
     Taxes,
+    Tax,
 }
 
 pub fn is_valid_subtrahend(value: f64) -> bool {
@@ -72,12 +73,13 @@ pub fn resolve_subtrahend(
 }
 
 impl WithholdingBase {
-    pub const ALL: [Self; 2] = [Self::Subtotal, Self::Taxes];
+    pub const ALL: [Self; 3] = [Self::Subtotal, Self::Taxes, Self::Tax];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Subtotal => "subtotal",
             Self::Taxes => "taxes",
+            Self::Tax => "tax",
         }
     }
 
@@ -92,6 +94,8 @@ pub struct Withholding {
     pub name: String,
     pub rate: f64,
     pub base: WithholdingBase,
+    /// The catalog tax a `tax` base points to; `None` once that tax is deleted.
+    pub base_tax_id: Option<i64>,
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
@@ -104,6 +108,8 @@ pub struct WithholdingInput {
     pub name: String,
     pub rate: f64,
     pub base: WithholdingBase,
+    /// The catalog tax a `tax` base points to; `None` once that tax is deleted.
+    pub base_tax_id: Option<i64>,
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
@@ -116,6 +122,8 @@ pub struct WithholdingDraft {
     pub name: String,
     pub rate: f64,
     pub base: WithholdingBase,
+    /// The catalog tax a `tax` base points to; `None` once that tax is deleted.
+    pub base_tax_id: Option<i64>,
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
@@ -132,6 +140,14 @@ impl WithholdingInput {
         if !is_valid_tax_rate(self.rate) {
             return Err(ErrorCode::WithholdingRateInvalid.into());
         }
+        let base_tax_id = match self.base {
+            WithholdingBase::Tax => Some(
+                self.base_tax_id
+                    .filter(|id| *id > 0)
+                    .ok_or(ErrorCode::WithholdingBaseTaxRequired)?,
+            ),
+            WithholdingBase::Subtotal | WithholdingBase::Taxes => None,
+        };
         let subtrahend = resolve_subtrahend(
             self.subtrahend,
             self.subtrahend_currency_code.as_deref(),
@@ -145,12 +161,29 @@ impl WithholdingInput {
             name,
             rate: self.rate,
             base: self.base,
+            base_tax_id,
             subtrahend: subtrahend.amount,
             subtrahend_currency_code: subtrahend.currency_code,
             subtrahend_currency_symbol: subtrahend.currency_symbol,
             is_default: self.is_default && self.active,
             active: self.active,
         })
+    }
+}
+
+impl Withholding {
+    /// A `tax` base whose catalog tax was deleted points to nothing, so the
+    /// withholding cannot be applied until it is edited.
+    pub fn is_applicable(&self) -> bool {
+        self.base != WithholdingBase::Tax || self.base_tax_id.is_some()
+    }
+
+    pub fn validate(&self) -> DomainResult<()> {
+        if self.is_applicable() {
+            Ok(())
+        } else {
+            Err(ErrorCode::WithholdingBaseTaxRequired.into())
+        }
     }
 }
 
@@ -169,12 +202,60 @@ mod tests {
             name: name.into(),
             rate,
             base: WithholdingBase::Taxes,
+            base_tax_id: None,
             subtrahend: None,
             subtrahend_currency_code: None,
             subtrahend_currency_symbol: None,
             is_default: true,
             active: true,
         }
+    }
+
+    #[test]
+    fn tax_base_needs_a_catalog_tax_and_other_bases_drop_it() {
+        let on_tax = |base_tax_id: Option<i64>| WithholdingInput {
+            base: WithholdingBase::Tax,
+            base_tax_id,
+            ..input("Ret. IVA", 75.0)
+        };
+        for missing in [None, Some(0), Some(-3)] {
+            assert_eq!(
+                on_tax(missing).prepare().unwrap_err().code,
+                ErrorCode::WithholdingBaseTaxRequired
+            );
+        }
+        assert_eq!(on_tax(Some(4)).prepare().unwrap().base_tax_id, Some(4));
+        let stray = WithholdingInput {
+            base_tax_id: Some(4),
+            ..input("X", 3.0)
+        };
+        assert_eq!(stray.prepare().unwrap().base_tax_id, None);
+        assert_eq!(WithholdingBase::parse("tax"), Some(WithholdingBase::Tax));
+        assert_eq!(WithholdingBase::Tax.as_str(), "tax");
+    }
+
+    #[test]
+    fn a_tax_base_whose_tax_was_deleted_is_not_applicable() {
+        let withholding = |base: WithholdingBase, base_tax_id: Option<i64>| Withholding {
+            id: 1,
+            name: "Ret. IVA".into(),
+            rate: 75.0,
+            base,
+            base_tax_id,
+            subtrahend: None,
+            subtrahend_currency_code: None,
+            subtrahend_currency_symbol: None,
+            is_default: false,
+            active: true,
+        };
+        assert!(withholding(WithholdingBase::Tax, Some(2)).is_applicable());
+        assert!(withholding(WithholdingBase::Taxes, None).is_applicable());
+        let orphan = withholding(WithholdingBase::Tax, None);
+        assert!(!orphan.is_applicable());
+        assert_eq!(
+            orphan.validate().unwrap_err().code,
+            ErrorCode::WithholdingBaseTaxRequired
+        );
     }
 
     #[test]

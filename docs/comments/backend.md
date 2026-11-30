@@ -81,6 +81,8 @@ All tables live in one migration. Every business table has `owner_id BIGINT REFE
 | `taxes` | Unique index on `(owner_id, lower(name))`; rate checked 0..100 |
 | `invoices` | `direction IN ('issued','received')` (default `issued`); partial unique indexes: issued `(owner_id, invoice_number)`, received `(owner_id, client_id, invoice_number)`; `(client_id, owner_id)` references `clients (id, owner_id)` with `ON DELETE RESTRICT` |
 | `invoice_items`, `invoice_taxes`, `invoice_attachments` | `(invoice_id, owner_id)` references `invoices (id, owner_id)` with `ON DELETE CASCADE` |
+| `withholdings.base_tax_id` | Nullable, only with `base = 'tax'`; `(base_tax_id, owner_id)` references `taxes` with `ON DELETE SET NULL (base_tax_id)` (migration 0034) |
+| `invoice_taxes.key`, `invoice_withholdings.base_tax_key` | Document-local snapshot: `key` is `NOT NULL` and unique per invoice (backfilled `t1`, `t2`... by position); `base_tax_key` is set exactly when `base = 'tax'`. No foreign key to the catalog |
 | `invoice_taxes.tax_id` | Nullable; `(tax_id, owner_id)` references `taxes` with `ON DELETE SET NULL (tax_id)` (PostgreSQL 15+) |
 
 Composite foreign keys make cross-account references impossible even if a service bug slipped through. Money, quantity and rates are `DOUBLE PRECISION` to keep parity with the original `f64` rules (assumption A4).

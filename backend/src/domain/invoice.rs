@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +49,10 @@ impl InvoiceItem {
 pub struct InvoiceTax {
     pub id: Option<i64>,
     pub tax_id: Option<i64>,
+    /// Document-local identifier a withholding on this tax points to, so
+    /// that the document never depends on the catalog id. Unique within the
+    /// document; empty only before `InvoiceInput::prepare` assigns it.
+    pub key: String,
     pub name: String,
     pub rate: f64,
 }
@@ -56,9 +62,15 @@ impl InvoiceTax {
         Self {
             id: None,
             tax_id,
+            key: String::new(),
             name: name.into(),
             rate,
         }
+    }
+
+    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
     }
 
     pub fn amount(&self, base: f64) -> f64 {
@@ -100,6 +112,9 @@ pub struct InvoiceWithholding {
     pub name: String,
     pub rate: f64,
     pub base: WithholdingBase,
+    /// The `key` of the tax line of the same document a `tax` base applies
+    /// to; `Some` exactly when `base` is `tax`.
+    pub base_tax_key: Option<String>,
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
@@ -118,10 +133,17 @@ impl InvoiceWithholding {
             name: name.into(),
             rate,
             base,
+            base_tax_key: None,
             subtrahend: None,
             subtrahend_currency_code: None,
             subtrahend_currency_symbol: None,
         }
+    }
+
+    pub fn on_tax(mut self, key: impl Into<String>) -> Self {
+        self.base = WithholdingBase::Tax;
+        self.base_tax_key = Some(key.into());
+        self
     }
 
     pub fn with_subtrahend(mut self, subtrahend: Option<f64>, code: &str, symbol: &str) -> Self {
@@ -141,10 +163,23 @@ impl InvoiceWithholding {
         self.deduction(pricing).map(round_money)
     }
 
-    pub fn amount(&self, subtotal: f64, taxes_total: f64, pricing: Pricing) -> f64 {
+    /// `taxes` are the tax lines of the same document, which a `tax` base
+    /// looks its line up in by key.
+    pub fn amount(
+        &self,
+        subtotal: f64,
+        taxes_total: f64,
+        taxes: &[InvoiceTax],
+        pricing: Pricing,
+    ) -> f64 {
         let base = match self.base {
             WithholdingBase::Subtotal => subtotal,
             WithholdingBase::Taxes => taxes_total,
+            WithholdingBase::Tax => self
+                .base_tax_key
+                .as_deref()
+                .and_then(|key| taxes.iter().find(|tax| tax.key == key))
+                .map_or(0.0, |tax| tax.amount(subtotal)),
         };
         let gross = base * self.rate / PERCENT;
         match self.deduction(pricing) {
@@ -181,7 +216,7 @@ impl InvoiceTotals {
         );
         let total = round_money(subtotal + taxes_total);
         let withholdings_total = round_money(withholdings.iter().fold(0.0, |acc, withholding| {
-            acc + withholding.amount(subtotal, taxes_total, pricing)
+            acc + withholding.amount(subtotal, taxes_total, taxes, pricing)
         }));
         let amount_due = round_money(total - withholdings_total);
         Self {
@@ -345,7 +380,12 @@ impl Invoice {
         withholding: &InvoiceWithholding,
         totals: &InvoiceTotals,
     ) -> f64 {
-        withholding.amount(totals.subtotal, totals.taxes_total, self.pricing())
+        withholding.amount(
+            totals.subtotal,
+            totals.taxes_total,
+            &self.taxes,
+            self.pricing(),
+        )
     }
 
     pub fn subtrahend_converted(&self, withholding: &InvoiceWithholding) -> Option<f64> {
@@ -422,6 +462,8 @@ pub struct InvoiceItemInput {
 #[serde(default)]
 pub struct InvoiceTaxInput {
     pub tax_id: Option<i64>,
+    /// Document-local key; the server assigns `t1`, `t2`... when missing.
+    pub key: Option<String>,
     pub name: String,
     pub rate: f64,
 }
@@ -433,6 +475,8 @@ pub struct InvoiceWithholdingInput {
     pub name: String,
     pub rate: f64,
     pub base: WithholdingBase,
+    /// Required when `base` is `tax`: the `key` of one of the document's taxes.
+    pub base_tax_key: Option<String>,
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<String>,
     pub subtrahend_currency_symbol: Option<String>,
@@ -508,6 +552,49 @@ pub fn billable_items(items: &[InvoiceItemInput]) -> Vec<InvoiceItem> {
         .collect()
 }
 
+const MAX_TAX_KEY_LEN: usize = 64;
+
+/// The document-local key of every tax line: the client's (trimmed) when
+/// sent, else the first free `t<position>`. Keys must be unique.
+fn tax_keys(taxes: &[InvoiceTaxInput]) -> DomainResult<Vec<String>> {
+    let sent: Vec<Option<&str>> = taxes
+        .iter()
+        .map(|tax| {
+            tax.key
+                .as_deref()
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+        })
+        .collect();
+    let mut used = HashSet::new();
+    for (tax, key) in taxes.iter().zip(&sent) {
+        if let Some(key) = key
+            && (key.chars().count() > MAX_TAX_KEY_LEN || !used.insert(key.to_string()))
+        {
+            return Err(
+                Failure::new(ErrorCode::InvoiceTaxKeyInvalid).with(ErrorParam::Name, &tax.name)
+            );
+        }
+    }
+    let mut keys = Vec::with_capacity(taxes.len());
+    for (position, key) in sent.iter().enumerate() {
+        let key = match key {
+            Some(key) => key.to_string(),
+            None => {
+                let mut number = position + 1;
+                while used.contains(&format!("t{number}")) {
+                    number += 1;
+                }
+                let key = format!("t{number}");
+                used.insert(key.clone());
+                key
+            }
+        };
+        keys.push(key);
+    }
+    Ok(keys)
+}
+
 fn currency_pair(code: &str, symbol: &str) -> (String, String) {
     let code = code.trim().to_uppercase();
     let symbol = symbol.trim();
@@ -559,6 +646,8 @@ impl InvoiceInput {
                 Failure::new(ErrorCode::InvoiceTaxInvalid).with(ErrorParam::Name, &bad.name)
             );
         }
+        let tax_keys = tax_keys(&self.taxes)?;
+        let mut base_tax_keys = Vec::with_capacity(self.withholdings.len());
         let mut subtrahends = Vec::with_capacity(self.withholdings.len());
         for withholding in &self.withholdings {
             let invalid = || {
@@ -568,6 +657,21 @@ impl InvoiceInput {
             if withholding.name.trim().is_empty() || !is_valid_tax_rate(withholding.rate) {
                 return Err(invalid());
             }
+            base_tax_keys.push(match withholding.base {
+                WithholdingBase::Tax => {
+                    let key = withholding
+                        .base_tax_key
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|key| tax_keys.iter().any(|tax_key| tax_key == key))
+                        .ok_or_else(|| {
+                            Failure::new(ErrorCode::InvoiceWithholdingBaseTaxInvalid)
+                                .with(ErrorParam::Name, &withholding.name)
+                        })?;
+                    Some(key.to_string())
+                }
+                WithholdingBase::Subtotal | WithholdingBase::Taxes => None,
+            });
             subtrahends.push(
                 resolve_subtrahend(
                     withholding.subtrahend,
@@ -612,19 +716,22 @@ impl InvoiceInput {
         let taxes = self
             .taxes
             .into_iter()
-            .map(|tax| InvoiceTax::new(tax.tax_id, tax.name, tax.rate))
+            .zip(tax_keys)
+            .map(|(tax, key)| InvoiceTax::new(tax.tax_id, tax.name, tax.rate).with_key(key))
             .collect();
         let withholdings = self
             .withholdings
             .into_iter()
             .zip(subtrahends)
-            .map(|(withholding, subtrahend)| {
+            .zip(base_tax_keys)
+            .map(|((withholding, subtrahend), base_tax_key)| {
                 let mut row = InvoiceWithholding::new(
                     withholding.withholding_id,
                     withholding.name,
                     withholding.rate,
                     withholding.base,
                 );
+                row.base_tax_key = base_tax_key;
                 row.subtrahend = subtrahend.amount;
                 row.subtrahend_currency_code = subtrahend.currency_code;
                 row.subtrahend_currency_symbol = subtrahend.currency_symbol;
@@ -971,8 +1078,8 @@ mod tests {
         let on_taxes = InvoiceWithholding::new(None, "A", 33.333, WithholdingBase::Taxes);
         let on_subtotal = InvoiceWithholding::new(None, "B", 33.333, WithholdingBase::Subtotal);
         let pricing = Pricing::new("USD", "USD", 1.0);
-        assert_eq!(on_taxes.amount(100.0, 16.0, pricing), 5.33);
-        assert_eq!(on_subtotal.amount(100.0, 16.0, pricing), 33.33);
+        assert_eq!(on_taxes.amount(100.0, 16.0, &[], pricing), 5.33);
+        assert_eq!(on_subtotal.amount(100.0, 16.0, &[], pricing), 33.33);
     }
 
     fn with_subtrahend(subtrahend: f64, rate: f64) -> InvoiceWithholding {
@@ -1108,6 +1215,7 @@ mod tests {
                 name: "Ret. ISLR".into(),
                 rate: 3.0,
                 base: WithholdingBase::Subtotal,
+                base_tax_key: None,
                 subtrahend,
                 subtrahend_currency_code: sub_code.map(Into::into),
                 subtrahend_currency_symbol: sub_code.map(|_| "S".into()),
@@ -1249,6 +1357,7 @@ mod tests {
                 name: name.into(),
                 rate,
                 base: WithholdingBase::Taxes,
+                base_tax_key: None,
                 subtrahend: None,
                 subtrahend_currency_code: None,
                 subtrahend_currency_symbol: None,
@@ -1348,6 +1457,7 @@ mod tests {
             ],
             taxes: vec![InvoiceTaxInput {
                 tax_id: Some(1),
+                key: None,
                 name: "IVA".into(),
                 rate: 16.0,
             }],
@@ -1499,6 +1609,7 @@ mod tests {
         let bad_tax = InvoiceInput {
             taxes: vec![InvoiceTaxInput {
                 tax_id: None,
+                key: None,
                 name: "X".into(),
                 rate: 101.0,
             }],
@@ -1513,6 +1624,7 @@ mod tests {
                 InvoiceInput {
                     taxes: vec![InvoiceTaxInput {
                         tax_id: None,
+                        key: None,
                         name: " ".into(),
                         rate: 1.0,
                     }],
@@ -1604,5 +1716,155 @@ mod tests {
             ErrorCode::InvoiceFilterDateRangeInvalid
         );
         assert!(with("2026-01-01", "2026-01-01").is_ok());
+    }
+
+    fn tax_input(key: Option<&str>, name: &str, rate: f64) -> InvoiceTaxInput {
+        InvoiceTaxInput {
+            tax_id: None,
+            key: key.map(Into::into),
+            name: name.into(),
+            rate,
+        }
+    }
+
+    fn on_tax_input(rate: f64, base_tax_key: Option<&str>) -> InvoiceWithholdingInput {
+        InvoiceWithholdingInput {
+            name: "Ret. IVA".into(),
+            rate,
+            base: WithholdingBase::Tax,
+            base_tax_key: base_tax_key.map(Into::into),
+            ..InvoiceWithholdingInput::default()
+        }
+    }
+
+    fn per_tax_invoice(withholding: InvoiceWithholding) -> Invoice {
+        Invoice {
+            withholdings: vec![withholding],
+            ..invoice(
+                ("USD", "$"),
+                1.0,
+                "USD",
+                vec![InvoiceItem::new("x", 1.0, 1000.0)],
+                vec![
+                    InvoiceTax::new(None, "IVA", 16.0).with_key("t1"),
+                    InvoiceTax::new(None, "IGTF", 3.0).with_key("t2"),
+                ],
+            )
+        }
+    }
+
+    #[test]
+    fn a_withholding_on_one_tax_takes_its_rate_of_that_tax_line_only() {
+        let on = |rate: f64| {
+            per_tax_invoice(
+                InvoiceWithholding::new(None, "Ret. IVA", rate, WithholdingBase::Tax).on_tax("t1"),
+            )
+            .totals()
+        };
+        assert_eq!(on(75.0).withholdings_total, 120.0);
+        assert_eq!(on(100.0).withholdings_total, 160.0);
+        assert_eq!(on(100.0).amount_due, 1190.0 - 160.0);
+        let igtf = per_tax_invoice(
+            InvoiceWithholding::new(None, "Ret. IGTF", 100.0, WithholdingBase::Tax).on_tax("t2"),
+        );
+        assert_eq!(igtf.totals().withholdings_total, 30.0);
+    }
+
+    #[test]
+    fn a_withholding_on_one_tax_keeps_the_subtrahend_and_never_goes_below_zero() {
+        let subtract = |subtrahend: f64| {
+            per_tax_invoice(
+                InvoiceWithholding::new(None, "Ret. IVA", 75.0, WithholdingBase::Tax)
+                    .on_tax("t1")
+                    .with_subtrahend(Some(subtrahend), "USD", "$"),
+            )
+            .totals()
+            .withholdings_total
+        };
+        assert_eq!(subtract(20.0), 100.0);
+        assert_eq!(subtract(500.0), 0.0);
+    }
+
+    #[test]
+    fn the_existing_bases_ignore_the_tax_lines_of_the_document() {
+        let pricing = Pricing::new("USD", "USD", 1.0);
+        let lines = [InvoiceTax::new(None, "IVA", 16.0).with_key("t1")];
+        let on_taxes = InvoiceWithholding::new(None, "A", 75.0, WithholdingBase::Taxes);
+        let on_subtotal = InvoiceWithholding::new(None, "B", 2.0, WithholdingBase::Subtotal);
+        assert_eq!(on_taxes.amount(1000.0, 160.0, &lines, pricing), 120.0);
+        assert_eq!(on_subtotal.amount(1000.0, 160.0, &lines, pricing), 20.0);
+        assert_eq!(on_taxes.base_tax_key, None);
+    }
+
+    fn prepared(
+        taxes: Vec<InvoiceTaxInput>,
+        withholdings: Vec<InvoiceWithholdingInput>,
+    ) -> DomainResult<InvoiceDraft> {
+        InvoiceInput {
+            taxes,
+            withholdings,
+            ..valid_input()
+        }
+        .prepare(true)
+    }
+
+    #[test]
+    fn prepare_assigns_stable_unique_keys_to_the_taxes_without_one() {
+        let draft = prepared(
+            vec![
+                tax_input(None, "IVA", 16.0),
+                tax_input(Some(" t1 "), "IGTF", 3.0),
+                tax_input(None, "X", 1.0),
+            ],
+            vec![],
+        )
+        .unwrap();
+        let keys: Vec<&str> = draft.taxes.iter().map(|tax| tax.key.as_str()).collect();
+        assert_eq!(keys, ["t2", "t1", "t3"]);
+        let plain = prepared(
+            vec![tax_input(None, "IVA", 16.0), tax_input(None, "IGTF", 3.0)],
+            vec![],
+        )
+        .unwrap();
+        let keys: Vec<&str> = plain.taxes.iter().map(|tax| tax.key.as_str()).collect();
+        assert_eq!(keys, ["t1", "t2"]);
+    }
+
+    #[test]
+    fn prepare_rejects_repeated_or_oversized_tax_keys() {
+        let long = "k".repeat(65);
+        for taxes in [
+            vec![
+                tax_input(Some("a"), "IVA", 16.0),
+                tax_input(Some("a"), "IGTF", 3.0),
+            ],
+            vec![tax_input(Some(&long), "IVA", 16.0)],
+        ] {
+            assert_eq!(
+                prepared(taxes, vec![]).unwrap_err().code,
+                ErrorCode::InvoiceTaxKeyInvalid
+            );
+        }
+    }
+
+    #[test]
+    fn prepare_links_a_withholding_on_a_tax_to_a_line_of_the_same_document() {
+        let taxes = || vec![tax_input(Some("iva"), "IVA", 16.0)];
+        let draft = prepared(taxes(), vec![on_tax_input(75.0, Some(" iva "))]).unwrap();
+        assert_eq!(draft.withholdings[0].base_tax_key.as_deref(), Some("iva"));
+        assert_eq!(draft.totals().withholdings_total, 12.0);
+        for key in [None, Some("  "), Some("nope")] {
+            let failure = prepared(taxes(), vec![on_tax_input(75.0, key)]).unwrap_err();
+            assert_eq!(failure.code, ErrorCode::InvoiceWithholdingBaseTaxInvalid);
+            assert_eq!(failure.param(ErrorParam::Name), Some("Ret. IVA"));
+        }
+        let stray = InvoiceWithholdingInput {
+            base: WithholdingBase::Subtotal,
+            ..on_tax_input(2.0, Some("iva"))
+        };
+        assert_eq!(
+            prepared(taxes(), vec![stray]).unwrap().withholdings[0].base_tax_key,
+            None
+        );
     }
 }

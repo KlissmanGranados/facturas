@@ -792,6 +792,19 @@ impl InvoiceLayout<'_> {
                         labels.withholding_on_taxes,
                         &[("name", &name), ("percent", &percent)],
                     ),
+                    WithholdingBase::Tax => {
+                        let tax = invoice
+                            .taxes
+                            .iter()
+                            .find(|tax| Some(&tax.key) == withholding.base_tax_key.as_ref());
+                        match tax {
+                            Some(tax) => fill(
+                                labels.withholding_on_tax,
+                                &[("name", &name), ("percent", &percent), ("tax", &tax.name)],
+                            ),
+                            None => format!("{name} ({percent})"),
+                        }
+                    }
                 };
                 let label = self.subtrahend_label(&invoice, withholding, label);
                 let amount = invoice.withholding_amount(withholding, &totals);
@@ -1298,6 +1311,20 @@ mod tests {
         for expected in ["(Ret. IVA \\(75% of taxes\\))", "(NET DUE VES)", "(Total)"] {
             assert!(english.contains(expected), "missing {expected}");
         }
+    }
+
+    #[test]
+    fn a_withholding_on_one_tax_names_that_tax_in_both_locales() {
+        let on_tax = |locale: Language| {
+            let mut document = sample(2, locale);
+            document.view.invoice.taxes[0].key = "t1".into();
+            document.view.invoice.withholdings = vec![
+                InvoiceWithholding::new(None, "Ret. IVA", 75.0, WithholdingBase::Tax).on_tax("t1"),
+            ];
+            text(&render(&document))
+        };
+        assert!(on_tax(Language::Es).contains("(Ret. IVA \\(75\u{a0}% de IVA\\))"));
+        assert!(on_tax(Language::En).contains("(Ret. IVA \\(75% of IVA\\))"));
     }
 
     #[test]

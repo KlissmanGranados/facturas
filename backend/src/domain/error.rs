@@ -68,6 +68,7 @@ pub enum ErrorCode {
     TaxRateInvalid,
     WithholdingNameRequired,
     WithholdingRateInvalid,
+    WithholdingBaseTaxRequired,
     WithholdingSubtrahendInvalid,
     WithholdingSubtrahendCurrencyRequired,
     InvoiceNumberRequired,
@@ -79,6 +80,8 @@ pub enum ErrorCode {
     InvoiceExchangeRateInvalid,
     InvoiceTaxInvalid,
     InvoiceWithholdingInvalid,
+    InvoiceTaxKeyInvalid,
+    InvoiceWithholdingBaseTaxInvalid,
     InvoiceSubtrahendCurrencyUnavailable,
     InvoiceItemsRequired,
     InvoiceQuantityInvalid,
@@ -270,6 +273,7 @@ impl ErrorCode {
             Self::TaxRateInvalid => "tax.rate_invalid",
             Self::WithholdingNameRequired => "withholding.name_required",
             Self::WithholdingRateInvalid => "withholding.rate_invalid",
+            Self::WithholdingBaseTaxRequired => "withholding.base_tax_required",
             Self::WithholdingSubtrahendInvalid => "withholding.subtrahend_invalid",
             Self::WithholdingSubtrahendCurrencyRequired => {
                 "withholding.subtrahend_currency_required"
@@ -283,6 +287,8 @@ impl ErrorCode {
             Self::InvoiceExchangeRateInvalid => "invoice.exchange_rate_invalid",
             Self::InvoiceTaxInvalid => "invoice.tax_invalid",
             Self::InvoiceWithholdingInvalid => "invoice.withholding_invalid",
+            Self::InvoiceTaxKeyInvalid => "invoice.tax_key_invalid",
+            Self::InvoiceWithholdingBaseTaxInvalid => "invoice.withholding_base_tax_invalid",
             Self::InvoiceSubtrahendCurrencyUnavailable => "invoice.subtrahend_currency_unavailable",
             Self::InvoiceItemsRequired => "invoice.items_required",
             Self::InvoiceQuantityInvalid => "invoice.quantity_invalid",
@@ -530,6 +536,7 @@ impl ErrorCode {
             | Self::TaxRateInvalid
             | Self::WithholdingNameRequired
             | Self::WithholdingRateInvalid
+            | Self::WithholdingBaseTaxRequired
             | Self::WithholdingSubtrahendInvalid
             | Self::WithholdingSubtrahendCurrencyRequired
             | Self::InvoiceNumberRequired
@@ -541,6 +548,8 @@ impl ErrorCode {
             | Self::InvoiceExchangeRateInvalid
             | Self::InvoiceTaxInvalid
             | Self::InvoiceWithholdingInvalid
+            | Self::InvoiceTaxKeyInvalid
+            | Self::InvoiceWithholdingBaseTaxInvalid
             | Self::InvoiceSubtrahendCurrencyUnavailable
             | Self::InvoiceItemsRequired
             | Self::InvoiceQuantityInvalid

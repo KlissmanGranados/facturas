@@ -295,7 +295,11 @@ impl Services {
             grants: GrantService::new(ports.users.clone(), ports.grants.clone()),
             clients: ClientService::new(access.clone(), ports.clients.clone()),
             taxes: TaxService::new(access.clone(), ports.taxes.clone()),
-            withholdings: WithholdingService::new(access.clone(), ports.withholdings.clone()),
+            withholdings: WithholdingService::new(
+                access.clone(),
+                ports.withholdings.clone(),
+                ports.taxes.clone(),
+            ),
             attachments: AttachmentService::new(
                 access.clone(),
                 ports.invoices.clone(),

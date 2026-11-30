@@ -264,6 +264,7 @@ impl InvoiceTemplate {
                 .iter()
                 .map(|tax| InvoiceTaxInput {
                     tax_id: tax.tax_id,
+                    key: Some(tax.key.clone()),
                     name: tax.name.clone(),
                     rate: tax.rate,
                 })
@@ -276,6 +277,7 @@ impl InvoiceTemplate {
                     name: withholding.name.clone(),
                     rate: withholding.rate,
                     base: withholding.base,
+                    base_tax_key: withholding.base_tax_key.clone(),
                     subtrahend: withholding.subtrahend,
                     subtrahend_currency_code: withholding.subtrahend_currency_code.clone(),
                     subtrahend_currency_symbol: withholding.subtrahend_currency_symbol.clone(),
@@ -635,6 +637,7 @@ mod tests {
             }],
             taxes: vec![InvoiceTaxInput {
                 tax_id: None,
+                key: None,
                 name: "IVA".into(),
                 rate: 16.0,
             }],
@@ -1040,5 +1043,48 @@ mod tests {
         assert_eq!(base.exchange_rate, 36.5);
         let plain = template.to_input(String::from("1"), date(2026, 12, 7), 1, 36.5);
         assert_eq!(plain.items[0].unit_price, 33.333);
+    }
+
+    fn per_tax_input() -> RecurringInput {
+        let mut value = input();
+        value.taxes[0].key = Some("iva".into());
+        value.withholdings = vec![InvoiceWithholdingInput {
+            name: "Ret. IVA".into(),
+            rate: 75.0,
+            base: crate::domain::withholding::WithholdingBase::Tax,
+            base_tax_key: Some("iva".into()),
+            ..InvoiceWithholdingInput::default()
+        }];
+        value
+    }
+
+    #[test]
+    fn the_template_snapshot_keeps_the_tax_keys_through_generation() {
+        let draft = per_tax_input().prepare(true).unwrap();
+        assert_eq!(draft.template.taxes[0].key.as_deref(), Some("iva"));
+        assert_eq!(
+            draft.template.withholdings[0].base_tax_key.as_deref(),
+            Some("iva")
+        );
+        let json = serde_json::to_string(&draft.template).unwrap();
+        let reloaded: InvoiceTemplate = serde_json::from_str(&json).unwrap();
+        assert_eq!(reloaded, draft.template);
+        let generated = reloaded.to_input("1".into(), date(2026, 12, 1), 3, 36.5);
+        assert_eq!(generated.taxes[0].key.as_deref(), Some("iva"));
+        assert_eq!(
+            generated.withholdings[0].base_tax_key.as_deref(),
+            Some("iva")
+        );
+        let invoice = generated.prepare(true).unwrap();
+        assert_eq!(invoice.taxes[0].key, "iva");
+        assert_eq!(invoice.withholdings[0].base_tax_key.as_deref(), Some("iva"));
+    }
+
+    #[test]
+    fn a_template_stored_before_tax_keys_still_deserializes() {
+        let old = r#"{"notes":"","currency_code":"USD","currency_symbol":"$","rate_currency_code":"VES","rate_currency_symbol":"Bs","items":[],"taxes":[{"tax_id":1,"name":"IVA","rate":16.0}],"withholdings":[{"withholding_id":null,"name":"Ret. IVA","rate":75.0,"base":"taxes","subtrahend":null,"subtrahend_currency_code":null,"subtrahend_currency_symbol":null}]}"#;
+        let template: InvoiceTemplate = serde_json::from_str(old).unwrap();
+        assert_eq!(template.taxes[0].key, None);
+        assert_eq!(template.withholdings[0].base_tax_key, None);
     }
 }

@@ -896,31 +896,31 @@ async fn generated_after(change: CatalogChange) -> facturas_backend::domain::inv
         name: "Ret. IVA".into(),
         rate: 75.0,
         base: WithholdingBase::Taxes,
+        base_tax_id: None,
         subtrahend: None,
         subtrahend_currency_code: None,
         subtrahend_currency_symbol: None,
         is_default: false,
         active,
     };
-    let tax = f
-        .w
-        .services
-        .taxes
-        .create(owner, id, &tax_input(16.0, true))
-        .await
-        .unwrap();
-    let withholding = f
-        .w
-        .services
-        .withholdings
-        .create(owner, id, &withholding_input(true))
-        .await
-        .unwrap();
+    let tax =
+        f.w.services
+            .taxes
+            .create(owner, id, &tax_input(16.0, true))
+            .await
+            .unwrap();
+    let withholding =
+        f.w.services
+            .withholdings
+            .create(owner, id, &withholding_input(true))
+            .await
+            .unwrap();
     {
         let mut store = f.recurring.store.lock().unwrap();
         let template = &mut store.templates[0].template;
         template.taxes = vec![InvoiceTaxInput {
             tax_id: Some(tax.id),
+            key: None,
             name: "IVA".into(),
             rate: 16.0,
         }];
@@ -929,6 +929,7 @@ async fn generated_after(change: CatalogChange) -> facturas_backend::domain::inv
             name: "Ret. IVA".into(),
             rate: 75.0,
             base: WithholdingBase::Taxes,
+            base_tax_key: None,
             subtrahend: None,
             subtrahend_currency_code: None,
             subtrahend_currency_symbol: None,

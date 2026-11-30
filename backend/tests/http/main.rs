@@ -780,6 +780,104 @@ async fn taxes_follow_the_original_rules() {
 }
 
 #[tokio::test]
+async fn a_withholding_on_one_tax_applies_to_that_tax_line_of_the_invoice() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let (other_id, other_token) = app.user(&admin_token, "other").await;
+    let send = |method: Method, path: String, token: String, body: Option<Value>| {
+        let app = &app;
+        async move {
+            app.send(method, &path, Some(&token), Some("en"), body)
+                .await
+        }
+    };
+    let tax = send(
+        Method::POST,
+        format!("/accounts/{owner_id}/taxes"),
+        token.clone(),
+        Some(json!({ "name": "IVA", "rate": 16.0 })),
+    )
+    .await;
+    assert_eq!(tax.status, StatusCode::CREATED, "{:?}", tax.json());
+    let tax_id = tax.json()["id"].as_i64().unwrap();
+    let foreign_tax = send(
+        Method::POST,
+        format!("/accounts/{other_id}/taxes"),
+        other_token.clone(),
+        Some(json!({ "name": "IVA", "rate": 16.0 })),
+    )
+    .await;
+    let foreign_tax_id = foreign_tax.json()["id"].as_i64().unwrap();
+
+    let withholdings = format!("/accounts/{owner_id}/withholdings");
+    let missing = send(
+        Method::POST,
+        withholdings.clone(),
+        token.clone(),
+        Some(json!({ "name": "Ret. IVA", "rate": 75.0, "base": "tax" })),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(missing.code(), "withholding.base_tax_required");
+    let foreign = send(
+        Method::POST,
+        withholdings.clone(),
+        token.clone(),
+        Some(json!({ "name": "Ret. IVA", "rate": 75.0, "base": "tax", "base_tax_id": foreign_tax_id })),
+    )
+    .await;
+    assert_eq!(foreign.status, StatusCode::NOT_FOUND);
+    let created = send(
+        Method::POST,
+        withholdings,
+        token.clone(),
+        Some(json!({ "name": "Ret. IVA", "rate": 75.0, "base": "tax", "base_tax_id": tax_id })),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    assert_eq!(created.json()["base"], "tax");
+    assert_eq!(created.json()["base_tax_id"], tax_id);
+    let withholding_id = created.json()["id"].as_i64().unwrap();
+
+    let invoices = format!("/accounts/{owner_id}/invoices");
+    let mut body = invoice_body("1", "2026-01-01", client_id);
+    body["items"] = json!([{ "description": "Service", "quantity": 1.0, "unit_price": 1000.0 }]);
+    body["taxes"] = json!([
+        { "tax_id": tax_id, "name": "IVA", "rate": 16.0 },
+        { "tax_id": null, "name": "IGTF", "rate": 3.0, "key": "igtf" }
+    ]);
+    body["withholdings"] = json!([
+        { "withholding_id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "tax", "base_tax_key": "t1" }
+    ]);
+    let issued = send(
+        Method::POST,
+        invoices.clone(),
+        token.clone(),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(issued.status, StatusCode::CREATED, "{:?}", issued.json());
+    let id = issued.json()["id"].as_i64().unwrap();
+    let fetched = send(Method::GET, format!("{invoices}/{id}"), token.clone(), None)
+        .await
+        .json();
+    assert_eq!(fetched["taxes"][0]["key"], "t1");
+    assert_eq!(fetched["taxes"][1]["key"], "igtf");
+    assert_eq!(fetched["withholdings"][0]["base"], "tax");
+    assert_eq!(fetched["withholdings"][0]["base_tax_key"], "t1");
+    assert_eq!(fetched["withholdings"][0]["amount"], 120.0);
+    assert_eq!(fetched["withholdings_total"], 120.0);
+    assert_eq!(fetched["amount_due"], 1190.0 - 120.0);
+
+    body["withholdings"][0]["base_tax_key"] = json!("nope");
+    let unknown = send(Method::POST, invoices, token, Some(body)).await;
+    assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(unknown.code(), "invoice.withholding_base_tax_invalid");
+    app.cleanup().await;
+}
+
+#[tokio::test]
 async fn withholdings_follow_the_tax_rules_and_reduce_the_amount_due() {
     let Some(app) = app().await else { return };
     let (_, admin_token) = app.admin().await;
@@ -799,7 +897,7 @@ async fn withholdings_follow_the_tax_rules_and_reduce_the_amount_due() {
     let withholding_id = created.json()["id"].as_i64().unwrap();
     assert_eq!(
         created.json(),
-        json!({ "id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "subtrahend": null, "subtrahend_currency_code": null, "subtrahend_currency_symbol": null, "is_default": true, "active": true })
+        json!({ "id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "base_tax_id": null, "subtrahend": null, "subtrahend_currency_code": null, "subtrahend_currency_symbol": null, "is_default": true, "active": true })
     );
     let defaulted = app
         .send(

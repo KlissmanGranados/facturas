@@ -642,6 +642,7 @@ async fn withholding_names_are_unique_case_insensitively_per_account_and_owner_o
         name: name.into(),
         rate: 75.0,
         base: WithholdingBase::Taxes,
+        base_tax_id: None,
         subtrahend: None,
         subtrahend_currency_code: None,
         subtrahend_currency_symbol: None,
@@ -723,6 +724,7 @@ async fn invoice_withholdings_keep_only_own_catalog_links_and_reduce_the_amount_
                 name: "Ret. IVA".into(),
                 rate: 75.0,
                 base: WithholdingBase::Taxes,
+                base_tax_id: None,
                 subtrahend: None,
                 subtrahend_currency_code: None,
                 subtrahend_currency_symbol: None,
@@ -741,6 +743,7 @@ async fn invoice_withholdings_keep_only_own_catalog_links_and_reduce_the_amount_
             InvoiceInput {
                 taxes: vec![InvoiceTaxInput {
                     tax_id: None,
+                    key: None,
                     name: "IVA".into(),
                     rate: 16.0,
                 }],
@@ -749,6 +752,7 @@ async fn invoice_withholdings_keep_only_own_catalog_links_and_reduce_the_amount_
                     name: "Ret. IVA".into(),
                     rate: 75.0,
                     base: WithholdingBase::Taxes,
+                    base_tax_key: None,
                     subtrahend: None,
                     subtrahend_currency_code: None,
                     subtrahend_currency_symbol: None,
@@ -791,6 +795,7 @@ async fn subtrahend_currency_must_be_the_invoice_or_the_rate_currency_on_create_
             name: "Ret. ISLR".into(),
             rate: 3.0,
             base: WithholdingBase::Subtotal,
+            base_tax_key: None,
             subtrahend: Some(amount),
             subtrahend_currency_code: Some(code.into()),
             subtrahend_currency_symbol: Some(symbol.into()),
@@ -891,6 +896,7 @@ async fn subtrahend_in_the_rate_currency_or_the_invoice_currency_is_converted_or
             name: "Ret. ISLR".into(),
             rate: 3.0,
             base: WithholdingBase::Subtotal,
+            base_tax_key: None,
             subtrahend: Some(sub.0),
             subtrahend_currency_code: Some(sub.1.into()),
             subtrahend_currency_symbol: Some(sub.2.into()),
@@ -939,6 +945,7 @@ async fn withholding_subtrahend_needs_its_currency_and_clears_it_without_a_subtr
             name: "Ret. ISLR".into(),
             rate: 3.0,
             base: WithholdingBase::Subtotal,
+            base_tax_id: None,
             subtrahend,
             subtrahend_currency_code: code.map(Into::into),
             subtrahend_currency_symbol: symbol.map(Into::into),
@@ -1028,6 +1035,7 @@ async fn invoice_rules_are_scoped_per_account() {
             InvoiceInput {
                 taxes: vec![InvoiceTaxInput {
                     tax_id: Some(foreign_tax.id),
+                    key: None,
                     name: "IVA".into(),
                     rate: 16.0,
                 }],
