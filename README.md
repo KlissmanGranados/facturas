@@ -128,6 +128,7 @@ Tasas de cambio sugeridas (todas opcionales). `GET /api/v1/exchange-rates/sugges
 | `BCV_RATES_URL` | `https://www.bcv.org.ve/` | Página del BCV de la que se leen las tasas (USD, EUR, CNY, RUB, TRY). |
 | `FRANKFURTER_URL` | `https://api.frankfurter.dev/v1` | URL base de la API Frankfurter. |
 | `BINANCE_P2P_URL` | `https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search` | Búsqueda pública (no documentada) de anuncios de Binance P2P; la tasa USDT/VES es la mediana de la primera página. |
+| `BINANCE_API_URL` | `https://api.binance.com` | URL base de la API REST de Binance, usada para sincronizar una cuenta Binance (clave API de solo lectura) y conciliar sus movimientos USDT. |
 | `EXCHANGE_RATE_TIMEOUT_SECONDS` | `8` | Tiempo máximo de cada consulta a una fuente. Debe ser un entero positivo. |
 | `RATE_PAIRS` | `USD/VES,EUR/VES,USD/EUR,USDT/VES` | Pares (`DESDE/HASTA`, separados por coma) que la tarea en segundo plano mantiene al día. |
 | `RATE_REFRESH_SECONDS` | `600` | Segundos entre dos actualizaciones del historial. Debe ser un entero positivo. |

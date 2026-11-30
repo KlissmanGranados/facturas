@@ -902,6 +902,44 @@ async fn bank_sync_imports_are_stored_and_listed_as_bdv_online() {
 }
 
 #[tokio::test]
+async fn a_binance_account_is_a_usdt_pseudo_bank_synced_as_binance_api() {
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "binance").await;
+    let account = bank_account(&app, &owner, "9901", "Binance").await;
+    sqlx::query(
+        "INSERT INTO statement_imports (owner_id, bank_account_id, file_name, file_sha256, \
+         format, status) VALUES ($1, $2, 'binance.jsonl', 'bin', 'BINANCE_API', 'COMPLETED')",
+    )
+    .bind(owner.id)
+    .bind(account)
+    .execute(&app.pool)
+    .await
+    .expect("BINANCE_API passes statement_imports_format_check");
+    sqlx::query(
+        "INSERT INTO bank_sync_configs (owner_id, bank_account_id, provider, credentials_sealed, \
+         account_suffix) VALUES ($1, $2, 'binance', '\\x01', 'USDT')",
+    )
+    .bind(owner.id)
+    .bind(account)
+    .execute(&app.pool)
+    .await
+    .expect("'binance' passes bank_sync_configs_provider_check");
+    // BINANCE_API only arrives from bank-sync: it is not an upload format.
+    let sync_only = upload(
+        &app,
+        &owner,
+        account,
+        "?format=BINANCE_API",
+        "mov.txt",
+        BANESCO,
+    )
+    .await;
+    assert_eq!(sync_only.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(sync_only.code(), "statement.unsupported_format");
+    app.cleanup().await;
+}
+
+#[tokio::test]
 async fn the_latest_movement_reference_is_the_newest_booked_row_of_the_account() {
     use facturas_backend::application::ports::StatementRepository;
     use facturas_backend::infrastructure::postgres::statements::PgStatementRepository;

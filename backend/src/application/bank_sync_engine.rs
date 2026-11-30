@@ -11,13 +11,14 @@ use serde::Deserialize;
 use crate::domain::bank_sync::{
     BankSyncRun, RunImport, RunOutcome, RunStatus, SyncFailureCode, failure_outcome,
 };
-use crate::domain::bank_sync_provider::{SyncCredentials, provider_by_id};
+use crate::domain::bank_sync_provider::{Provider, SyncCredentials, provider_by_id};
+use crate::domain::binance::{BinanceError, BinanceKey, statement_rows};
 use crate::domain::error::{DomainResult, ErrorCategory, ErrorParam};
 use crate::domain::statement::{ParsedRow, StatementFormat};
 
 use super::ports::{
     BankSyncConfigRepository, BankSyncCycleRepository, BankSyncJobPublisher, BankSyncRunRepository,
-    BankSyncSettingsRepository, SecretSealer,
+    BankSyncSettingsRepository, BinanceAccountClient, SecretSealer,
 };
 use super::statement_imports::StatementImportService;
 
@@ -25,6 +26,10 @@ use super::statement_imports::StatementImportService;
 const RETRY_BATCH: i64 = 100;
 /// Longest failure detail stored.
 const MAX_DETAIL_CHARS: usize = 500;
+/// How far back the first Binance sync reads.
+const BINANCE_FIRST_SYNC_DAYS: i64 = 90;
+/// Runs of the account looked at to find its last successful sync.
+const BINANCE_RUN_LOOKUP: i64 = 20;
 /// Default time a run may stay running before the watchdog fails it.
 pub const DEFAULT_RUN_TIMEOUT_MINUTES: i64 = 10;
 
@@ -82,6 +87,7 @@ pub struct BankSyncEngine {
     publisher: Arc<dyn BankSyncJobPublisher>,
     secrets: Arc<dyn SecretSealer>,
     imports: Arc<StatementImportService>,
+    binance: Option<Arc<dyn BinanceAccountClient>>,
     run_timeout: Duration,
 }
 
@@ -103,8 +109,17 @@ impl BankSyncEngine {
             publisher,
             secrets,
             imports,
+            binance: None,
             run_timeout: Duration::minutes(DEFAULT_RUN_TIMEOUT_MINUTES),
         }
+    }
+
+    /// The client Binance runs read the account with, in-process (they use
+    /// neither the queue nor the worker). Without it those runs fail as
+    /// unavailable.
+    pub fn with_binance(mut self, binance: Arc<dyn BinanceAccountClient>) -> Self {
+        self.binance = Some(binance);
+        self
     }
 
     /// How long a run may stay running before the watchdog fails it.
@@ -235,6 +250,29 @@ impl BankSyncEngine {
                     .await;
             }
         };
+        self.finish_import(
+            run,
+            format,
+            &success.file_name,
+            &success.raw_text,
+            rows,
+            now,
+        )
+        .await
+    }
+
+    /// Imports parsed rows and records the run's success (or its validation
+    /// failure): the bookkeeping shared by the worker's results and the
+    /// in-process Binance runs.
+    async fn finish_import(
+        &self,
+        run: &BankSyncRun,
+        format: StatementFormat,
+        file_name: &str,
+        raw_text: &str,
+        rows: Vec<ParsedRow>,
+        now: DateTime<Utc>,
+    ) -> DomainResult<ResultDisposition> {
         let imported_period = rows
             .iter()
             .map(|row| row.booked_on)
@@ -245,8 +283,8 @@ impl BankSyncEngine {
             .import_parsed(
                 run.owner_id,
                 run.bank_account_id,
-                &success.file_name,
-                &success.raw_text,
+                file_name,
+                raw_text,
                 format,
                 rows,
             )
@@ -341,6 +379,11 @@ impl BankSyncEngine {
         let Some(run) = self.runs.begin_attempt(run.id, now, from, to).await? else {
             return Ok(false);
         };
+        if self.is_binance(&run).await {
+            // Read in-process; nothing is published.
+            self.run_binance(&run, now).await?;
+            return Ok(true);
+        }
         let job = match self.build_job(&run, from, to).await {
             Ok(job) => job,
             Err(detail) => {
@@ -371,6 +414,125 @@ impl BankSyncEngine {
                 tracing::warn!(run_id = %run.id, attempt = run.attempt, code = %failure.code, "bank sync job could not be published");
                 Ok(false)
             }
+        }
+    }
+
+    async fn is_binance(&self, run: &BankSyncRun) -> bool {
+        self.configs
+            .find_stored_config_by_id(run.config_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|stored| provider_by_id(&stored.config.provider))
+            .is_some_and(Provider::is_binance)
+    }
+
+    /// Runs one attempt of a Binance configuration in this process: checks
+    /// the key is still read-only, reads the USDT movements since the last
+    /// successful sync (90 days on the first one), imports them as
+    /// `BINANCE_API` rows and records the outcome through the same
+    /// bookkeeping as a worker result.
+    async fn run_binance(&self, run: &BankSyncRun, now: DateTime<Utc>) -> DomainResult<()> {
+        let key = match self.binance_key(run).await {
+            Ok(key) => key,
+            Err(detail) => {
+                self.fail_with(run, SyncFailureCode::InvalidInput, Some(detail), now)
+                    .await?;
+                return Ok(());
+            }
+        };
+        let Some(client) = &self.binance else {
+            self.fail_with(
+                run,
+                SyncFailureCode::BankUnavailable,
+                Some("the Binance client is not configured"),
+                now,
+            )
+            .await?;
+            return Ok(());
+        };
+        let from = self.binance_window_start(run, now).await;
+        let read = async {
+            let restrictions = client.api_restrictions(&key).await?;
+            if !restrictions.is_read_only() {
+                return Err(BinanceError::KeyInvalid);
+            }
+            client.usdt_movements(&key, from, now).await
+        };
+        match read.await {
+            Ok(movements) => {
+                let (rows, raw_text) = statement_rows(movements);
+                let file_name = format!("binance-{}.jsonl", now.format("%Y%m%dT%H%M%SZ"));
+                self.finish_import(
+                    run,
+                    StatementFormat::BinanceApi,
+                    &file_name,
+                    &raw_text,
+                    rows,
+                    now,
+                )
+                .await?;
+            }
+            Err(error) => {
+                let (code, detail) = match &error {
+                    BinanceError::KeyInvalid => (
+                        SyncFailureCode::BinanceKeyRejected,
+                        "the API key was rejected or is no longer read-only".to_string(),
+                    ),
+                    BinanceError::Unavailable(detail) => {
+                        (SyncFailureCode::BankUnavailable, detail.clone())
+                    }
+                    BinanceError::Malformed(detail) => {
+                        (SyncFailureCode::ParseFailed, detail.clone())
+                    }
+                };
+                tracing::warn!(run_id = %run.id, attempt = run.attempt, code = code.as_str(), "binance sync attempt failed");
+                self.fail_with(run, code, Some(&detail), now).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The opened key of a run's Binance configuration; an `Err` is a fixed,
+    /// secret-free reason.
+    async fn binance_key(&self, run: &BankSyncRun) -> Result<BinanceKey, &'static str> {
+        let stored = self
+            .configs
+            .find_stored_config_by_id(run.config_id)
+            .await
+            .ok()
+            .flatten()
+            .filter(|stored| stored.config.enabled)
+            .ok_or("the automation was turned off or removed")?;
+        let plain = self
+            .secrets
+            .open(&stored.credentials_sealed)
+            .map_err(|_| "the stored credentials cannot be read")?;
+        let credentials = SyncCredentials::from_json(&plain)
+            .map_err(|_| "the stored credentials cannot be read")?;
+        Ok(BinanceKey {
+            api_key: credentials.username,
+            api_secret: credentials.password,
+        })
+    }
+
+    /// One day before the last successful sync of the account (the overlap
+    /// is deduplicated on import), else 90 days back.
+    async fn binance_window_start(&self, run: &BankSyncRun, now: DateTime<Utc>) -> DateTime<Utc> {
+        let last_success = self
+            .runs
+            .list_runs_for_account(run.owner_id, run.bank_account_id, BINANCE_RUN_LOOKUP, 0)
+            .await
+            .ok()
+            .and_then(|(runs, _)| {
+                runs.into_iter()
+                    .filter(|other| other.id != run.id && other.status == RunStatus::Succeeded)
+                    .filter_map(|other| other.finished_at)
+                    .max()
+            });
+        match last_success {
+            Some(finished) => finished - Duration::days(1),
+            None => now - Duration::days(BINANCE_FIRST_SYNC_DAYS),
         }
     }
 

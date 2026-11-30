@@ -445,6 +445,9 @@ pub async fn app_on_pool(
             JWT_TTL_MINUTES,
             SESSION_MAX_DAYS,
             SecurityOptions {
+                binance: Arc::new(
+                    facturas_backend::infrastructure::binance::UnavailableBinanceClient,
+                ),
                 mailer: mailer.clone(),
                 mfa_key: options.mfa_key.then_some(MFA_KEY),
                 mailer_factory: factory.clone(),

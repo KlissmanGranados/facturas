@@ -8,12 +8,14 @@ const MAX_MASK_CHARS: usize = 40;
 const MAX_ALIAS_CHARS: usize = 80;
 
 /// Bank codes shown by name; any other 4-digit code is accepted and shown
-/// by its number.
-const KNOWN_BANKS: [(&str, &str); 4] = [
+/// by its number. "9901" is not a bank: it is the pseudo code of a Binance
+/// account (synced through its read-only API), outside the SUDEBAN range.
+const KNOWN_BANKS: [(&str, &str); 5] = [
     ("0102", "Banco de Venezuela"),
     ("0105", "Mercantil"),
     ("0108", "Provincial"),
     ("0134", "Banesco"),
+    ("9901", "Binance"),
 ];
 
 pub fn known_bank_name(code: &str) -> Option<&'static str> {

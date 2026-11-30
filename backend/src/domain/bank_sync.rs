@@ -310,6 +310,7 @@ string_enum!(
         SessionBusy => "SESSION_BUSY",
         CapacityExceeded => "CAPACITY_EXCEEDED",
         LoginRejected => "LOGIN_REJECTED",
+        BinanceKeyRejected => "BINANCE_KEY_REJECTED",
         SecurityQuestionUnknown => "SECURITY_QUESTION_UNKNOWN",
         AccountNotFound => "ACCOUNT_NOT_FOUND",
         BankUnavailable => "BANK_UNAVAILABLE",
@@ -342,6 +343,7 @@ impl SyncFailureCode {
             Self::SessionBusy => ErrorCode::BankSyncSessionBusy,
             Self::CapacityExceeded => ErrorCode::BankSyncCapacityExceeded,
             Self::LoginRejected => ErrorCode::BankSyncLoginRejected,
+            Self::BinanceKeyRejected => ErrorCode::BankSyncBinanceRunKeyRejected,
             Self::SecurityQuestionUnknown => ErrorCode::BankSyncSecurityQuestionUnknown,
             Self::AccountNotFound => ErrorCode::BankSyncAccountNotFound,
             Self::BankUnavailable => ErrorCode::BankSyncBankUnavailable,
@@ -388,7 +390,10 @@ pub fn failure_outcome(
     consecutive_failures_before: i32,
     now: DateTime<Utc>,
 ) -> RunOutcome {
-    if code == SyncFailureCode::LoginRejected {
+    if matches!(
+        code,
+        SyncFailureCode::LoginRejected | SyncFailureCode::BinanceKeyRejected
+    ) {
         return RunOutcome::Failed {
             disable: Some(DisableReason::LoginRejected),
         };
@@ -761,6 +766,7 @@ mod tests {
             SyncFailureCode::InvalidInput,
             SyncFailureCode::UnknownBank,
             SyncFailureCode::LoginRejected,
+            SyncFailureCode::BinanceKeyRejected,
             SyncFailureCode::SecurityQuestionUnknown,
             SyncFailureCode::AccountNotFound,
             SyncFailureCode::ExportFailed,

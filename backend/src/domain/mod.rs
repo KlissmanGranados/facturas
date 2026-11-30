@@ -4,6 +4,7 @@ pub mod backup;
 pub mod bank;
 pub mod bank_sync;
 pub mod bank_sync_provider;
+pub mod binance;
 pub mod client;
 pub mod error;
 pub mod exchange_rate;

@@ -50,14 +50,14 @@ use mfa::MfaService;
 use ports::{
     AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue, BackupRepository,
     BankAccountRepository, BankSyncConfigRepository, BankSyncCycleRepository, BankSyncJobPublisher,
-    BankSyncRunRepository, BankSyncSettingsRepository, BankSyncWake, ClientRepository, Clock,
-    EmailCodeRepository, ExchangeRateRepository, ExportArchiver, ExportQueue, ExportRepository,
-    FileStorage, GrantRepository, HostResolver, InvoiceRenderer, InvoiceRepository,
-    MailSenderRepository, MailTemplateRepository, Mailer, MailerFactory, MicrosoftOAuth,
-    PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider, ReconciliationRepository,
-    RecurringInvoiceRepository, SecretSealer, SecurityRepository, SessionRepository,
-    SettingsRepository, SmtpOAuthRepository, StatementRepository, TaxRepository, TaxUnitRepository,
-    TokenService, TotpEngine, UserRepository, WithholdingRepository,
+    BankSyncRunRepository, BankSyncSettingsRepository, BankSyncWake, BinanceAccountClient,
+    ClientRepository, Clock, EmailCodeRepository, ExchangeRateRepository, ExportArchiver,
+    ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRenderer,
+    InvoiceRepository, MailSenderRepository, MailTemplateRepository, Mailer, MailerFactory,
+    MicrosoftOAuth, PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider,
+    ReconciliationRepository, RecurringInvoiceRepository, SecretSealer, SecurityRepository,
+    SessionRepository, SettingsRepository, SmtpOAuthRepository, StatementRepository, TaxRepository,
+    TaxUnitRepository, TokenService, TotpEngine, UserRepository, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
 use recurring::RecurringInvoiceService;
@@ -115,6 +115,7 @@ pub struct Ports {
     pub bank_sync_wake: Arc<dyn BankSyncWake>,
     /// Minutes a sync run may wait for its result.
     pub bank_sync_run_timeout_minutes: i64,
+    pub binance: Arc<dyn BinanceAccountClient>,
     pub bcv_rates: Arc<dyn RateProvider>,
     pub frankfurter_rates: Arc<dyn RateProvider>,
     pub binance_p2p_rates: Arc<dyn RateProvider>,
@@ -252,6 +253,7 @@ impl Services {
                 ports.secrets.clone(),
                 statement_imports.clone(),
             )
+            .with_binance(ports.binance.clone())
             .with_run_timeout(ports.bank_sync_run_timeout_minutes),
         );
         let bank_sync_admin = BankSyncAdminService::new(
@@ -270,7 +272,8 @@ impl Services {
             ports.secrets.clone(),
             ports.bank_sync_publisher.clone(),
             ports.clock.clone(),
-        );
+        )
+        .with_binance(ports.binance.clone());
         Self {
             statement_imports,
             bank_sync_engine,

@@ -14,6 +14,7 @@ use crate::domain::bank_sync::{
     BankSyncSettings, CycleTrigger, DisableReason, NewBankSyncConfig, RunImport, RunOutcome,
     StoredBankSyncConfig, SyncFailureCode,
 };
+use crate::domain::binance::{BinanceError, BinanceKey, BinanceMovement, BinanceRestrictions};
 use crate::domain::client::{Client, ClientDraft};
 use crate::domain::error::{DomainResult, ErrorCode};
 use crate::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
@@ -1460,6 +1461,23 @@ pub trait BankSyncJobPublisher: Send + Sync {
     fn available(&self) -> bool;
     /// Publishes the job of one (run, attempt).
     async fn publish(&self, run_id: uuid::Uuid, attempt: i32, job_json: &[u8]) -> DomainResult<()>;
+}
+
+/// Reads a Binance account with a read-only API key. Implementations sign
+/// the requests and never log or return the key, the secret or a signature.
+#[async_trait]
+pub trait BinanceAccountClient: Send + Sync {
+    /// What the key may do (`GET /sapi/v1/account/apiRestrictions`).
+    async fn api_restrictions(&self, key: &BinanceKey)
+    -> Result<BinanceRestrictions, BinanceError>;
+    /// The account's USDT movements (deposits, withdrawals, Binance Pay and
+    /// P2P orders) between the instants, paginated and merged.
+    async fn usdt_movements(
+        &self,
+        key: &BinanceKey,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> Result<Vec<BinanceMovement>, BinanceError>;
 }
 
 /// Wakes the bank-sync dispatcher when a cycle is queued.

@@ -11,14 +11,17 @@ use facturas_backend::application::bank_sync::{
 };
 use facturas_backend::application::bank_sync_engine::{BankSyncEngine, ResultDisposition};
 use facturas_backend::application::ports::{
-    BankAccountRepository, BankSyncJobPublisher, BankSyncWake, Clock, SecretSealer,
-    StatementRepository,
+    BankAccountRepository, BankSyncJobPublisher, BankSyncWake, BinanceAccountClient, Clock,
+    SecretSealer, StatementRepository,
 };
 use facturas_backend::application::statement_imports::StatementImportService;
 use facturas_backend::application::statements::ParserRegistry;
 use facturas_backend::domain::bank::{BankAccount, BankAccountDraft};
 use facturas_backend::domain::bank_sync::{
     BankSyncSettingsInput, DisableReason, RunStatus, SyncFailureCode,
+};
+use facturas_backend::domain::binance::{
+    BinanceError, BinanceKey, BinanceMovement, BinanceMovementKind, BinanceRestrictions,
 };
 use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
 use facturas_backend::domain::statement::{
@@ -233,6 +236,47 @@ impl StatementRepository for Statements {
 const ACCOUNT: i64 = 7;
 const OTHER_BANK_ACCOUNT: i64 = 8;
 const BDV_ACCOUNT: i64 = 9;
+const USDT_ACCOUNT: i64 = 10;
+const VES_BINANCE_ACCOUNT: i64 = 11;
+
+/// A Binance client the tests script: what it answers and the windows asked.
+struct ScriptedBinance {
+    restrictions: Mutex<Result<BinanceRestrictions, BinanceError>>,
+    movements: Mutex<Result<Vec<BinanceMovement>, BinanceError>>,
+    windows: Mutex<Vec<(DateTime<Utc>, DateTime<Utc>)>>,
+    keys: Mutex<Vec<BinanceKey>>,
+}
+
+impl ScriptedBinance {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            restrictions: Mutex::new(Ok(BinanceRestrictions::default())),
+            movements: Mutex::new(Ok(Vec::new())),
+            windows: Mutex::new(Vec::new()),
+            keys: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+#[async_trait]
+impl BinanceAccountClient for ScriptedBinance {
+    async fn api_restrictions(
+        &self,
+        key: &BinanceKey,
+    ) -> Result<BinanceRestrictions, BinanceError> {
+        self.keys.lock().unwrap().push(key.clone());
+        self.restrictions.lock().unwrap().clone()
+    }
+    async fn usdt_movements(
+        &self,
+        _: &BinanceKey,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> Result<Vec<BinanceMovement>, BinanceError> {
+        self.windows.lock().unwrap().push((from, to));
+        self.movements.lock().unwrap().clone()
+    }
+}
 
 struct Sync {
     w: World,
@@ -243,6 +287,7 @@ struct Sync {
     admin: BankSyncAdminService,
     client: BankSyncService,
     engine: Arc<BankSyncEngine>,
+    binance: Arc<ScriptedBinance>,
 }
 
 fn account(id: i64, bank_code: &str) -> BankAccount {
@@ -251,7 +296,7 @@ fn account(id: i64, bank_code: &str) -> BankAccount {
         bank_code: bank_code.into(),
         alias: "Main".into(),
         account_mask: "0134****4508".into(),
-        currency_code: "VES".into(),
+        currency_code: if id == USDT_ACCOUNT { "USDT" } else { "VES" }.into(),
         movement_count: 0,
         created_at: t0(),
     }
@@ -275,7 +320,10 @@ async fn sync_with(
         account(ACCOUNT, "0134"),
         account(OTHER_BANK_ACCOUNT, "0105"),
         account(BDV_ACCOUNT, "0102"),
+        account(USDT_ACCOUNT, "9901"),
+        account(VES_BINANCE_ACCOUNT, "9901"),
     ]));
+    let binance = ScriptedBinance::new();
     let imports = Arc::new(StatementImportService::new(
         w.services.access.clone(),
         accounts.clone(),
@@ -300,16 +348,20 @@ async fn sync_with(
         secrets.clone(),
         publisher.clone(),
         Arc::new(FixedClock(t0())),
+    )
+    .with_binance(binance.clone());
+    let engine = Arc::new(
+        BankSyncEngine::new(
+            fake.settings_repository(),
+            fake.cycles_repository(),
+            fake.configs_repository(),
+            fake.runs_repository(),
+            publisher.clone(),
+            secrets,
+            imports,
+        )
+        .with_binance(binance.clone()),
     );
-    let engine = Arc::new(BankSyncEngine::new(
-        fake.settings_repository(),
-        fake.cycles_repository(),
-        fake.configs_repository(),
-        fake.runs_repository(),
-        publisher.clone(),
-        secrets,
-        imports,
-    ));
     let sync = Sync {
         w,
         fake,
@@ -319,6 +371,7 @@ async fn sync_with(
         admin,
         client,
         engine,
+        binance,
     };
     sync.admin
         .update_settings(
@@ -1360,4 +1413,291 @@ async fn the_next_job_carries_the_last_stored_reference() {
 
 fn date(year: i32, month: u32, day: u32) -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap()
+}
+
+fn binance_input(key: Option<&str>, secret: Option<&str>) -> ConfigInput {
+    ConfigInput {
+        username: key.unwrap_or_default().into(),
+        password: secret.map(str::to_string),
+        security_answers: Vec::new(),
+        account_suffix: String::new(),
+        enabled: true,
+    }
+}
+
+fn usdt(reference: &str, hour: u32, cents: i64) -> BinanceMovement {
+    BinanceMovement {
+        kind: BinanceMovementKind::Deposit,
+        reference: reference.into(),
+        booked_at: Utc.with_ymd_and_hms(2026, 12, 9, hour, 0, 0).unwrap(),
+        amount_cents: cents,
+        description: "USDT deposit".into(),
+    }
+}
+
+impl Sync {
+    async fn configure_binance(&self) {
+        self.client
+            .save_config(
+                &self.w.owner,
+                self.w.owner.id,
+                USDT_ACCOUNT,
+                binance_input(Some("KEY-1234"), Some("SECRET-5678")),
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn latest_run(&self) -> facturas_backend::domain::bank_sync::BankSyncRun {
+        let (cycles, _) = self
+            .fake
+            .cycles_repository()
+            .list_cycles(1, 0)
+            .await
+            .unwrap();
+        self.fake
+            .runs_repository()
+            .list_runs_for_cycle(cycles[0].id)
+            .await
+            .unwrap()
+            .remove(0)
+    }
+}
+
+#[tokio::test]
+async fn a_binance_config_checks_the_key_is_read_only_and_stores_it_sealed() {
+    let s = sync().await;
+    let offer = s
+        .client
+        .providers(&s.w.owner, s.w.owner.id, USDT_ACCOUNT)
+        .await
+        .unwrap();
+    assert_eq!(offer.providers[0].id, "binance");
+
+    // A key that can withdraw is refused and nothing is stored.
+    *s.binance.restrictions.lock().unwrap() = Ok(BinanceRestrictions {
+        enable_withdrawals: true,
+        enable_futures: true,
+        ..BinanceRestrictions::default()
+    });
+    let refused = s
+        .client
+        .save_config(
+            &s.w.owner,
+            s.w.owner.id,
+            USDT_ACCOUNT,
+            binance_input(Some("KEY-1234"), Some("SECRET-5678")),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::BankSyncBinanceKeyNotReadOnly);
+    assert_eq!(
+        refused.param(facturas_backend::domain::error::ErrorParam::Detail),
+        Some("enableWithdrawals, enableFutures")
+    );
+    assert!(
+        s.client
+            .get_config(&s.w.owner, s.w.owner.id, USDT_ACCOUNT)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // A read-only key is accepted; the key is never returned.
+    *s.binance.restrictions.lock().unwrap() = Ok(BinanceRestrictions::default());
+    let view = s
+        .client
+        .save_config(
+            &s.w.owner,
+            s.w.owner.id,
+            USDT_ACCOUNT,
+            binance_input(Some("KEY-1234"), Some("SECRET-5678")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(view.config.provider, "binance");
+    assert!(view.api_key_set && view.password_set);
+    assert_eq!(view.username, "");
+    let stored = s
+        .fake
+        .configs_repository()
+        .find_stored_config(s.w.owner.id, USDT_ACCOUNT)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&stored.credentials_sealed).contains("SECRET-5678"));
+
+    // Editing without the secret keeps it and re-checks the stored pair.
+    s.client
+        .save_config(
+            &s.w.owner,
+            s.w.owner.id,
+            USDT_ACCOUNT,
+            binance_input(None, None),
+        )
+        .await
+        .unwrap();
+    let last = s.binance.keys.lock().unwrap().last().unwrap().clone();
+    assert_eq!(
+        (last.api_key.as_str(), last.api_secret.as_str()),
+        ("KEY-1234", "SECRET-5678")
+    );
+}
+
+#[tokio::test]
+async fn a_binance_config_reports_invalid_keys_unreachable_api_and_wrong_accounts() {
+    let s = sync().await;
+    let save = |account: i64, key: Option<&'static str>, secret: Option<&'static str>| {
+        let s = &s;
+        async move {
+            s.client
+                .save_config(
+                    &s.w.owner,
+                    s.w.owner.id,
+                    account,
+                    binance_input(key, secret),
+                )
+                .await
+        }
+    };
+    *s.binance.restrictions.lock().unwrap() = Err(BinanceError::KeyInvalid);
+    assert_eq!(
+        code(save(USDT_ACCOUNT, Some("K"), Some("S")).await),
+        ErrorCode::BankSyncBinanceKeyInvalid
+    );
+    *s.binance.restrictions.lock().unwrap() = Err(BinanceError::Unavailable("timeout".into()));
+    assert_eq!(
+        code(save(USDT_ACCOUNT, Some("K"), Some("S")).await),
+        ErrorCode::BankSyncBinanceUnavailable
+    );
+    *s.binance.restrictions.lock().unwrap() = Ok(BinanceRestrictions::default());
+    // Missing fields and a non-USDT account.
+    assert_eq!(
+        code(save(USDT_ACCOUNT, None, Some("S")).await),
+        ErrorCode::BankSyncFieldRequired
+    );
+    assert_eq!(
+        code(save(USDT_ACCOUNT, Some("K"), None).await),
+        ErrorCode::BankSyncFieldRequired
+    );
+    assert_eq!(
+        code(save(VES_BINANCE_ACCOUNT, Some("K"), Some("S")).await),
+        ErrorCode::BankSyncFieldInvalid
+    );
+}
+
+#[tokio::test]
+async fn a_binance_run_imports_usdt_rows_and_an_overlapping_run_adds_no_duplicates() {
+    let s = sync().await;
+    s.configure_binance().await;
+    *s.binance.movements.lock().unwrap() =
+        Ok(vec![usdt("tx-a", 8, 10_000), usdt("tx-b", 9, -2_500)]);
+    // Manual trigger; nothing goes to the queue.
+    assert_eq!(s.trigger_and_dispatch(t0()).await, 1);
+    assert!(s.publisher.jobs().is_empty());
+    let run = s.latest_run().await;
+    assert_eq!(run.status, RunStatus::Succeeded);
+    assert_eq!(
+        (run.rows_total, run.rows_inserted, run.rows_duplicated),
+        (2, 2, 0)
+    );
+    // First sync reads 90 days back.
+    assert_eq!(
+        s.binance.windows.lock().unwrap()[0],
+        (t0() - Duration::days(90), t0())
+    );
+    let imports = s.statements.imports();
+    assert_eq!(imports[0].format, Some(StatementFormat::BinanceApi));
+    assert_eq!(imports[0].bank_account_id, USDT_ACCOUNT);
+
+    // Second sync, a day later, overlapping one row and adding one.
+    *s.binance.movements.lock().unwrap() = Ok(vec![usdt("tx-b", 9, -2_500), usdt("tx-c", 10, 700)]);
+    let later = t0() + Duration::days(1);
+    assert_eq!(s.trigger_and_dispatch(later).await, 1);
+    let run = s.latest_run().await;
+    assert_eq!(run.status, RunStatus::Succeeded);
+    assert_eq!(
+        (run.rows_total, run.rows_inserted, run.rows_duplicated),
+        (2, 1, 1)
+    );
+    // The window starts a day before the last successful sync.
+    assert_eq!(
+        s.binance.windows.lock().unwrap()[1].0,
+        t0() + Duration::minutes(0) - Duration::days(1)
+    );
+    // The very same rows again are recognized as an already imported file.
+    let even_later = later + Duration::days(1);
+    assert_eq!(s.trigger_and_dispatch(even_later).await, 1);
+    let run = s.latest_run().await;
+    assert_eq!((run.rows_inserted, run.rows_duplicated), (0, 2));
+}
+
+#[tokio::test]
+async fn a_binance_api_failure_is_recorded_through_the_retry_policy() {
+    // No retries: the run fails right away with the Binance reason.
+    let s = sync_with(Arc::new(SecretCipher::new(Some([9; 32]))), false, 3, 0).await;
+    s.configure_binance().await;
+    *s.binance.movements.lock().unwrap() = Err(BinanceError::Unavailable("http 503".into()));
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.latest_run().await;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(run.error_code.as_deref(), Some("BANK_UNAVAILABLE"));
+    assert_eq!(run.error_detail.as_deref(), Some("http 503"));
+    assert!(!run.error_detail.unwrap().contains("SECRET-5678"));
+
+    // With retries, a transient failure schedules the next attempt.
+    let s = sync().await;
+    s.configure_binance().await;
+    *s.binance.movements.lock().unwrap() = Err(BinanceError::Unavailable("timeout".into()));
+    s.trigger_and_dispatch(t0()).await;
+    assert_eq!(s.latest_run().await.status, RunStatus::RetryScheduled);
+}
+
+#[tokio::test]
+async fn a_rejected_or_no_longer_read_only_key_fails_the_run_and_turns_the_sync_off() {
+    for restrictions in [
+        Err(BinanceError::KeyInvalid),
+        Ok(BinanceRestrictions {
+            enable_withdrawals: true,
+            ..BinanceRestrictions::default()
+        }),
+    ] {
+        let s = sync().await;
+        s.configure_binance().await;
+        *s.binance.restrictions.lock().unwrap() = restrictions;
+        s.trigger_and_dispatch(t0()).await;
+        let run = s.latest_run().await;
+        assert_eq!(run.status, RunStatus::Failed);
+        assert_eq!(run.error_code.as_deref(), Some("BINANCE_KEY_REJECTED"));
+        // The message is the Binance one, not the bank login one.
+        assert_eq!(
+            run.failure().unwrap().code,
+            ErrorCode::BankSyncBinanceRunKeyRejected
+        );
+        assert!(
+            s.binance.windows.lock().unwrap().is_empty(),
+            "no history was read"
+        );
+        let config = s
+            .client
+            .get_config(&s.w.owner, s.w.owner.id, USDT_ACCOUNT)
+            .await
+            .unwrap()
+            .unwrap()
+            .config;
+        assert!(!config.enabled);
+        assert_eq!(config.disabled_reason, Some(DisableReason::LoginRejected));
+    }
+}
+
+#[tokio::test]
+async fn the_scheduled_cycle_also_runs_binance_configs() {
+    let s = sync().await;
+    s.configure_binance().await;
+    *s.binance.movements.lock().unwrap() = Ok(vec![usdt("tx-a", 8, 10_000)]);
+    // 06:00 in Caracas is 10:00 UTC; the schedule claims its cycle then.
+    let due = Utc.with_ymd_and_hms(2026, 12, 11, 10, 1, 0).unwrap();
+    assert_eq!(s.engine.dispatch_once(due).await.unwrap(), 1);
+    assert_eq!(s.latest_run().await.status, RunStatus::Succeeded);
+    assert!(s.publisher.jobs().is_empty());
 }

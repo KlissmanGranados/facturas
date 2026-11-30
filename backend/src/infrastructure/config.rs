@@ -7,6 +7,7 @@ use base64::engine::general_purpose::STANDARD;
 use crate::application::users::AdminBootstrap;
 use crate::domain::exchange_rate::CurrencyPair;
 use crate::domain::settings::Language;
+use crate::infrastructure::binance::DEFAULT_BINANCE_API_URL;
 use crate::infrastructure::exchange_rates::{
     DEFAULT_BCV_URL, DEFAULT_BINANCE_P2P_URL, DEFAULT_FRANKFURTER_URL, DEFAULT_TIMEOUT_SECONDS,
 };
@@ -31,6 +32,7 @@ pub const ENV_BACKUP_TIMEOUT_MINUTES: &str = "BACKUP_TIMEOUT_MINUTES";
 pub const ENV_BCV_RATES_URL: &str = "BCV_RATES_URL";
 pub const ENV_FRANKFURTER_URL: &str = "FRANKFURTER_URL";
 pub const ENV_BINANCE_P2P_URL: &str = "BINANCE_P2P_URL";
+pub const ENV_BINANCE_API_URL: &str = "BINANCE_API_URL";
 pub const ENV_EXCHANGE_RATE_TIMEOUT_SECONDS: &str = "EXCHANGE_RATE_TIMEOUT_SECONDS";
 pub const ENV_RATE_PAIRS: &str = "RATE_PAIRS";
 pub const ENV_RATE_REFRESH_SECONDS: &str = "RATE_REFRESH_SECONDS";
@@ -106,6 +108,8 @@ pub struct Config {
     pub frankfurter_url: String,
     /// Binance P2P advertisement search endpoint (public, undocumented).
     pub binance_p2p_url: String,
+    /// Binance REST API base URL (signed, read-only account endpoints).
+    pub binance_api_url: String,
     /// Longest one exchange-rate request may take.
     pub exchange_rate_timeout_seconds: u64,
     /// Pairs the background job keeps fresh.
@@ -152,6 +156,7 @@ impl std::fmt::Debug for Config {
             .field("bcv_rates_url", &self.bcv_rates_url)
             .field("frankfurter_url", &self.frankfurter_url)
             .field("binance_p2p_url", &self.binance_p2p_url)
+            .field("binance_api_url", &self.binance_api_url)
             .field(
                 "exchange_rate_timeout_seconds",
                 &self.exchange_rate_timeout_seconds,
@@ -251,6 +256,7 @@ impl Config {
         let bcv_rates_url = url(ENV_BCV_RATES_URL, DEFAULT_BCV_URL)?;
         let frankfurter_url = url(ENV_FRANKFURTER_URL, DEFAULT_FRANKFURTER_URL)?;
         let binance_p2p_url = url(ENV_BINANCE_P2P_URL, DEFAULT_BINANCE_P2P_URL)?;
+        let binance_api_url = url(ENV_BINANCE_API_URL, DEFAULT_BINANCE_API_URL)?;
         let exchange_rate_timeout_seconds = match get(ENV_EXCHANGE_RATE_TIMEOUT_SECONDS) {
             Some(value) => value
                 .parse::<u64>()
@@ -383,6 +389,7 @@ impl Config {
             bcv_rates_url,
             frankfurter_url,
             binance_p2p_url,
+            binance_api_url,
             exchange_rate_timeout_seconds,
             rate_pairs,
             rate_refresh_seconds,
@@ -438,6 +445,7 @@ mod tests {
         assert_eq!(config.backups_dir, PathBuf::from("./storage/backups"));
         assert_eq!(config.pg_dump_path, PathBuf::from("pg_dump"));
         assert_eq!(config.pdftotext_path, PathBuf::from("pdftotext"));
+        assert_eq!(config.binance_api_url, "https://api.binance.com");
         assert_eq!(config.bcv_rates_url, "https://www.bcv.org.ve/");
         assert_eq!(config.frankfurter_url, "https://api.frankfurter.dev/v1");
         assert_eq!(
@@ -696,12 +704,14 @@ mod tests {
             (ENV_BCV_RATES_URL, "http://127.0.0.1:9000/bcv"),
             (ENV_FRANKFURTER_URL, "http://127.0.0.1:9001"),
             (ENV_BINANCE_P2P_URL, "http://127.0.0.1:9002/p2p"),
+            (ENV_BINANCE_API_URL, "http://127.0.0.1:9003"),
             (ENV_EXCHANGE_RATE_TIMEOUT_SECONDS, "3"),
         ])
         .unwrap();
         assert_eq!(config.bcv_rates_url, "http://127.0.0.1:9000/bcv");
         assert_eq!(config.frankfurter_url, "http://127.0.0.1:9001");
         assert_eq!(config.binance_p2p_url, "http://127.0.0.1:9002/p2p");
+        assert_eq!(config.binance_api_url, "http://127.0.0.1:9003");
         assert_eq!(config.exchange_rate_timeout_seconds, 3);
         for (name, value) in [
             (ENV_BCV_RATES_URL, "not a url"),

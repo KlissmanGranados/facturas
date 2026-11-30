@@ -340,8 +340,13 @@ fn default_enabled() -> bool {
 #[derive(Deserialize)]
 #[serde(default)]
 pub struct ConfigRequest {
+    /// The bank username; for Binance, the API key (`apiKey`). Blank keeps
+    /// the stored Binance key.
+    #[serde(alias = "apiKey", alias = "api_key")]
     pub username: String,
-    /// Omitted or blank keeps the stored password.
+    /// Omitted or blank keeps the stored password; for Binance, the API
+    /// secret (`apiSecret`).
+    #[serde(alias = "apiSecret", alias = "api_secret")]
     pub password: Option<String>,
     #[serde(alias = "securityAnswers")]
     pub security_answers: Vec<AnswerRequest>,
@@ -412,6 +417,8 @@ pub struct ConfigDto {
     pub consecutive_failures: i32,
     pub username: String,
     pub password_set: bool,
+    /// Binance only: whether the API key is stored (it is never returned).
+    pub api_key_set: bool,
     pub security_questions: Vec<QuestionDto>,
     pub updated_at: String,
 }
@@ -429,6 +436,7 @@ impl From<ConfigView> for ConfigDto {
             consecutive_failures: config.consecutive_failures,
             username: view.username,
             password_set: view.password_set,
+            api_key_set: view.api_key_set,
             security_questions: view
                 .security_questions
                 .into_iter()

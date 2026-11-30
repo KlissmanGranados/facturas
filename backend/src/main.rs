@@ -11,6 +11,9 @@ use facturas_backend::infrastructure::backup::queue::{
     BackupNotifyQueue, POLL_INTERVAL as BACKUP_POLL_INTERVAL, spawn_backup_worker,
 };
 use facturas_backend::infrastructure::bank_sync::BankSyncRuntime;
+use facturas_backend::infrastructure::binance::{
+    DEFAULT_TIMEOUT_SECONDS as DEFAULT_BINANCE_TIMEOUT_SECONDS, HttpBinanceClient,
+};
 use facturas_backend::infrastructure::config::Config;
 use facturas_backend::infrastructure::exchange_rates::job::spawn_rate_refresh_worker;
 use facturas_backend::infrastructure::exchange_rates::{
@@ -84,6 +87,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         &config.binance_p2p_url,
         rate_timeout,
     )?);
+    let binance = Arc::new(HttpBinanceClient::new(
+        &config.binance_api_url,
+        std::time::Duration::from_secs(DEFAULT_BINANCE_TIMEOUT_SECONDS),
+    )?);
     let mailer: Arc<dyn Mailer> = match &config.smtp {
         Some(smtp) => Arc::new(SmtpMailer::new(smtp)?),
         None => {
@@ -134,6 +141,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             allow_private_smtp_hosts: config.smtp_allow_private_hosts,
             microsoft,
             bank_sync: bank_sync_adapters,
+            binance,
             ..SecurityOptions::new(mailer, config.mfa_encryption_key)
         },
     )?);

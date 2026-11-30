@@ -4,14 +4,15 @@ use sqlx::PgPool;
 
 use crate::application::backups::BackupWorker;
 use crate::application::ports::{
-    BackupArchiver, BackupFiles, BackupQueue, BankSyncJobPublisher, BankSyncWake, ExportArchiver,
-    ExportQueue, FileStorage, HostResolver, Mailer, MailerFactory, MicrosoftOAuth,
-    PdfTextExtractor, RateProvider,
+    BackupArchiver, BackupFiles, BackupQueue, BankSyncJobPublisher, BankSyncWake,
+    BinanceAccountClient, ExportArchiver, ExportQueue, FileStorage, HostResolver, Mailer,
+    MailerFactory, MicrosoftOAuth, PdfTextExtractor, RateProvider,
 };
 use crate::application::{Ports, Services};
 
 use super::bank_sync::redis_queue::UnavailableBankSyncPublisher;
 use super::bank_sync::worker::BankSyncNotify;
+use super::binance::UnavailableBinanceClient;
 use super::exchange_rates::SystemClock;
 use super::mail::{SmtpMailerFactory, SystemHostResolver};
 use super::microsoft::UnavailableMicrosoft;
@@ -44,6 +45,9 @@ impl Default for BankSyncAdapters {
 }
 
 pub struct SecurityOptions {
+    /// Binance account client (bank-sync runs and key checks of Binance
+    /// configurations); unavailable by default.
+    pub binance: Arc<dyn BinanceAccountClient>,
     /// Bank-sync queue adapters.
     pub bank_sync: BankSyncAdapters,
     pub mailer: Arc<dyn Mailer>,
@@ -63,6 +67,7 @@ impl SecurityOptions {
     pub fn new(mailer: Arc<dyn Mailer>, mfa_key: Option<[u8; KEY_BYTES]>) -> Self {
         Self {
             bank_sync: BankSyncAdapters::default(),
+            binance: Arc::new(UnavailableBinanceClient),
             mailer,
             mfa_key,
             mailer_factory: Arc::new(SmtpMailerFactory),
@@ -151,6 +156,7 @@ pub fn postgres_services(
         bank_sync_publisher: security.bank_sync.publisher,
         bank_sync_wake: security.bank_sync.wake,
         bank_sync_run_timeout_minutes: security.bank_sync.run_timeout_minutes,
+        binance: security.binance,
         bcv_rates: rates.bcv,
         frankfurter_rates: rates.frankfurter,
         binance_p2p_rates: rates.binance_p2p,

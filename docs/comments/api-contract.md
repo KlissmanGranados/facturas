@@ -270,6 +270,16 @@ Global registry of the Venezuelan Unidad Tributaria value in bolivares, with his
 | POST | `/tax-units` | Admin only (403 `access.admin_required`). Body `{ "valid_from": "2026-03-01", "value": 60.0, "gazette_ref": "optional" }`. `201 TaxUnit` with `source: "manual"`. 422 `tax_unit.value_invalid` unless `value` is finite and > 0. 422 `tax_unit.gazette_too_long` over 200 characters (a blank one is stored as null). 409 `tax_unit.date_duplicated` when an entry already starts on `valid_from` |
 | DELETE | `/tax-units/{id}` | Admin only. `204`; 404 `tax_unit.not_found`. Entries are never edited: to correct one, delete it and enter it again. A later phase snapshots the value into each document, so deleting an entry never changes an issued document |
 
+## Binance account sync (USDT)
+
+A Binance account is a pseudo bank: bank code `9901` ("Binance", not a SUDEBAN code) on a bank account whose `currency_code` is `USDT`. It reuses the bank-sync endpoints (`GET .../sync/providers` offers provider `binance` with the write-only fields `apiKey` and `apiSecret`, both kind `secret`; `PUT/GET .../sync`, `POST .../sync/enable|disable`, runs, the admin cycle trigger). Differences:
+
+- `PUT .../sync` body: `apiKey` (alias `api_key`) and `apiSecret` (alias `api_secret`) replace `username` and `password` (the same JSON fields also work); a blank or omitted one keeps the stored value. `security_answers` and `account_suffix` are ignored. The account must be in USDT (422 `bank_sync.field_invalid`, field `currency`).
+- The key is checked before anything is stored (`GET /sapi/v1/account/apiRestrictions`): 422 `bank_sync.binance_key_not_read_only` (param `detail` lists the permissions to disable: `enableWithdrawals`, `enableInternalTransfer`, `permitsUniversalTransfer`, `enableSpotAndMarginTrading`, `enableMargin`, `enableFutures`); 422 `bank_sync.binance_key_invalid` (401 or Binance code -2014 / -2015); 503 `bank_sync.binance_unavailable`.
+- `GET .../sync` returns `api_key_set` and `password_set` (the secret) and an empty `username`; neither is ever returned.
+- Runs are read in-process (no worker, no Redis job) but go through the same dispatcher, so the automation still needs `REDIS_URL` and `BANK_SYNC_PAYLOAD_KEY`. Each attempt re-checks the key is read-only; a rejected or no longer read-only key fails the run as `LOGIN_REJECTED` and turns the sync off. API outages are `BANK_UNAVAILABLE` (retried), unreadable responses `PARSE_FAILED`.
+- Imported statements have format `BINANCE_API` (not an upload format) with no balance column.
+
 ## Backend configuration
 
 | Variable | Default | Meaning |
@@ -283,3 +293,4 @@ Global registry of the Venezuelan Unidad Tributaria value in bolivares, with his
 | `MAX_UPLOAD_BYTES` | `10485760` | Per-file upload limit |
 | `DEFAULT_LOCALE` | `es` | Fallback language |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME` | unset | Bootstrap admin, created only when no admin exists |
+| `BINANCE_API_URL` | `https://api.binance.com` | Base URL of the Binance REST API used by Binance account sync |

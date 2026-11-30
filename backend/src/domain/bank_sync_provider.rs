@@ -5,10 +5,12 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::binance::BINANCE_BANK_CODE;
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 
 pub const PROVIDER_BANESCO: &str = "banesco";
 pub const PROVIDER_BDV: &str = "bdv";
+pub const PROVIDER_BINANCE: &str = "binance";
 pub const MIN_ACCOUNT_SUFFIX_DIGITS: usize = 4;
 const MAX_ACCOUNT_SUFFIX_DIGITS: usize = 20;
 const MAX_USERNAME_CHARS: usize = 128;
@@ -21,6 +23,10 @@ pub const FIELD_USERNAME: &str = "username";
 pub const FIELD_PASSWORD: &str = "password";
 pub const FIELD_SECURITY_ANSWERS: &str = "securityAnswers";
 pub const FIELD_ACCOUNT_SUFFIX: &str = "accountSuffix";
+pub const FIELD_API_KEY: &str = "apiKey";
+pub const FIELD_API_SECRET: &str = "apiSecret";
+/// What a Binance configuration stores in the (unused) account suffix.
+pub const BINANCE_ACCOUNT_SUFFIX: &str = "USDT";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
@@ -122,7 +128,30 @@ const BDV: Provider = Provider {
     ],
 };
 
-const CATALOG: &[Provider] = &[BANESCO, BDV];
+/// Binance is read through its API, in-process (no worker): the key and the
+/// secret are both write-only. The sealed credentials hold the key as
+/// `username` and the secret as `password`.
+const BINANCE: Provider = Provider {
+    id: PROVIDER_BINANCE,
+    bank_code: BINANCE_BANK_CODE,
+    name: "Binance",
+    fields: &[
+        FieldDescriptor {
+            key: FIELD_API_KEY,
+            kind: FieldKind::Secret,
+            required: true,
+            min: None,
+        },
+        FieldDescriptor {
+            key: FIELD_API_SECRET,
+            kind: FieldKind::Secret,
+            required: true,
+            min: None,
+        },
+    ],
+};
+
+const CATALOG: &[Provider] = &[BANESCO, BDV, BINANCE];
 
 pub fn providers() -> &'static [Provider] {
     CATALOG
@@ -229,6 +258,33 @@ fn text_field(value: &str, field: &str, max_chars: usize, trim: bool) -> DomainR
 }
 
 impl Provider {
+    /// Whether the provider is read through an API key instead of a bank
+    /// login.
+    pub fn is_binance(&self) -> bool {
+        self.id == PROVIDER_BINANCE
+    }
+
+    /// Validates a Binance key pair (`username` holds the key, `password`
+    /// the secret). The account suffix is not used.
+    pub fn validate_api_key(&self, credentials: &SyncCredentials) -> DomainResult<ValidatedSync> {
+        let api_key = text_field(&credentials.username, FIELD_API_KEY, MAX_SECRET_CHARS, true)?;
+        let api_secret = text_field(
+            &credentials.password,
+            FIELD_API_SECRET,
+            MAX_SECRET_CHARS,
+            true,
+        )?;
+        Ok(ValidatedSync {
+            provider: self.id,
+            credentials: SyncCredentials {
+                username: api_key,
+                password: api_secret,
+                security_answers: Vec::new(),
+            },
+            account_suffix: BINANCE_ACCOUNT_SUFFIX.to_string(),
+        })
+    }
+
     fn field(&self, key: &str) -> Option<&FieldDescriptor> {
         self.fields.iter().find(|field| field.key == key)
     }
@@ -342,9 +398,10 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_offers_banesco_and_bdv_by_bank_code_or_id() {
+    fn the_catalog_offers_banesco_bdv_and_binance_by_bank_code_or_id() {
         let ids: Vec<&str> = providers().iter().map(|p| p.id).collect();
-        assert_eq!(ids, vec!["banesco", "bdv"]);
+        assert_eq!(ids, vec!["banesco", "bdv", "binance"]);
+        assert_eq!(provider_for_bank_code("9901").unwrap().id, PROVIDER_BINANCE);
         let provider = provider_for_bank_code("0134").unwrap();
         assert_eq!(provider.id, "banesco");
         assert_eq!(provider_by_id("banesco"), Some(provider));
@@ -354,6 +411,41 @@ mod tests {
         assert_eq!(provider_by_id("bdv"), Some(provider));
         assert!(provider_for_bank_code("0105").is_none());
         assert!(provider_by_id("mercantil").is_none());
+    }
+
+    #[test]
+    fn binance_declares_a_write_only_key_and_secret_and_validates_them() {
+        let binance = provider_for_bank_code("9901").unwrap();
+        assert!(binance.is_binance());
+        let fields: Vec<(&str, FieldKind, bool)> = binance
+            .fields
+            .iter()
+            .map(|f| (f.key, f.kind, f.required))
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                ("apiKey", FieldKind::Secret, true),
+                ("apiSecret", FieldKind::Secret, true)
+            ]
+        );
+        let pair = SyncCredentials {
+            username: " KEY ".into(),
+            password: " SECRET ".into(),
+            security_answers: Vec::new(),
+        };
+        let validated = binance.validate_api_key(&pair).unwrap();
+        assert_eq!(validated.credentials.username, "KEY");
+        assert_eq!(validated.credentials.password, "SECRET");
+        assert_eq!(validated.account_suffix, "USDT");
+        let blank = SyncCredentials {
+            password: "  ".into(),
+            ..pair
+        };
+        assert_eq!(
+            field_of(&binance.validate_api_key(&blank).unwrap_err()),
+            (ErrorCode::BankSyncFieldRequired, "apiSecret".into())
+        );
     }
 
     #[test]

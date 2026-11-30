@@ -59,6 +59,7 @@ use facturas_backend::domain::user::{Role, User, UserSummary};
 use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
 use facturas_backend::infrastructure::bank_sync::redis_queue::UnavailableBankSyncPublisher;
 use facturas_backend::infrastructure::bank_sync::worker::BankSyncNotify;
+use facturas_backend::infrastructure::binance::UnavailableBinanceClient;
 use facturas_backend::infrastructure::exchange_rates::SystemClock;
 use facturas_backend::infrastructure::mail::SmtpMailerFactory;
 use facturas_backend::infrastructure::microsoft::UnavailableMicrosoft;
@@ -812,6 +813,7 @@ impl Memory {
             bank_sync_publisher: Arc::new(UnavailableBankSyncPublisher),
             bank_sync_wake: Arc::new(BankSyncNotify::default()),
             bank_sync_run_timeout_minutes: 10,
+            binance: Arc::new(UnavailableBinanceClient),
             bcv_rates: Arc::new(NoRates),
             frankfurter_rates: Arc::new(NoRates),
             binance_p2p_rates: Arc::new(NoRates),

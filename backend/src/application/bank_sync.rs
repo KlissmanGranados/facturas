@@ -12,16 +12,19 @@ use crate::domain::bank_sync::{
     RunStatus, SyncFailureCode, retry_note,
 };
 use crate::domain::bank_sync_provider::{
-    FIELD_PASSWORD, FIELD_SECURITY_ANSWERS, Provider, SecurityAnswer, SyncCredentials,
-    default_account_suffix, provider_by_id, provider_for_bank_code,
+    FIELD_API_KEY, FIELD_API_SECRET, FIELD_PASSWORD, FIELD_SECURITY_ANSWERS, Provider,
+    SecurityAnswer, SyncCredentials, default_account_suffix, provider_by_id,
+    provider_for_bank_code,
 };
+use crate::domain::binance::{BinanceError, BinanceKey, USDT_CURRENCY};
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::user::User;
 
 use super::access::AccessService;
 use super::ports::{
     BankAccountRepository, BankSyncConfigRepository, BankSyncCycleRepository, BankSyncJobPublisher,
-    BankSyncRunRepository, BankSyncSettingsRepository, BankSyncWake, Clock, SecretSealer,
+    BankSyncRunRepository, BankSyncSettingsRepository, BankSyncWake, BinanceAccountClient, Clock,
+    SecretSealer,
 };
 
 fn require_admin(actor: &User) -> DomainResult<()> {
@@ -180,8 +183,11 @@ pub struct ProviderOffer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigView {
     pub config: BankSyncConfig,
+    /// Empty for Binance: its API key is write-only (`api_key_set`).
     pub username: String,
+    /// The password, or the API secret of a Binance configuration.
     pub password_set: bool,
+    pub api_key_set: bool,
     pub security_questions: Vec<QuestionView>,
 }
 
@@ -261,6 +267,7 @@ pub struct BankSyncService {
     secrets: Arc<dyn SecretSealer>,
     publisher: Arc<dyn BankSyncJobPublisher>,
     clock: Arc<dyn Clock>,
+    binance: Option<Arc<dyn BinanceAccountClient>>,
 }
 
 impl BankSyncService {
@@ -284,7 +291,14 @@ impl BankSyncService {
             secrets,
             publisher,
             clock,
+            binance: None,
         }
+    }
+
+    /// The client that checks a Binance key is read-only when it is saved.
+    pub fn with_binance(mut self, binance: Arc<dyn BinanceAccountClient>) -> Self {
+        self.binance = Some(binance);
+        self
     }
 
     /// The providers of the account's bank (none when it has none).
@@ -343,9 +357,15 @@ impl BankSyncService {
             return Ok(None);
         };
         let credentials = self.open(&stored.credentials_sealed)?;
+        let binance = provider_by_id(&stored.config.provider).is_some_and(Provider::is_binance);
         Ok(Some(ConfigView {
             config: stored.config,
-            username: credentials.username,
+            api_key_set: binance && !credentials.username.is_empty(),
+            username: if binance {
+                String::new()
+            } else {
+                credentials.username
+            },
             password_set: !credentials.password.is_empty(),
             security_questions: credentials
                 .security_answers
@@ -384,8 +404,20 @@ impl BankSyncService {
             Some(stored) => Some(self.open(&stored.credentials_sealed)?),
             None => None,
         };
-        let merged = merge_credentials(&input, previous.as_ref())?;
-        let validated = provider.validate(&merged, &input.account_suffix)?;
+        let binance = provider.is_binance();
+        let validated = if binance {
+            if account.currency_code != USDT_CURRENCY {
+                return Err(Failure::new(ErrorCode::BankSyncFieldInvalid)
+                    .with(ErrorParam::Field, "currency"));
+            }
+            let merged = merge_api_key(&input, previous.as_ref())?;
+            let validated = provider.validate_api_key(&merged)?;
+            self.require_read_only(&validated.credentials).await?;
+            validated
+        } else {
+            let merged = merge_credentials(&input, previous.as_ref())?;
+            provider.validate(&merged, &input.account_suffix)?
+        };
         let sealed = self.secrets.seal(&validated.credentials.to_json()?)?;
         let config = self
             .configs
@@ -403,7 +435,12 @@ impl BankSyncService {
             .await?;
         Ok(ConfigView {
             config,
-            username: validated.credentials.username,
+            api_key_set: binance,
+            username: if binance {
+                String::new()
+            } else {
+                validated.credentials.username
+            },
             password_set: true,
             security_questions: validated
                 .credentials
@@ -460,6 +497,30 @@ impl BankSyncService {
         Ok((views, total))
     }
 
+    /// Refuses a Binance key that can do anything but read, or that cannot be
+    /// checked: nothing is stored then.
+    async fn require_read_only(&self, credentials: &SyncCredentials) -> DomainResult<()> {
+        let key = BinanceKey {
+            api_key: credentials.username.clone(),
+            api_secret: credentials.password.clone(),
+        };
+        let client = self.binance.as_ref().ok_or_else(|| {
+            Failure::new(ErrorCode::BankSyncBinanceUnavailable)
+                .with(ErrorParam::Detail, "not configured")
+        })?;
+        let restrictions = client
+            .api_restrictions(&key)
+            .await
+            .map_err(binance_failure)?;
+        let violations = restrictions.violations();
+        if violations.is_empty() {
+            Ok(())
+        } else {
+            Err(Failure::new(ErrorCode::BankSyncBinanceKeyNotReadOnly)
+                .with(ErrorParam::Detail, violations.join(", ")))
+        }
+    }
+
     fn require_available(&self) -> DomainResult<()> {
         if self.publisher.available() {
             Ok(())
@@ -481,6 +542,48 @@ impl BankSyncService {
             .await?
             .ok_or(Failure::new(ErrorCode::BankAccountNotFound))
     }
+}
+
+/// The typed failure of a Binance call made while saving a configuration.
+fn binance_failure(error: BinanceError) -> Failure {
+    match error {
+        BinanceError::KeyInvalid => Failure::new(ErrorCode::BankSyncBinanceKeyInvalid),
+        BinanceError::Unavailable(detail) => {
+            Failure::new(ErrorCode::BankSyncBinanceUnavailable).with(ErrorParam::Detail, detail)
+        }
+        BinanceError::Malformed(_) => Failure::new(ErrorCode::BankSyncBinanceUnavailable)
+            .with(ErrorParam::Detail, "unexpected response"),
+    }
+}
+
+/// A Binance key pair from the input (`username` is the API key, `password`
+/// the secret), filling omitted ones from the stored credentials.
+fn merge_api_key(
+    input: &ConfigInput,
+    previous: Option<&SyncCredentials>,
+) -> DomainResult<SyncCredentials> {
+    let pick = |given: Option<&str>, stored: Option<&str>, field: &str| {
+        given
+            .filter(|value| !value.trim().is_empty())
+            .or(stored.filter(|value| !value.is_empty()))
+            .map(|value| value.trim().to_string())
+            .ok_or_else(|| {
+                Failure::new(ErrorCode::BankSyncFieldRequired).with(ErrorParam::Field, field)
+            })
+    };
+    Ok(SyncCredentials {
+        username: pick(
+            Some(&input.username),
+            previous.map(|stored| stored.username.as_str()),
+            FIELD_API_KEY,
+        )?,
+        password: pick(
+            input.password.as_deref(),
+            previous.map(|stored| stored.password.as_str()),
+            FIELD_API_SECRET,
+        )?,
+        security_answers: Vec::new(),
+    })
 }
 
 fn blank(value: &Option<String>) -> bool {

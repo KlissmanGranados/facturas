@@ -226,6 +226,10 @@ pub enum ErrorCode {
     BankSyncUnknownBank,
     BankSyncWorkerUnresponsive,
     BankSyncImportInvalid,
+    BankSyncBinanceKeyNotReadOnly,
+    BankSyncBinanceKeyInvalid,
+    BankSyncBinanceRunKeyRejected,
+    BankSyncBinanceUnavailable,
     InternalUnexpected,
 }
 
@@ -349,6 +353,10 @@ impl ErrorCode {
             Self::BankSyncUnknownBank => "bank_sync.run.unknown_bank",
             Self::BankSyncWorkerUnresponsive => "bank_sync.run.worker_unresponsive",
             Self::BankSyncImportInvalid => "bank_sync.run.import_invalid",
+            Self::BankSyncBinanceKeyNotReadOnly => "bank_sync.binance_key_not_read_only",
+            Self::BankSyncBinanceKeyInvalid => "bank_sync.binance_key_invalid",
+            Self::BankSyncBinanceRunKeyRejected => "bank_sync.run.binance_key_rejected",
+            Self::BankSyncBinanceUnavailable => "bank_sync.binance_unavailable",
             Self::ExchangeRateCurrencyInvalid => "exchange_rate.currency_invalid",
             Self::ExchangeRateSameCurrency => "exchange_rate.same_currency",
             Self::TaxUnitNotFound => "tax_unit.not_found",
@@ -518,6 +526,7 @@ impl ErrorCode {
             | Self::SmtpSecretKeyMissing
             | Self::BankSyncSecretKeyMissing
             | Self::BankSyncUnavailable
+            | Self::BankSyncBinanceUnavailable
             | Self::BankSyncBankUnavailable
             | Self::BankSyncExportFailed
             | Self::BankSyncTimeout
@@ -593,6 +602,9 @@ impl ErrorCode {
             | Self::BankSyncAccountNotFound
             | Self::BankSyncParseFailed
             | Self::BankSyncImportInvalid
+            | Self::BankSyncBinanceKeyNotReadOnly
+            | Self::BankSyncBinanceKeyInvalid
+            | Self::BankSyncBinanceRunKeyRejected
             | Self::ExchangeRateCurrencyInvalid
             | Self::ExchangeRateSameCurrency
             | Self::TaxUnitValueInvalid
