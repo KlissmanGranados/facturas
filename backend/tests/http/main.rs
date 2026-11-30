@@ -3255,3 +3255,80 @@ async fn the_forwarded_address_only_counts_when_proxy_headers_are_trusted() {
     );
     trusted.cleanup().await;
 }
+
+#[tokio::test]
+async fn an_issued_invoice_keeps_its_tax_and_withholding_after_the_catalog_rows_are_deleted() {
+    let Some(app) = app().await else { return };
+    let (_, admin_token) = app.admin().await;
+    let (owner_id, owner_token, client_id) = owner_with_client(&app, &admin_token, "owner").await;
+    let tax_id = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/taxes"),
+            Some(&owner_token),
+            None,
+            Some(json!({ "name": "IVA", "rate": 16.0, "active": true })),
+        )
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+    let withholding_id = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/withholdings"),
+            Some(&owner_token),
+            None,
+            Some(json!({ "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "active": true })),
+        )
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+
+    let mut body = invoice_body("1", "2026-01-01", client_id);
+    body["taxes"] = json!([{ "tax_id": tax_id, "name": "IVA", "rate": 16.0 }]);
+    body["withholdings"] = json!([
+        { "withholding_id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes" }
+    ]);
+    let created = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/invoices"),
+            Some(&owner_token),
+            None,
+            Some(body),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let invoice_path = format!("/accounts/{owner_id}/invoices/{}", created.json()["id"]);
+
+    for path in [
+        format!("/accounts/{owner_id}/taxes/{tax_id}"),
+        format!("/accounts/{owner_id}/withholdings/{withholding_id}"),
+    ] {
+        let deleted = app
+            .send(Method::DELETE, &path, Some(&owner_token), None, None)
+            .await;
+        assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{path}");
+    }
+
+    let fetched = app
+        .send(Method::GET, &invoice_path, Some(&owner_token), None, None)
+        .await;
+    assert_eq!(fetched.status, StatusCode::OK);
+    let invoice = fetched.json();
+    assert_eq!(invoice["taxes"].as_array().unwrap().len(), 1);
+    assert_eq!(invoice["taxes"][0]["name"], "IVA");
+    assert_eq!(invoice["taxes"][0]["rate"], 16.0);
+    assert_eq!(invoice["taxes"][0]["tax_id"], Value::Null);
+    assert_eq!(invoice["withholdings"].as_array().unwrap().len(), 1);
+    assert_eq!(invoice["withholdings"][0]["name"], "Ret. IVA");
+    assert_eq!(invoice["withholdings"][0]["rate"], 75.0);
+    assert_eq!(invoice["withholdings"][0]["base"], "taxes");
+    assert_eq!(invoice["withholdings"][0]["withholding_id"], Value::Null);
+    assert_eq!(invoice["withholdings"][0]["amount"], 12.0);
+    assert_eq!(invoice["total"], 116.0);
+    assert_eq!(invoice["withholdings_total"], 12.0);
+    assert_eq!(invoice["amount_due"], 104.0);
+}

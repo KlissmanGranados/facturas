@@ -147,6 +147,16 @@ describe('taxChoices', () => {
 		expect(extra.map((choice) => choice.index)).toEqual([0, 1]);
 	});
 
+	it('keeps every applied tax, with its own rate, when the catalog is empty or the row was deleted', () => {
+		const applied: InvoiceTax[] = [{ id: 10, taxId: 99, name: 'IVA', rate: 16 }];
+		for (const catalogRows of [[], [iva, igtf], [tax({ id: 99, rate: 15, active: false })]]) {
+			const { catalog, extra } = taxChoices(catalogRows, applied);
+			expect(extra).toEqual([{ tax: applied[0], index: 0 }]);
+			expect(catalog.every((choice) => !choice.on)).toBe(true);
+		}
+		expect(applied[0].rate).toBe(16);
+	});
+
 	it('toggles a catalog tax on and off', () => {
 		const on = toggleTax([], iva);
 		expect(on).toEqual([{ id: null, taxId: 1, name: 'IVA', rate: 16 }]);
@@ -266,6 +276,18 @@ describe('withholdings in the editor', () => {
 		const choices = withholdingChoices([withholding({ active: false })], on);
 		expect(choices.catalog).toEqual([]);
 		expect(choices.extra.map((item) => item.index)).toEqual([0]);
+	});
+
+	it('keeps every applied withholding, with its own rate, when the catalog row is inactive or deleted', () => {
+		const applied = [{ id: 5, withholdingId: 99, name: 'Ret. IVA', rate: 75, base: 'taxes' as const, subtrahend: null, subtrahendCurrencyCode: null, subtrahendCurrencySymbol: null }];
+		for (const catalogRows of [[], [withholding({ id: 99, rate: 100, active: false })]]) {
+			const { catalog, extra } = withholdingChoices(catalogRows, applied);
+			expect(catalog).toEqual([]);
+			expect(extra).toEqual([{ withholding: applied[0], index: 0 }]);
+		}
+		const changed = withholdingChoices([withholding({ id: 99, rate: 100 })], applied);
+		expect(changed.catalog).toEqual([{ withholding: withholding({ id: 99, rate: 100 }), on: true, rate: 75, changed: true }]);
+		expect(changed.extra).toEqual([]);
 	});
 
 	it('labels the base of a withholding on taxes', () => {

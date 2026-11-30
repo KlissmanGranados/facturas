@@ -869,3 +869,144 @@ async fn a_single_currency_template_records_no_rate() {
     assert_eq!(f.invoices().await[0].invoice.exchange_rate, 1.0);
     assert_eq!(f.recurring.runs()[0].rate, None);
 }
+
+enum CatalogChange {
+    Rate,
+    Deactivate,
+    Delete,
+}
+
+/// A template with a 16% tax and a 75% withholding on taxes, both linked to
+/// catalog rows, generates the same lines whatever happens to those rows
+/// afterwards.
+async fn generated_after(change: CatalogChange) -> facturas_backend::domain::invoice::Invoice {
+    use facturas_backend::domain::invoice::{InvoiceTaxInput, InvoiceWithholdingInput};
+    use facturas_backend::domain::tax::TaxInput;
+    use facturas_backend::domain::withholding::{WithholdingBase, WithholdingInput};
+
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    let (owner, id) = (&f.w.owner, f.w.owner.id);
+    let tax_input = |rate: f64, active: bool| TaxInput {
+        name: "IVA".into(),
+        rate,
+        is_default: false,
+        active,
+    };
+    let withholding_input = |active: bool| WithholdingInput {
+        name: "Ret. IVA".into(),
+        rate: 75.0,
+        base: WithholdingBase::Taxes,
+        subtrahend: None,
+        subtrahend_currency_code: None,
+        subtrahend_currency_symbol: None,
+        is_default: false,
+        active,
+    };
+    let tax = f
+        .w
+        .services
+        .taxes
+        .create(owner, id, &tax_input(16.0, true))
+        .await
+        .unwrap();
+    let withholding = f
+        .w
+        .services
+        .withholdings
+        .create(owner, id, &withholding_input(true))
+        .await
+        .unwrap();
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        let template = &mut store.templates[0].template;
+        template.taxes = vec![InvoiceTaxInput {
+            tax_id: Some(tax.id),
+            name: "IVA".into(),
+            rate: 16.0,
+        }];
+        template.withholdings = vec![InvoiceWithholdingInput {
+            withholding_id: Some(withholding.id),
+            name: "Ret. IVA".into(),
+            rate: 75.0,
+            base: WithholdingBase::Taxes,
+            subtrahend: None,
+            subtrahend_currency_code: None,
+            subtrahend_currency_symbol: None,
+        }];
+    }
+    let services = &f.w.services;
+    match change {
+        CatalogChange::Rate => {
+            services
+                .taxes
+                .update(owner, id, tax.id, &tax_input(15.0, true))
+                .await
+                .unwrap();
+            services
+                .withholdings
+                .update(
+                    owner,
+                    id,
+                    withholding.id,
+                    &WithholdingInput {
+                        rate: 100.0,
+                        ..withholding_input(true)
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        CatalogChange::Deactivate => {
+            services
+                .taxes
+                .update(owner, id, tax.id, &tax_input(16.0, false))
+                .await
+                .unwrap();
+            services
+                .withholdings
+                .update(owner, id, withholding.id, &withholding_input(false))
+                .await
+                .unwrap();
+        }
+        CatalogChange::Delete => {
+            services.taxes.delete(owner, id, tax.id).await.unwrap();
+            services
+                .withholdings
+                .delete(owner, id, withholding.id)
+                .await
+                .unwrap();
+        }
+    }
+    assert!(f.generator.run_once(f.now).await.unwrap());
+    assert_eq!(f.recurring.runs()[0].status, RunStatus::Created);
+    f.invoices().await.remove(0).invoice
+}
+
+#[tokio::test]
+async fn generation_keeps_template_tax_and_withholding_when_the_catalog_rate_changes() {
+    assert_snapshot(&generated_after(CatalogChange::Rate).await);
+}
+
+#[tokio::test]
+async fn generation_keeps_template_tax_and_withholding_when_the_catalog_rows_are_deactivated() {
+    assert_snapshot(&generated_after(CatalogChange::Deactivate).await);
+}
+
+#[tokio::test]
+async fn generation_keeps_template_tax_and_withholding_when_the_catalog_rows_are_deleted() {
+    assert_snapshot(&generated_after(CatalogChange::Delete).await);
+}
+
+fn assert_snapshot(invoice: &facturas_backend::domain::invoice::Invoice) {
+    assert_eq!(invoice.taxes.len(), 1);
+    assert_eq!(invoice.taxes[0].name, "IVA");
+    assert_eq!(invoice.taxes[0].rate, 16.0);
+    assert_eq!(invoice.withholdings.len(), 1);
+    assert_eq!(invoice.withholdings[0].name, "Ret. IVA");
+    assert_eq!(invoice.withholdings[0].rate, 75.0);
+    let totals = invoice.totals();
+    assert_eq!(totals.subtotal, 100.0);
+    assert_eq!(totals.taxes_total, 16.0);
+    assert_eq!(totals.withholdings_total, 12.0);
+    assert_eq!(totals.amount_due, 104.0);
+}
