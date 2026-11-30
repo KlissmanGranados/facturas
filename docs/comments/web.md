@@ -68,6 +68,7 @@ Hash routing (`#/path`), so any static server works without rewrite rules.
 | `#/settings` | Account currency (presets or custom), theme, language, issuer data | signed in; saving for owner |
 | `#/sharing` | Readers of my account (grant by username, revoke with confirmation) and accounts shared with me | signed in |
 | `#/users` | List and create users | role `admin` only |
+| `/tax-units` (Unidad tributaria, in More > Administration) | Current U.T. value and its dated history (valid from, Bs value, gazette, source). Admins add a value (date, value, optional gazette) and delete a row with a confirmation; others get no controls (`canManageTaxUnits`). `TaxUnitService.taxUnitOn(date)` resolves the value for a document date (used by later previews) | signed in; add and delete for `admin` |
 
 Unknown routes go to the dashboard (or login). Write routes on a read-only account and admin routes for non-admins redirect to the dashboard.
 

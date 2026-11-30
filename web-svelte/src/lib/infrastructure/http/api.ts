@@ -24,6 +24,8 @@ import type {
 	MailTemplateVariable,
 	SmtpTestRequest,
 	RecurringInvoice,
+	NewTaxUnit,
+	TaxUnit,
 	RecurringRun,
 	GenerateResult,
 	BankAccount,
@@ -53,6 +55,7 @@ import * as bank from './bank-dto';
 import * as bankSync from './bank-sync-dto';
 import * as dto from './dto';
 import * as recurring from './recurring-dto';
+import * as taxUnits from './tax-unit-dto';
 import * as routes from './routes';
 
 const REQUEST_TIMEOUT_MS = 120_000;
@@ -569,6 +572,22 @@ export class HttpApi implements Api {
 
 	async sendMailSenderTest(accountId: number, senderId: number, request: SmtpTestRequest = {}): Promise<void> {
 		await this.send('POST', routes.mailSenderTest(accountId, senderId), { body: smtpTestBody(request) });
+	}
+
+	async listTaxUnits(): Promise<TaxUnit[]> {
+		return (await this.get<taxUnits.TaxUnitDto[]>(routes.TAX_UNITS)).map(taxUnits.toTaxUnit);
+	}
+
+	async taxUnitOn(date: string): Promise<TaxUnit> {
+		return taxUnits.toTaxUnit(await this.get<taxUnits.TaxUnitDto>(routes.taxUnitOn(date)));
+	}
+
+	async createTaxUnit(draft: NewTaxUnit): Promise<TaxUnit> {
+		return taxUnits.toTaxUnit(await this.write<taxUnits.TaxUnitDto>('POST', routes.TAX_UNITS, taxUnits.fromNewTaxUnit(draft)));
+	}
+
+	deleteTaxUnit(taxUnitId: number): Promise<void> {
+		return this.remove(routes.taxUnitItem(taxUnitId));
 	}
 
 	async listRecurring(accountId: number, clientId?: number): Promise<RecurringInvoice[]> {

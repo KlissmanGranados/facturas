@@ -64,6 +64,7 @@ import {
 import { BankService } from '#lib/application/banks';
 import { BankSyncAdminService, BankSyncService } from '#lib/application/bank-sync';
 import { RecurringService } from '#lib/application/recurring';
+import { TaxUnitService } from '#lib/application/tax-unit';
 import { AuthService, Session, type Granted } from '#lib/application/session';
 import { LOGIN_START, afterError, backToCode, challenged, emailSent, lostFactor, type LoginState } from '#lib/application/login-flow';
 import { ExpiryWatcher } from '#lib/application/expiry';
@@ -207,6 +208,7 @@ export class AppStore {
 	readonly bankSyncAdminService: BankSyncAdminService;
 	readonly bankSyncService: BankSyncService;
 	readonly recurringService: RecurringService;
+	readonly taxUnitService: TaxUnitService;
 	readonly settingsService: SettingsService;
 	readonly taxService: TaxService;
 	readonly withholdingService: WithholdingService;
@@ -322,6 +324,7 @@ export class AppStore {
 		this.bankSyncAdminService = new BankSyncAdminService(api);
 		this.bankSyncService = new BankSyncService(api);
 		this.recurringService = new RecurringService(api);
+		this.taxUnitService = new TaxUnitService(api);
 		this.settingsService = new SettingsService(api);
 		this.taxService = new TaxService(api);
 		this.withholdingService = new WithholdingService(api);

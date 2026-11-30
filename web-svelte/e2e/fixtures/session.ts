@@ -20,6 +20,7 @@ function resolve(path: string, params: URLSearchParams): unknown {
 		'/accounts': data.ACCOUNTS,
 		'/me/grants': data.GRANTS,
 		'/users': data.USERS,
+		'/tax-units': data.TAX_UNITS,
 		'/admin/backups': data.BACKUPS,
 		'/admin/backups/settings': data.BACKUP_SETTINGS,
 		'/admin/bank-sync/settings': data.BANK_SYNC_SETTINGS,

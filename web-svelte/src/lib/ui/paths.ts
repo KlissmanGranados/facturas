@@ -14,6 +14,7 @@ export const paths = {
 	taxes: '/taxes',
 	withholdings: '/withholdings',
 	sharing: '/sharing',
+	taxUnits: '/tax-units',
 	users: '/users',
 	banks: '/banks',
 	backups: '/backups',

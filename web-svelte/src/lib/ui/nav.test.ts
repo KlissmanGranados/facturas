@@ -7,7 +7,7 @@ const hrefs = (isAdmin: boolean) => moreGroups(isAdmin).flatMap((g) => g.links.m
 describe('nav', () => {
 	it('keeps every secondary page reachable and hides admin pages from non-admins', () => {
 		const user = hrefs(false);
-		for (const href of [paths.clients, paths.taxes, paths.withholdings, paths.exports, paths.sharing, paths.settings]) {
+		for (const href of [paths.clients, paths.taxes, paths.withholdings, paths.exports, paths.sharing, paths.taxUnits, paths.settings]) {
 			expect(user).toContain(href);
 		}
 		expect(user).not.toContain(paths.users);
@@ -19,7 +19,7 @@ describe('nav', () => {
 	it('groups catalogs and administration', () => {
 		const groups = moreGroups(true);
 		expect(groups.find((g) => g.id === 'catalogs')?.links).toHaveLength(3);
-		expect(groups.find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing, paths.users, paths.backups, paths.bankSync]);
+		expect(groups.find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing, paths.taxUnits, paths.users, paths.backups, paths.bankSync]);
 	});
 
 	it('maps routes to sections', () => {

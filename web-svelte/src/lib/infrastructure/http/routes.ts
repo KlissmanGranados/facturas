@@ -21,6 +21,7 @@ export const MAIL_TEMPLATES = '/mail-templates';
 export const CLIENTS = '/clients';
 export const TAXES = '/taxes';
 export const WITHHOLDINGS = '/withholdings';
+export const TAX_UNITS = '/tax-units';
 export const INVOICES = '/invoices';
 export const EXPORTS = '/exports';
 export const EXCHANGE_RATE_SUGGESTION = '/exchange-rates/suggestion';
@@ -58,6 +59,8 @@ export const invoiceStatus = (accountId: number, invoiceId: number) =>
 	`${accountItem(accountId, INVOICES, invoiceId)}/status`;
 export const exportDownload = (accountId: number, exportId: number) =>
 	`${accountItem(accountId, EXPORTS, exportId)}/download`;
+export const taxUnitItem = (taxUnitId: number) => `${TAX_UNITS}/${taxUnitId}`;
+export const taxUnitOn = (date: string) => `${TAX_UNITS}/on/${encodeURIComponent(date)}`;
 export const backupItem = (backupId: number) => `${ADMIN_BACKUPS}/${backupId}`;
 export const backupDownload = (backupId: number) => `${backupItem(backupId)}/download`;
 

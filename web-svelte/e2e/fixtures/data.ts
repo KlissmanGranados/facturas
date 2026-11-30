@@ -316,3 +316,8 @@ export const BANK_SYNC_RUNS = {
 	limit: 10,
 	offset: 0
 };
+
+export const TAX_UNITS = [
+	{ id: 2, valid_from: '2025-06-02', value: 43, gazette_ref: 'Gaceta Oficial 43.140, Providencia SNAT/2025/000048', source: 'seed', created_at: '2026-01-01T00:00:00Z' },
+	{ id: 1, valid_from: '2023-01-01', value: 9, gazette_ref: null, source: 'seed', created_at: '2026-01-01T00:00:00Z' }
+];

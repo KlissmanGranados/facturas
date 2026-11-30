@@ -19,4 +19,5 @@ export * from './mail-template';
 export * from './smtp';
 export * from './recipients';
 export * from './tax';
+export * from './tax-unit';
 export * from './withholding';

@@ -30,6 +30,8 @@ import type {
 	StatementImport,
 	StatementPreview,
 	Tax,
+	TaxUnit,
+	NewTaxUnit,
 	Withholding,
 	User,
 	RateSuggestion,
@@ -199,6 +201,17 @@ export interface BackupPort {
 	deleteBackup(backupId: number): Promise<void>;
 }
 
+/** The global Unidad Tributaria registry: readable by anyone signed in, written by administrators only. */
+export interface TaxUnitPort {
+	/** Newest `valid_from` first. */
+	listTaxUnits(): Promise<TaxUnit[]>;
+	/** Rejected with 422 `tax_unit.unavailable` when the date is before the first entry. */
+	taxUnitOn(date: string): Promise<TaxUnit>;
+	/** Rejected with 403 `access.admin_required`, 409 `tax_unit.date_duplicated`, 422 `tax_unit.value_invalid` / `tax_unit.gazette_too_long`. */
+	createTaxUnit(draft: NewTaxUnit): Promise<TaxUnit>;
+	deleteTaxUnit(taxUnitId: number): Promise<void>;
+}
+
 /** Bank accounts, statement imports, movements and their links to invoices. */
 export interface BankPort {
 	listBankAccounts(accountId: number): Promise<BankAccount[]>;
@@ -306,6 +319,7 @@ export type Api = ConnectionPort &
 	ClientPort &
 	TaxPort &
 	WithholdingPort &
+	TaxUnitPort &
 	InvoicePort &
 	ExchangeRatePort &
 	ExportPort &

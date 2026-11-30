@@ -7,6 +7,7 @@ export type NavLabelKey =
 	| 'nav.withholdings'
 	| 'nav.exports'
 	| 'nav.sharing'
+	| 'nav.tax_units'
 	| 'nav.users'
 	| 'nav.backups'
 	| 'nav.bank_sync'
@@ -25,9 +26,12 @@ export interface NavGroupDef {
 	links: NavLink[];
 }
 
-/** The grouped links behind "More" (mobile sheet) and the desktop menus; Users, Backups and Bank sync are admin-only. */
+/** The grouped links behind "More" (mobile sheet) and the desktop menus; everyone sees the tax unit history; Users, Backups and Bank sync are admin-only. */
 export function moreGroups(isAdmin: boolean): NavGroupDef[] {
-	const administration: NavLink[] = [{ labelKey: 'nav.sharing', href: paths.sharing }];
+	const administration: NavLink[] = [
+		{ labelKey: 'nav.sharing', href: paths.sharing },
+		{ labelKey: 'nav.tax_units', href: paths.taxUnits }
+	];
 	if (isAdmin) administration.push({ labelKey: 'nav.users', href: paths.users }, { labelKey: 'nav.backups', href: paths.backups }, { labelKey: 'nav.bank_sync', href: paths.bankSync });
 	return [
 		{
