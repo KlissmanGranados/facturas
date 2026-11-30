@@ -18,6 +18,7 @@
 	import EditorWithholdingsCard from './invoice/EditorWithholdingsCard.svelte';
 	import InvoiceSheet from './invoice/InvoiceSheet.svelte';
 	import SheetFit from './invoice/SheetFit.svelte';
+	import Modal from '#lib/ui/components/Modal.svelte';
 	import { contactLine, editorDocument, liveTotalText, supplierReferenceMissing, saveBlockedReason, saveBlockedReasonShown, subtrahendAlertVisible } from './invoice/rules';
 
 	const store = app();
@@ -39,6 +40,8 @@
 
 	const PREVIEW_KEY = 'facturas.editor.previewCollapsed';
 	let previewCollapsed = $state(readCollapsed());
+	let previewScaled = $state(false);
+	let previewExpanded = $state(false);
 
 	function readCollapsed(): boolean {
 		try {
@@ -192,6 +195,11 @@
 		{#snippet actions()}
 			<span class="header-save">{@render saveButton('header')}{@render blockedNote('header')}</span>
 			<button type="button" class="btn" onclick={cancel}>{t('action.cancel')}</button>
+			{#if previewScaled && !previewCollapsed}
+				<button type="button" class="btn btn-icon header-expand" aria-label={t('editor.preview_expand')} title={t('editor.preview_expand')} onclick={() => (previewExpanded = true)}>
+					<Icon name="search" />
+				</button>
+			{/if}
 			<button
 				type="button"
 				class="btn header-collapse"
@@ -233,18 +241,14 @@
 			<EditorWithholdingsCard collapsible attempted={attemptedOn === editor} />
 			<EditorExtras />
 		</div>
-		<div class="preview" id="editor-preview">
-			<div class="row preview-head">
-				<strong class="muted">{t('editor.pane_preview')}</strong>
-				<span class="faint small">{t('editor.preview_hint')}</span>
-			</div>
-			<SheetFit>
+		<div class="preview" id="editor-preview" role="region" aria-label={t('editor.pane_preview')}>
+			<SheetFit bind:scaled={previewScaled}>
 				<InvoiceSheet invoice={draft} client={picked} settings={store.settings} />
 			</SheetFit>
 		</div>
 	</div>
 
-	<div class="action-bar">
+	<div class="action-bar" class:previewing={store.editorPane === 'preview'}>
 		<p class="live-total num" data-testid="editor-live-total" aria-live="polite">{liveTotal}</p>
 		{#if blockedReason}<p class="bar-reason">{@render blockedNote('bar')}</p>{/if}
 		<div class="bar-row">
@@ -253,6 +257,12 @@
 		</div>
 	</div>
 </div>
+
+{#if previewExpanded}
+	<Modal title={t('editor.pane_preview')} width={760} onclose={() => (previewExpanded = false)}>
+		<InvoiceSheet invoice={draft} client={picked} settings={store.settings} />
+	</Modal>
+{/if}
 
 <style>
 	.panes {
@@ -266,20 +276,14 @@
 		min-width: 0;
 	}
 
+	/* The paper sits directly on the page: no card, caption or padding around it, so the sheet gets the whole column. */
 	.preview {
-		background: var(--canvas);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-lg);
-		padding: 20px;
+		position: relative;
 		min-width: 0;
 	}
 
-	.preview-head {
-		margin-bottom: var(--space-sm);
-	}
-
-	.small {
-		font-size: 12.5px;
+	.header-expand {
+		display: none;
 	}
 
 	.head {
@@ -358,16 +362,17 @@
 			scrollbar-gutter: stable;
 			/* A fade at the bottom edge shows the sheet continues below; it disappears at the end of the scroll. */
 			background:
-				linear-gradient(transparent, var(--canvas) 70%) center bottom / 100% 40px no-repeat local,
+				linear-gradient(transparent, var(--bg) 70%) center bottom / 100% 40px no-repeat local,
 				linear-gradient(transparent, rgb(0 0 0 / 35%)) center bottom / 100% 28px no-repeat scroll,
-				var(--canvas);
+				var(--bg);
 		}
 
 		.header-toggle {
 			display: none;
 		}
 
-		.header-collapse {
+		.header-collapse,
+		.header-expand {
 			display: inline-flex;
 		}
 	}
@@ -442,6 +447,18 @@
 
 		.panes {
 			padding-bottom: 120px;
+		}
+
+		/* Preview mode: the sheet shows its own total, so the bar keeps only the buttons. */
+		.action-bar.previewing .live-total {
+			display: none;
+		}
+	}
+
+	/* Phones in preview mode: the sheet runs almost edge to edge. */
+	@media (max-width: 639px) {
+		.panes[data-pane='preview'] .preview {
+			margin-inline: calc(8px - var(--page-gutter, 12px));
 		}
 	}
 

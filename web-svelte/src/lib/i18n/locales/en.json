@@ -135,6 +135,7 @@
   "editor.unsaved_dot": "Unsaved changes",
   "editor.pane_preview": "Preview",
   "editor.preview_hint": "· note preview",
+  "editor.preview_expand": "Enlarge preview",
   "editor.rate_hint": "How much 1 {code} is worth in this note's currency. Used to express it in {code} in the totals and on the PDF.",
   "editor.rate_missing": "Enter the day's rate (for example, the BCV rate).",
   "editor.rate_loading": "Fetching the rate…",

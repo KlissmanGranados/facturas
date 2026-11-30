@@ -157,7 +157,7 @@
 
 	.line {
 		display: grid;
-		grid-template-columns: minmax(160px, 1fr) 72px 116px 104px 32px;
+		grid-template-columns: minmax(160px, 1fr) 72px 136px 132px 32px;
 		gap: 8px;
 		align-items: center;
 	}

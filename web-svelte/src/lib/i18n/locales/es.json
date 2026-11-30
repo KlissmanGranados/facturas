@@ -135,6 +135,7 @@
   "editor.unsaved_dot": "Cambios sin guardar",
   "editor.pane_preview": "Vista previa",
   "editor.preview_hint": "· vista previa de la nota",
+  "editor.preview_expand": "Ampliar vista previa",
   "editor.rate_hint": "Cuánto vale 1 {code} en la divisa de esta nota. Se usa para expresarla en {code} en los totales y en el PDF.",
   "editor.rate_missing": "Indica la tasa del día (por ejemplo, la del BCV).",
   "editor.rate_loading": "Consultando la tasa…",

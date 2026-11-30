@@ -526,11 +526,17 @@
 		}
 
 		.items th {
-			font-size: 10.5px;
+			font-size: 11px;
 		}
 
 		.items td.num {
 			font-size: 11.5px;
+		}
+	}
+
+	@container sheet (max-width: 659px) {
+		.sheet {
+			padding: 28px;
 		}
 	}
 
@@ -556,7 +562,7 @@
 		}
 
 		.items th {
-			font-size: 9.5px;
+			font-size: 11px;
 		}
 
 		.items td.num {

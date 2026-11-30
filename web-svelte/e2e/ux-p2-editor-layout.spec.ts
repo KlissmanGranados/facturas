@@ -102,7 +102,7 @@ for (const width of [1280, 1920]) {
 		await page.goto('/editor');
 		const sheet = page.locator('#editor-preview .sheet');
 		await expect(sheet).toBeVisible();
-		// Same layout as the invoice detail: the 700 px sheet, two header and two party columns, one-line title.
+		// Same layout as the invoice detail: the 620 px design sheet, two header and two party columns, one-line title.
 		const layout = await sheet.evaluate((el) => {
 			const columns = el.querySelectorAll('.columns');
 			const title = el.querySelector('h1, .title, .doc-title') as HTMLElement | null;
@@ -114,7 +114,7 @@ for (const width of [1280, 1920]) {
 				dlColumns: dl ? getComputedStyle(dl).gridTemplateColumns.split(' ').length : null
 			};
 		});
-		expect(layout.width).toBe(700);
+		expect(layout.width).toBe(620);
 		for (const count of layout.columns) expect(count).toBe(2);
 		expect(layout.dlColumns).toBe(2);
 		const preview = (await page.locator('#editor-preview').boundingBox())!;
