@@ -287,3 +287,13 @@ describe('isUnsent', () => {
 		expect(isUnsent({ ...base, id: null })).toBe(false);
 	});
 });
+
+describe('USDT notes', () => {
+	it('converts a VES note referenced to USDT', () => {
+		expect(totalInRateCurrency(priced(['VES', 'Bs'], 1084.5, 'USDT', 10845))).toBe(10);
+	});
+
+	it('converts a USDT note referenced to VES', () => {
+		expect(totalInRateCurrency(priced(['USDT', 'USDT'], 1 / 1084.5, 'VES', 10))).toBe(10845);
+	});
+});

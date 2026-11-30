@@ -1202,5 +1202,9 @@
   "confirm.delete_tax_unit_title": "Delete tax unit value",
   "confirm.delete_tax_unit_message": "The value of Bs {value} valid from {date} will be deleted. Issued documents keep the value they used.",
   "toast.tax_unit_added": "Tax unit value added.",
-  "toast.tax_unit_deleted": "Tax unit value deleted."
+  "toast.tax_unit_deleted": "Tax unit value deleted.",
+  "currency.usdt": "Tether (USDT)",
+  "rate_source.bcv": "BCV",
+  "rate_source.frankfurter": "Frankfurter (ECB)",
+  "rate_source.binance_p2p": "Binance P2P"
 }

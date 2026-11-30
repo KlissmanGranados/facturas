@@ -105,7 +105,7 @@
 				<dd>{invoice.currencyCode}</dd>
 				{#if withRate}
 					<dt>{t('sheet.exchange_rate')}</dt>
-					<dd>1 {invoice.rateCurrencyCode} = {rate(invoice.exchangeRate)} {invoice.currencyCode}</dd>
+					<dd>1 {invoice.rateCurrencyCode} = {rate(invoice.exchangeRate)} {invoice.currencyCode}{#if invoice.exchangeRateSource} ({t(`rate_source.${invoice.exchangeRateSource}`)}){/if}</dd>
 				{/if}
 			</dl>
 		</div>

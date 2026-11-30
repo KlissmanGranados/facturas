@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { KNOWN_BANKS, type BankAccount } from '#lib/domain';
+	import { CURRENCY_CODE_MAX_LENGTH, KNOWN_BANKS, type BankAccount } from '#lib/domain';
 	import { bankErrorMessage } from '#lib/application/banks';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
@@ -66,7 +66,7 @@
 		<TextField label={t('banks.field_alias')} bind:value={form.alias} required />
 		<div class="grid-2">
 			<TextField label={t('banks.field_mask')} bind:value={form.accountMask} maxlength={40} />
-			<TextField label={t('banks.field_currency')} bind:value={form.currencyCode} maxlength={3} />
+			<TextField label={t('banks.field_currency')} bind:value={form.currencyCode} maxlength={CURRENCY_CODE_MAX_LENGTH} />
 		</div>
 		<p class="muted hint">{t('banks.mask_hint')}</p>
 		{#if error}

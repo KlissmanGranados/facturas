@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fromMailTemplate, fromMailSender, toAttachment, toInvoice, toMailSender, toMailSenderList, toMailTemplate, toMailTemplateList, toMailTemplatePreview, toMailTemplateVariables, toMicrosoftPoll, toRateSuggestion } from './dto';
+import { fromInvoice, fromMailTemplate, fromMailSender, toAttachment, toInvoice, toMailSender, toMailSenderList, toMailTemplate, toMailTemplateList, toMailTemplatePreview, toMailTemplateVariables, toMicrosoftPoll, toRateSuggestion } from './dto';
 
 const base = { available: true, rate: 36.5, source: 'BCV', source_url: 'https://bcv.org.ve', fetched_at: '2026-01-01T00:00:00Z' };
 
@@ -156,5 +156,21 @@ describe('mail templates', () => {
 	it('maps the variables and the preview', () => {
 		expect(toMailTemplateVariables({ variables: [{ name: 'client_name', description: 'Cliente', example: 'ACME' }] })).toEqual([{ name: 'client_name', description: 'Cliente', example: 'ACME' }]);
 		expect(toMailTemplatePreview({ subject: 'S', body: 'B' })).toEqual({ subject: 'S', body: 'B' });
+	});
+});
+
+describe('invoice exchange_rate_source', () => {
+	const invoice = { id: 1, direction: 'issued', invoice_number: '1', date: '2026-01-01', client_id: 1, currency_code: 'VES', currency_symbol: 'Bs', exchange_rate: 1084.5, rate_currency_code: 'USDT', rate_currency_symbol: 'USDT', items: [], taxes: [], status: 'PENDIENTE' } as unknown as Parameters<typeof toInvoice>[0];
+
+	it('round trips the source', () => {
+		const mapped = toInvoice({ ...invoice, exchange_rate_source: 'binance_p2p' } as typeof invoice);
+		expect(mapped.exchangeRateSource).toBe('binance_p2p');
+		expect(fromInvoice(mapped).exchange_rate_source).toBe('binance_p2p');
+	});
+
+	it('reads a legacy response without it as null and sends null', () => {
+		const mapped = toInvoice(invoice);
+		expect(mapped.exchangeRateSource).toBeNull();
+		expect(fromInvoice(mapped).exchange_rate_source).toBeNull();
 	});
 });

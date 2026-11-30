@@ -208,7 +208,10 @@ export class InvoiceService {
 	): Promise<SaveOutcome> {
 		ensureWritable(account);
 		const document: Invoice = { ...invoice, items: billableItems(items) };
-		if (!needsExchangeRate(document)) document.exchangeRate = 1;
+		if (!needsExchangeRate(document)) {
+			document.exchangeRate = 1;
+			document.exchangeRateSource = null;
+		}
 		const id = accountId(account);
 		const saved =
 			document.id !== null

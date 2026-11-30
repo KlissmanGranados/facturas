@@ -1,4 +1,4 @@
-import { DEFAULT_CURRENCY_CODE, DEFAULT_CURRENCY_SYMBOL } from './currency';
+import { DEFAULT_CURRENCY_CODE, DEFAULT_CURRENCY_SYMBOL, type ExchangeRateSource } from './currency';
 import { isoDate } from './format';
 import { roundMoney } from './money';
 import { taxAmount, taxAmountsByKey, type InvoiceTax } from './tax';
@@ -72,6 +72,8 @@ export interface Invoice {
 	exchangeRate: number;
 	rateCurrencyCode: string;
 	rateCurrencySymbol: string;
+	/** Where the rate came from when it was a suggestion; null when typed by hand or on older notes. */
+	exchangeRateSource: ExchangeRateSource | null;
 	items: InvoiceItem[];
 	taxes: InvoiceTax[];
 	withholdings: InvoiceWithholding[];
@@ -147,6 +149,7 @@ export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTI
 		exchangeRate: 1,
 		rateCurrencyCode: DEFAULT_CURRENCY_CODE,
 		rateCurrencySymbol: DEFAULT_CURRENCY_SYMBOL,
+		exchangeRateSource: null,
 		items: [],
 		taxes: [],
 		withholdings: [],

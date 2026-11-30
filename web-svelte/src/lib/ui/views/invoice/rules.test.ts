@@ -87,7 +87,7 @@ describe('currencies', () => {
 			{ currencyCode: 'MXN', currencySymbol: '$' },
 			(code) => `name ${code}`
 		);
-		expect(options.map((option) => option.code)).toEqual(['USD', 'VES', 'EUR', 'COP', 'ARS', 'GBP', 'MXN', 'BRL']);
+		expect(options.map((option) => option.code)).toEqual(['USD', 'VES', 'EUR', 'COP', 'ARS', 'GBP', 'USDT', 'MXN', 'BRL']);
 		expect(options[0]).toEqual({ code: 'USD', symbol: '$', name: 'name USD', reference: true });
 		expect(options.at(-1)).toEqual({ code: 'BRL', symbol: 'R$', name: 'BRL', reference: false });
 		expect(options.filter((option) => option.reference)).toHaveLength(1);

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { DEFAULT_SUBTRAHEND_CURRENCY, DEFAULT_TAX_UNIT_FACTOR, PRESET_CURRENCIES, inferSubtrahendKind, percent, validateSubtrahendFactor, type SubtrahendKind } from '#lib/domain';
+	import { CURRENCY_CODE_MAX_LENGTH, DEFAULT_SUBTRAHEND_CURRENCY, DEFAULT_TAX_UNIT_FACTOR, PRESET_CURRENCIES, inferSubtrahendKind, percent, validateSubtrahendFactor, type SubtrahendKind } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { currencyName } from '../labels';
@@ -147,7 +147,7 @@
 				{/each}
 			</div>
 			<div class="currency">
-				<div class="short"><TextField label={t('settings.code')} bind:value={currencyCode} placeholder="USD" /></div>
+				<div class="short"><TextField label={t('settings.code')} bind:value={currencyCode} placeholder="USD" maxlength={CURRENCY_CODE_MAX_LENGTH} /></div>
 				<div class="short"><TextField label={t('settings.symbol')} bind:value={currencySymbol} placeholder="$" /></div>
 			</div>
 			<p class="muted hint">{t('withholdings.subtrahend_hint')}</p>

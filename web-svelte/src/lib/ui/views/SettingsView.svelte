@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { LOCALES, money, PRESET_CURRENCIES, type ThemeMode } from '#lib/domain';
+	import { CURRENCY_CODE_MAX_LENGTH, LOCALES, money, PRESET_CURRENCIES, type ThemeMode } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import type { IconName } from '#lib/ui/components/icon-paths';
@@ -122,7 +122,7 @@
 				{/each}
 			</div>
 			<div class="currency">
-				<div class="short"><TextField label={t('settings.code')} bind:value={draft.currencyCode} placeholder={CODE_HINT} required /></div>
+				<div class="short"><TextField label={t('settings.code')} bind:value={draft.currencyCode} placeholder={CODE_HINT} maxlength={CURRENCY_CODE_MAX_LENGTH} required /></div>
 				<div class="short"><TextField label={t('settings.symbol')} bind:value={draft.currencySymbol} placeholder={SYMBOL_HINT} required /></div>
 				<div class="field">
 					<span class="field-label">{t('editor.pane_preview')}</span>

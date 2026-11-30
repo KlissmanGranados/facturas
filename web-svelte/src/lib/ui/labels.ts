@@ -3,6 +3,7 @@ import { t } from '#lib/i18n/index.svelte';
 
 const CURRENCY_KEYS: Record<string, string> = {
 	USD: 'currency.usd',
+	USDT: 'currency.usdt',
 	VES: 'currency.ves',
 	EUR: 'currency.eur',
 	COP: 'currency.cop',

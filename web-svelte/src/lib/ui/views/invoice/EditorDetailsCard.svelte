@@ -1,6 +1,6 @@
 <script lang="ts">
 	import DateField from '#lib/ui/components/DateField.svelte';
-	import { RATE_AGE_TICK_MS, displayLocalTimestamp, formatRateAge, needsExchangeRate } from '#lib/domain';
+	import { RATE_AGE_TICK_MS, displayLocalTimestamp, formatRateAge, needsExchangeRate, rateSourceFromDisplay } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import { currencyName } from '#lib/ui/labels';
@@ -47,6 +47,13 @@
 		return () => clearInterval(timer);
 	});
 
+	/** While a suggestion is live, the stored source follows whether the field still holds the suggested rate. */
+	$effect(() => {
+		if (!suggestion) return;
+		const wanted = suggestionShown(invoice.exchangeRate, suggestion) ? rateSourceFromDisplay(suggestion.source) : null;
+		if (invoice.exchangeRateSource !== wanted) invoice.exchangeRateSource = wanted;
+	});
+
 	/**
 	 * Switches the sequence of a new collection note and shows that sequence's next
 	 * number as a preview (the server assigns the final one on save).
@@ -83,9 +90,11 @@
 		lookup = null;
 		if (sameCurrency(code, base)) {
 			target.invoice.exchangeRate = exchangeRateFor(code, base, null);
+			target.invoice.exchangeRateSource = null;
 			return;
 		}
 		target.invoice.exchangeRate = 0;
+		target.invoice.exchangeRateSource = null;
 		lookup = { editor: target, value: { state: 'loading' } };
 		const result = await store.exchangeRateService.suggest(base, option.code);
 		if (store.editor !== target || request !== mine || target.invoice.exchangeRate !== 0) return;
@@ -94,6 +103,7 @@
 			return;
 		}
 		target.invoice.exchangeRate = exchangeRateFor(code, base, result.rate);
+		target.invoice.exchangeRateSource = rateSourceFromDisplay(result.source);
 		lookup = {
 			editor: target,
 			value: {

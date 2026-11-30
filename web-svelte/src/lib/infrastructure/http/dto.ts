@@ -1,4 +1,5 @@
 import {
+	parseRateSource,
 	parseBackupFrequency,
 	parseBackupKind,
 	parseBackupStatus,
@@ -221,6 +222,7 @@ export interface InvoiceDto {
 	exchange_rate: number;
 	rate_currency_code: string;
 	rate_currency_symbol?: string;
+	exchange_rate_source?: string | null;
 	items?: { id?: number | null; description: string; quantity: number; unit_price: number }[];
 	taxes?: { id?: number | null; tax_id?: number | null; key?: string; name: string; rate: number }[];
 	withholdings?: { id?: number | null; withholding_id?: number | null; name: string; rate: number; base?: string; base_tax_key?: string | null; subtrahend?: number | null; subtrahend_currency_code?: string | null; subtrahend_currency_symbol?: string | null; subtrahend_converted?: number | null; subtrahend_kind?: string; subtrahend_factor?: number | null; tax_unit_value?: number | null; amount?: number }[];
@@ -543,6 +545,7 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 	exchangeRate: dto.exchange_rate,
 	rateCurrencyCode: dto.rate_currency_code,
 	rateCurrencySymbol: dto.rate_currency_symbol ?? '',
+	exchangeRateSource: parseRateSource(dto.exchange_rate_source),
 	items: toInvoiceItems(dto.items, dto.id),
 	taxes: toInvoiceTaxes(dto.taxes),
 	withholdings: toInvoiceWithholdings(dto.withholdings),
@@ -575,6 +578,7 @@ export const fromInvoice = (invoice: Invoice) => ({
 	exchange_rate: invoice.exchangeRate,
 	rate_currency_code: invoice.rateCurrencyCode,
 	rate_currency_symbol: invoice.rateCurrencySymbol,
+	exchange_rate_source: invoice.exchangeRateSource,
 	items: fromInvoiceItems(invoice.items),
 	taxes: fromInvoiceTaxes(invoice.taxes),
 	withholdings: fromInvoiceWithholdings(invoice.withholdings)
