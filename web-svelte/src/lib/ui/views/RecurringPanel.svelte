@@ -7,7 +7,7 @@
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import Modal from '../components/Modal.svelte';
-	import { amountsSummary, autoSendToggle, runEmailLabel, runRateLabel, scheduleSummary } from './parts/recurring';
+	import { amountsSummary, autoSendToggle, runEmailLabel, runErrorLabel, runRateLabel, scheduleSummary } from './parts/recurring';
 
 	const store = app();
 	// Mounted by the root layout only while `store.recurringPanel` is set.
@@ -134,7 +134,8 @@
 {/snippet}
 {#snippet runEmail(run: RecurringRun)}<span class="muted">{runEmailLabel(run.emailStatus, t)}</span>{/snippet}
 {#snippet runError(run: RecurringRun)}
-	{#if run.error}<span class="error-text">{run.error}</span>{:else}<span class="muted">{icons.emptyCell}</span>{/if}
+	{@const reason = runErrorLabel(run.error, t)}
+	{#if reason}<span class="error-text">{reason}</span>{:else}<span class="muted">{icons.emptyCell}</span>{/if}
 {/snippet}
 
 <Modal title={t('recurring.title')} width={900} onclose={close}>

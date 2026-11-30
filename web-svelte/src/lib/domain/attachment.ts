@@ -24,3 +24,8 @@ export function emailSendSummary(attachments: readonly Attachment[]): EmailSendS
 	const totalBytes = files.reduce((sum, attachment) => sum + attachment.sizeBytes, 0);
 	return { files, totalBytes, overLimit: totalBytes > EMAIL_ATTACHMENTS_LIMIT_BYTES };
 }
+
+/** An email needs the note PDF or at least one flagged attachment; with neither there is nothing to send. */
+export function hasSomethingToSend(invoice: { attachPdf: boolean }, attachments: readonly Attachment[]): boolean {
+	return invoice.attachPdf || attachments.some((attachment) => attachment.sendByEmail);
+}

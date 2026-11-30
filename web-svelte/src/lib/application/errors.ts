@@ -10,10 +10,11 @@ export type AppErrorKind =
 	| { kind: 'nothing_selected' }
 	| { kind: 'unexpected_response'; status: number };
 
-/** Server error codes of a note's amounts-in rules, and the message the editor shows for each. */
+/** Server error codes of a note's amounts-in and email rules, and the message shown for each. */
 export const AMOUNTS_IN_CODE_KEYS: Readonly<Record<string, string>> = {
 	'invoice.base_currency_same': 'editor.err_base_same',
-	'invoice.base_price_required': 'editor.err_base_price'
+	'invoice.base_price_required': 'editor.err_base_price',
+	'invoice.email_nothing_to_send': 'invoice_email.nothing_to_send'
 };
 
 export class AppError extends Error {

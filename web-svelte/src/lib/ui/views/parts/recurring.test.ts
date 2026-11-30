@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { text, type Params } from '#lib/i18n/catalog';
-import { newRecurring, type RecurringSchedule } from '#lib/domain';
-import { amountsSummary, applyTemplateEditor, autoSendToggle, runRateLabel, scheduleSummary, templateEditor } from './recurring';
+import { autoSendWithoutPdf, newRecurring, type RecurringSchedule } from '#lib/domain';
+import { amountsSummary, applyTemplateEditor, autoSendToggle, runEmailLabel, runErrorLabel, runRateLabel, scheduleSummary, templateEditor } from './recurring';
 import { EditorState } from '../../editor.svelte';
 import { newInvoice } from '#lib/domain';
 
@@ -92,5 +92,23 @@ describe('base currency summaries', () => {
 		expect(runRateLabel(40, r.template, es)).toBe('Tasa: 1 USD = 40,00 Bs');
 		expect(runRateLabel(40, r.template, en)).toBe('Rate: 1 USD = 40,00 Bs');
 		expect(runRateLabel(null, r.template, es)).toBeNull();
+	});
+});
+
+describe('autoSendWithoutPdf', () => {
+	it('warns only when auto-send is on and the PDF flag is off', () => {
+		expect(autoSendWithoutPdf({ autoSend: true, attachPdf: false })).toBe(true);
+		expect(autoSendWithoutPdf({ autoSend: true, attachPdf: true })).toBe(false);
+		expect(autoSendWithoutPdf({ autoSend: false, attachPdf: false })).toBe(false);
+	});
+});
+
+describe('skipped run email', () => {
+	it('labels the skipped status and its nothing_to_send reason', () => {
+		expect(runEmailLabel('skipped', es)).toBe('Omitido');
+		expect(runErrorLabel('nothing_to_send', es)).toBe('Nada que enviar: la nota no lleva el PDF ni adjuntos.');
+		expect(runErrorLabel('nothing_to_send', en)).toBe('Nothing to send: the note has no PDF and no attachments.');
+		expect(runErrorLabel('boom', es)).toBe('boom');
+		expect(runErrorLabel(null, es)).toBeNull();
 	});
 });

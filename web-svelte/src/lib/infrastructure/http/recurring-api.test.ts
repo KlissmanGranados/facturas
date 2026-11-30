@@ -93,6 +93,7 @@ describe('recurring dto mapping', () => {
 			sender_id: null,
 			mail_template_id: null,
 			amounts_in: 'invoice',
+			attach_pdf: true,
 			fiscal: true
 		});
 	});
@@ -226,5 +227,14 @@ describe('HttpApi recurring invoices', () => {
 		const result = await api.generateRecurring(3, 5);
 		expect(result.invoice).toBeNull();
 		expect(result.run.status).toBe('skipped');
+	});
+
+	it('round-trips attach_pdf, defaulting to true', () => {
+		expect(toRecurring(dto).attachPdf).toBe(true);
+		expect(newRecurring(1).attachPdf).toBe(true);
+		const off = toRecurring({ ...dto, attach_pdf: false });
+		expect(off.attachPdf).toBe(false);
+		expect(fromRecurring(off)).toMatchObject({ attach_pdf: false });
+		expect(fromRecurring(toRecurring(dto))).toMatchObject({ attach_pdf: true });
 	});
 });

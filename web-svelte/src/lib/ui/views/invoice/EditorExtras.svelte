@@ -46,6 +46,12 @@
 		{#if editor.invoice.direction === 'issued' && editor.pendingFiles.length > 0}
 			<p class="muted small">{t('attachments.send_by_email_after_save')}</p>
 		{/if}
+		{#if editor.invoice.direction === 'issued'}
+			<label class="send-flag">
+				<input type="checkbox" data-testid="invoice-attach-pdf" bind:checked={editor.invoice.attachPdf} disabled={!store.canWrite} />
+				{t('editor.attach_pdf')}
+			</label>
+		{/if}
 		<ul>
 			{#each editor.attachments as attachment, i (attachment.id)}
 				<li>

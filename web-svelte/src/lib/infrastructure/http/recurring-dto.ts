@@ -38,6 +38,7 @@ export interface RecurringDto {
 	sender_id?: number | null;
 	mail_template_id?: number | null;
 	amounts_in?: string;
+	attach_pdf?: boolean;
 	fiscal?: boolean;
 	next_run_at?: string | null;
 	last_run_at?: string | null;
@@ -92,6 +93,7 @@ export const toRecurring = (d: RecurringDto): RecurringInvoice => ({
 	senderId: d.sender_id ?? null,
 	mailTemplateId: d.mail_template_id ?? null,
 	amountsIn: parseAmountsIn(d.amounts_in),
+	attachPdf: d.attach_pdf ?? true,
 	fiscal: d.fiscal ?? true,
 	nextRunAt: d.next_run_at ?? null,
 	lastRunAt: d.last_run_at ?? null
@@ -123,6 +125,7 @@ export const fromRecurring = (r: RecurringInvoice) => ({
 	sender_id: r.senderId,
 	mail_template_id: r.mailTemplateId,
 	amounts_in: r.amountsIn,
+	attach_pdf: r.attachPdf,
 	fiscal: r.fiscal
 });
 

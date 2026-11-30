@@ -5,6 +5,7 @@
 		MAX_RECURRING_DAY,
 		MIN_RECURRING_DAY,
 		RECURRING_FREQUENCIES,
+		autoSendWithoutPdf,
 		baseCurrencySame,
 		money,
 		previewConvertedTotal,
@@ -171,6 +172,16 @@
 					</select>
 				</div>
 			{/if}
+			<div class="field">
+				<label class="checkbox">
+					<input type="checkbox" data-testid="recurring-attach-pdf" bind:checked={form.recurring.attachPdf} />
+					{t('recurring.attach_pdf')}
+				</label>
+				<span class="muted small">{t('recurring.attach_pdf_help')}</span>
+				{#if autoSendWithoutPdf(form.recurring)}
+					<p class="muted small" role="status" data-testid="recurring-attach-pdf-warning">{t('recurring.attach_pdf_warning')}</p>
+				{/if}
+			</div>
 			<div class="fields">
 				<div class="field">
 					<label class="field-label" for="recurring-frequency">{t('recurring.frequency')}</label>

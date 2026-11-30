@@ -226,6 +226,7 @@ export interface InvoiceDto {
 	rate_currency_symbol?: string;
 	exchange_rate_source?: string | null;
 	amounts_in?: string;
+	attach_pdf?: boolean;
 	items?: { id?: number | null; description: string; quantity: number; unit_price: number; base_unit_price?: number | null }[];
 	taxes?: { id?: number | null; tax_id?: number | null; key?: string; name: string; rate: number }[];
 	withholdings?: { id?: number | null; withholding_id?: number | null; name: string; rate: number; base?: string; base_tax_key?: string | null; subtrahend?: number | null; subtrahend_currency_code?: string | null; subtrahend_currency_symbol?: string | null; subtrahend_converted?: number | null; subtrahend_kind?: string; subtrahend_factor?: number | null; tax_unit_value?: number | null; amount?: number }[];
@@ -560,6 +561,7 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 	rateCurrencySymbol: dto.rate_currency_symbol ?? '',
 	exchangeRateSource: parseRateSource(dto.exchange_rate_source),
 	amountsIn: parseAmountsIn(dto.amounts_in),
+	attachPdf: dto.attach_pdf ?? true,
 	items: toInvoiceItems(dto.items, dto.id),
 	taxes: toInvoiceTaxes(dto.taxes),
 	withholdings: toInvoiceWithholdings(dto.withholdings),
@@ -594,6 +596,7 @@ export const fromInvoice = (invoice: Invoice) => ({
 	rate_currency_symbol: invoice.rateCurrencySymbol,
 	exchange_rate_source: invoice.exchangeRateSource,
 	amounts_in: invoice.amountsIn,
+	attach_pdf: invoice.attachPdf,
 	items: fromInvoiceNoteItems(invoice),
 	taxes: fromInvoiceTaxes(invoice.taxes),
 	withholdings: fromInvoiceWithholdings(invoice.withholdings)

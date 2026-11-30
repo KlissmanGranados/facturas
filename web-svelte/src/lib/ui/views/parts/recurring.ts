@@ -49,6 +49,12 @@ export function runEmailLabel(status: string | null, translate: Translate): stri
 	return key ? translate(key) : status;
 }
 
+/** Localized reason of a run; `nothing_to_send` (auto-send with no PDF and no attachments) has its own text, anything else is shown as the server sent it. */
+export function runErrorLabel(error: string | null, translate: Translate): string | null {
+	if (error === null || error === '') return null;
+	return error === 'nothing_to_send' ? translate('recurring.error_nothing_to_send') : error;
+}
+
 /**
  * An invoice editor state over the template content, so the template form reuses
  * the invoice editor cards. Unlike a new invoice, a saved template keeps its lines.

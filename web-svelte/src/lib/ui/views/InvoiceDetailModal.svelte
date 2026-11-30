@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { displayLocalTimestamp, emailAction, fileSize, isUnsent } from '#lib/domain';
+	import { displayLocalTimestamp, emailAction, fileSize, hasSomethingToSend, isUnsent } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
@@ -25,6 +25,7 @@
 	{@const attachments = store.detail.attachments}
 	{@const id = invoice.id}
 	{@const billingEmail = store.client(invoice.clientId)?.billingEmail ?? ''}
+	{@const sendable = hasSomethingToSend(invoice, attachments)}
 	{@const emailing = emailAction(invoice, billingEmail, store.canWrite)}
 	<Modal title={t(invoice.direction === 'received' ? 'editor.title_edit_received' : 'editor.title_edit', { number: invoice.invoiceNumber })} width={820} onclose={close}>
 		{#snippet header()}
@@ -82,13 +83,17 @@
 					type="button"
 					class="btn"
 					data-testid="invoice-send-email"
-					disabled={emailing === 'no_billing_email'}
-					title={emailing === 'no_billing_email' ? t('invoice_email.no_billing_email') : undefined}
+					disabled={emailing === 'no_billing_email' || !sendable}
+					title={emailing === 'no_billing_email' ? t('invoice_email.no_billing_email') : !sendable ? t('invoice_email.nothing_to_send_hint') : undefined}
 					onclick={() => store.askSendInvoiceEmail(invoice, billingEmail, attachments)}
 				>
 					{invoice.email.error ? t('invoice_email.retry') : t('invoice_email.send')}
 				</button>
 			</div>
+			<p class="email-note" data-testid="invoice-pdf-state">{t(invoice.attachPdf ? 'invoice_email.pdf_included' : 'invoice_email.pdf_excluded')}</p>
+			{#if !sendable && emailing === 'ready'}
+				<p class="email-note email-error" data-testid="invoice-nothing-to-send">{t('invoice_email.nothing_to_send_hint')}</p>
+			{/if}
 			{#if invoice.email.error}
 				<p class="email-note email-error" role="alert" data-testid="invoice-email-error">{t('invoice_email.failed', { error: invoice.email.error })}</p>
 			{/if}

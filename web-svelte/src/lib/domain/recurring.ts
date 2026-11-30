@@ -50,6 +50,8 @@ export interface RecurringInvoice {
 	active: boolean;
 	/** Emails each generated invoice to the client's billing address. */
 	autoSend: boolean;
+	/** Whether the generated notes email their PDF besides the attachments (notes inherit it). */
+	attachPdf: boolean;
 	/** Extra recipients of every email of the generated invoices. */
 	cc: string[];
 	bcc: string[];
@@ -116,6 +118,7 @@ export function newRecurring(clientId: number): RecurringInvoice {
 		},
 		active: true,
 		autoSend: false,
+		attachPdf: true,
 		cc: [],
 		bcc: [],
 		senderId: null,
@@ -166,3 +169,6 @@ export function validateRecurring(recurring: RecurringInvoice): string | null {
 	}
 	return null;
 }
+
+/** Auto-send is on but the PDF is left out: generated notes have no attachments, so nothing would go out (a warning, never a block). */
+export const autoSendWithoutPdf = (recurring: Pick<RecurringInvoice, 'autoSend' | 'attachPdf'>): boolean => recurring.autoSend && !recurring.attachPdf;

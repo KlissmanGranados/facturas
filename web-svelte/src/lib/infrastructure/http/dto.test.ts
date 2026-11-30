@@ -197,3 +197,19 @@ describe('note amounts-in', () => {
 		expect(body.items[0]).toEqual({ description: 'a', quantity: 1, unit_price: 400, base_unit_price: 10 });
 	});
 });
+
+describe('note attach_pdf flag', () => {
+	const legacy = { id: 1, direction: 'issued', invoice_number: '1', date: '2026-01-01', client_id: 1, currency_code: 'VES', exchange_rate: 1, rate_currency_code: 'VES', items: [], taxes: [], status: 'PENDIENTE' } as unknown as Parameters<typeof toInvoice>[0];
+
+	it('defaults a legacy response to true and sends it', () => {
+		const mapped = toInvoice(legacy);
+		expect(mapped.attachPdf).toBe(true);
+		expect(fromInvoice(mapped).attach_pdf).toBe(true);
+	});
+
+	it('round-trips a note with the flag off', () => {
+		const mapped = toInvoice({ ...legacy, attach_pdf: false } as typeof legacy);
+		expect(mapped.attachPdf).toBe(false);
+		expect(fromInvoice(mapped).attach_pdf).toBe(false);
+	});
+});

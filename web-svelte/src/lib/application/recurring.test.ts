@@ -64,3 +64,11 @@ describe('amounts-in error codes', () => {
 		expect(AMOUNTS_IN_CODE_KEYS['invoice.base_price_required']).toBe('editor.err_base_price');
 	});
 });
+
+describe('nothing-to-send error code', () => {
+	it('maps to its message', async () => {
+		const { AppError } = await import('./errors');
+		const error = new AppError({ kind: 'server', status: 422, code: 'invoice.email_nothing_to_send', message: 'x' });
+		expect(error.messageKey()[0]).toBe('invoice_email.nothing_to_send');
+	});
+});

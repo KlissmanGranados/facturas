@@ -21,6 +21,7 @@ import {
 	DEFAULT_LOCALE,
 	EMAIL_ATTACHMENTS_LIMIT_BYTES,
 	emailSendSummary,
+	hasSomethingToSend,
 	type MailSenderList,
 	type MailTemplate,
 	senderChoice,
@@ -1179,6 +1180,10 @@ export class AppStore {
 		const id = invoice.id;
 		const account = this.account;
 		if (id === null || !account) return;
+		if (!hasSomethingToSend(invoice, attachments)) {
+			this.toastError(t('invoice_email.nothing_to_send'));
+			return;
+		}
 		// A failed lookup falls back to the server's own choice of sender.
 		const loaded = await this.attempt(this.api.listMailSenders(accountId(account)));
 		const choice = senderChoice('value' in loaded ? loaded.value.senders : [], invoice);
@@ -1189,7 +1194,7 @@ export class AppStore {
 		const summary = emailSendSummary(attachments);
 		const lines = [t('invoice_email.confirm_message', { number: invoice.invoiceNumber, email: recipient })];
 		lines.push(...emailRecipientLines(invoice.emailCc, invoice.emailBcc, t));
-		lines.push(t('invoice_email.confirm_pdf'));
+		lines.push(t(invoice.attachPdf ? 'invoice_email.confirm_pdf' : 'invoice_email.confirm_no_pdf'));
 		for (const file of summary.files) lines.push(`• ${file.fileName} (${fileSize(file.sizeBytes, this.locale)})`);
 		if (summary.files.length > 0) lines.push(t('invoice_email.confirm_total', { size: fileSize(summary.totalBytes, this.locale) }));
 		if (summary.overLimit) lines.push(t('invoice_email.confirm_too_large', { limit: fileSize(EMAIL_ATTACHMENTS_LIMIT_BYTES, this.locale) }));

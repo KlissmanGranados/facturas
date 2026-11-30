@@ -79,6 +79,8 @@ export interface Invoice {
 	exchangeRateSource: ExchangeRateSource | null;
 	/** `invoice`: prices are in the note currency. `base`: prices are fixed in the rate (base) currency and converted at `exchangeRate`. */
 	amountsIn: AmountsIn;
+	/** Whether the note PDF goes in the email besides the flagged attachments. */
+	attachPdf: boolean;
 	items: InvoiceItem[];
 	taxes: InvoiceTax[];
 	withholdings: InvoiceWithholding[];
@@ -156,6 +158,7 @@ export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTI
 		rateCurrencySymbol: DEFAULT_CURRENCY_SYMBOL,
 		exchangeRateSource: null,
 		amountsIn: 'invoice',
+		attachPdf: true,
 		items: [],
 		taxes: [],
 		withholdings: [],
