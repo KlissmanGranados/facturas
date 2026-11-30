@@ -7,6 +7,8 @@ use std::collections::HashSet;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc, Weekday};
 use chrono_tz::Tz;
 
+pub use super::amounts_in::AmountsIn;
+use super::amounts_in::convert_base_price;
 use super::backup::{parse_time, parse_weekday, weekday_name};
 use super::client::Client;
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
@@ -14,7 +16,6 @@ use super::invoice::{
     DATE_FORMAT, InvoiceDirection, InvoiceDraft, InvoiceInput, InvoiceItemInput, InvoiceTaxInput,
     InvoiceWithholdingInput, needs_exchange_rate, parse_date,
 };
-use super::money::round_money;
 use super::recipients::normalize_recipients;
 use super::schedule::{Frequency, Schedule};
 use super::withholding::SubtrahendKind;
@@ -25,35 +26,6 @@ const MAX_CATCH_UP_STEPS: usize = 5_000;
 /// and the exchange rate only exist once an invoice is generated.
 const TEMPLATE_NUMBER: &str = "TEMPLATE";
 const TEMPLATE_RATE: f64 = 1.0;
-
-/// The currency the item prices of a template are written in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AmountsIn {
-    /// The invoice currency (`currency_code`); the rate currency is only a
-    /// reference.
-    #[default]
-    Invoice,
-    /// The base currency (`rate_currency_code`): every unit price is
-    /// converted to the invoice currency with the rate of the generation day.
-    Base,
-}
-
-impl AmountsIn {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Invoice => "invoice",
-            Self::Base => "base",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_lowercase().as_str() {
-            "invoice" => Some(Self::Invoice),
-            "base" => Some(Self::Base),
-            _ => None,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecurrenceFrequency {
@@ -258,6 +230,7 @@ impl InvoiceTemplate {
                     description: item.description.clone(),
                     quantity: item.quantity,
                     unit_price: item.unit_price,
+                    base_unit_price: None,
                 })
                 .collect(),
             taxes: draft
@@ -345,7 +318,8 @@ impl InvoiceTemplate {
         let mut items = self.items.clone();
         if amounts_in == AmountsIn::Base {
             for item in &mut items {
-                item.unit_price = round_money(item.unit_price * exchange_rate);
+                item.base_unit_price = Some(item.unit_price);
+                item.unit_price = convert_base_price(item.unit_price, exchange_rate);
             }
         }
         InvoiceInput {
@@ -354,6 +328,7 @@ impl InvoiceTemplate {
             invoice_number,
             supplier_reference: String::new(),
             fiscal: Some(fiscal),
+            amounts_in,
             date: date.format(DATE_FORMAT).to_string(),
             client_id,
             notes: self.notes.clone(),
@@ -465,6 +440,9 @@ impl RecurringInput {
         let schedule = self.schedule()?;
         let amounts_in = self.amounts_in()?;
         let content = InvoiceInput {
+            // Template prices are validated as plain amounts; the base
+            // conversion happens per generated note.
+            amounts_in: AmountsIn::Invoice,
             direction: InvoiceDirection::Issued,
             invoice_number: TEMPLATE_NUMBER.to_string(),
             supplier_reference: String::new(),
@@ -647,6 +625,7 @@ mod tests {
                 description: " Service ".into(),
                 quantity: 2.0,
                 unit_price: 50.0,
+                base_unit_price: None,
             }],
             taxes: vec![InvoiceTaxInput {
                 tax_id: None,
@@ -1040,6 +1019,7 @@ mod tests {
                 description: "Servicio mensual".into(),
                 quantity: 3.0,
                 unit_price: 33.333,
+                base_unit_price: None,
             }],
             ..InvoiceTemplate::default()
         };

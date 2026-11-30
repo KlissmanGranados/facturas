@@ -87,6 +87,8 @@ pub enum ErrorCode {
     InvoiceItemsRequired,
     InvoiceQuantityInvalid,
     InvoiceUnitPriceInvalid,
+    InvoiceBaseCurrencySame,
+    InvoiceBasePriceRequired,
     InvoiceFilterDateFromInvalid,
     InvoiceFilterDateToInvalid,
     InvoiceFilterDateRangeInvalid,
@@ -305,6 +307,8 @@ impl ErrorCode {
             Self::InvoiceItemsRequired => "invoice.items_required",
             Self::InvoiceQuantityInvalid => "invoice.quantity_invalid",
             Self::InvoiceUnitPriceInvalid => "invoice.unit_price_invalid",
+            Self::InvoiceBaseCurrencySame => "invoice.base_currency_same",
+            Self::InvoiceBasePriceRequired => "invoice.base_price_required",
             Self::InvoiceFilterDateFromInvalid => "invoice.filter_date_from_invalid",
             Self::InvoiceFilterDateToInvalid => "invoice.filter_date_to_invalid",
             Self::InvoiceFilterDateRangeInvalid => "invoice.filter_date_range_invalid",
@@ -580,6 +584,8 @@ impl ErrorCode {
             | Self::InvoiceItemsRequired
             | Self::InvoiceQuantityInvalid
             | Self::InvoiceUnitPriceInvalid
+            | Self::InvoiceBaseCurrencySame
+            | Self::InvoiceBasePriceRequired
             | Self::InvoiceFilterDateFromInvalid
             | Self::InvoiceFilterDateToInvalid
             | Self::InvoiceFilterDateRangeInvalid

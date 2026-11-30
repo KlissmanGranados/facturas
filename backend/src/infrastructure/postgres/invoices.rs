@@ -6,6 +6,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use crate::application::ports::{InvoiceRepository, InvoiceView};
+use crate::domain::amounts_in::AmountsIn;
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::invoice::{
     EmailMode, Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceItem,
@@ -22,7 +23,7 @@ macro_rules! view_query {
         concat!(
             "SELECT i.id, i.direction, i.invoice_number, i.supplier_reference, i.fiscal, i.date, i.client_id, i.notes, i.currency_code, \
              i.currency_symbol, i.exchange_rate, i.exchange_rate_source, i.rate_currency_code, i.rate_currency_symbol, \
-             i.status, c.name AS client_name, c.document_type AS client_document_type, \
+             i.status, i.amounts_in, c.name AS client_name, c.document_type AS client_document_type, \
              c.document_number AS client_document_number, \
              i.emailed_at, i.emailed_to, i.email_mode, i.email_error, i.recurring_invoice_id, \
              COALESCE((SELECT t.cc FROM recurring_invoices t WHERE t.id = i.recurring_invoice_id \
@@ -103,7 +104,7 @@ impl PgInvoiceRepository {
             return Ok(());
         }
         let item_rows = sqlx::query(
-            "SELECT id, invoice_id, description, quantity, unit_price FROM invoice_items \
+            "SELECT id, invoice_id, description, quantity, unit_price, base_unit_price FROM invoice_items \
              WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY id",
         )
         .bind(owner_id)
@@ -137,6 +138,7 @@ impl PgInvoiceRepository {
                 description: row.try_get("description").map_err(failure)?,
                 quantity: row.try_get("quantity").map_err(failure)?,
                 unit_price: row.try_get("unit_price").map_err(failure)?,
+                base_unit_price: row.try_get("base_unit_price").map_err(failure)?,
             });
         }
         let mut taxes: HashMap<i64, Vec<InvoiceTax>> = HashMap::new();
@@ -206,6 +208,8 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
             exchange_rate_source: row.try_get("exchange_rate_source").map_err(failure)?,
             rate_currency_code: row.try_get("rate_currency_code").map_err(failure)?,
             rate_currency_symbol: row.try_get("rate_currency_symbol").map_err(failure)?,
+            amounts_in: AmountsIn::parse(row.try_get("amounts_in").map_err(failure)?)
+                .ok_or_else(|| Failure::internal("unknown invoice amounts_in in storage"))?,
             status: InvoiceStatus::parse(row.try_get("status").map_err(failure)?)
                 .map_err(|_| Failure::internal("unknown invoice status in storage"))?,
             items: Vec::new(),
@@ -308,8 +312,8 @@ pub(super) async fn insert_invoice(
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO invoices (owner_id, invoice_number, date, client_id, notes, currency_code, currency_symbol, \
          exchange_rate, rate_currency_code, rate_currency_symbol, direction, recurring_invoice_id, fiscal, \
-         supplier_reference, exchange_rate_source) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
+         supplier_reference, exchange_rate_source, amounts_in) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id",
     )
     .bind(owner_id)
     .bind(&number)
@@ -326,6 +330,7 @@ pub(super) async fn insert_invoice(
     .bind(draft.fiscal)
     .bind(draft.supplier_reference.as_deref())
     .bind(draft.exchange_rate_source.as_deref())
+    .bind(draft.amounts_in.as_str())
     .fetch_one(&mut **transaction)
     .await
     .map_err(|error| {
@@ -346,14 +351,15 @@ async fn insert_lines(
 ) -> DomainResult<()> {
     for item in &draft.items {
         sqlx::query(
-            "INSERT INTO invoice_items (owner_id, invoice_id, description, quantity, unit_price) \
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO invoice_items (owner_id, invoice_id, description, quantity, unit_price, base_unit_price) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(owner_id)
         .bind(invoice_id)
         .bind(&item.description)
         .bind(item.quantity)
         .bind(item.unit_price)
+        .bind(item.base_unit_price)
         .execute(&mut **transaction)
         .await
         .map_err(failure)?;
@@ -603,7 +609,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         let mut transaction = self.pool.begin().await.map_err(failure)?;
         let updated = sqlx::query(
             "UPDATE invoices SET supplier_reference = $3, date = $4, client_id = $5, notes = $6, currency_code = $7, \
-             currency_symbol = $8, exchange_rate = $9, rate_currency_code = $10, rate_currency_symbol = $11, exchange_rate_source = $12 \
+             currency_symbol = $8, exchange_rate = $9, rate_currency_code = $10, rate_currency_symbol = $11, exchange_rate_source = $12, amounts_in = $13 \
              WHERE owner_id = $1 AND id = $2",
         )
         .bind(owner_id)
@@ -618,6 +624,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         .bind(&draft.rate_currency_code)
         .bind(&draft.rate_currency_symbol)
         .bind(draft.exchange_rate_source.as_deref())
+        .bind(draft.amounts_in.as_str())
         .execute(&mut *transaction)
         .await
         .map_err(|error| with_conflict_detail(error, duplicated(reference)))?;

@@ -401,6 +401,7 @@ mod tests {
             exchange_rate_source: None,
             rate_currency_code: "USD".into(),
             rate_currency_symbol: "$".into(),
+            amounts_in: Default::default(),
             status: InvoiceStatus::Pending,
             items: vec![InvoiceItem::new("Servicio", 1.0, 1000.0)],
             taxes: vec![InvoiceTax::new(None, "IVA", 16.0)],

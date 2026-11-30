@@ -163,8 +163,8 @@ Request bodies (invoices and recurring templates): `taxes: [{ tax_id | null, key
   "client_id": 1, "client_name": "Acme", "client_document_type": "RIF", "client_document_number": "J-123",
   "notes": "",
   "currency_code": "VES", "currency_symbol": "Bs", "exchange_rate": 40.0,
-  "rate_currency_code": "USD", "rate_currency_symbol": "$",
-  "items": [ { "id": 1, "description": "Service", "quantity": 2.0, "unit_price": 2000.0, "subtotal": 4000.0 } ],
+  "rate_currency_code": "USD", "rate_currency_symbol": "$", "amounts_in": "invoice",
+  "items": [ { "id": 1, "description": "Service", "quantity": 2.0, "unit_price": 2000.0, "base_unit_price": null, "subtotal": 4000.0 } ],
   "taxes": [ { "id": 1, "tax_id": 1, "key": "t1", "name": "IVA", "rate": 16.0, "amount": 640.0 } ],
   "subtotal": 4000.0, "taxes_total": 640.0, "total": 4640.0, "total_in_rate_currency": 116.0,
   "attachment_count": 0, "status": "PENDIENTE"
@@ -179,7 +179,7 @@ Currency codes are 3 to 4 letters (`USDT` is supported). `exchange_rate_source` 
 
 `exchange_rate` is the number of invoice-currency units worth 1 unit of the rate currency: `1 USD = 40.00 VES` above. `total_in_rate_currency = total / exchange_rate`. Databases created before migration `0002_invert_exchange_rate` stored the inverse; that migration inverts every stored rate so converted totals do not change.
 
-Request body (`InvoiceInput`): `direction` (optional), `invoice_number`, `date`, `client_id`, `notes`, `currency_code`, `currency_symbol`, `exchange_rate`, `exchange_rate_source?`, `rate_currency_code`, `rate_currency_symbol`, `items: [{ description, quantity, unit_price }]`, `taxes: [{ tax_id | null, key?, name, rate }]`, `withholdings` (see Withholdings).
+Request body (`InvoiceInput`): `direction` (optional), `invoice_number`, `date`, `client_id`, `notes`, `currency_code`, `currency_symbol`, `exchange_rate`, `exchange_rate_source?`, `rate_currency_code`, `rate_currency_symbol`, `amounts_in?` (`invoice` default, or `base`), `items: [{ description, quantity, unit_price, base_unit_price? }]`, `taxes: [{ tax_id | null, key?, name, rate }]`, `withholdings` (see Withholdings). Any other `amounts_in` is a malformed body.
 
 | Method | Path | Response |
 | --- | --- | --- |
@@ -219,6 +219,7 @@ Save rules (ported from `desktop/src/services/invoice_service.rs::prepare`), in 
 6. When currency and rate currency are equal (case-insensitive) the rate is forced to `1`. The rate must be finite and > 0 (422).
 7. Every tax needs a non-empty name and a finite rate within 0..=100 (422).
 8. Items without description are dropped; descriptions are trimmed. At least one item (422). Quantity finite and > 0 (422). Unit price finite and >= 0 (422).
+   - `amounts_in = base` (the note's item prices are fixed in the base currency, `rate_currency_code`; `invoice` is the default and what every note before migration `0040_invoice_amounts_in` is): every item needs a finite `base_unit_price` >= 0 (a missing one is 422 `invoice.base_price_required`, a negative or non-finite one 422 `invoice.unit_price_invalid`) and the server sets `unit_price = round(base_unit_price * exchange_rate, 2)`, ignoring any `unit_price` sent. Currency and rate currency must differ (case-insensitive), otherwise 422 `invoice.base_currency_same`. Update recomputes from the `base_unit_price` sent, never from a converted price. With `invoice`, `base_unit_price` is dropped (`null` in the response) and `unit_price` is taken as sent. Recurring generation with base amounts stores `amounts_in = base` and the template price as `base_unit_price`; totals, PDF and exports use the converted `unit_price`.
 9. Number unique inside the account for `issued`; for `received` unique per account and supplier (`client_id`), and the two directions never clash (409 `invoice.number_duplicated`).
 
 ### Exports

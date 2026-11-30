@@ -72,6 +72,8 @@
   "invoice.items_required": "Debe agregar al menos un ítem con descripción",
   "invoice.quantity_invalid": "La cantidad de \"{description}\" debe ser mayor que cero",
   "invoice.unit_price_invalid": "El precio de \"{description}\" no puede ser negativo",
+  "invoice.base_currency_same": "Una nota con montos en la divisa base requiere una divisa definitiva distinta de ella",
+  "invoice.base_price_required": "Cada línea necesita su precio en la divisa base",
   "invoice.filter_date_from_invalid": "La fecha \"desde\" no es válida (use AAAA-MM-DD)",
   "invoice.filter_date_to_invalid": "La fecha \"hasta\" no es válida (use AAAA-MM-DD)",
   "invoice.filter_date_range_invalid": "La fecha \"desde\" no puede ser posterior a la fecha \"hasta\"",

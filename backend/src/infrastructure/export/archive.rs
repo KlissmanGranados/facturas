@@ -528,6 +528,7 @@ mod tests {
                         exchange_rate_source: None,
                         rate_currency_code: "USD".into(),
                         rate_currency_symbol: "$".into(),
+                        amounts_in: Default::default(),
                         status: InvoiceStatus::Paid,
                         items: vec![
                             InvoiceItem::new("Servicio", 2.0, 100.0),

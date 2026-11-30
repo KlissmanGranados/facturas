@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
+use super::amounts_in::{AmountsIn, convert_base_price};
 use super::client::normalize_document;
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use super::exchange_rate::RateSource;
@@ -33,6 +34,9 @@ pub struct InvoiceItem {
     pub description: String,
     pub quantity: f64,
     pub unit_price: f64,
+    /// The price in the base currency (`rate_currency_code`); only notes
+    /// with `AmountsIn::Base` carry it, and `unit_price` derives from it.
+    pub base_unit_price: Option<f64>,
 }
 
 impl InvoiceItem {
@@ -42,6 +46,7 @@ impl InvoiceItem {
             description: description.into(),
             quantity,
             unit_price,
+            base_unit_price: None,
         }
     }
 
@@ -392,6 +397,8 @@ pub struct Invoice {
     pub exchange_rate_source: Option<String>,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
+    /// What the item prices were fixed in; see `AmountsIn`.
+    pub amounts_in: AmountsIn,
     pub status: InvoiceStatus,
     pub items: Vec<InvoiceItem>,
     pub taxes: Vec<InvoiceTax>,
@@ -492,6 +499,10 @@ pub struct InvoiceItemInput {
     pub description: String,
     pub quantity: f64,
     pub unit_price: f64,
+    /// The price in the base currency: required for `AmountsIn::Base` notes
+    /// (the server then derives `unit_price` from it) and dropped otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_unit_price: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -538,6 +549,8 @@ pub struct InvoiceInput {
     pub supplier_reference: String,
     /// Collection notes only (`None` means fiscal); ignored for payment notes.
     pub fiscal: Option<bool>,
+    /// What the item prices are written in (default: the invoice currency).
+    pub amounts_in: AmountsIn,
     pub date: String,
     pub client_id: i64,
     pub notes: String,
@@ -561,6 +574,7 @@ pub struct InvoiceDraft {
     /// Payment notes only: trimmed and non-empty.
     pub supplier_reference: Option<String>,
     pub fiscal: bool,
+    pub amounts_in: AmountsIn,
     pub date: NaiveDate,
     pub client_id: i64,
     pub notes: String,
@@ -592,11 +606,38 @@ impl InvoiceDraft {
     }
 }
 
-pub fn billable_items(items: &[InvoiceItemInput]) -> Vec<InvoiceItem> {
+/// The non-blank items of a note. With `AmountsIn::Base` each unit price is
+/// derived from its base price (a missing one is
+/// `invoice.base_price_required`, a negative or non-finite one
+/// `invoice.unit_price_invalid`) and whatever `unit_price` was sent is
+/// ignored; otherwise the base price is dropped.
+pub fn billable_items(
+    items: &[InvoiceItemInput],
+    amounts_in: AmountsIn,
+    exchange_rate: f64,
+) -> DomainResult<Vec<InvoiceItem>> {
     items
         .iter()
         .filter(|item| !item.description.trim().is_empty())
-        .map(|item| InvoiceItem::new(item.description.trim(), item.quantity, item.unit_price))
+        .map(|item| {
+            let description = item.description.trim();
+            let mut row = InvoiceItem::new(description, item.quantity, item.unit_price);
+            if amounts_in == AmountsIn::Base {
+                let base = item.base_unit_price.ok_or_else(|| {
+                    Failure::new(ErrorCode::InvoiceBasePriceRequired)
+                        .with(ErrorParam::Description, description)
+                })?;
+                let base = Some(base)
+                    .filter(|price| price.is_finite() && *price >= 0.0)
+                    .ok_or_else(|| {
+                        Failure::new(ErrorCode::InvoiceUnitPriceInvalid)
+                            .with(ErrorParam::Description, description)
+                    })?;
+                row.base_unit_price = Some(base);
+                row.unit_price = convert_base_price(base, exchange_rate);
+            }
+            Ok(row)
+        })
         .collect()
 }
 
@@ -684,6 +725,11 @@ impl InvoiceInput {
         };
         if !exchange_rate.is_finite() || exchange_rate <= 0.0 {
             return Err(ErrorCode::InvoiceExchangeRateInvalid.into());
+        }
+        if self.amounts_in == AmountsIn::Base
+            && !needs_exchange_rate(&currency_code, &rate_currency_code)
+        {
+            return Err(ErrorCode::InvoiceBaseCurrencySame.into());
         }
         let exchange_rate_source = match self.exchange_rate_source.as_deref().map(str::trim) {
             None | Some("") => None,
@@ -796,7 +842,7 @@ impl InvoiceInput {
                 );
             }
         }
-        let items = billable_items(&self.items);
+        let items = billable_items(&self.items, self.amounts_in, exchange_rate)?;
         if items.is_empty() {
             return Err(ErrorCode::InvoiceItemsRequired.into());
         }
@@ -851,6 +897,7 @@ impl InvoiceInput {
             invoice_number: String::new(),
             supplier_reference: (!issued).then_some(supplier_reference),
             fiscal,
+            amounts_in: self.amounts_in,
             date,
             client_id: self.client_id,
             notes,
@@ -957,6 +1004,7 @@ mod tests {
             exchange_rate_source: None,
             rate_currency_code: rate_currency.into(),
             rate_currency_symbol: rate_currency.into(),
+            amounts_in: AmountsIn::Invoice,
             status: InvoiceStatus::default(),
             items,
             taxes,
@@ -1551,6 +1599,7 @@ mod tests {
             invoice_number: "  000001 ".into(),
             supplier_reference: " SUP-1 ".into(),
             fiscal: None,
+            amounts_in: AmountsIn::Invoice,
             date: "2026-11-20".into(),
             client_id: 7,
             notes: "  note ".into(),
@@ -1565,11 +1614,13 @@ mod tests {
                     description: "  Service ".into(),
                     quantity: 2.0,
                     unit_price: 50.0,
+                    base_unit_price: None,
                 },
                 InvoiceItemInput {
                     description: "   ".into(),
                     quantity: 0.0,
                     unit_price: -1.0,
+                    base_unit_price: None,
                 },
             ],
             taxes: vec![InvoiceTaxInput {
@@ -1766,6 +1817,7 @@ mod tests {
                 description: "Q".into(),
                 quantity: 0.0,
                 unit_price: 1.0,
+                base_unit_price: None,
             }],
             ..valid_input()
         }
@@ -1780,6 +1832,7 @@ mod tests {
                         description: "P".into(),
                         quantity: 1.0,
                         unit_price: -0.01,
+                        base_unit_price: None,
                     }],
                     ..valid_input()
                 },
@@ -2139,5 +2192,70 @@ mod tests {
         assert_eq!(row.subtrahend_kind, SubtrahendKind::None);
         assert_eq!(row.subtrahend, None);
         assert_eq!((row.subtrahend_factor, row.tax_unit_value), (None, None));
+    }
+
+    fn base_input(rate: f64, sent_price: f64, base: Option<f64>) -> InvoiceInput {
+        InvoiceInput {
+            amounts_in: AmountsIn::Base,
+            currency_code: "VES".into(),
+            rate_currency_code: "USD".into(),
+            exchange_rate: rate,
+            items: vec![InvoiceItemInput {
+                description: "Service".into(),
+                quantity: 2.0,
+                unit_price: sent_price,
+                base_unit_price: base,
+            }],
+            ..valid_input()
+        }
+    }
+
+    #[test]
+    fn a_base_note_converts_the_base_price_and_ignores_the_sent_unit_price() {
+        let draft = base_input(40.0, 1.0, Some(10.0)).prepare(true).unwrap();
+        assert_eq!(draft.amounts_in, AmountsIn::Base);
+        assert_eq!(draft.items[0].base_unit_price, Some(10.0));
+        assert_eq!(draft.items[0].unit_price, 400.0);
+        assert_eq!(draft.totals().subtotal, 800.0);
+        // A new rate recomputes from the same base price.
+        let draft = base_input(50.0, 400.0, Some(10.0)).prepare(true).unwrap();
+        assert_eq!(draft.items[0].unit_price, 500.0);
+    }
+
+    #[test]
+    fn a_base_note_rejects_a_missing_or_invalid_base_price() {
+        assert_eq!(
+            code(base_input(40.0, 5.0, None), true),
+            ErrorCode::InvoiceBasePriceRequired
+        );
+        for base in [Some(-1.0), Some(f64::NAN), Some(f64::INFINITY)] {
+            assert_eq!(
+                code(base_input(40.0, 5.0, base), true),
+                ErrorCode::InvoiceUnitPriceInvalid
+            );
+        }
+        assert!(base_input(40.0, 5.0, Some(0.0)).prepare(true).is_ok());
+    }
+
+    #[test]
+    fn a_base_note_needs_two_different_currencies_ignoring_case() {
+        let mut input = base_input(40.0, 0.0, Some(10.0));
+        input.rate_currency_code = "ves".into();
+        assert_eq!(code(input, true), ErrorCode::InvoiceBaseCurrencySame);
+    }
+
+    #[test]
+    fn an_invoice_mode_note_clears_the_base_price_and_keeps_the_unit_price() {
+        let mut input = base_input(40.0, 77.0, Some(10.0));
+        input.amounts_in = AmountsIn::Invoice;
+        let draft = input.prepare(true).unwrap();
+        assert_eq!(draft.amounts_in, AmountsIn::Invoice);
+        assert_eq!(draft.items[0].base_unit_price, None);
+        assert_eq!(draft.items[0].unit_price, 77.0);
+        // The default is invoice mode.
+        assert_eq!(
+            valid_input().prepare(true).unwrap().amounts_in,
+            AmountsIn::Invoice
+        );
     }
 }

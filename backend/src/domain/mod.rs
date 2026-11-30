@@ -1,4 +1,5 @@
 pub mod access;
+pub mod amounts_in;
 pub mod attachment;
 pub mod backup;
 pub mod bank;

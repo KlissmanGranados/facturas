@@ -114,6 +114,7 @@ fn invoice_input(number: &str, client_id: i64) -> InvoiceInput {
             description: "Service".into(),
             quantity: 2.0,
             unit_price: 50.0,
+            base_unit_price: None,
         }],
         taxes: vec![],
         ..InvoiceInput::default()
@@ -797,6 +798,7 @@ async fn subtrahend_currency_must_be_the_invoice_or_the_rate_currency_on_create_
             description: "Service".into(),
             quantity: 1.0,
             unit_price,
+            base_unit_price: None,
         }],
         withholdings: vec![InvoiceWithholdingInput {
             withholding_id: None,
@@ -901,6 +903,7 @@ async fn subtrahend_in_the_rate_currency_or_the_invoice_currency_is_converted_or
             description: "Service".into(),
             quantity: 1.0,
             unit_price: price,
+            base_unit_price: None,
         }],
         withholdings: vec![InvoiceWithholdingInput {
             withholding_id: None,
@@ -2396,6 +2399,7 @@ async fn tax_unit_invoice(
             description: "Service".into(),
             quantity: 1.0,
             unit_price: 10_000.0,
+            base_unit_price: None,
         }],
         withholdings: vec![tax_unit_withholding(3.0, factor)],
         ..invoice_input("1", client.id)
@@ -2468,6 +2472,7 @@ async fn a_small_base_withholds_zero_when_the_subtrahend_exceeds_the_amount() {
             description: "Service".into(),
             quantity: 1.0,
             unit_price: 1_000.0,
+            base_unit_price: None,
         }],
         withholdings: vec![tax_unit_withholding(3.0, Some(83.3334))],
         ..invoice_input("1", client.id)

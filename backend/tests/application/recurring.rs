@@ -83,6 +83,7 @@ fn input(client_id: i64) -> RecurringInput {
             description: "Service".into(),
             quantity: 1.0,
             unit_price: 100.0,
+            base_unit_price: None,
         }],
         frequency: "monthly".into(),
         day_of_month: Some(1),

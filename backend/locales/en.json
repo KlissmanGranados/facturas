@@ -72,6 +72,8 @@
   "invoice.items_required": "Add at least one item with a description",
   "invoice.quantity_invalid": "The quantity of \"{description}\" must be greater than zero",
   "invoice.unit_price_invalid": "The price of \"{description}\" cannot be negative",
+  "invoice.base_currency_same": "A note with amounts in the base currency needs a final currency different from it",
+  "invoice.base_price_required": "Every line needs its price in the base currency",
   "invoice.filter_date_from_invalid": "The \"from\" date is not valid (use YYYY-MM-DD)",
   "invoice.filter_date_to_invalid": "The \"to\" date is not valid (use YYYY-MM-DD)",
   "invoice.filter_date_range_invalid": "The \"from\" date cannot be after the \"to\" date",

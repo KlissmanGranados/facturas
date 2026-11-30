@@ -1191,6 +1191,7 @@ mod tests {
                     exchange_rate_source: None,
                     rate_currency_code: "USD".into(),
                     rate_currency_symbol: "$".into(),
+                    amounts_in: Default::default(),
                     status: InvoiceStatus::Pending,
                     items: (0..items)
                         .map(|index| {

@@ -296,6 +296,7 @@ async fn fixture(now: DateTime<Utc>) -> Fixture {
             description: "Service".into(),
             quantity: 2.0,
             unit_price: 50.0,
+            base_unit_price: None,
         }],
         frequency: "weekly".into(),
         weekday: Some("monday".into()),
@@ -403,6 +404,7 @@ impl Fixture {
             description: "Servicio mensual".into(),
             quantity,
             unit_price,
+            base_unit_price: None,
         }];
         drop(store);
         self.rates
@@ -826,6 +828,8 @@ async fn base_amounts_are_converted_to_the_final_currency_with_the_rate() {
     assert_eq!(invoice.items.len(), 1);
     assert_eq!(invoice.items[0].description, "Servicio mensual");
     assert_eq!(invoice.items[0].unit_price, 48000.0);
+    assert_eq!(invoice.amounts_in, AmountsIn::Base);
+    assert_eq!(invoice.items[0].base_unit_price, Some(1200.0));
     assert_eq!(invoice.totals().subtotal, 48000.0);
     // 48000 VES at 40 VES per USD is the 1200 USD the template stands for.
     assert_eq!(invoice.totals().subtotal / invoice.exchange_rate, 1200.0);
@@ -1093,6 +1097,7 @@ async fn generation_resolves_the_tax_unit_on_the_generation_date() {
             description: "Service".into(),
             quantity: 2.0,
             unit_price: 5000.0,
+            base_unit_price: None,
         }];
         template.withholdings = vec![InvoiceWithholdingInput {
             name: "Ret. ISLR".into(),

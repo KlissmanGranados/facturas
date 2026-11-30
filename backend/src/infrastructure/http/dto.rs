@@ -6,6 +6,7 @@ use crate::application::mfa::{MfaSetup, RecoveryNotice};
 use crate::application::ports::InvoiceView;
 use crate::application::smtp::MailSenderInput;
 use crate::domain::access::{AccountAccess, Grant};
+use crate::domain::amounts_in::AmountsIn;
 use crate::domain::attachment::Attachment;
 use crate::domain::backup::{
     Backup, BackupScheduleInput, BackupSettings, format_time, weekday_name,
@@ -561,6 +562,7 @@ pub struct InvoiceItemDto {
     pub description: String,
     pub quantity: f64,
     pub unit_price: f64,
+    pub base_unit_price: Option<f64>,
     pub subtotal: f64,
 }
 
@@ -622,6 +624,7 @@ pub struct InvoiceDto {
     /// `bcv`, `frankfurter` or `binance_p2p` when the rate was suggested;
     /// `null` when it was entered by hand.
     pub exchange_rate_source: Option<String>,
+    pub amounts_in: AmountsIn,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItemDto>,
@@ -757,6 +760,7 @@ impl From<InvoiceView> for InvoiceDto {
             currency_symbol: invoice.currency_symbol,
             exchange_rate: invoice.exchange_rate,
             exchange_rate_source: invoice.exchange_rate_source,
+            amounts_in: invoice.amounts_in,
             rate_currency_code: invoice.rate_currency_code,
             rate_currency_symbol: invoice.rate_currency_symbol,
             items: invoice
@@ -768,6 +772,7 @@ impl From<InvoiceView> for InvoiceDto {
                     description: item.description,
                     quantity: item.quantity,
                     unit_price: item.unit_price,
+                    base_unit_price: item.base_unit_price,
                 })
                 .collect(),
             taxes: invoice
@@ -839,6 +844,8 @@ pub struct InvoiceItemRequest {
     pub description: String,
     pub quantity: f64,
     pub unit_price: f64,
+    /// Required when the note's `amounts_in` is `base`.
+    pub base_unit_price: Option<f64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -879,6 +886,8 @@ pub struct InvoiceRequest {
     pub supplier_reference: String,
     /// Collection notes only, on create (default `true`); ignored otherwise.
     pub fiscal: Option<bool>,
+    /// `invoice` (default) or `base`: the currency the item prices are fixed in.
+    pub amounts_in: AmountsIn,
     pub date: String,
     pub client_id: i64,
     pub notes: String,
@@ -902,6 +911,7 @@ impl From<InvoiceRequest> for InvoiceInput {
             invoice_number: request.invoice_number,
             supplier_reference: request.supplier_reference,
             fiscal: request.fiscal,
+            amounts_in: request.amounts_in,
             date: request.date,
             client_id: request.client_id,
             notes: request.notes,
@@ -918,6 +928,7 @@ impl From<InvoiceRequest> for InvoiceInput {
                     description: item.description,
                     quantity: item.quantity,
                     unit_price: item.unit_price,
+                    base_unit_price: item.base_unit_price,
                 })
                 .collect(),
             taxes: request
