@@ -157,7 +157,7 @@ async fn invalid_codes_and_equal_currencies_are_422_in_the_error_envelope() {
     for (query, code) in [
         ("from=US&to=VES", "exchange_rate.currency_invalid"),
         ("from=USD&to=V3S", "exchange_rate.currency_invalid"),
-        ("from=USDT&to=VES", "exchange_rate.currency_invalid"),
+        ("from=USDTX&to=VES", "exchange_rate.currency_invalid"),
         ("from=USD", "exchange_rate.currency_invalid"),
         ("", "exchange_rate.currency_invalid"),
         ("from=usd&to=USD", "exchange_rate.same_currency"),

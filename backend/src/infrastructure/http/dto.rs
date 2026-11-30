@@ -619,6 +619,9 @@ pub struct InvoiceDto {
     pub currency_code: String,
     pub currency_symbol: String,
     pub exchange_rate: f64,
+    /// `bcv`, `frankfurter` or `binance_p2p` when the rate was suggested;
+    /// `null` when it was entered by hand.
+    pub exchange_rate_source: Option<String>,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItemDto>,
@@ -753,6 +756,7 @@ impl From<InvoiceView> for InvoiceDto {
             currency_code: invoice.currency_code,
             currency_symbol: invoice.currency_symbol,
             exchange_rate: invoice.exchange_rate,
+            exchange_rate_source: invoice.exchange_rate_source,
             rate_currency_code: invoice.rate_currency_code,
             rate_currency_symbol: invoice.rate_currency_symbol,
             items: invoice
@@ -881,6 +885,9 @@ pub struct InvoiceRequest {
     pub currency_code: String,
     pub currency_symbol: String,
     pub exchange_rate: f64,
+    /// Optional source code of the suggested quote (`bcv`, `frankfurter`,
+    /// `binance_p2p`); an unknown value is rejected.
+    pub exchange_rate_source: Option<String>,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItemRequest>,
@@ -901,6 +908,7 @@ impl From<InvoiceRequest> for InvoiceInput {
             currency_code: request.currency_code,
             currency_symbol: request.currency_symbol,
             exchange_rate: request.exchange_rate,
+            exchange_rate_source: request.exchange_rate_source,
             rate_currency_code: request.rate_currency_code,
             rate_currency_symbol: request.rate_currency_symbol,
             items: request

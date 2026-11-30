@@ -117,6 +117,7 @@ pub struct Ports {
     pub bank_sync_run_timeout_minutes: i64,
     pub bcv_rates: Arc<dyn RateProvider>,
     pub frankfurter_rates: Arc<dyn RateProvider>,
+    pub binance_p2p_rates: Arc<dyn RateProvider>,
     pub clock: Arc<dyn Clock>,
     pub hasher: Arc<dyn PasswordHasher>,
     pub tokens: Arc<dyn TokenService>,
@@ -221,6 +222,7 @@ impl Services {
         let exchange_rates = Arc::new(ExchangeRateService::new(
             ports.bcv_rates.clone(),
             ports.frankfurter_rates.clone(),
+            ports.binance_p2p_rates.clone(),
             ports.exchange_rates.clone(),
             ports.clock.clone(),
         ));

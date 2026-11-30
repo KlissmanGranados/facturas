@@ -8,7 +8,7 @@ use crate::application::users::AdminBootstrap;
 use crate::domain::exchange_rate::CurrencyPair;
 use crate::domain::settings::Language;
 use crate::infrastructure::exchange_rates::{
-    DEFAULT_BCV_URL, DEFAULT_FRANKFURTER_URL, DEFAULT_TIMEOUT_SECONDS,
+    DEFAULT_BCV_URL, DEFAULT_BINANCE_P2P_URL, DEFAULT_FRANKFURTER_URL, DEFAULT_TIMEOUT_SECONDS,
 };
 use crate::infrastructure::mail::{SmtpConfig, SmtpTls};
 use crate::infrastructure::microsoft::DEFAULT_AUTHORITY;
@@ -30,10 +30,11 @@ pub const ENV_PDFTOTEXT_PATH: &str = "PDFTOTEXT_PATH";
 pub const ENV_BACKUP_TIMEOUT_MINUTES: &str = "BACKUP_TIMEOUT_MINUTES";
 pub const ENV_BCV_RATES_URL: &str = "BCV_RATES_URL";
 pub const ENV_FRANKFURTER_URL: &str = "FRANKFURTER_URL";
+pub const ENV_BINANCE_P2P_URL: &str = "BINANCE_P2P_URL";
 pub const ENV_EXCHANGE_RATE_TIMEOUT_SECONDS: &str = "EXCHANGE_RATE_TIMEOUT_SECONDS";
 pub const ENV_RATE_PAIRS: &str = "RATE_PAIRS";
 pub const ENV_RATE_REFRESH_SECONDS: &str = "RATE_REFRESH_SECONDS";
-pub const DEFAULT_RATE_PAIRS: &str = "USD/VES,EUR/VES,USD/EUR";
+pub const DEFAULT_RATE_PAIRS: &str = "USD/VES,EUR/VES,USD/EUR,USDT/VES";
 pub const DEFAULT_RATE_REFRESH_SECONDS: u64 = 600;
 pub const ENV_MAX_UPLOAD_BYTES: &str = "MAX_UPLOAD_BYTES";
 pub const ENV_DEFAULT_LOCALE: &str = "DEFAULT_LOCALE";
@@ -103,6 +104,8 @@ pub struct Config {
     pub bcv_rates_url: String,
     /// Base URL of the Frankfurter API.
     pub frankfurter_url: String,
+    /// Binance P2P advertisement search endpoint (public, undocumented).
+    pub binance_p2p_url: String,
     /// Longest one exchange-rate request may take.
     pub exchange_rate_timeout_seconds: u64,
     /// Pairs the background job keeps fresh.
@@ -148,6 +151,7 @@ impl std::fmt::Debug for Config {
             .field("backup_timeout_minutes", &self.backup_timeout_minutes)
             .field("bcv_rates_url", &self.bcv_rates_url)
             .field("frankfurter_url", &self.frankfurter_url)
+            .field("binance_p2p_url", &self.binance_p2p_url)
             .field(
                 "exchange_rate_timeout_seconds",
                 &self.exchange_rate_timeout_seconds,
@@ -246,6 +250,7 @@ impl Config {
         };
         let bcv_rates_url = url(ENV_BCV_RATES_URL, DEFAULT_BCV_URL)?;
         let frankfurter_url = url(ENV_FRANKFURTER_URL, DEFAULT_FRANKFURTER_URL)?;
+        let binance_p2p_url = url(ENV_BINANCE_P2P_URL, DEFAULT_BINANCE_P2P_URL)?;
         let exchange_rate_timeout_seconds = match get(ENV_EXCHANGE_RATE_TIMEOUT_SECONDS) {
             Some(value) => value
                 .parse::<u64>()
@@ -377,6 +382,7 @@ impl Config {
             backup_timeout_minutes,
             bcv_rates_url,
             frankfurter_url,
+            binance_p2p_url,
             exchange_rate_timeout_seconds,
             rate_pairs,
             rate_refresh_seconds,
@@ -434,6 +440,10 @@ mod tests {
         assert_eq!(config.pdftotext_path, PathBuf::from("pdftotext"));
         assert_eq!(config.bcv_rates_url, "https://www.bcv.org.ve/");
         assert_eq!(config.frankfurter_url, "https://api.frankfurter.dev/v1");
+        assert_eq!(
+            config.binance_p2p_url,
+            "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search"
+        );
         assert_eq!(config.exchange_rate_timeout_seconds, 8);
         assert_eq!(config.rate_refresh_seconds, 600);
         let pairs: Vec<_> = config
@@ -441,7 +451,7 @@ mod tests {
             .iter()
             .map(|pair| format!("{}/{}", pair.from(), pair.to()))
             .collect();
-        assert_eq!(pairs, ["USD/VES", "EUR/VES", "USD/EUR"]);
+        assert_eq!(pairs, ["USD/VES", "EUR/VES", "USD/EUR", "USDT/VES"]);
         assert_eq!(config.max_upload_bytes, 10_485_760);
         assert_eq!(config.default_locale, Language::Es);
         assert!(config.admin.is_none());
@@ -685,11 +695,13 @@ mod tests {
         let config = with(&[
             (ENV_BCV_RATES_URL, "http://127.0.0.1:9000/bcv"),
             (ENV_FRANKFURTER_URL, "http://127.0.0.1:9001"),
+            (ENV_BINANCE_P2P_URL, "http://127.0.0.1:9002/p2p"),
             (ENV_EXCHANGE_RATE_TIMEOUT_SECONDS, "3"),
         ])
         .unwrap();
         assert_eq!(config.bcv_rates_url, "http://127.0.0.1:9000/bcv");
         assert_eq!(config.frankfurter_url, "http://127.0.0.1:9001");
+        assert_eq!(config.binance_p2p_url, "http://127.0.0.1:9002/p2p");
         assert_eq!(config.exchange_rate_timeout_seconds, 3);
         for (name, value) in [
             (ENV_BCV_RATES_URL, "not a url"),

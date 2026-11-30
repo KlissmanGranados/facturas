@@ -4,7 +4,6 @@ use super::error::{DomainResult, ErrorCode, Failure};
 
 pub const BANK_CODE_LENGTH: usize = 4;
 pub const DEFAULT_ACCOUNT_CURRENCY: &str = "VES";
-const CURRENCY_CODE_LENGTH: usize = 3;
 const MAX_MASK_CHARS: usize = 40;
 const MAX_ALIAS_CHARS: usize = 80;
 
@@ -75,7 +74,7 @@ impl BankAccountInput {
         let currency = self.currency_code.trim();
         let currency = if currency.is_empty() {
             DEFAULT_ACCOUNT_CURRENCY.to_string()
-        } else if currency.len() == CURRENCY_CODE_LENGTH
+        } else if super::exchange_rate::CURRENCY_CODE_LENGTHS.contains(&currency.len())
             && currency.chars().all(|c| c.is_ascii_alphabetic())
         {
             currency.to_ascii_uppercase()
@@ -134,6 +133,15 @@ mod tests {
         let mut ok = input();
         ok.currency_code = "usd".into();
         assert_eq!(ok.prepare().unwrap().currency_code, "USD");
+        let mut usdt = input();
+        usdt.currency_code = "usdt".into();
+        assert_eq!(usdt.prepare().unwrap().currency_code, "USDT");
+        let mut long = input();
+        long.currency_code = "USDTX".into();
+        assert_eq!(
+            long.prepare().unwrap_err().code,
+            ErrorCode::BankAccountCurrencyInvalid
+        );
     }
 
     #[test]

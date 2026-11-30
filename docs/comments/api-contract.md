@@ -175,9 +175,11 @@ Request bodies (invoices and recurring templates): `taxes: [{ tax_id | null, key
 
 `status` is `PENDIENTE` (every new invoice, and every invoice that existed before migration `0003_invoice_status`), `PAGADA` or `ANULADA`. The request body of create/update has no status: create starts `PENDIENTE`, update keeps the current one. Only `PUT /invoices/{id}/status` changes it, and any status may follow any other.
 
+Currency codes are 3 to 4 letters (`USDT` is supported). `exchange_rate_source` (optional in the request, `null` in the response when absent) is one of `bcv`, `frankfurter`, `binance_p2p`: the source of the suggested quote the rate came from (pairs with USDT come from Binance P2P: only `USDT/VES` and `VES/USDT`). Any other value is `422 invoice.exchange_rate_invalid`; it is stored as `null` when the note needs no rate. The rate keeps full precision; amounts round to 2 decimals.
+
 `exchange_rate` is the number of invoice-currency units worth 1 unit of the rate currency: `1 USD = 40.00 VES` above. `total_in_rate_currency = total / exchange_rate`. Databases created before migration `0002_invert_exchange_rate` stored the inverse; that migration inverts every stored rate so converted totals do not change.
 
-Request body (`InvoiceInput`): `direction` (optional), `invoice_number`, `date`, `client_id`, `notes`, `currency_code`, `currency_symbol`, `exchange_rate`, `rate_currency_code`, `rate_currency_symbol`, `items: [{ description, quantity, unit_price }]`, `taxes: [{ tax_id | null, key?, name, rate }]`, `withholdings` (see Withholdings).
+Request body (`InvoiceInput`): `direction` (optional), `invoice_number`, `date`, `client_id`, `notes`, `currency_code`, `currency_symbol`, `exchange_rate`, `exchange_rate_source?`, `rate_currency_code`, `rate_currency_symbol`, `items: [{ description, quantity, unit_price }]`, `taxes: [{ tax_id | null, key?, name, rate }]`, `withholdings` (see Withholdings).
 
 | Method | Path | Response |
 | --- | --- | --- |

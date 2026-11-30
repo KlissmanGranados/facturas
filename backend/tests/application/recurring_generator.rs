@@ -353,6 +353,7 @@ async fn fixture(now: DateTime<Utc>) -> Fixture {
         Arc::new(ExchangeRateService::new(
             Arc::new(NoRates),
             Arc::new(NoRates),
+            Arc::new(NoRates),
             rates.clone(),
             clock.clone(),
         )),
@@ -445,6 +446,7 @@ async fn a_due_template_generates_one_pending_numbered_invoice_with_the_rate() {
     assert_eq!(invoice.status, InvoiceStatus::Pending);
     assert_eq!(invoice.direction, InvoiceDirection::Issued);
     assert_eq!(invoice.exchange_rate, 41.5);
+    assert_eq!(invoice.exchange_rate_source.as_deref(), Some("bcv"));
     assert_eq!(invoice.date, NaiveDate::from_ymd_opt(2026, 12, 7).unwrap());
     assert_eq!(invoice.client_id, f.client_id);
     assert_eq!(
@@ -464,6 +466,47 @@ async fn a_due_template_generates_one_pending_numbered_invoice_with_the_rate() {
     // Nothing else is due: a second tick generates nothing.
     assert!(!f.generator.run_once(f.now).await.unwrap());
     assert_eq!(f.invoices().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_ves_template_referenced_to_usdt_records_the_binance_p2p_source() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        let template = &mut store.templates[0];
+        template.template.rate_currency_code = "USDT".into();
+        template.template.rate_currency_symbol = "₮".into();
+    }
+    f.rates.0.lock().unwrap().insert(
+        ("USDT".into(), "VES".into()),
+        RateQuote {
+            from: "USDT".into(),
+            to: "VES".into(),
+            rate: 1084.5,
+            source: "Binance P2P".into(),
+            source_url: "https://p2p.test".into(),
+            fetched_at: f.now - Duration::minutes(5),
+        },
+    );
+    assert!(f.generator.run_once(f.now).await.unwrap());
+    let invoices = f.invoices().await;
+    let invoice = &invoices.last().unwrap().invoice;
+    assert_eq!(invoice.exchange_rate, 1084.5);
+    assert_eq!(invoice.exchange_rate_source.as_deref(), Some("binance_p2p"));
+}
+
+#[tokio::test]
+async fn a_single_currency_template_records_no_rate_source() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        let template = &mut store.templates[0];
+        template.template.rate_currency_code = "VES".into();
+        template.template.rate_currency_symbol = "Bs".into();
+    }
+    assert!(f.generator.run_once(f.now).await.unwrap());
+    let invoices = f.invoices().await;
+    assert_eq!(invoices.last().unwrap().invoice.exchange_rate_source, None);
 }
 
 #[tokio::test]

@@ -153,6 +153,7 @@ impl ExchangeRateRepository for MemoryRates {
 struct Fixture {
     bcv: Arc<CountingProvider>,
     frankfurter: Arc<CountingProvider>,
+    binance_p2p: Arc<CountingProvider>,
     rates: Arc<MemoryRates>,
     clock: Arc<FakeClock>,
     service: Arc<ExchangeRateService>,
@@ -162,16 +163,19 @@ fn fixture() -> Fixture {
     let clock = FakeClock::new();
     let bcv = CountingProvider::new("bcv", 36.5);
     let frankfurter = CountingProvider::new("frankfurter", 0.9);
+    let binance_p2p = CountingProvider::new("binance_p2p", 1084.0);
     let rates = Arc::new(MemoryRates::default());
     let service = Arc::new(ExchangeRateService::new(
         bcv.clone(),
         frankfurter.clone(),
+        binance_p2p.clone(),
         rates.clone(),
         clock.clone(),
     ));
     Fixture {
         bcv,
         frankfurter,
+        binance_p2p,
         rates,
         clock,
         service,
@@ -232,6 +236,19 @@ async fn ves_pairs_go_to_the_bcv_and_others_to_frankfurter() {
     let (_, other) = f.service.suggest("USD", "EUR").await.unwrap();
     assert_eq!(other.unwrap().source, "frankfurter");
     assert_eq!((f.bcv.calls(), f.frankfurter.calls()), (1, 1));
+}
+
+#[tokio::test]
+async fn usdt_pairs_go_to_binance_p2p_and_leave_the_other_sources_alone() {
+    let f = fixture();
+    let (pair, quote) = f.service.suggest("usdt", "ves").await.unwrap();
+    assert_eq!((pair.from(), pair.to()), ("USDT", "VES"));
+    let quote = quote.unwrap();
+    assert_eq!((quote.source.as_str(), quote.rate), ("binance_p2p", 1084.0));
+    assert_eq!(
+        (f.bcv.calls(), f.frankfurter.calls(), f.binance_p2p.calls()),
+        (0, 0, 1)
+    );
 }
 
 #[tokio::test]

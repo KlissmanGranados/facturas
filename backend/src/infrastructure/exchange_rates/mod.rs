@@ -1,7 +1,9 @@
 //! Adapters for the exchange-rate sources: the Banco Central de Venezuela
-//! (scraped from its public page) and the Frankfurter API (ECB reference rates).
+//! (scraped from its public page), the Frankfurter API (ECB reference rates)
+//! and Binance P2P (USDT/VES, from its public advertisement search).
 
 pub mod bcv;
+pub mod binance_p2p;
 pub mod frankfurter;
 pub mod job;
 
@@ -12,10 +14,13 @@ use chrono::{DateTime, Utc};
 use crate::application::ports::Clock;
 
 pub use bcv::BcvRateProvider;
+pub use binance_p2p::BinanceP2pRateProvider;
 pub use frankfurter::FrankfurterRateProvider;
 
 pub const DEFAULT_BCV_URL: &str = "https://www.bcv.org.ve/";
 pub const DEFAULT_FRANKFURTER_URL: &str = "https://api.frankfurter.dev/v1";
+pub const DEFAULT_BINANCE_P2P_URL: &str =
+    "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search";
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 8;
 
 const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \

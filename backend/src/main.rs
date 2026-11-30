@@ -13,7 +13,9 @@ use facturas_backend::infrastructure::backup::queue::{
 use facturas_backend::infrastructure::bank_sync::BankSyncRuntime;
 use facturas_backend::infrastructure::config::Config;
 use facturas_backend::infrastructure::exchange_rates::job::spawn_rate_refresh_worker;
-use facturas_backend::infrastructure::exchange_rates::{BcvRateProvider, FrankfurterRateProvider};
+use facturas_backend::infrastructure::exchange_rates::{
+    BcvRateProvider, BinanceP2pRateProvider, FrankfurterRateProvider,
+};
 use facturas_backend::infrastructure::export::files::LocalExportArchiver;
 use facturas_backend::infrastructure::export::queue::{
     DEFAULT_POLL_INTERVAL, NotifyQueue, spawn_worker,
@@ -78,6 +80,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         &config.frankfurter_url,
         rate_timeout,
     )?);
+    let binance_p2p_rates = Arc::new(BinanceP2pRateProvider::new(
+        &config.binance_p2p_url,
+        rate_timeout,
+    )?);
     let mailer: Arc<dyn Mailer> = match &config.smtp {
         Some(smtp) => Arc::new(SmtpMailer::new(smtp)?),
         None => {
@@ -118,6 +124,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         RateAdapters {
             bcv: bcv_rates,
             frankfurter: frankfurter_rates,
+            binance_p2p: binance_p2p_rates,
         },
         Arc::new(PdftotextExtractor::new(config.pdftotext_path.clone())),
         &config.jwt_secret,

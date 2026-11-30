@@ -86,6 +86,7 @@ pub struct BackupAdapters {
 pub struct RateAdapters {
     pub bcv: Arc<dyn RateProvider>,
     pub frankfurter: Arc<dyn RateProvider>,
+    pub binance_p2p: Arc<dyn RateProvider>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -152,6 +153,7 @@ pub fn postgres_services(
         bank_sync_run_timeout_minutes: security.bank_sync.run_timeout_minutes,
         bcv_rates: rates.bcv,
         frankfurter_rates: rates.frankfurter,
+        binance_p2p_rates: rates.binance_p2p,
         clock: Arc::new(SystemClock),
         hasher: Arc::new(Argon2Hasher::new()),
         tokens,

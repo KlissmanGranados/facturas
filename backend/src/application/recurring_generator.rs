@@ -216,7 +216,7 @@ impl RecurringGenerator {
         date: NaiveDate,
         now: DateTime<Utc>,
     ) -> DomainResult<Option<RecurringRun>> {
-        let rate = self.rate_for(template, now).await?;
+        let (rate, source) = self.rate_for(template, now).await?;
         // The rate is recorded whenever one was used; a single-currency
         // template needs none and records `None`.
         let used_rate = needs_exchange_rate(
@@ -234,7 +234,7 @@ impl RecurringGenerator {
             email_status: None,
             rate: used_rate,
         };
-        self.try_issue(template, date, rate, &new_run).await
+        self.try_issue(template, date, rate, source, &new_run).await
     }
 
     /// The number is assigned inside the insert transaction, so concurrent
@@ -247,9 +247,10 @@ impl RecurringGenerator {
         template: &RecurringInvoice,
         date: NaiveDate,
         rate: f64,
+        source: Option<&str>,
         new_run: &NewRun,
     ) -> DomainResult<Option<RecurringRun>> {
-        let input = template.template.to_input_in(
+        let mut input = template.template.to_input_in(
             template.amounts_in,
             template.fiscal,
             String::new(),
@@ -257,6 +258,7 @@ impl RecurringGenerator {
             template.client_id,
             rate,
         );
+        input.exchange_rate_source = source.map(str::to_string);
         let draft = self
             .invoices
             .generated_draft(template.account_id, input, template.id)
@@ -266,12 +268,17 @@ impl RecurringGenerator {
             .await
     }
 
-    /// The rate for the invoice: 1 for a single-currency template, otherwise
-    /// the latest stored (or live) quote, which must be recent.
-    async fn rate_for(&self, template: &RecurringInvoice, now: DateTime<Utc>) -> DomainResult<f64> {
+    /// The rate for the invoice (1 for a single-currency template, otherwise
+    /// the latest stored or live quote, which must be recent) and the code of
+    /// the source it came from (`None` when no rate was needed).
+    async fn rate_for(
+        &self,
+        template: &RecurringInvoice,
+        now: DateTime<Utc>,
+    ) -> DomainResult<(f64, Option<&'static str>)> {
         let content = &template.template;
         if !needs_exchange_rate(&content.currency_code, &content.rate_currency_code) {
-            return Ok(1.0);
+            return Ok((1.0, None));
         }
         let (pair, outcome) = self
             .rates
@@ -283,7 +290,7 @@ impl RecurringGenerator {
                     && quote.rate > 0.0
                     && now - quote.fetched_at <= MAX_RATE_AGE =>
             {
-                Ok(quote.rate)
+                Ok((quote.rate, Some(pair.source().api_code())))
             }
             _ => Err(Failure::new(ErrorCode::RecurringRateUnavailable)
                 .with(ErrorParam::From, pair.from())

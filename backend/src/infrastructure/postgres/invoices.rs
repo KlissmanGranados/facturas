@@ -21,7 +21,7 @@ macro_rules! view_query {
     ($tail:literal) => {
         concat!(
             "SELECT i.id, i.direction, i.invoice_number, i.supplier_reference, i.fiscal, i.date, i.client_id, i.notes, i.currency_code, \
-             i.currency_symbol, i.exchange_rate, i.rate_currency_code, i.rate_currency_symbol, \
+             i.currency_symbol, i.exchange_rate, i.exchange_rate_source, i.rate_currency_code, i.rate_currency_symbol, \
              i.status, c.name AS client_name, c.document_type AS client_document_type, \
              c.document_number AS client_document_number, \
              i.emailed_at, i.emailed_to, i.email_mode, i.email_error, i.recurring_invoice_id, \
@@ -203,6 +203,7 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
             currency_code: row.try_get("currency_code").map_err(failure)?,
             currency_symbol: row.try_get("currency_symbol").map_err(failure)?,
             exchange_rate: row.try_get("exchange_rate").map_err(failure)?,
+            exchange_rate_source: row.try_get("exchange_rate_source").map_err(failure)?,
             rate_currency_code: row.try_get("rate_currency_code").map_err(failure)?,
             rate_currency_symbol: row.try_get("rate_currency_symbol").map_err(failure)?,
             status: InvoiceStatus::parse(row.try_get("status").map_err(failure)?)
@@ -307,8 +308,8 @@ pub(super) async fn insert_invoice(
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO invoices (owner_id, invoice_number, date, client_id, notes, currency_code, currency_symbol, \
          exchange_rate, rate_currency_code, rate_currency_symbol, direction, recurring_invoice_id, fiscal, \
-         supplier_reference) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id",
+         supplier_reference, exchange_rate_source) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
     )
     .bind(owner_id)
     .bind(&number)
@@ -324,6 +325,7 @@ pub(super) async fn insert_invoice(
     .bind(draft.recurring_invoice_id)
     .bind(draft.fiscal)
     .bind(draft.supplier_reference.as_deref())
+    .bind(draft.exchange_rate_source.as_deref())
     .fetch_one(&mut **transaction)
     .await
     .map_err(|error| {
@@ -601,7 +603,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         let mut transaction = self.pool.begin().await.map_err(failure)?;
         let updated = sqlx::query(
             "UPDATE invoices SET supplier_reference = $3, date = $4, client_id = $5, notes = $6, currency_code = $7, \
-             currency_symbol = $8, exchange_rate = $9, rate_currency_code = $10, rate_currency_symbol = $11 \
+             currency_symbol = $8, exchange_rate = $9, rate_currency_code = $10, rate_currency_symbol = $11, exchange_rate_source = $12 \
              WHERE owner_id = $1 AND id = $2",
         )
         .bind(owner_id)
@@ -615,6 +617,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         .bind(draft.exchange_rate)
         .bind(&draft.rate_currency_code)
         .bind(&draft.rate_currency_symbol)
+        .bind(draft.exchange_rate_source.as_deref())
         .execute(&mut *transaction)
         .await
         .map_err(|error| with_conflict_detail(error, duplicated(reference)))?;

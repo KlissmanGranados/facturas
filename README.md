@@ -127,8 +127,9 @@ Tasas de cambio sugeridas (todas opcionales). `GET /api/v1/exchange-rates/sugges
 | --- | --- | --- |
 | `BCV_RATES_URL` | `https://www.bcv.org.ve/` | Página del BCV de la que se leen las tasas (USD, EUR, CNY, RUB, TRY). |
 | `FRANKFURTER_URL` | `https://api.frankfurter.dev/v1` | URL base de la API Frankfurter. |
+| `BINANCE_P2P_URL` | `https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search` | Búsqueda pública (no documentada) de anuncios de Binance P2P; la tasa USDT/VES es la mediana de la primera página. |
 | `EXCHANGE_RATE_TIMEOUT_SECONDS` | `8` | Tiempo máximo de cada consulta a una fuente. Debe ser un entero positivo. |
-| `RATE_PAIRS` | `USD/VES,EUR/VES,USD/EUR` | Pares (`DESDE/HASTA`, separados por coma) que la tarea en segundo plano mantiene al día. |
+| `RATE_PAIRS` | `USD/VES,EUR/VES,USD/EUR,USDT/VES` | Pares (`DESDE/HASTA`, separados por coma) que la tarea en segundo plano mantiene al día. |
 | `RATE_REFRESH_SECONDS` | `600` | Segundos entre dos actualizaciones del historial. Debe ser un entero positivo. |
 
 Estados de cuenta bancarios. Cada cuenta bancaria (`/api/v1/accounts/{account_id}/bank-accounts`) recibe estados de cuenta por `POST .../bank-accounts/{id}/statements` (multipart, campo `file`; `?dry_run=true` solo muestra la vista previa y no escribe nada). Formatos: TXT de Banesco y PDF de Banco de Venezuela; cada formato es una estrategia (`StatementParser`) registrada en `ParserRegistry`, así que añadir otro banco o un estándar (camt.053, MT940, OFX) solo requiere una implementación y su registro. Antes de guardar, cada archivo se valida (la cadena de saldos y, en BDV, los totales declarados); si falla se guarda un intento `FAILED` sin movimientos. Los movimientos son idempotentes (huella de fecha, referencia, monto y saldo), por lo que importar archivos que se solapan no duplica nada. Los PDF se leen con `pdftotext` (paquete `poppler-utils`, ya incluido en la imagen Docker del backend).

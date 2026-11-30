@@ -525,6 +525,7 @@ mod tests {
                         currency_code: "VES".into(),
                         currency_symbol: "Bs".into(),
                         exchange_rate: 40.0,
+                        exchange_rate_source: None,
                         rate_currency_code: "USD".into(),
                         rate_currency_symbol: "$".into(),
                         status: InvoiceStatus::Paid,

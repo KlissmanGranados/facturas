@@ -9,10 +9,14 @@ use axum::response::IntoResponse;
 use facturas_backend::application::ports::RateProvider;
 use facturas_backend::domain::exchange_rate::RateError;
 use facturas_backend::infrastructure::exchange_rates::bcv::{parse_amount, parse_rate};
+use facturas_backend::infrastructure::exchange_rates::binance_p2p::parse_median_price;
 use facturas_backend::infrastructure::exchange_rates::frankfurter::parse_latest;
-use facturas_backend::infrastructure::exchange_rates::{BcvRateProvider, FrankfurterRateProvider};
+use facturas_backend::infrastructure::exchange_rates::{
+    BcvRateProvider, BinanceP2pRateProvider, FrankfurterRateProvider,
+};
 
 const BCV_FIXTURE: &str = include_str!("../fixtures/bcv.html");
+const BINANCE_FIXTURE: &str = include_str!("../fixtures/binance_p2p.json");
 const TIMEOUT: Duration = Duration::from_millis(300);
 
 /// A local HTTP server that answers every request the same way.
@@ -241,6 +245,103 @@ async fn frankfurter_failures_are_source_unavailable() {
     ] {
         assert_eq!(
             frankfurter(stub).fetch("USD", "EUR").await.unwrap_err(),
+            RateError::SourceUnavailable,
+            "{name}"
+        );
+    }
+}
+
+fn binance(stub: &Stub) -> BinanceP2pRateProvider {
+    BinanceP2pRateProvider::new(&stub.url, TIMEOUT).unwrap()
+}
+
+fn adverts(prices: &[&str]) -> String {
+    let data: Vec<String> = prices
+        .iter()
+        .map(|price| format!(r#"{{"adv":{{"price":"{price}"}}}}"#))
+        .collect();
+    format!(r#"{{"code":"000000","data":[{}]}}"#, data.join(","))
+}
+
+#[test]
+fn binance_p2p_takes_the_median_of_the_fixture_prices() {
+    // Ten prices; the median is the mean of the 5th and 6th (1084.499, 1084.5).
+    assert_eq!(
+        parse_median_price(BINANCE_FIXTURE.as_bytes()),
+        Some((1084.499 + 1084.5) / 2.0)
+    );
+}
+
+#[test]
+fn binance_p2p_median_ignores_order_and_handles_odd_counts() {
+    let odd = adverts(&["1100", "1000", "1050"]);
+    assert_eq!(parse_median_price(odd.as_bytes()), Some(1050.0));
+    let single = adverts(&["1084.5"]);
+    assert_eq!(parse_median_price(single.as_bytes()), Some(1084.5));
+}
+
+#[test]
+fn binance_p2p_empty_data_or_a_bad_price_is_not_a_rate() {
+    let bad_prices = [
+        adverts(&[]),
+        adverts(&["1084", "n/a"]),
+        adverts(&["1084", "0"]),
+        adverts(&["-3"]),
+        adverts(&["NaN"]),
+        r#"{"code":"000000","data":null}"#.to_string(),
+        r#"{"code":"000000"}"#.to_string(),
+        "not json".to_string(),
+    ];
+    for body in bad_prices {
+        assert_eq!(parse_median_price(body.as_bytes()), None, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn binance_p2p_returns_the_median_for_usdt_to_ves_and_inverts_the_other_way() {
+    let stub = Stub::ok(BINANCE_FIXTURE).await;
+    let provider = binance(&stub);
+    let quote = provider.fetch("USDT", "VES").await.unwrap();
+    assert_eq!(quote.rate, 1084.4995);
+    assert_eq!(quote.source, "Binance P2P");
+    assert_eq!(quote.source_url, stub.url);
+    let inverse = provider.fetch("VES", "USDT").await.unwrap();
+    assert_eq!(inverse.rate, round_to_12(1.0 / 1084.4995));
+    assert_eq!(stub.hits(), 2);
+}
+
+fn round_to_12(rate: f64) -> f64 {
+    (rate * 1e12).round() / 1e12
+}
+
+#[tokio::test]
+async fn binance_p2p_other_pairs_are_unsupported_without_a_request() {
+    let stub = Stub::ok(BINANCE_FIXTURE).await;
+    let provider = binance(&stub);
+    for (from, to) in [("USDT", "USD"), ("USD", "USDT"), ("USD", "VES")] {
+        assert_eq!(
+            provider.fetch(from, to).await.unwrap_err(),
+            RateError::UnsupportedPair,
+            "{from}/{to}"
+        );
+    }
+    assert_eq!(stub.hits(), 0);
+}
+
+#[tokio::test]
+async fn binance_p2p_failures_are_source_unavailable() {
+    let empty = Stub::ok(&adverts(&[])).await;
+    let bad_price = Stub::ok(&adverts(&["abc"])).await;
+    let server_error = Stub::serve(500, "boom", Duration::ZERO).await;
+    let slow = Stub::serve(200, BINANCE_FIXTURE, Duration::from_secs(2)).await;
+    for (name, stub) in [
+        ("empty data", &empty),
+        ("bad price", &bad_price),
+        ("http 500", &server_error),
+        ("timeout", &slow),
+    ] {
+        assert_eq!(
+            binance(stub).fetch("USDT", "VES").await.unwrap_err(),
             RateError::SourceUnavailable,
             "{name}"
         );

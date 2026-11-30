@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::client::normalize_document;
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
+use super::exchange_rate::RateSource;
 use super::money::round_money;
 use super::withholding::{
     SubtrahendFault, SubtrahendKind, SubtrahendParts, TAX_UNIT_CURRENCY_CODE,
@@ -387,6 +388,8 @@ pub struct Invoice {
     pub currency_code: String,
     pub currency_symbol: String,
     pub exchange_rate: f64,
+    /// `bcv`, `frankfurter` or `binance_p2p` when the rate was suggested.
+    pub exchange_rate_source: Option<String>,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
     pub status: InvoiceStatus,
@@ -541,6 +544,8 @@ pub struct InvoiceInput {
     pub currency_code: String,
     pub currency_symbol: String,
     pub exchange_rate: f64,
+    /// Optional: the source code of the suggested quote the rate came from.
+    pub exchange_rate_source: Option<String>,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItemInput>,
@@ -562,6 +567,7 @@ pub struct InvoiceDraft {
     pub currency_code: String,
     pub currency_symbol: String,
     pub exchange_rate: f64,
+    pub exchange_rate_source: Option<String>,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItem>,
@@ -679,6 +685,16 @@ impl InvoiceInput {
         if !exchange_rate.is_finite() || exchange_rate <= 0.0 {
             return Err(ErrorCode::InvoiceExchangeRateInvalid.into());
         }
+        let exchange_rate_source = match self.exchange_rate_source.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(code) => Some(
+                RateSource::from_api_code(code)
+                    .ok_or(ErrorCode::InvoiceExchangeRateInvalid)?
+                    .api_code()
+                    .to_string(),
+            ),
+        }
+        .filter(|_| needs_exchange_rate(&currency_code, &rate_currency_code));
         if let Some(bad) = self
             .taxes
             .iter()
@@ -841,6 +857,7 @@ impl InvoiceInput {
             currency_code,
             currency_symbol,
             exchange_rate,
+            exchange_rate_source,
             rate_currency_code,
             rate_currency_symbol,
             items,
@@ -937,6 +954,7 @@ mod tests {
             currency_code: currency.0.into(),
             currency_symbol: currency.1.into(),
             exchange_rate: rate,
+            exchange_rate_source: None,
             rate_currency_code: rate_currency.into(),
             rate_currency_symbol: rate_currency.into(),
             status: InvoiceStatus::default(),
@@ -1539,6 +1557,7 @@ mod tests {
             currency_code: " usd ".into(),
             currency_symbol: " ".into(),
             exchange_rate: 1.0 / 40.0,
+            exchange_rate_source: None,
             rate_currency_code: "ves".into(),
             rate_currency_symbol: "Bs".into(),
             items: vec![

@@ -21,6 +21,7 @@ pub struct RefreshSummary {
 pub struct ExchangeRateService {
     bcv: Arc<dyn RateProvider>,
     frankfurter: Arc<dyn RateProvider>,
+    binance_p2p: Arc<dyn RateProvider>,
     rates: Arc<dyn ExchangeRateRepository>,
     clock: Arc<dyn Clock>,
 }
@@ -29,12 +30,14 @@ impl ExchangeRateService {
     pub fn new(
         bcv: Arc<dyn RateProvider>,
         frankfurter: Arc<dyn RateProvider>,
+        binance_p2p: Arc<dyn RateProvider>,
         rates: Arc<dyn ExchangeRateRepository>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             bcv,
             frankfurter,
+            binance_p2p,
             rates,
             clock,
         }
@@ -85,6 +88,7 @@ impl ExchangeRateService {
         let provider = match source {
             RateSource::Bcv => &self.bcv,
             RateSource::Frankfurter => &self.frankfurter,
+            RateSource::BinanceP2p => &self.binance_p2p,
         };
         match provider.fetch(pair.from(), pair.to()).await {
             Ok(mut quote) => {

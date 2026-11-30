@@ -1,0 +1,157 @@
+{
+  "code": "000000",
+  "message": null,
+  "messageDetail": null,
+  "data": [
+    {
+      "adv": {
+        "advNo": "13960440109611454464",
+        "tradeType": "SELL",
+        "asset": "USDT",
+        "fiatUnit": "VES",
+        "price": "1084.000",
+        "surplusAmount": "4000.00",
+        "minSingleTransAmount": "4300000",
+        "maxSingleTransAmount": "36450000"
+      },
+      "advertiser": {
+        "nickName": "trader0"
+      }
+    },
+    {
+      "adv": {
+        "advNo": "12960544762722091008",
+        "tradeType": "SELL",
+        "asset": "USDT",
+        "fiatUnit": "VES",
+        "price": "1084.000",
+        "surplusAmount": "432.00",
+        "minSingleTransAmount": "467000",
+        "maxSingleTransAmount": "467010"
+      },
+      "advertiser": {
+        "nickName": "trader1"
+      }
+    },
+    {
+      "adv": {
+        "advNo": "12895182351440072704",
+        "tradeType": "SELL",
+        "asset": "USDT",
+        "fiatUnit": "VES",
+        "price": "1084.000",
+        "surplusAmount": "575.01",
+        "minSingleTransAmount": "310500",
+        "maxSingleTransAmount": "310501"
+      },
+      "advertiser": {
+        "nickName": "trader2"
+      }
+    },
+    {
+      "adv": {
+        "advNo": "13959086691169718272",
+        "tradeType": "SELL",
+        "asset": "USDT",
+        "fiatUnit": "VES",
+        "price": "1084.400",
+        "surplusAmount": "15988.00",
+        "minSingleTransAmount": "7000000",
+        "maxSingleTransAmount": "17604000"
+      },
+      "advertiser": {
+        "nickName": "trader3"
+      }
+    },
+    {
+      "adv": {
+        "advNo": "13955380476157341696",
+        "tradeType": "SELL",
+        "asset": "USDT",
+        "fiatUnit": "VES",
+        "price": "1084.499",
+        "surplusAmount": "45763.01",
+        "minSingleTransAmount": "5000000",
+        "maxSingleTransAmount": "36450000"
+      },
+      "advertiser": {
+        "nickName": "trader4"
+      }
+    },
+    {
+      "adv": {
+        "advNo": "13914862534703128576",
+        "tradeType": "SELL",
+        "asset": "USDT",
+        "fiatUnit": "VES",
+        "price": "1084.500",
+        "surplusAmount": "21388.92",
+        "minSingleTransAmount": "5000000",
+        "maxSingleTransAmount": "36450000"
+      },
+      "advertiser": {
+        "nickName": "trader5"
+      }
+    },
+    {
+      "adv": {
+        "advNo": "13940542035451564032",
+        "tradeType": "SELL",
+        "asset": "USDT",
+        "fiatUnit": "VES",
+        "price": "1084.995",
+        "surplusAmount": "13583.70",
+        "minSingleTransAmount": "5000000",
+        "maxSingleTransAmount": "36450000"
+      },
+      "advertiser": {
+        "nickName": "trader6"
+      }
+    },
+    {
+      "adv": {
+        "advNo": "12960544967010013184",
+        "tradeType": "SELL",
+        "asset": "USDT",
+        "fiatUnit": "VES",
+        "price": "1084.999",
+        "surplusAmount": "33.64",
+        "minSingleTransAmount": "10000",
+        "maxSingleTransAmount": "4000000"
+      },
+      "advertiser": {
+        "nickName": "trader7"
+      }
+    },
+    {
+      "adv": {
+        "advNo": "12959029824490741760",
+        "tradeType": "SELL",
+        "asset": "USDT",
+        "fiatUnit": "VES",
+        "price": "1084.999",
+        "surplusAmount": "193.61",
+        "minSingleTransAmount": "200000",
+        "maxSingleTransAmount": "400000"
+      },
+      "advertiser": {
+        "nickName": "trader8"
+      }
+    },
+    {
+      "adv": {
+        "advNo": "12960020762392240128",
+        "tradeType": "SELL",
+        "asset": "USDT",
+        "fiatUnit": "VES",
+        "price": "1085.000",
+        "surplusAmount": "433.00",
+        "minSingleTransAmount": "300000",
+        "maxSingleTransAmount": "470000"
+      },
+      "advertiser": {
+        "nickName": "trader9"
+      }
+    }
+  ]
+}

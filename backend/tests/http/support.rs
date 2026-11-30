@@ -310,6 +310,7 @@ impl PdfTextExtractor for FakePdf {
 pub struct TestApp {
     pub bcv: Arc<FakeRates>,
     pub frankfurter: Arc<FakeRates>,
+    pub binance_p2p: Arc<FakeRates>,
     pub mailer: Arc<FakeMailer>,
     /// What the per-account mailers send (and the builds they were given).
     pub account_mailer: Arc<FakeMailer>,
@@ -421,6 +422,7 @@ pub async fn app_on_pool(
     );
     let bcv = FakeRates::new();
     let frankfurter = FakeRates::new();
+    let binance_p2p = FakeRates::new();
     let services = Arc::new(
         postgres_services(
             pool.clone(),
@@ -436,6 +438,7 @@ pub async fn app_on_pool(
             RateAdapters {
                 bcv: bcv.clone(),
                 frankfurter: frankfurter.clone(),
+                binance_p2p: binance_p2p.clone(),
             },
             Arc::new(FakePdf),
             JWT_SECRET,
@@ -472,6 +475,7 @@ pub async fn app_on_pool(
     TestApp {
         bcv,
         frankfurter,
+        binance_p2p,
         mailer,
         account_mailer,
         factory,

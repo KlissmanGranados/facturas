@@ -13,6 +13,7 @@ mod smtp;
 mod smtp_microsoft;
 mod support;
 mod tax_units;
+mod usdt;
 mod withholding_tax_unit;
 
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
