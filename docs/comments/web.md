@@ -144,6 +144,10 @@ Unknown routes go to the dashboard (or login). Write routes on a read-only accou
 | API messages | Every request sends `Accept-Language` with the active locale; server error messages are shown as-is. Client-side messages (network failure, non-JSON error, read-only, not admin, invalid number) come from the catalogs |
 | Document types | Stored values stay as in the desktop data (`RIF`, `Cédula`, `NIT`, `Pasaporte`); the label is translated through `documentTypes.<value>`, falling back to the raw value for unknown types |
 
+### Binance account sync
+
+Bank `9901` ("Binance") is in the known bank list; picking it in the bank account form sets the currency to `USDT` (leaving it turns `USDT` back to `VES`). The sync form is driven by the provider fields the API offers: `apiKey` and `apiSecret` render as password inputs. The draft keeps the key in `username` and the secret in `password`, so the request sends the canonical names and leaves blank ones out (the server keeps the stored value); `api_key_set` and `password_set` drive the "saved" placeholders. A short help text asks for a read-only key. Errors `bank_sync.binance_key_not_read_only` (with the permissions to disable), `binance_key_invalid` and `binance_unavailable` show inline, and the run failure `bank_sync.run.binance_key_rejected` (`BINANCE_KEY_REJECTED`) shows in the history like the other codes.
+
 ### Theme and language preferences
 
 The browser keeps the last theme and language in `localStorage` (`facturas.theme`, `facturas.locale`), so the login screen already uses them. The theme toggle also saves the theme in the own account settings in the background. On a browser with no saved theme, the own account theme is adopted after login. Saving Settings on the own account applies its theme and language at once; settings of a shared account are never applied to the viewer's interface.

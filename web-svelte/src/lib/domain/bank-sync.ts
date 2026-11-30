@@ -148,6 +148,8 @@ export interface BankSyncConfig {
 	consecutiveFailures: number;
 	username: string;
 	passwordSet: boolean;
+	/** Binance only: the API key is stored (never returned). */
+	apiKeySet: boolean;
 	securityQuestions: SecurityQuestionView[];
 	updatedAt: string | null;
 }
@@ -285,6 +287,9 @@ export const FIELD_USERNAME = 'username';
 export const FIELD_PASSWORD = 'password';
 export const FIELD_SECURITY_ANSWERS = 'securityAnswers';
 export const FIELD_ACCOUNT_SUFFIX = 'accountSuffix';
+/** Binance: the key travels as the canonical `username` and the secret as `password`, so the draft holds them there. */
+export const FIELD_API_KEY = 'apiKey';
+export const FIELD_API_SECRET = 'apiSecret';
 
 export interface SecurityAnswerDraft {
 	question: string;
@@ -305,7 +310,10 @@ export interface BankSyncDraft {
 
 /** The saved facts the form needs to know about secrets. */
 export interface BankSyncSaved {
+	/** The password, or the Binance API secret, is stored. */
 	passwordSet: boolean;
+	/** Binance: the API key is stored. */
+	apiKeySet?: boolean;
 }
 
 export function emptySecurityAnswer(): SecurityAnswerDraft {
@@ -364,6 +372,10 @@ export function validateBankSyncDraft(
 			const value = draft.accountSuffix.trim();
 			const min = field.min ?? MIN_ACCOUNT_SUFFIX_DIGITS;
 			if (value === '' ? field.required : !/^\d+$/.test(value) || value.length < min) return { field: field.key, key: 'bank_sync.err_suffix' };
+		} else if (field.kind === 'secret' && field.key === FIELD_API_KEY) {
+			if (field.required && draft.username.trim() === '' && !saved.apiKeySet) return { field: field.key, key: 'bank_sync.err_api_key_required' };
+		} else if (field.kind === 'secret' && field.key === FIELD_API_SECRET) {
+			if (field.required && draft.password === '' && !saved.passwordSet) return { field: field.key, key: 'bank_sync.err_api_secret_required' };
 		} else if (field.kind === 'secret') {
 			if (field.required && draft.password === '' && !saved.passwordSet) return { field: field.key, key: 'bank_sync.err_password_required' };
 		} else if (field.required && draft.username.trim() === '') return { field: field.key, key: 'bank_sync.err_username_required' };

@@ -5,8 +5,13 @@ export const KNOWN_BANKS = [
 	{ code: '0134', name: 'Banesco' },
 	{ code: '0102', name: 'Banco de Venezuela' },
 	{ code: '0105', name: 'Mercantil' },
-	{ code: '0108', name: 'Provincial' }
+	{ code: '0108', name: 'Provincial' },
+	{ code: '9901', name: 'Binance' }
 ] as const;
+
+/** Pseudo bank code of a Binance account (not a SUDEBAN code); its account is held in USDT. */
+export const BINANCE_BANK_CODE = '9901';
+export const BINANCE_CURRENCY = 'USDT';
 
 export const DEFAULT_BANK_CURRENCY = 'VES';
 export const BANK_CODE_LENGTH = 4;
@@ -154,6 +159,13 @@ export function parseMovementDirection(value: string, amountCents: number): Move
 	const lower = value.trim().toLowerCase();
 	if (lower === 'credit' || lower === 'debit') return lower;
 	return amountCents < 0 ? 'debit' : 'credit';
+}
+
+/** Currency to offer after the bank changes: USDT for Binance, back to VES when leaving it; any other choice is kept. */
+export function currencyForBank(bankCode: string, current: string): string {
+	const code = current.trim().toUpperCase();
+	if (bankCode.trim() === BINANCE_BANK_CODE) return code === DEFAULT_BANK_CURRENCY || code === '' ? BINANCE_CURRENCY : current;
+	return code === BINANCE_CURRENCY ? DEFAULT_BANK_CURRENCY : current;
 }
 
 /** Name of a known bank code, otherwise null. */

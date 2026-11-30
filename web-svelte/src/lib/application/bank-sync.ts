@@ -103,6 +103,7 @@ const REASON_CODES = new Set([
 	'bank_sync.run.unknown_bank',
 	'bank_sync.run.worker_unresponsive',
 	'bank_sync.run.import_invalid',
+	'bank_sync.run.binance_key_rejected',
 	'bank_sync.retry_scheduled',
 	'bank_sync.retries_exhausted'
 ]);
@@ -117,12 +118,18 @@ const ERROR_CODES = new Set([
 	'bank_sync.field_required',
 	'bank_sync.field_invalid',
 	'bank_sync.settings_invalid',
-	'bank_sync.cycle_not_found'
+	'bank_sync.cycle_not_found',
+	'bank_sync.binance_key_not_read_only',
+	'bank_sync.binance_key_invalid',
+	'bank_sync.binance_unavailable'
 ]);
 
 const FIELD_LABEL_KEYS: Record<string, string> = {
 	username: 'bank_sync.field_username',
 	password: 'bank_sync.field_password',
+	apiKey: 'bank_sync.field_api_key',
+	apiSecret: 'bank_sync.field_api_secret',
+	currency: 'bank_sync.field_currency',
 	securityAnswers: 'bank_sync.field_security_answers',
 	accountSuffix: 'bank_sync.field_account_suffix',
 	enabled: 'bank_sync.field_enabled',

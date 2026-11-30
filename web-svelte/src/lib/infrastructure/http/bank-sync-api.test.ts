@@ -76,6 +76,16 @@ describe('HttpApi bank sync (client)', () => {
 		expect(offer.calls[0].url).toBe(`${BASE}/bank-accounts/4/sync/providers`);
 	});
 
+	it('maps api_key_set and sends the Binance key and secret as the canonical username/password, leaving blanks out', async () => {
+		const view = { bank_account_id: 5, provider: 'binance', account_suffix: 'USDT', enabled: true, username: '', password_set: true, api_key_set: true, security_questions: [] };
+		const { api, calls } = fakeServer(200, view);
+		expect(await api.getBankSyncConfig(2, 5)).toMatchObject({ provider: 'binance', username: '', apiKeySet: true, passwordSet: true });
+		await api.putBankSyncConfig(2, 5, buildBankSyncPayload({ ...emptyBankSyncDraft(null), username: ' KEY ', password: 'SECRET' }));
+		expect(calls[1].body).toMatchObject({ username: 'KEY', password: 'SECRET' });
+		await api.putBankSyncConfig(2, 5, buildBankSyncPayload({ ...emptyBankSyncDraft(null), username: '', password: '' }));
+		expect(calls[2].body).toEqual({ username: '', security_answers: [], account_suffix: '', enabled: true });
+	});
+
 	it('reads, saves and toggles the config with snake_case bodies and no blank secrets', async () => {
 		const view = { bank_account_id: 4, provider: 'banesco', account_suffix: '4508', enabled: true, disabled_reason: null, disabled_at: null, consecutive_failures: 1, username: 'ana', password_set: true, security_questions: [{ question: 'Mascota', answer_set: true }], updated_at: '2026-11-27T10:00:00Z' };
 		const { api, calls } = fakeServer(200, view);

@@ -7,6 +7,8 @@
 		emptyBankSyncDraft,
 		emptySecurityAnswer,
 		FIELD_ACCOUNT_SUFFIX,
+		FIELD_API_KEY,
+		FIELD_API_SECRET,
 		FIELD_PASSWORD,
 		FIELD_SECURITY_ANSWERS,
 		FIELD_USERNAME,
@@ -101,7 +103,7 @@
 		if (!account || busy || readOnly) return;
 		invalid = null;
 		formError = null;
-		const problem = validateBankSyncDraft(draft, provider.fields, { passwordSet: saved?.passwordSet ?? false });
+		const problem = validateBankSyncDraft(draft, provider.fields, { passwordSet: saved?.passwordSet ?? false, apiKeySet: saved?.apiKeySet ?? false });
 		if (problem) {
 			fail(problem.field, t(problem.key, { min: MIN_ACCOUNT_SUFFIX_DIGITS }));
 			return;
@@ -151,6 +153,9 @@
 <Modal title={t('bank_sync.config_title', { name: bankAccount.alias })} width={680} {onclose}>
 	<form id={FORM_ID} class="stack" novalidate onsubmit={save}>
 		<p class="muted note">{t('bank_sync.config_intro')}</p>
+		{#if provider.id === 'binance'}
+			<p class="muted note" data-testid="bank-sync-binance-help">{t('bank_sync.binance_help')}</p>
+		{/if}
 		{#if readOnly}
 			<div class="alert warning" role="status">{t('bank_sync.read_only')}</div>
 		{/if}
@@ -177,6 +182,35 @@
 								autocomplete="off"
 								aria-invalid={invalidAt(field.key) ? 'true' : undefined}
 							/>
+							{@render fieldError(field.key)}
+						</div>
+					{:else if field.kind === 'secret' && (field.key === FIELD_API_KEY || field.key === FIELD_API_SECRET)}
+						{@const isKey = field.key === FIELD_API_KEY}
+						{@const stored = isKey ? (saved?.apiKeySet ?? false) : (saved?.passwordSet ?? false)}
+						<div class="field field-wrap" class:invalid={invalidAt(field.key)}>
+							<label class="field-label" for="bank-sync-{field.key}">{bankSyncFieldLabel(field.key, t)}{#if field.required}<span class="required" aria-hidden="true">*</span>{/if}</label>
+							{#if isKey}
+								<input
+									id="bank-sync-{field.key}"
+									class="input"
+									type="password"
+									autocomplete="new-password"
+									bind:value={draft.username}
+									placeholder={stored ? t('bank_sync.secret_saved') : ''}
+									aria-invalid={invalidAt(field.key) ? 'true' : undefined}
+								/>
+							{:else}
+								<input
+									id="bank-sync-{field.key}"
+									class="input"
+									type="password"
+									autocomplete="new-password"
+									bind:value={draft.password}
+									placeholder={stored ? t('bank_sync.secret_saved') : ''}
+									aria-invalid={invalidAt(field.key) ? 'true' : undefined}
+								/>
+							{/if}
+							{#if stored}<span class="muted note">{t('bank_sync.secret_keep')}</span>{/if}
 							{@render fieldError(field.key)}
 						</div>
 					{:else if field.kind === 'secret' && field.key === FIELD_PASSWORD}

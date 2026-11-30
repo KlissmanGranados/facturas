@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { CURRENCY_CODE_MAX_LENGTH, KNOWN_BANKS, type BankAccount } from '#lib/domain';
+	import { CURRENCY_CODE_MAX_LENGTH, currencyForBank, KNOWN_BANKS, type BankAccount } from '#lib/domain';
 	import { bankErrorMessage } from '#lib/application/banks';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
@@ -31,7 +31,9 @@
 	let error = $state<string | null>(null);
 
 	function pickBank() {
-		if (choice !== OTHER) form.bankCode = choice;
+		if (choice === OTHER) return;
+		form.bankCode = choice;
+		form.currencyCode = currencyForBank(choice, form.currencyCode);
 	}
 
 	async function save(event: SubmitEvent) {

@@ -17,11 +17,12 @@ pub const MOVEMENTS_PAGE_SIZE: i64 = 100;
 pub const CANDIDATES_LIMIT: i64 = 200;
 
 /// Banks the server names; any other 4-digit code is accepted too.
-pub const KNOWN_BANKS: [(&str, &str); 4] = [
+pub const KNOWN_BANKS: [(&str, &str); 5] = [
     ("0134", "Banesco"),
     ("0102", "BDV"),
     ("0105", "Mercantil"),
     ("0108", "Provincial"),
+    ("9901", "Binance"),
 ];
 
 pub fn known_bank_name(code: &str) -> Option<&'static str> {
@@ -337,6 +338,12 @@ pub fn rank_candidates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binance_is_a_known_pseudo_bank() {
+        assert_eq!(known_bank_name("9901"), Some("Binance"));
+        assert_eq!(known_bank_name(" 0134 "), Some("Banesco"));
+    }
 
     fn movement(id: i64, booked_on: &str, amount_cents: i64) -> BankMovement {
         BankMovement {

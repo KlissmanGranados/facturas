@@ -7,6 +7,8 @@ import {
 	maskedAccountNumber,
 	canMarkPaid,
 	knownBankName,
+	currencyForBank,
+	BINANCE_BANK_CODE,
 	movementDirectionFor,
 	parseMovementDirection,
 	rankCandidates,
@@ -107,5 +109,17 @@ describe('activeMovementFilterCount', () => {
 	it('counts only the filter fields that hold a value', () => {
 		expect(activeMovementFilterCount(emptyMovementFilter())).toBe(0);
 		expect(activeMovementFilterCount({ ...emptyMovementFilter(), status: 'MATCHED', q: ' ', bankAccountId: 2, dateFrom: '2026-03-01' })).toBe(3);
+	});
+});
+
+describe('Binance pseudo bank', () => {
+	it('is a known bank and defaults the account currency to USDT', () => {
+		expect(BINANCE_BANK_CODE).toBe('9901');
+		expect(knownBankName('9901')).toBe('Binance');
+		expect(currencyForBank('9901', 'VES')).toBe('USDT');
+		expect(currencyForBank('9901', 'USD')).toBe('USD');
+		expect(currencyForBank('0134', 'USDT')).toBe('VES');
+		expect(currencyForBank('0134', 'USD')).toBe('USD');
+		expect(currencyForBank('0134', 'VES')).toBe('VES');
 	});
 });

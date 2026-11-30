@@ -118,6 +118,7 @@ export interface ConfigDto extends Omit<ConfigSummaryDto, 'last_run'> {
 	consecutive_failures?: number;
 	username?: string | null;
 	password_set?: boolean;
+	api_key_set?: boolean;
 	security_questions?: { question: string; answer_set?: boolean }[];
 	updated_at?: string | null;
 }
@@ -273,6 +274,7 @@ export const toConfig = (dto: ConfigDto): BankSyncConfig => ({
 	consecutiveFailures: dto.consecutive_failures ?? 0,
 	username: dto.username ?? '',
 	passwordSet: dto.password_set ?? false,
+	apiKeySet: dto.api_key_set ?? false,
 	securityQuestions: (dto.security_questions ?? []).map((item) => ({ question: item.question, answerSet: item.answer_set ?? false })),
 	updatedAt: dto.updated_at ?? null
 });

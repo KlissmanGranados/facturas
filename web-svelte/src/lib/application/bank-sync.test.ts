@@ -80,3 +80,22 @@ describe('BankSyncService', () => {
 		expect(port.enableBankSync).toHaveBeenCalledWith(1, 5);
 	});
 });
+
+describe('Binance sync texts', () => {
+	const server = (code: string, params: Record<string, unknown> = {}) => new AppError({ kind: 'server', status: 422, code, message: 'texto del servidor', params });
+
+	it('maps the Binance error codes to client texts, the permissions included', () => {
+		const notReadOnly = bankSyncErrorMessage(server('bank_sync.binance_key_not_read_only', { detail: 'enableWithdrawals' }), en);
+		expect(notReadOnly).toContain('enableWithdrawals');
+		expect(notReadOnly).not.toBe('texto del servidor');
+		expect(bankSyncErrorMessage(server('bank_sync.binance_key_invalid'), es)).not.toBe('texto del servidor');
+		expect(bankSyncErrorMessage(server('bank_sync.binance_unavailable'), es)).not.toBe('texto del servidor');
+		expect(bankSyncErrorMessage(server('bank_sync.field_invalid', { field: 'currency' }), en)).toContain('Currency');
+	});
+
+	it('shows the BINANCE_KEY_REJECTED run failure with its detail', () => {
+		expect(bankSyncReasonText(reason('bank_sync.run.binance_key_rejected', { detail: 'enableWithdrawals' }), en)).toContain('enableWithdrawals');
+		expect(bankSyncFieldLabel('apiKey', en)).toBe('API key');
+		expect(bankSyncFieldLabel('apiSecret', es)).toBe('API secret');
+	});
+});

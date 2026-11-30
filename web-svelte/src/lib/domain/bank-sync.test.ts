@@ -49,6 +49,7 @@ const config: BankSyncConfig = {
 	consecutiveFailures: 0,
 	username: 'ana',
 	passwordSet: true,
+	apiKeySet: false,
 	securityQuestions: [{ question: 'Mascota', answerSet: true }],
 	updatedAt: null
 };
@@ -166,5 +167,19 @@ describe('bank sync form', () => {
 	it('parses the field path of a 422', () => {
 		expect(parseFieldPath('securityAnswers[2].answer')).toEqual({ key: 'securityAnswers', index: 2, part: 'answer' });
 		expect(parseFieldPath('accountSuffix')).toEqual({ key: 'accountSuffix', index: null, part: null });
+	});
+});
+
+describe('Binance sync form', () => {
+	const binance: ProviderField[] = [
+		{ key: 'apiKey', kind: 'secret', required: true, min: null },
+		{ key: 'apiSecret', kind: 'secret', required: true, min: null }
+	];
+
+	it('requires the key and the secret only while none is stored', () => {
+		const empty = emptyBankSyncDraft(null);
+		expect(validateBankSyncDraft(empty, binance, { passwordSet: false, apiKeySet: false })).toEqual({ field: 'apiKey', key: 'bank_sync.err_api_key_required' });
+		expect(validateBankSyncDraft({ ...empty, username: 'K' }, binance, { passwordSet: false, apiKeySet: false })).toEqual({ field: 'apiSecret', key: 'bank_sync.err_api_secret_required' });
+		expect(validateBankSyncDraft(empty, binance, { passwordSet: true, apiKeySet: true })).toBeNull();
 	});
 });
