@@ -120,10 +120,14 @@ test.describe('S18 administration link', () => {
 test('S19 phone headers are compact', async ({ page }) => {
 	test.skip(!((page.viewportSize()?.width ?? 0) < 640), 'phone headers');
 	await page.goto('/invoices');
-	const card = page.locator('main .card, .page .card').first();
-	await expect(card).toBeVisible();
-	const top = (await card.boundingBox())!.y;
-	expect(top).toBeLessThanOrEqual(220);
+	// Phones no longer open with a filter card: the one-line search bar (audit 1.4) is the first content after the header.
+	const bar = page.locator('.filter-bar');
+	await expect(bar).toBeVisible();
+	expect((await bar.boundingBox())!.y).toBeLessThanOrEqual(220);
+	// ...and the first note card is already within the first screen.
+	const first = page.locator('ul.cards > li').first();
+	await expect(first).toBeVisible();
+	expect((await first.boundingBox())!.y).toBeLessThan(page.viewportSize()!.height);
 });
 
 test('S20 detail sheet shows the Importe column without scrolling on phones', async ({ page }) => {

@@ -152,6 +152,12 @@
 		margin-left: auto;
 	}
 
+	@media (max-width: 899px) {
+		.send-flag {
+			min-height: 44px;
+		}
+	}
+
 	.file-link {
 		text-align: left;
 		overflow: hidden;

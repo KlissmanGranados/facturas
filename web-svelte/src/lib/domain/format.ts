@@ -47,6 +47,45 @@ export function rate(value: number): string {
 	return `${negative ? '-' : ''}${groupThousands(digits, '.')},${decimals}`;
 }
 
+const NUMBER_SEPARATORS: Record<Locale, { decimal: string; thousands: string }> = {
+	es: { decimal: ',', thousands: '.' },
+	en: { decimal: '.', thousands: ',' }
+};
+const EDITABLE_DECIMALS = 4;
+
+/**
+ * A number typed in an amount field: the locale decimal separator, or the other one
+ * when it appears once and not as a thousands group (`1077.75` in Spanish); groups of
+ * thousands by the locale separator or spaces. Null when empty or not a number.
+ */
+export function parseLocaleNumber(text: string, locale: Locale): number | null {
+	const { decimal, thousands } = NUMBER_SEPARATORS[locale];
+	const compact = text.replace(/[\s\u00a0]/g, '');
+	if (compact === '' || !/^-?[\d.,]+$/.test(compact)) return null;
+	let normalized: string;
+	if (compact.includes(decimal)) {
+		if (compact.split(decimal).length > 2) return null;
+		normalized = compact.split(thousands).join('').replace(decimal, '.');
+	} else {
+		const groups = compact.split(thousands);
+		const asThousands = groups.length > 2 || (groups.length === 2 && /^-?\d{1,3}$/.test(groups[0]) && groups[1].length === 3);
+		normalized = asThousands ? groups.join('') : compact.replace(thousands, '.');
+	}
+	if (!/^-?\d+(\.\d+)?$/.test(normalized) && !/^-?\.\d+$/.test(normalized)) return null;
+	const value = Number(normalized);
+	return Number.isFinite(value) ? value : null;
+}
+
+/** A number with the locale separators and up to four decimals (`1.077,75`); empty for null. */
+export function formatNumber(value: number | null | undefined, locale: Locale): string {
+	if (value === null || value === undefined || !Number.isFinite(value)) return '';
+	const { decimal, thousands } = NUMBER_SEPARATORS[locale];
+	const [intPart, decPart = ''] = roundTo(Math.abs(value), EDITABLE_DECIMALS).toFixed(EDITABLE_DECIMALS).split('.');
+	const decimals = decPart.replace(/0+$/, '');
+	const grouped = groupThousands(intPart, thousands);
+	return `${value < 0 ? '-' : ''}${grouped}${decimals ? decimal + decimals : ''}`;
+}
+
 export interface CalendarDate {
 	year: number;
 	month: number;

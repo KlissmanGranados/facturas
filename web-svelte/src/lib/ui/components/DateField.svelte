@@ -117,6 +117,12 @@
 		min-height: 34px;
 		padding: 0 8px;
 	}
+	@media (pointer: coarse) {
+		.date-field-open {
+			min-width: 44px;
+			min-height: 44px;
+		}
+	}
 	.date-field-native {
 		position: absolute;
 		right: 0;

@@ -21,7 +21,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { t } from '#lib/i18n/index.svelte';
 	import type { Selection } from '../selection.svelte';
-	import { cardLayout } from './data-list';
+	import { cardLayout, rowTap } from './data-list';
 
 	interface Props {
 		rows: T[];
@@ -55,23 +55,42 @@
 		node.indeterminate = selection?.state === 'partial';
 	}
 
+	/** Phone cards show their checkbox only while the list is in selection mode. */
+	const selecting = $derived(phone.current && !!selection?.selecting);
+
 	function clicked(event: MouseEvent, row: T) {
-		if (!onRowClick) return;
+		const tap = rowTap({ phone: phone.current, selecting: !!selection?.selecting, hasRowClick: !!onRowClick });
+		if (tap === 'none') return;
 		// Controls inside the row (buttons, links, checkboxes) keep their own behaviour.
 		if ((event.target as HTMLElement).closest('button, a, input, select, textarea, label')) return;
-		onRowClick(row);
+		if (tap === 'toggle') selection?.toggle(rowId(row));
+		else onRowClick?.(row);
 	}
 </script>
+
+{#snippet selectBar()}
+	{#if selection}
+		<div class="select-bar">
+			{#if selection.selecting}
+				<span class="muted">{t('list.selected', { count: selection.count })}</span>
+				<button type="button" class="btn" data-testid="selection-done" onclick={() => selection.exit()}>{t('list.select_done')}</button>
+			{:else}
+				<button type="button" class="btn" data-testid="selection-start" onclick={() => selection.enter()}>{t('list.select_mode')}</button>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
 
 {#if rows.length === 0 && empty}
 	{@render empty()}
 {:else if phone.current && layout.compact}
+	{@render selectBar()}
 	<ul class="cards">
 		{#each rows as row (key(row))}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-			<li class="item compact" class:clickable={onRowClick} onclick={(event) => clicked(event, row)}>
+			<li class="item compact" class:clickable={onRowClick || selecting} class:picked={selecting && selection?.isSelected(rowId(row))} onclick={(event) => clicked(event, row)}>
 				<div class="item-head">
-					{#if selection}
+					{#if selection && selecting}
 						<label class="check">
 							<input type="checkbox" aria-label={t('list.select_row')} checked={selection.isSelected(rowId(row))} onchange={() => selection.toggle(rowId(row))} />
 						</label>
@@ -105,12 +124,13 @@
 		{/each}
 	</ul>
 {:else if phone.current}
+	{@render selectBar()}
 	<ul class="cards">
 		{#each rows as row (key(row))}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-			<li class="item" class:clickable={onRowClick} onclick={(event) => clicked(event, row)}>
+			<li class="item" class:clickable={onRowClick || selecting} class:picked={selecting && selection?.isSelected(rowId(row))} onclick={(event) => clicked(event, row)}>
 				<div class="item-head">
-					{#if selection}
+					{#if selection && selecting}
 						<label class="check">
 							<input type="checkbox" aria-label={t('list.select_row')} checked={selection.isSelected(rowId(row))} onchange={() => selection.toggle(rowId(row))} />
 						</label>
@@ -219,6 +239,19 @@
 		.item-head .check {
 			margin: -10px 0 -10px -12px;
 		}
+	}
+
+	.select-bar {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--space-sm);
+		margin-bottom: var(--space-sm);
+	}
+
+	.item.picked {
+		border-color: var(--accent);
+		background: var(--accent-soft);
 	}
 
 	.cards {

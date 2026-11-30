@@ -6,11 +6,24 @@ export type MasterState = 'none' | 'partial' | 'all';
 export class Selection {
 	private available = $state<number[]>([]);
 	private readonly selected = new SvelteSet<number>();
+	/** Phone selection mode: cards show their checkbox and a tap toggles them. */
+	selecting = $state(false);
+
+	enter(): void {
+		this.selecting = true;
+	}
+
+	/** Leaves the selection mode and drops what was selected. */
+	exit(): void {
+		this.selecting = false;
+		this.selected.clear();
+	}
 
 	/** New results from a new search: nothing stays selected. */
 	reset(ids: Iterable<number> = []): void {
 		this.available = [...ids];
 		this.selected.clear();
+		this.selecting = false;
 	}
 
 	/** The same search reloaded: keeps the selected ids that are still present. */

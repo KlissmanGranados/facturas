@@ -7,6 +7,8 @@ import {
 	fileSize,
 	money,
 	parseDate,
+	formatNumber,
+	parseLocaleNumber,
 	percent,
 	rate
 } from './format';
@@ -73,5 +75,37 @@ describe('deduction', () => {
 		expect(deduction(0, cash)).toBe('$0,00');
 		expect(deduction(-0, cash)).toBe('$0,00');
 		expect(deduction(0.004, cash)).toBe('$0,00');
+	});
+});
+
+describe('locale numbers', () => {
+	it('parses Spanish input with comma or dot decimals', () => {
+		expect(parseLocaleNumber('1.077,75', 'es')).toBe(1077.75);
+		expect(parseLocaleNumber('1077,75', 'es')).toBe(1077.75);
+		expect(parseLocaleNumber('1077.75', 'es')).toBe(1077.75);
+		expect(parseLocaleNumber('1.077.750', 'es')).toBe(1077750);
+		expect(parseLocaleNumber('1 077,5', 'es')).toBe(1077.5);
+		expect(parseLocaleNumber(' 40 ', 'es')).toBe(40);
+	});
+
+	it('parses English input', () => {
+		expect(parseLocaleNumber('1,077.75', 'en')).toBe(1077.75);
+		expect(parseLocaleNumber('1077.75', 'en')).toBe(1077.75);
+		expect(parseLocaleNumber('1,077,750', 'en')).toBe(1077750);
+	});
+
+	it('returns null for empty or non numeric input', () => {
+		expect(parseLocaleNumber('', 'es')).toBeNull();
+		expect(parseLocaleNumber('  ', 'en')).toBeNull();
+		expect(parseLocaleNumber('abc', 'es')).toBeNull();
+		expect(parseLocaleNumber('1,2,3x', 'es')).toBeNull();
+	});
+
+	it('formats with the locale separators and trims trailing zeros', () => {
+		expect(formatNumber(1077.75, 'es')).toBe('1.077,75');
+		expect(formatNumber(1077.75, 'en')).toBe('1,077.75');
+		expect(formatNumber(40, 'es')).toBe('40');
+		expect(formatNumber(0.0001, 'es')).toBe('0,0001');
+		expect(formatNumber(null, 'es')).toBe('');
 	});
 });

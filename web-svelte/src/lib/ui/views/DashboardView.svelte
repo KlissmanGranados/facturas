@@ -10,7 +10,8 @@
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import Skeleton from '../components/Skeleton.svelte';
-	import StatCard from '../components/StatCard.svelte';
+	import DirectionCard from './dashboard/DirectionCard.svelte';
+	import HeroCard from './dashboard/HeroCard.svelte';
 	import {
 		amountsCaptionKey,
 		lastMonths,
@@ -79,78 +80,54 @@
 	<PageHeader title={t('nav.home')} subtitle={t('dashboard.subtitle', { date: displayDate(isoDate(today)) })}>
 		{#snippet actions()}
 			{#if store.canWrite}
-				<button type="button" class="btn btn-primary" onclick={() => store.newInvoice()}>{t('action.create_invoice')}</button>
+				<button type="button" class="btn btn-primary create-receivable" onclick={() => store.newInvoice()}>{t('action.create_invoice')}</button>
 				<button type="button" class="btn" onclick={() => store.newInvoice('received')}>{t('nav.record_invoice')}</button>
 			{/if}
 		{/snippet}
 	</PageHeader>
 
-	<h2 class="section-title">{t('dashboard.receivable_title')} <span class="muted section-currency">· {t('dashboard.amounts_in', { code })}</span></h2>
-	<div class="stats">
-		<StatCard
-			{loading}
-			icon="money"
-			label={t('dashboard.month_billed')}
-			value={store.money(receivable.month.converted)}
-			note={store.othersText(receivable.month, LINE_SEPARATOR)}
-		/>
-		<StatCard {loading} icon="document" label={t('dashboard.month_count')} value={String(receivable.monthCount)} tone="success" />
-		<StatCard
-			{loading}
-			icon="chart"
-			label={t('dashboard.total_billed')}
-			value={store.money(receivable.total.converted)}
-			note={store.othersText(receivable.total, LINE_SEPARATOR)}
-			tone="warning"
-		/>
-		<StatCard
-			{loading}
-			icon="money"
-			label={t('dashboard.pending_receivable')}
-			value={store.money(receivable.pending.converted)}
-			note={store.othersText(receivable.pending, LINE_SEPARATOR)}
-		/>
-	</div>
+	<p class="currency muted">{t('dashboard.amounts_in', { code })}</p>
 
-	<h2 class="section-title">{t('dashboard.payable_title')} <span class="muted section-currency">· {t('dashboard.amounts_in', { code })}</span></h2>
-	<div class="stats">
-		<StatCard
+	<div class="kpis">
+		<div class="kpi-hero">
+			<HeroCard
+				{loading}
+				label={t('dashboard.net_balance')}
+				value={store.money(net)}
+				note={t('dashboard.net_hint')}
+				tone={net < 0 ? 'danger' : 'success'}
+				receivableLabel={t('dashboard.hero_receivable')}
+				receivableValue={store.money(receivable.pending.converted)}
+				payableLabel={t('dashboard.hero_payable')}
+				payableValue={store.money(payable.pending.converted)}
+			/>
+		</div>
+		<DirectionCard
 			{loading}
-			icon="money"
-			label={t('dashboard.month_paid_out')}
-			value={store.money(payable.month.converted)}
-			note={store.othersText(payable.month, LINE_SEPARATOR)}
+			testid="kpi-receivable"
+			title={t('dashboard.receivable_title')}
+			tone="accent"
+			monthLabel={t('dashboard.month_billed')}
+			monthValue={store.money(receivable.month.converted)}
+			monthNote={store.othersText(receivable.month, LINE_SEPARATOR)}
+			totalLine={`${t('dashboard.total_billed')}: ${store.money(receivable.total.converted)}`}
+			countLine={`${t('dashboard.month_count')}: ${receivable.monthCount}`}
+		>
+			{#snippet footer()}
+				<a class="btn-link" href={paths.clients}>{t('nav.clients')} ({store.clients.length})</a>
+			{/snippet}
+		</DirectionCard>
+		<DirectionCard
+			{loading}
+			testid="kpi-payable"
+			title={t('dashboard.payable_title')}
 			tone="danger"
+			monthLabel={t('dashboard.month_paid_out')}
+			monthValue={store.money(payable.month.converted)}
+			monthNote={store.othersText(payable.month, LINE_SEPARATOR)}
+			totalLine={`${t('dashboard.total_received')}: ${store.money(payable.total.converted)}`}
+			countLine={`${t('dashboard.month_count_payable')}: ${payable.monthCount}`}
 		/>
-		<StatCard {loading} icon="document" label={t('dashboard.month_count_payable')} value={String(payable.monthCount)} tone="success" />
-		<StatCard
-			{loading}
-			icon="chart"
-			label={t('dashboard.total_received')}
-			value={store.money(payable.total.converted)}
-			note={store.othersText(payable.total, LINE_SEPARATOR)}
-			tone="warning"
-		/>
-		<StatCard
-			{loading}
-			icon="money"
-			label={t('dashboard.pending_payable')}
-			value={store.money(payable.pending.converted)}
-			note={store.othersText(payable.pending, LINE_SEPARATOR)}
-			tone="danger"
-		/>
-	</div>
-
-	<div class="stats">
-		<StatCard
-			{loading}
-			icon="chart"
-			label={t('dashboard.net_balance')}
-			value={store.money(net)}
-			note={t('dashboard.net_hint')}
-			tone={net < 0 ? 'danger' : 'success'}
-		/>
-		<StatCard {loading} icon="people" label={t('nav.clients')} value={String(store.clients.length)} />
 	</div>
 
 	<div class="panels">
@@ -225,15 +202,40 @@
 		margin: 0;
 	}
 
-	.stats {
+	.currency {
+		font-size: 12.5px;
+	}
+
+	.kpis {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-md);
 	}
 
+	@media (min-width: 640px) {
+		.kpis {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+
+		.kpi-hero {
+			grid-column: 1 / -1;
+		}
+	}
+
 	@media (min-width: 980px) {
-		.stats {
-			grid-template-columns: repeat(4, minmax(0, 1fr));
+		.kpis {
+			grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
+		}
+
+		.kpi-hero {
+			grid-column: auto;
+		}
+	}
+
+	/* On phones the bottom nav already offers "Nueva" (only to users who can write, like these buttons). */
+	@media (max-width: 639px) {
+		.create-receivable {
+			display: none;
 		}
 	}
 

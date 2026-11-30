@@ -210,6 +210,12 @@
 		margin-left: auto;
 	}
 
+	@media (max-width: 899px) {
+		.send-flag {
+			min-height: 44px;
+		}
+	}
+
 	.caption {
 		font-size: 11.5px;
 		font-weight: 700;

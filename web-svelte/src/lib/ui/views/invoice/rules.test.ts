@@ -29,6 +29,7 @@ import {
 	withholdingBlockedReason,
 	withholdingChoices,
 	prefixedWithholdingName,
+	baseTaxName,
 	withholdingLabel,
 	validOrEmpty
 } from './rules';
@@ -337,6 +338,21 @@ describe('withholdings in the editor', () => {
 		const lines = [{ key: 't1', name: 'IVA' }];
 		expect(withholdingLabel({ name: 'Ret. IVA', rate: 100, base: 'tax', baseTaxKey: 't1' }, t, undefined, lines)).toBe('totals.withholding_tax:IVA');
 		expect(withholdingLabel({ name: 'Ret. IVA', rate: 100, base: 'tax', baseTaxKey: 't9' }, t, undefined, lines)).toBe('totals.withholding_tax:t9');
+	});
+
+	it('names the base tax of a withholding from the lines, then the catalog, then the generic word', () => {
+		const lines = [{ key: 't1', name: 'IVA' }];
+		const catalog = [{ id: 4, name: 'IVA 16' }];
+		expect(baseTaxName({ baseTaxKey: 't1', baseTaxId: 4 }, lines, catalog, 'impuesto')).toBe('IVA');
+		expect(baseTaxName({ baseTaxKey: null, baseTaxId: 4 }, [], catalog, 'impuesto')).toBe('IVA 16');
+		expect(baseTaxName({ baseTaxKey: null, baseTaxId: 9 }, [], catalog, 'impuesto')).toBe('impuesto');
+		expect(baseTaxName({ baseTaxKey: null }, [], [], 'impuesto')).toBe('impuesto');
+		expect(baseTaxName({ baseTaxKey: null }, [])).toBe('');
+	});
+
+	it('never leaves the tax of a withholding label empty', () => {
+		const t = (key: string, params?: Record<string, string | number>) => key === 'totals.base_tax_generic' ? 'impuesto' : `${params?.tax}`;
+		expect(withholdingLabel({ name: 'Ret. IVA', rate: 100, base: 'tax', baseTaxKey: null }, t)).toBe('impuesto');
 	});
 
 	it('prefixes every withholding row with "Ret." unless the name already has it', () => {

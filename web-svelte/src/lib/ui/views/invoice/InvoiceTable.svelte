@@ -106,7 +106,7 @@
 	{@const id = invoice.id ?? 0}
 	<div class="row nowrap-row actions">
 		<button type="button" class="btn" title={t('action.view_invoice')} onclick={() => store.openDetail(id)}>{t('action.view')}</button>
-		<ActionMenu label={t('action.more')}>
+		<ActionMenu label={t('action.more')} title={`${invoice.invoiceNumber} · ${store.clientLabel(invoice.clientId, direction)}`}>
 			{#snippet trigger()}<strong><Icon name="more" /></strong>{/snippet}
 			<button type="button" role="menuitem" onclick={() => store.downloadInvoicePdf(invoice)}><Icon name="download" /> {t('action.download')}</button>
 			{#if store.canWrite}
@@ -131,7 +131,7 @@
 <section class="card">
 	<div class="head">
 		<div class="row">
-			<h2 class="section-title">{t(filtered ? 'invoices.results' : 'invoices.all')}</h2>
+			<h2 class="section-title">{t(filtered ? (received ? 'payables.results' : 'invoices.results') : (received ? 'payables.all' : 'invoices.all'))}</h2>
 			{#if store.invoicesLoaded}<span class="badge accent">{results.length}</span>{/if}
 		</div>
 		{#if store.invoicesLoaded}

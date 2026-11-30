@@ -28,3 +28,9 @@ export function cardLayout<C extends CardColumn>(columns: C[]): CardLayout<C> {
 		amount: pick('amount')
 	};
 }
+
+/** What tapping a row does: toggle it in phone selection mode, open it when the list has a row handler. */
+export function rowTap(state: { phone: boolean; selecting: boolean; hasRowClick: boolean }): 'toggle' | 'open' | 'none' {
+	if (state.phone && state.selecting) return 'toggle';
+	return state.hasRowClick ? 'open' : 'none';
+}

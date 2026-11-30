@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { money, percent, subtotal, taxAmountsByKey, taxesTotal, toInvoiceWithholding, hasSubtrahend, subtrahendConvertible, withholdingAmount, displayDate, parseDate, type Withholding } from '#lib/domain';
+	import { money, percent, subtotal, taxAmountsByKey, taxesTotal, toInvoiceWithholding, hasSubtrahend, withholdingApplicable, subtrahendConvertible, withholdingAmount, displayDate, parseDate, type Withholding } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import type { EditorState } from '#lib/ui/editor.svelte';
@@ -65,8 +65,13 @@
 	}
 
 	/** `Name (75 %)`, with `de IVA` for a withholding on one tax. */
-	function title(name: string, rate: number, item: { base: string; baseTaxKey?: string | null }): string {
-		return item.base === 'tax' ? t('totals.withholding_tax', { name, percent: percent(rate), tax: baseTaxName(item, editor.invoice.taxes) }) : `${name} (${percent(rate)})`;
+	function title(name: string, rate: number, item: { base: string; baseTaxKey?: string | null }, baseTaxId?: number | null): string {
+		return item.base === 'tax' ? t('totals.withholding_tax', { name, percent: percent(rate), tax: taxName(item, baseTaxId) }) : `${name} (${percent(rate)})`;
+	}
+
+	/** The base tax name: the note's line, else the catalog, else a generic word; never empty. */
+	function taxName(item: { baseTaxKey?: string | null }, baseTaxId?: number | null): string {
+		return baseTaxName({ baseTaxKey: item.baseTaxKey ?? null, baseTaxId }, editor.invoice.taxes, store.taxes, t('totals.base_tax_generic'));
 	}
 
 	function remove(index: number) {
@@ -88,13 +93,18 @@
 				{@const applied = editor.invoice.withholdings.find((item) => item.withholdingId === choice.withholding.id)}
 				{@const shown = applied ?? toInvoiceWithholding(choice.withholding, editor.invoice.taxes)}
 				{@const amount = money(withholdingAmount({ ...shown, rate: choice.rate }, base, taxesBase, editor.invoice, lines), symbol)}
+				{@const needsTax = !choice.on && !withholdingApplicable(choice.withholding, editor.invoice.taxes)}
 				<label
 					class="checkbox"
+					class:disabled={needsTax}
 					title={choice.changed ? t('editor.withholding_rate_changed', { rate: percent(choice.rate), catalog: percent(choice.withholding.rate) }) : undefined}
 				>
-					<input type="checkbox" checked={choice.on} onchange={(event) => toggle(choice.withholding, event)} />
-					{title(choice.withholding.name, choice.rate, shown)}  ·  {amount}
+					<input type="checkbox" checked={choice.on} disabled={needsTax} onchange={(event) => toggle(choice.withholding, event)} />
+					{title(choice.withholding.name, choice.rate, shown, choice.withholding.baseTaxId)}  ·  {amount}
 				</label>
+				{#if needsTax}
+					<p class="formula muted" data-testid="withholding-needs-tax">{t('editor.withholding_needs_tax', { tax: taxName(shown, choice.withholding.baseTaxId) })}</p>
+				{/if}
 				{@const formula = taxUnitFormula(shown, t)}
 				{#if formula && choice.on}
 					<p class="formula muted">{formula}</p>
@@ -156,5 +166,9 @@
 
 	.checkbox {
 		white-space: pre-wrap;
+	}
+
+	.checkbox.disabled {
+		opacity: 0.6;
 	}
 </style>

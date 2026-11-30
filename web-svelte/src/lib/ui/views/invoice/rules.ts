@@ -331,9 +331,19 @@ export function prefixedWithholdingName(name: string): string {
 	return trimmed.toLowerCase().startsWith(WITHHOLDING_PREFIX.toLowerCase()) ? trimmed : `${WITHHOLDING_PREFIX} ${trimmed}`;
 }
 
-/** Name of the tax line a withholding on one tax points to (its key when the line is gone). */
-export function baseTaxName(withholding: Pick<InvoiceWithholding, 'baseTaxKey'>, taxLines: Pick<InvoiceTax, 'key' | 'name'>[]): string {
-	return taxLines.find((tax) => tax.key === withholding.baseTaxKey)?.name ?? withholding.baseTaxKey ?? '';
+/**
+ * Name of the tax a withholding on one tax points to: the document's tax line, else the catalog tax
+ * (by `baseTaxId`), else the stored key, else `generic` (the word for "tax", empty when not given).
+ */
+export function baseTaxName(
+	withholding: Pick<InvoiceWithholding, 'baseTaxKey'> & { baseTaxId?: number | null },
+	taxLines: Pick<InvoiceTax, 'key' | 'name'>[],
+	catalog: Pick<Tax, 'id' | 'name'>[] = [],
+	generic = ''
+): string {
+	const line = withholding.baseTaxKey == null ? undefined : taxLines.find((tax) => tax.key === withholding.baseTaxKey)?.name;
+	const listed = withholding.baseTaxId == null ? undefined : catalog.find((tax) => tax.id === withholding.baseTaxId)?.name;
+	return line || listed || withholding.baseTaxKey || generic;
 }
 
 /**
@@ -352,7 +362,7 @@ export function withholdingLabel(
 	const common = { name: prefixedWithholdingName(withholding.name), percent: percent(withholding.rate) };
 	const kind = onTax ? 'tax' : taxes ? 'taxes' : '';
 	const key = (stem: string) => (kind ? `${stem}_${kind}` : stem);
-	const params = onTax ? { ...common, tax: baseTaxName(withholding, taxLines) } : common;
+	const params = onTax ? { ...common, tax: baseTaxName(withholding, taxLines, [], t('totals.base_tax_generic')) } : common;
 	if (!invoice || !hasSubtrahend(withholding)) return t(key('totals.withholding'), params);
 	const effective = effectiveSubtrahend(withholding);
 	let subtrahend = money(effective.subtrahend as number, effective.symbol ?? effective.code ?? '');

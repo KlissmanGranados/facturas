@@ -286,10 +286,20 @@ h3 {
 	background: var(--surface-alt);
 }
 
-.checkbox {
+input[type='checkbox'],
+input[type='radio'] {
+	width: 20px;
+	height: 20px;
+	accent-color: var(--accent);
+	flex: none;
+}
+
+.checkbox,
+label.radio {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: 10px;
+	min-height: 44px;
 	cursor: pointer;
 }
 
@@ -558,6 +568,25 @@ h3 {
 		width: 44px;
 	}
 
+	button.chip,
+	.choices button.choice,
+	.btn-link,
+	.date-field-open {
+		min-height: 44px;
+	}
+
+	.date-field-open {
+		min-width: 44px;
+	}
+
+	/* Editor links and the add-line button live in scoped styles of components owned elsewhere: reach them by context. */
+	.card button.add,
+	.card .head > a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+	}
+
 	/* Bigger hit area without moving the text: padding grown, margin pulled back. */
 	.btn-link {
 		padding: 13px 6px;
@@ -580,9 +609,6 @@ h3 {
 		margin-left: 4px;
 	}
 
-	.checkbox {
-		min-height: 40px;
-	}
 }
 
 /* Phones: 16px fields keep iOS from zooming on focus; tighter spacing. */

@@ -38,3 +38,27 @@ export function placePopover(anchor: Box, size: Size, viewport: Size, gap = 4, m
 	left = Math.min(Math.max(left, margin), viewport.width - width - margin);
 	return { top, left, maxHeight, openUp };
 }
+
+/** Context key under which `Menu` tells its items whether they render inside the phone bottom sheet. */
+export const SHEET_CONTEXT = Symbol('menu-sheet');
+
+/** Viewport width below which row menus become a bottom sheet (matches the 640px layout break). */
+export const PHONE_QUERY = 'max-width: 639px';
+
+export interface SheetContext {
+	readonly active: boolean;
+}
+
+/**
+ * Best-effort heading for a row's action sheet when the caller gave none: the
+ * row's `data-row-title`, else its main link and first bold text (for a note,
+ * its number and client).
+ */
+export function rowTitle(trigger: Element | null | undefined): string {
+	const row = trigger?.closest('[data-row-title], tr, li, article');
+	if (!row) return '';
+	const explicit = row.getAttribute('data-row-title');
+	if (explicit) return explicit;
+	const pieces = [row.querySelector('.btn-link')?.textContent, row.querySelector('strong')?.textContent];
+	return [...new Set(pieces.map((text) => (text ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean))].join(' · ');
+}

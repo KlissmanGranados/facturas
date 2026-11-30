@@ -34,8 +34,11 @@ test.describe('compact cards on phones', () => {
 	test('selection, Ver and the more menu still work on a phone card', async ({ page }) => {
 		await page.goto('/invoices');
 		const first = page.locator('ul.cards > li').first();
+		// Phone cards have no permanent checkbox (audit 1.3): selection starts with the "Seleccionar" button.
+		await page.getByTestId('selection-start').click();
 		await first.getByRole('checkbox').check();
-		await expect(page.getByText(/1 seleccionada/)).toBeVisible();
+		await expect(page.getByRole('region', { name: /1 seleccionada/ })).toBeVisible();
+		await page.getByTestId('selection-done').click();
 		await first.getByRole('button', { name: 'Más acciones' }).click();
 		await expect(page.getByRole('menuitem', { name: /Editar/ })).toBeVisible();
 		await page.keyboard.press('Escape');

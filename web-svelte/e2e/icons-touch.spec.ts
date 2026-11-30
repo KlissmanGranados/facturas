@@ -53,6 +53,8 @@ test.describe('touch targets on phones', () => {
 	test('invoice list checkboxes and number links are at least 40px', async ({ page }) => {
 		await page.goto('/invoices');
 		await page.waitForLoadState('networkidle');
+		// Phone cards have no permanent checkbox (audit 1.3): selection starts with the "Seleccionar" button.
+		if ((page.viewportSize()?.width ?? 0) < 640) await page.getByTestId('selection-start').click();
 		await expectHitArea(page.locator('label.check:visible'), 'checkbox');
 		await expectHitArea(page.locator('button.btn-link:visible', { hasText: /\S/ }), 'invoice link');
 	});

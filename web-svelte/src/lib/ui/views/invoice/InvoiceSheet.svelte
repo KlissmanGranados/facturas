@@ -97,7 +97,7 @@
 				<em class="paper-muted">{t(received ? 'sheet.select_supplier' : 'sheet.select_client')}</em>
 			{/if}
 		</div>
-		<div>
+		<div class="details">
 			<div class="caption">{t('sheet.details').toUpperCase()}</div>
 			<dl>
 				<dt>{t('sheet.issue_date')}</dt>
@@ -110,7 +110,10 @@
 				{/if}
 				{#if withRate}
 					<dt>{t('sheet.exchange_rate')}</dt>
-					<dd>1 {invoice.rateCurrencyCode} = {rate(invoice.exchangeRate)} {invoice.currencyCode}{#if invoice.exchangeRateSource} ({t(`rate_source.${invoice.exchangeRateSource}`)}){/if}</dd>
+					<dd data-testid="sheet-rate">
+						1 {invoice.rateCurrencyCode} = {rate(invoice.exchangeRate)} {invoice.currencyCode}
+						{#if invoice.exchangeRateSource}{' '}<span class="rate-source">({t(`rate_source.${invoice.exchangeRateSource}`)})</span>{/if}
+					</dd>
 				{/if}
 			</dl>
 		</div>
@@ -371,6 +374,32 @@
 
 	dt {
 		color: var(--paper-muted);
+	}
+
+	/* The details column is a container: in a narrow sheet the value gets the full width under its label. */
+	.details {
+		container-type: inline-size;
+		min-width: 0;
+	}
+
+	.rate-source {
+		color: var(--paper-muted);
+		font-weight: 400;
+		font-size: 11.5px;
+	}
+
+	@container (max-width: 250px) {
+		dl {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		dt {
+			margin-top: 4px;
+		}
+
+		.rate-source {
+			display: block;
+		}
 	}
 
 	dd {

@@ -47,3 +47,31 @@ describe('invoice selection', () => {
 		expect(selection.state).toBe('none');
 	});
 });
+
+describe('selection mode', () => {
+	it('starts off, enters and exits keeping nothing selected on exit', () => {
+		const selection = loaded([1, 2]);
+		expect(selection.selecting).toBe(false);
+		selection.enter();
+		expect(selection.selecting).toBe(true);
+		selection.toggle(1);
+		expect(selection.count).toBe(1);
+		selection.exit();
+		expect(selection.selecting).toBe(false);
+		expect(selection.count).toBe(0);
+	});
+
+	it('a new search leaves the selection mode', () => {
+		const selection = loaded([1, 2]);
+		selection.enter();
+		selection.reset([3]);
+		expect(selection.selecting).toBe(false);
+	});
+
+	it('a reload keeps the selection mode', () => {
+		const selection = loaded([1, 2]);
+		selection.enter();
+		selection.sync([1, 2, 3]);
+		expect(selection.selecting).toBe(true);
+	});
+});

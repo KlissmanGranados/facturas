@@ -101,7 +101,12 @@
 		overflow-x: auto;
 		min-width: 0;
 		scrollbar-width: none;
+		scroll-snap-type: x proximity;
 		position: relative;
+	}
+
+	.tabs::-webkit-scrollbar {
+		display: none;
 	}
 
 	/* A fade on the side that still has hidden tabs shows the strip scrolls. */
@@ -118,7 +123,8 @@
 	}
 
 	.tab {
-		flex: 1 0 auto;
+		flex: none;
+		scroll-snap-align: start;
 		white-space: nowrap;
 		min-height: 44px;
 		padding: 0 12px;

@@ -1,7 +1,9 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { tick, type Snippet } from 'svelte';
-	import { placePopover } from './popover';
+	import { setContext, tick, type Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import BottomSheet from './BottomSheet.svelte';
+	import { PHONE_QUERY, placePopover, rowTitle, SHEET_CONTEXT, type SheetContext } from './popover';
 
 	interface Props {
 		/** Tooltip and accessible name of the trigger. */
@@ -12,9 +14,22 @@
 		children: Snippet;
 		/** Content of the trigger button (defaults to the "more" icon). */
 		trigger?: Snippet;
+		/** Heading of the phone bottom sheet; the menu stays a popover on phones when absent. */
+		sheetTitle?: string;
 	}
 
-	let { label, buttonClass = 'btn btn-icon', children, trigger }: Props = $props();
+	let { label, buttonClass = 'btn btn-icon', children, trigger, sheetTitle }: Props = $props();
+
+	const phone = new MediaQuery(PHONE_QUERY);
+	// Menus inside a dialog stay popovers: the dialog and the sheet would fight over focus and Escape.
+	let inDialog = $state(false);
+	const sheet = $derived(phone.current && sheetTitle !== undefined && !inDialog);
+	let heading = $state('');
+	setContext<SheetContext>(SHEET_CONTEXT, {
+		get active() {
+			return sheet;
+		}
+	});
 
 	let open = $state(false);
 	let button: HTMLButtonElement | undefined = $state();
@@ -36,6 +51,8 @@
 	function toggle() {
 		open = !open;
 		if (open) {
+			inDialog = button?.closest('[role="dialog"], [role="alertdialog"]') != null;
+			heading = sheetTitle || rowTitle(button) || label;
 			position = 'visibility: hidden';
 			void place();
 		}
@@ -46,16 +63,16 @@
 	}
 
 	function onscroll(event: Event) {
-		if (open && !list?.contains(event.target as Node)) open = false;
+		if (open && !sheet && !list?.contains(event.target as Node)) open = false;
 	}
 
 	function onwindowclick(event: MouseEvent) {
 		const target = event.target as Node;
-		if (open && !button?.contains(target) && !list?.contains(target)) open = false;
+		if (open && !sheet && !button?.contains(target) && !list?.contains(target)) open = false;
 	}
 
 	function onkeydown(event: KeyboardEvent) {
-		if (open && event.key === 'Escape') {
+		if (open && !sheet && event.key === 'Escape') {
 			event.stopPropagation();
 			open = false;
 			button?.focus();
@@ -63,7 +80,7 @@
 	}
 </script>
 
-<svelte:window onclick={onwindowclick} {onkeydown} onresize={close} onscrollcapture={onscroll} />
+<svelte:window onclick={onwindowclick} {onkeydown} onresize={() => !sheet && close()} onscrollcapture={onscroll} />
 
 <button
 	type="button"
@@ -77,7 +94,14 @@
 >
 	{#if trigger}{@render trigger()}{:else}<Icon name="more" />{/if}
 </button>
-{#if open}
+{#if open && sheet}
+	<BottomSheet title={heading} onclose={close}>
+		<!-- svelte-ignore a11y_click_events_have_key_events -->
+		<div class="menu-list in-sheet" role="menu" tabindex="-1" onclick={close}>
+			{@render children()}
+		</div>
+	</BottomSheet>
+{:else if open}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div class="menu-list floating" role="menu" tabindex="-1" style={position} bind:this={list} onclick={close}>
 		{@render children()}
@@ -85,6 +109,30 @@
 {/if}
 
 <style>
+	.in-sheet {
+		position: static;
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		box-shadow: none;
+		background: transparent;
+	}
+
+	.in-sheet :global(button),
+	.in-sheet :global(a) {
+		min-height: 48px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 0 12px;
+	}
+
+	.in-sheet :global(button.danger) {
+		margin-top: 8px;
+		border-top: 1px solid var(--border);
+		border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+	}
+
 	.floating {
 		position: fixed;
 		right: auto;

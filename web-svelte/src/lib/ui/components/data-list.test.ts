@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardLayout, type CardColumn } from './data-list';
+import { cardLayout, rowTap, type CardColumn } from './data-list';
 
 const col = (id: string, extra: Partial<CardColumn> = {}): CardColumn => ({ id, ...extra });
 
@@ -30,5 +30,21 @@ describe('cardLayout', () => {
 		expect(layout.title.map((c) => c.id)).toEqual(['a']);
 		expect(layout.meta).toEqual([]);
 		expect(layout.subtitle).toEqual([]);
+	});
+});
+
+describe('rowTap', () => {
+	it('toggles the row while selecting on a phone, whatever the row click does', () => {
+		expect(rowTap({ phone: true, selecting: true, hasRowClick: true })).toBe('toggle');
+		expect(rowTap({ phone: true, selecting: true, hasRowClick: false })).toBe('toggle');
+	});
+
+	it('opens the row otherwise when it has a click handler', () => {
+		expect(rowTap({ phone: true, selecting: false, hasRowClick: true })).toBe('open');
+		expect(rowTap({ phone: false, selecting: true, hasRowClick: true })).toBe('open');
+	});
+
+	it('does nothing without a handler outside selection mode', () => {
+		expect(rowTap({ phone: false, selecting: false, hasRowClick: false })).toBe('none');
 	});
 });
