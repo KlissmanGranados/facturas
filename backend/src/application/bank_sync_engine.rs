@@ -9,7 +9,8 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Deserialize;
 
 use crate::domain::bank_sync::{
-    BankSyncRun, RunImport, RunOutcome, RunStatus, SyncFailureCode, failure_outcome,
+    BankSyncRun, RunImport, RunOutcome, RunStatus, StoredBankSyncConfig, SyncFailureCode,
+    failure_outcome,
 };
 use crate::domain::bank_sync_provider::{Provider, SyncCredentials, provider_by_id};
 use crate::domain::binance::{BinanceError, BinanceKey, statement_rows};
@@ -379,12 +380,53 @@ impl BankSyncEngine {
         let Some(run) = self.runs.begin_attempt(run.id, now, from, to).await? else {
             return Ok(false);
         };
-        if self.is_binance(&run).await {
+        // One lookup decides the branch and feeds it. When it fails the
+        // provider is unknown, so nothing is published (a worker job carries
+        // the credentials) and the attempt fails through the retry policy.
+        let stored = match self.configs.find_stored_config_by_id(run.config_id).await {
+            Ok(stored) => stored,
+            Err(failure) => {
+                tracing::warn!(run_id = %run.id, code = %failure.code, "bank sync configuration could not be read");
+                self.fail_with(
+                    &run,
+                    SyncFailureCode::BankUnavailable,
+                    Some("the stored configuration could not be read"),
+                    now,
+                )
+                .await?;
+                return Ok(false);
+            }
+        };
+        let provider = match stored.as_ref().filter(|stored| stored.config.enabled) {
+            None => Err("the automation was turned off or removed"),
+            Some(stored) => provider_by_id(&stored.config.provider)
+                .ok_or("the provider is not supported")
+                .map(|provider| (stored, provider)),
+        };
+        let (stored, provider) = match provider {
+            Ok(found) => found,
+            Err(detail) => {
+                let outcome = RunOutcome::Failed { disable: None };
+                self.runs
+                    .apply_failure(
+                        run.id,
+                        run.attempt,
+                        now,
+                        SyncFailureCode::InvalidInput,
+                        Some(detail),
+                        &outcome,
+                    )
+                    .await?;
+                self.complete_cycle(run.cycle_id, now).await;
+                return Ok(false);
+            }
+        };
+        if provider.is_binance() {
             // Read in-process; nothing is published.
-            self.run_binance(&run, now).await?;
+            self.run_binance(&run, stored, now).await?;
             return Ok(true);
         }
-        let job = match self.build_job(&run, from, to).await {
+        let job = match self.build_job(&run, stored, provider, from, to).await {
             Ok(job) => job,
             Err(detail) => {
                 let outcome = RunOutcome::Failed { disable: None };
@@ -417,23 +459,18 @@ impl BankSyncEngine {
         }
     }
 
-    async fn is_binance(&self, run: &BankSyncRun) -> bool {
-        self.configs
-            .find_stored_config_by_id(run.config_id)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|stored| provider_by_id(&stored.config.provider))
-            .is_some_and(Provider::is_binance)
-    }
-
     /// Runs one attempt of a Binance configuration in this process: checks
     /// the key is still read-only, reads the USDT movements since the last
     /// successful sync (90 days on the first one), imports them as
     /// `BINANCE_API` rows and records the outcome through the same
     /// bookkeeping as a worker result.
-    async fn run_binance(&self, run: &BankSyncRun, now: DateTime<Utc>) -> DomainResult<()> {
-        let key = match self.binance_key(run).await {
+    async fn run_binance(
+        &self,
+        run: &BankSyncRun,
+        stored: &StoredBankSyncConfig,
+        now: DateTime<Utc>,
+    ) -> DomainResult<()> {
+        let key = match self.binance_key(stored) {
             Ok(key) => key,
             Err(detail) => {
                 self.fail_with(run, SyncFailureCode::InvalidInput, Some(detail), now)
@@ -495,15 +532,7 @@ impl BankSyncEngine {
 
     /// The opened key of a run's Binance configuration; an `Err` is a fixed,
     /// secret-free reason.
-    async fn binance_key(&self, run: &BankSyncRun) -> Result<BinanceKey, &'static str> {
-        let stored = self
-            .configs
-            .find_stored_config_by_id(run.config_id)
-            .await
-            .ok()
-            .flatten()
-            .filter(|stored| stored.config.enabled)
-            .ok_or("the automation was turned off or removed")?;
+    fn binance_key(&self, stored: &StoredBankSyncConfig) -> Result<BinanceKey, &'static str> {
         let plain = self
             .secrets
             .open(&stored.credentials_sealed)
@@ -540,19 +569,11 @@ impl BankSyncEngine {
     async fn build_job(
         &self,
         run: &BankSyncRun,
+        stored: &StoredBankSyncConfig,
+        provider: &Provider,
         from: NaiveDate,
         to: NaiveDate,
     ) -> Result<Vec<u8>, &'static str> {
-        let stored = self
-            .configs
-            .find_stored_config_by_id(run.config_id)
-            .await
-            .ok()
-            .flatten()
-            .filter(|stored| stored.config.enabled)
-            .ok_or("the automation was turned off or removed")?;
-        let provider =
-            provider_by_id(&stored.config.provider).ok_or("the provider is not supported")?;
         let plain = self
             .secrets
             .open(&stored.credentials_sealed)

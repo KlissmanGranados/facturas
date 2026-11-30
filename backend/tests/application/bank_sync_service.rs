@@ -11,12 +11,15 @@ use facturas_backend::application::bank_sync::{
 };
 use facturas_backend::application::bank_sync_engine::{BankSyncEngine, ResultDisposition};
 use facturas_backend::application::ports::{
-    BankAccountRepository, BankSyncJobPublisher, BankSyncWake, BinanceAccountClient, Clock,
-    SecretSealer, StatementRepository,
+    BankAccountRepository, BankSyncConfigRepository, BankSyncJobPublisher, BankSyncWake,
+    BinanceAccountClient, Clock, SecretSealer, StatementRepository,
 };
 use facturas_backend::application::statement_imports::StatementImportService;
 use facturas_backend::application::statements::ParserRegistry;
 use facturas_backend::domain::bank::{BankAccount, BankAccountDraft};
+use facturas_backend::domain::bank_sync::{
+    BankSyncConfig, NewBankSyncConfig, StoredBankSyncConfig,
+};
 use facturas_backend::domain::bank_sync::{
     BankSyncSettingsInput, DisableReason, RunStatus, SyncFailureCode,
 };
@@ -239,6 +242,75 @@ const BDV_ACCOUNT: i64 = 9;
 const USDT_ACCOUNT: i64 = 10;
 const VES_BINANCE_ACCOUNT: i64 = 11;
 
+/// The config repository with one switch: the next `find_stored_config_by_id`
+/// fails (a transient database error); every other call passes through.
+struct FlakyConfigs {
+    inner: Arc<dyn BankSyncConfigRepository>,
+    fail_next_lookup: Mutex<bool>,
+}
+
+#[async_trait]
+impl BankSyncConfigRepository for FlakyConfigs {
+    async fn upsert_config(
+        &self,
+        owner_id: i64,
+        bank_account_id: i64,
+        config: &NewBankSyncConfig,
+        now: DateTime<Utc>,
+    ) -> DomainResult<BankSyncConfig> {
+        self.inner
+            .upsert_config(owner_id, bank_account_id, config, now)
+            .await
+    }
+    async fn find_config(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankSyncConfig>> {
+        self.inner.find_config(owner_id, id).await
+    }
+    async fn find_stored_config(
+        &self,
+        owner_id: i64,
+        id: i64,
+    ) -> DomainResult<Option<StoredBankSyncConfig>> {
+        self.inner.find_stored_config(owner_id, id).await
+    }
+    async fn find_stored_config_by_id(
+        &self,
+        config_id: i64,
+    ) -> DomainResult<Option<StoredBankSyncConfig>> {
+        if std::mem::take(&mut *self.fail_next_lookup.lock().unwrap()) {
+            return Err(Failure::internal("database hiccup"));
+        }
+        self.inner.find_stored_config_by_id(config_id).await
+    }
+    async fn list_configs(&self, owner_id: i64) -> DomainResult<Vec<BankSyncConfig>> {
+        self.inner.list_configs(owner_id).await
+    }
+    async fn list_enabled_configs(&self) -> DomainResult<Vec<BankSyncConfig>> {
+        self.inner.list_enabled_configs().await
+    }
+    async fn set_config_enabled(
+        &self,
+        owner_id: i64,
+        id: i64,
+        enabled: bool,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<BankSyncConfig>> {
+        self.inner
+            .set_config_enabled(owner_id, id, enabled, now)
+            .await
+    }
+    async fn disable_config(
+        &self,
+        config_id: i64,
+        reason: DisableReason,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        self.inner.disable_config(config_id, reason, now).await
+    }
+    async fn reset_failures(&self, config_id: i64, now: DateTime<Utc>) -> DomainResult<bool> {
+        self.inner.reset_failures(config_id, now).await
+    }
+}
+
 /// A Binance client the tests script: what it answers and the windows asked.
 struct ScriptedBinance {
     restrictions: Mutex<Result<BinanceRestrictions, BinanceError>>,
@@ -288,6 +360,7 @@ struct Sync {
     client: BankSyncService,
     engine: Arc<BankSyncEngine>,
     binance: Arc<ScriptedBinance>,
+    flaky: Arc<FlakyConfigs>,
 }
 
 fn account(id: i64, bank_code: &str) -> BankAccount {
@@ -324,6 +397,10 @@ async fn sync_with(
         account(VES_BINANCE_ACCOUNT, "9901"),
     ]));
     let binance = ScriptedBinance::new();
+    let flaky = Arc::new(FlakyConfigs {
+        inner: fake.configs_repository(),
+        fail_next_lookup: Mutex::new(false),
+    });
     let imports = Arc::new(StatementImportService::new(
         w.services.access.clone(),
         accounts.clone(),
@@ -354,7 +431,7 @@ async fn sync_with(
         BankSyncEngine::new(
             fake.settings_repository(),
             fake.cycles_repository(),
-            fake.configs_repository(),
+            flaky.clone(),
             fake.runs_repository(),
             publisher.clone(),
             secrets,
@@ -372,6 +449,7 @@ async fn sync_with(
         client,
         engine,
         binance,
+        flaky,
     };
     sync.admin
         .update_settings(
@@ -1700,4 +1778,19 @@ async fn the_scheduled_cycle_also_runs_binance_configs() {
     assert_eq!(s.engine.dispatch_once(due).await.unwrap(), 1);
     assert_eq!(s.latest_run().await.status, RunStatus::Succeeded);
     assert!(s.publisher.jobs().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_config_lookup_fails_the_attempt_and_never_publishes_a_job() {
+    let s = sync_with(Arc::new(SecretCipher::new(Some([9; 32]))), false, 3, 0).await;
+    s.configure_binance().await;
+    *s.flaky.fail_next_lookup.lock().unwrap() = true;
+    s.trigger_and_dispatch(t0()).await;
+    // The provider could not be determined: no worker job (which would carry
+    // the credentials) and no Binance call; the attempt is recorded failed.
+    assert!(s.publisher.jobs().is_empty());
+    assert!(s.binance.windows.lock().unwrap().is_empty());
+    let run = s.latest_run().await;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(run.error_code.as_deref(), Some("BANK_UNAVAILABLE"));
 }
