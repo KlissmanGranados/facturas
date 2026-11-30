@@ -43,6 +43,37 @@ impl InvoiceStatus {
     }
 }
 
+/// Currency the line prices are typed in. `Base` fixes them in the rate
+/// (base) currency and the server converts them with the exchange rate. The
+/// wire values are the backend contract; a missing one reads as `Invoice`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AmountsIn {
+    #[default]
+    Invoice,
+    Base,
+}
+
+impl AmountsIn {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Invoice => "invoice",
+            Self::Base => "base",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        if value.trim().eq_ignore_ascii_case(Self::Base.as_str()) {
+            Self::Base
+        } else {
+            Self::Invoice
+        }
+    }
+
+    pub fn is_base(self) -> bool {
+        self == Self::Base
+    }
+}
+
 /// Which way the money flows: invoices the account issues (Cobrar,
 /// receivable) or invoices a supplier sent to it (Pagar, payable). The wire
 /// values are the backend contract; a missing or unknown one reads as issued.
@@ -124,6 +155,7 @@ pub struct Invoice {
     /// Wire code (`bcv`, `frankfurter`, `binance_p2p`) of the suggested quote
     /// the rate came from; `None` for a manual rate or an older server.
     pub exchange_rate_source: Option<String>,
+    pub amounts_in: AmountsIn,
     pub items: Vec<InvoiceItem>,
     pub taxes: Vec<InvoiceTax>,
     pub withholdings: Vec<InvoiceWithholding>,
@@ -148,6 +180,7 @@ impl Invoice {
             rate_currency_code: DEFAULT_CURRENCY_CODE.to_string(),
             rate_currency_symbol: DEFAULT_CURRENCY_SYMBOL.to_string(),
             exchange_rate_source: None,
+            amounts_in: AmountsIn::default(),
             items: Vec::new(),
             taxes: Vec::new(),
             withholdings: Vec::new(),
@@ -170,6 +203,47 @@ impl Invoice {
 
     pub fn total(&self) -> f64 {
         super::round_money(self.subtotal() + self.taxes_total())
+    }
+
+    /// Base mode needs two different currencies; the server refuses it
+    /// otherwise.
+    pub fn base_currency_conflict(&self) -> bool {
+        self.amounts_in.is_base() && !self.needs_exchange_rate()
+    }
+
+    /// In base mode every price is `round_money(base * rate)`, the same as the
+    /// server; invoice mode leaves the prices as typed.
+    pub fn reprice_from_base(&self, items: &mut [InvoiceItem]) {
+        if !self.amounts_in.is_base() {
+            return;
+        }
+        for item in items {
+            item.unit_price =
+                super::round_money(item.base_unit_price.unwrap_or(0.0) * self.exchange_rate);
+        }
+    }
+
+    /// Changes the mode keeping the prices on screen: base to invoice keeps
+    /// the converted prices, invoice to base seeds each base price with
+    /// `round(unit / rate, 2)` when a rate exists.
+    pub fn set_amounts_in(&mut self, mode: AmountsIn, items: &mut [InvoiceItem]) {
+        if self.amounts_in == mode {
+            return;
+        }
+        self.amounts_in = mode;
+        match mode {
+            AmountsIn::Invoice => {
+                for item in items {
+                    item.base_unit_price = None;
+                }
+            }
+            AmountsIn::Base => {
+                for item in items {
+                    item.base_unit_price = (self.exchange_rate > 0.0)
+                        .then(|| super::round_money(item.unit_price / self.exchange_rate));
+                }
+            }
+        }
     }
 
     pub fn rate_context(&self) -> RateContext<'_> {
@@ -938,5 +1012,91 @@ mod tests {
         assert_eq!(invoice.withholdings[1].base_tax_key.as_deref(), Some("t2"));
         assert!(invoice.remove_tax_line(9).is_empty());
         assert_eq!(invoice.taxes.len(), 1);
+    }
+
+    fn base_note(rate: f64) -> Invoice {
+        Invoice {
+            amounts_in: AmountsIn::Base,
+            currency_code: "VES".into(),
+            rate_currency_code: "USD".into(),
+            exchange_rate: rate,
+            ..Invoice::new()
+        }
+    }
+
+    fn base_item(unit: f64, base: Option<f64>) -> InvoiceItem {
+        InvoiceItem {
+            description: "x".into(),
+            unit_price: unit,
+            base_unit_price: base,
+            ..InvoiceItem::new()
+        }
+    }
+
+    #[test]
+    fn base_mode_converts_each_price_and_totals_use_the_converted_ones() {
+        let invoice = base_note(40.0);
+        let mut items = vec![base_item(0.0, Some(10.0)), base_item(0.0, Some(0.333))];
+        invoice.reprice_from_base(&mut items);
+        assert_eq!(items[0].unit_price, 400.0);
+        assert_eq!(items[1].unit_price, 13.32);
+        let note = Invoice { items, ..invoice };
+        assert_eq!(note.subtotal(), 413.32);
+    }
+
+    #[test]
+    fn invoice_mode_leaves_prices_untouched() {
+        let invoice = Invoice {
+            exchange_rate: 40.0,
+            ..Invoice::new()
+        };
+        let mut items = vec![base_item(7.5, Some(10.0))];
+        invoice.reprice_from_base(&mut items);
+        assert_eq!(items[0].unit_price, 7.5);
+        assert_eq!(Invoice::new().amounts_in, AmountsIn::Invoice);
+    }
+
+    #[test]
+    fn switching_base_to_invoice_keeps_converted_prices_and_drops_base() {
+        let mut invoice = base_note(40.0);
+        let mut items = vec![base_item(400.0, Some(10.0))];
+        invoice.set_amounts_in(AmountsIn::Invoice, &mut items);
+        assert_eq!(invoice.amounts_in, AmountsIn::Invoice);
+        assert_eq!(items[0].unit_price, 400.0);
+        assert_eq!(items[0].base_unit_price, None);
+    }
+
+    #[test]
+    fn switching_invoice_to_base_seeds_base_from_the_rate() {
+        let mut invoice = Invoice {
+            currency_code: "VES".into(),
+            rate_currency_code: "USD".into(),
+            exchange_rate: 40.0,
+            ..Invoice::new()
+        };
+        let mut items = vec![base_item(400.0, None)];
+        invoice.set_amounts_in(AmountsIn::Base, &mut items);
+        assert_eq!(invoice.amounts_in, AmountsIn::Base);
+        assert_eq!(items[0].base_unit_price, Some(10.0));
+        assert_eq!(items[0].unit_price, 400.0);
+        let mut no_rate = Invoice {
+            exchange_rate: 0.0,
+            ..Invoice::new()
+        };
+        let mut items = vec![base_item(400.0, None)];
+        no_rate.set_amounts_in(AmountsIn::Base, &mut items);
+        assert_eq!(items[0].base_unit_price, None);
+    }
+
+    #[test]
+    fn base_mode_with_equal_currencies_is_a_conflict() {
+        let same = Invoice {
+            amounts_in: AmountsIn::Base,
+            ..Invoice::new()
+        };
+        assert!(same.base_currency_conflict());
+        assert!(!base_note(40.0).base_currency_conflict());
+        let invoice_mode = Invoice::new();
+        assert!(!invoice_mode.base_currency_conflict());
     }
 }

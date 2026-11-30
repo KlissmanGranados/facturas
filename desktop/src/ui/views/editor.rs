@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use crate::domain::format;
 use crate::domain::invoice::billable_items;
-use crate::domain::{Attachment, Invoice, InvoiceItem, PRESET_CURRENCIES, Tax, Withholding};
+use crate::domain::{
+    AmountsIn, Attachment, Invoice, InvoiceItem, PRESET_CURRENCIES, Tax, Withholding,
+};
 use crate::i18n::{keys, t, t_with};
 use crate::ui::app::{EditorPane, FacturadorApp, View, error_text};
 use crate::ui::date_field::date_field;
@@ -41,14 +43,20 @@ impl FacturadorApp {
     }
 
     pub(crate) fn editor_document(&self) -> Invoice {
+        let mut items = billable_items(&self.editor.items);
+        self.editor.invoice.reprice_from_base(&mut items);
         Invoice {
-            items: billable_items(&self.editor.items),
+            items,
             ..self.editor.invoice.clone()
         }
     }
 
     pub(crate) fn editor_view(&mut self, ui: &mut Ui) {
         let p = self.palette;
+        // Base mode: the prices on screen are always round(base * rate).
+        self.editor
+            .invoice
+            .reprice_from_base(&mut self.editor.items);
         let editing = self.editor.is_editing();
         let received = self.editor.invoice.direction.is_received();
         let title = if editing {
@@ -72,8 +80,10 @@ impl FacturadorApp {
         });
         let two_panes = ui.available_width() >= TWO_PANE_MIN_WIDTH;
 
+        let base_conflict = self.editor.invoice.base_currency_conflict();
         let blocked = !self.editor.invoice.unconvertible_withholdings().is_empty()
-            || !self.editor.invoice.withholdings_missing_tax().is_empty();
+            || !self.editor.invoice.withholdings_missing_tax().is_empty()
+            || base_conflict;
         let mut save = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
         save &= !blocked;
         let mut cancel = false;
@@ -94,6 +104,7 @@ impl FacturadorApp {
                         ) {
                             (Some(w), _) => labels::subtrahend_unavailable_message(w),
                             (None, Some(w)) => labels::tax_unresolved_message(w),
+                            (None, None) if base_conflict => t(keys::EDITOR_BASE_CURRENCY_SAME),
                             (None, None) => t(keys::EDITOR_SAVE_SHORTCUT),
                         },
                     )
@@ -330,13 +341,9 @@ impl FacturadorApp {
                         field,
                     );
                 });
-
-                ui.vertical(|ui| {
-                    ui.set_width(field);
-                    widgets::field_label(ui, &p, &t(keys::SHEET_CURRENCY), true);
-                    self.currency_picker(ui, field - 20.0);
-                });
             });
+            ui.add_space(SPACE_SM);
+            self.amounts_in_block(ui, field - 20.0);
             if self.editor.invoice.needs_exchange_rate() {
                 ui.add_space(SPACE_SM);
                 self.exchange_rate_row(ui);
@@ -344,15 +351,67 @@ impl FacturadorApp {
         });
     }
 
-    fn currency_picker(&mut self, ui: &mut Ui, width: f32) {
-        let base_code = self.editor.invoice.rate_currency_code.clone();
+    /// "¿En qué moneda fijas los montos?": the mode radio and the two
+    /// currency pickers (the note's final currency and the base/reference).
+    fn amounts_in_block(&mut self, ui: &mut Ui, width: f32) {
+        let p = self.palette;
+        widgets::field_label(ui, &p, &t(keys::EDITOR_AMOUNTS_IN), true);
+        ui.horizontal(|ui| {
+            for (mode, key) in [
+                (AmountsIn::Invoice, keys::EDITOR_AMOUNTS_IN_INVOICE),
+                (AmountsIn::Base, keys::EDITOR_AMOUNTS_IN_BASE),
+            ] {
+                if ui
+                    .radio(self.editor.invoice.amounts_in == mode, t(key))
+                    .clicked()
+                {
+                    self.editor
+                        .invoice
+                        .set_amounts_in(mode, &mut self.editor.items);
+                }
+            }
+        });
+        let base_mode = self.editor.invoice.amounts_in.is_base();
+        ui.add_space(SPACE_XS);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = SPACE_MD;
+            ui.vertical(|ui| {
+                widgets::field_label(ui, &p, &t(keys::EDITOR_NOTE_CURRENCY), true);
+                self.currency_picker(ui, width, false);
+            });
+            ui.vertical(|ui| {
+                let label = if base_mode {
+                    keys::EDITOR_BASE_CURRENCY
+                } else {
+                    keys::EDITOR_REFERENCE_CURRENCY
+                };
+                widgets::field_label(ui, &p, &t(label), true);
+                self.currency_picker(ui, width, true);
+            });
+        });
+        if self.editor.invoice.base_currency_conflict() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(t(keys::EDITOR_BASE_CURRENCY_SAME))
+                        .size(12.5)
+                        .color(p.danger),
+                )
+                .wrap(),
+            );
+        }
+    }
+
+    /// Picker of the note's currency, or of the base/reference one when
+    /// `base` is set. Either change asks for the rate of the new pair.
+    fn currency_picker(&mut self, ui: &mut Ui, width: f32, base: bool) {
+        let rate_code = self.editor.invoice.rate_currency_code.clone();
         let mut options: Vec<(String, String, String)> = PRESET_CURRENCIES
             .iter()
             .map(|(c, s)| (c.to_string(), s.to_string(), labels::currency_name(c)))
             .collect();
         for (code, symbol) in [
             (
-                base_code.clone(),
+                rate_code.clone(),
                 self.editor.invoice.rate_currency_symbol.clone(),
             ),
             (
@@ -372,18 +431,25 @@ impl FacturadorApp {
             }
         }
 
-        let current = self.editor.invoice.currency_code.clone();
+        let (current, current_symbol) = if base {
+            (
+                rate_code.clone(),
+                self.editor.invoice.rate_currency_symbol.clone(),
+            )
+        } else {
+            (
+                self.editor.invoice.currency_code.clone(),
+                self.editor.invoice.currency_symbol.clone(),
+            )
+        };
         let mut picked = None;
-        egui::ComboBox::from_id_salt(ids::EDITOR_CURRENCY)
+        egui::ComboBox::from_id_salt((ids::EDITOR_CURRENCY, base))
             .width(width)
-            .selected_text(format!(
-                "{}  {}",
-                self.editor.invoice.currency_symbol, current
-            ))
+            .selected_text(format!("{current_symbol}  {current}"))
             .show_ui(ui, |ui| {
                 for (code, symbol, name) in &options {
                     let label = format!("{symbol}  {code} — {name}");
-                    let label = if code.eq_ignore_ascii_case(&base_code) {
+                    let label = if !base && code.eq_ignore_ascii_case(&rate_code) {
                         format!("{label} · {}", t(keys::EDITOR_RATE_REFERENCE))
                     } else {
                         label
@@ -402,10 +468,22 @@ impl FacturadorApp {
         {
             // Synchronous like every other request of the app; stale answers
             // cannot arrive, and the editor was just changed by the user.
-            let fill = self.invoice_service.rate_for_currency(&code, &base_code);
+            let (invoice_code, rate_code) = if base {
+                (self.editor.invoice.currency_code.clone(), code.clone())
+            } else {
+                (code.clone(), rate_code)
+            };
+            let fill = self
+                .invoice_service
+                .rate_for_currency(&invoice_code, &rate_code);
             self.editor.apply_rate_fill(fill);
-            self.editor.invoice.currency_code = code;
-            self.editor.invoice.currency_symbol = symbol;
+            if base {
+                self.editor.invoice.rate_currency_code = code;
+                self.editor.invoice.rate_currency_symbol = symbol;
+            } else {
+                self.editor.invoice.currency_code = code;
+                self.editor.invoice.currency_symbol = symbol;
+            }
         }
     }
 
@@ -856,6 +934,8 @@ impl FacturadorApp {
         const REMOVE: f32 = 30.0;
         let p = self.palette;
         let symbol = self.editor.invoice.currency_symbol.clone();
+        let base_mode = self.editor.invoice.amounts_in.is_base();
+        let base_symbol = self.editor.invoice.rate_currency_symbol.clone();
         let focus = self.focus_item.take();
         let mut next_focus = None;
         let mut remove = None;
@@ -871,8 +951,16 @@ impl FacturadorApp {
             ui.add_space(SPACE_SM);
 
             let gap = 8.0;
-            let description_width =
-                (ui.available_width() - QTY - PRICE - AMOUNT - REMOVE - 4.0 * gap).max(160.0);
+            let columns = if base_mode { 5.0 } else { 4.0 };
+            let converted_width = if base_mode { PRICE } else { 0.0 };
+            let description_width = (ui.available_width()
+                - QTY
+                - PRICE
+                - converted_width
+                - AMOUNT
+                - REMOVE
+                - columns * gap)
+                .max(160.0);
             let can_remove = self.editor.items.len() > 1;
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
             let count = self.editor.items.len();
@@ -886,6 +974,14 @@ impl FacturadorApp {
                     head(&t(keys::COL_DESCRIPTION).to_uppercase()),
                 );
                 widgets::right_cell(ui, QTY, 16.0, head(&t(keys::COL_QUANTITY).to_uppercase()));
+                if base_mode {
+                    widgets::right_cell(
+                        ui,
+                        PRICE,
+                        16.0,
+                        head(&t(keys::EDITOR_COL_BASE_PRICE).to_uppercase()),
+                    );
+                }
                 widgets::right_cell(
                     ui,
                     PRICE,
@@ -925,15 +1021,40 @@ impl FacturadorApp {
                             .max_decimals(3),
                     )
                     .on_hover_text(t(keys::EDITOR_DRAG_HINT));
-                    ui.add_sized(
-                        [PRICE, 32.0],
-                        DragValue::new(&mut item.unit_price)
-                            .speed(0.5)
-                            .range(0.0..=1_000_000_000_000.0)
-                            .fixed_decimals(2)
-                            .prefix(format!("{} ", symbol.trim())),
-                    )
-                    .on_hover_text(t(keys::EDITOR_DRAG_HINT));
+                    if base_mode {
+                        let mut base = item.base_unit_price.unwrap_or(0.0);
+                        let changed = ui
+                            .add_sized(
+                                [PRICE, 32.0],
+                                DragValue::new(&mut base)
+                                    .speed(0.5)
+                                    .range(0.0..=1_000_000_000_000.0)
+                                    .fixed_decimals(2)
+                                    .prefix(format!("{} ", base_symbol.trim())),
+                            )
+                            .on_hover_text(t(keys::EDITOR_DRAG_HINT))
+                            .changed();
+                        if changed || item.base_unit_price.is_none() {
+                            item.base_unit_price = Some(base);
+                        }
+                        widgets::right_cell(
+                            ui,
+                            PRICE,
+                            32.0,
+                            RichText::new(crate::domain::format::money(item.unit_price, &symbol))
+                                .color(p.text_muted),
+                        );
+                    } else {
+                        ui.add_sized(
+                            [PRICE, 32.0],
+                            DragValue::new(&mut item.unit_price)
+                                .speed(0.5)
+                                .range(0.0..=1_000_000_000_000.0)
+                                .fixed_decimals(2)
+                                .prefix(format!("{} ", symbol.trim())),
+                        )
+                        .on_hover_text(t(keys::EDITOR_DRAG_HINT));
+                    }
                     widgets::right_cell(
                         ui,
                         AMOUNT,

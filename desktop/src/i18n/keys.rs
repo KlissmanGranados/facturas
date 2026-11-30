@@ -433,6 +433,14 @@ define_keys! {
     DASHBOARD_NET_HINT = "dashboard.net_hint";
     DASHBOARD_EXPORT_ALL_PAYABLES = "dashboard.export_all_payables";
     EDITOR_NUMBER_REQUIRED = "editor.number_required";
+    EDITOR_AMOUNTS_IN = "editor.amounts_in";
+    EDITOR_AMOUNTS_IN_INVOICE = "editor.amounts_in_invoice";
+    EDITOR_AMOUNTS_IN_BASE = "editor.amounts_in_base";
+    EDITOR_NOTE_CURRENCY = "editor.note_currency";
+    EDITOR_BASE_CURRENCY = "editor.base_currency";
+    EDITOR_REFERENCE_CURRENCY = "editor.reference_currency";
+    EDITOR_BASE_CURRENCY_SAME = "editor.base_currency_same";
+    EDITOR_COL_BASE_PRICE = "editor.col_base_price";
     EDITOR_TITLE_NEW_RECEIVED = "editor.title_new_received";
     EDITOR_SUBTITLE_NEW_RECEIVED = "editor.subtitle_new_received";
     EDITOR_SELECT_SUPPLIER = "editor.select_supplier";

@@ -737,5 +737,13 @@
   "totals.withholding_tax_rate": "{percent} de {tax}",
   "editor.withholding_tax_missing": "Aplica primero el impuesto {tax} para usar esta retención.",
   "editor.withholding_tax_unresolved": "{name}: su impuesto ya no está en el documento. Vuelve a aplicarlo o quita la retención.",
-  "editor.tax_removed_withholdings": "Se quitó también la retención que dependía de ese impuesto: {name}."
+  "editor.tax_removed_withholdings": "Se quitó también la retención que dependía de ese impuesto: {name}.",
+  "editor.amounts_in": "¿En qué moneda fijas los montos?",
+  "editor.amounts_in_invoice": "En la moneda de la nota",
+  "editor.amounts_in_base": "En una moneda base y convertir al generar",
+  "editor.note_currency": "Moneda de la nota (definitiva)",
+  "editor.base_currency": "Moneda base (en la que fijas los montos)",
+  "editor.reference_currency": "Moneda de referencia",
+  "editor.base_currency_same": "La moneda base debe ser distinta a la moneda de la nota.",
+  "editor.col_base_price": "Precio base"
 }

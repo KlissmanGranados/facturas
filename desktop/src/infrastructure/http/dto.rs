@@ -4,10 +4,10 @@ use crate::application::ports::{LoginOutcome, LoginResult, MfaChallenge};
 use crate::domain::backup::{BackupKind, BackupStatus, Frequency, Weekday};
 
 use crate::domain::{
-    AccountAccess, AppSettings, Attachment, Backup, BackupSettings, Client, Export, ExportStatus,
-    Grant, Invoice, InvoiceDirection, InvoiceItem, InvoicePayment, InvoiceStatus, InvoiceTax,
-    InvoiceWithholding, Locale, NewUser, Permission, RateSuggestion, Role, SubtrahendKind, Tax,
-    TaxUnit, ThemeMode, User, UserSummary, Withholding, WithholdingBase,
+    AccountAccess, AmountsIn, AppSettings, Attachment, Backup, BackupSettings, Client, Export,
+    ExportStatus, Grant, Invoice, InvoiceDirection, InvoiceItem, InvoicePayment, InvoiceStatus,
+    InvoiceTax, InvoiceWithholding, Locale, NewUser, Permission, RateSuggestion, Role,
+    SubtrahendKind, Tax, TaxUnit, ThemeMode, User, UserSummary, Withholding, WithholdingBase,
 };
 
 #[derive(Debug, Deserialize)]
@@ -490,6 +490,9 @@ pub struct InvoiceItemDto {
     pub description: String,
     pub quantity: f64,
     pub unit_price: f64,
+    /// Absent (an older server) or `null` outside base mode.
+    #[serde(default)]
+    pub base_unit_price: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -569,6 +572,9 @@ pub struct InvoiceDto {
     /// Absent (an older server) or `null` is a manual rate.
     #[serde(default)]
     pub exchange_rate_source: Option<String>,
+    /// Missing (an older server) reads as `invoice`.
+    #[serde(default)]
+    pub amounts_in: String,
     #[serde(default)]
     pub items: Vec<InvoiceItemDto>,
     #[serde(default)]
@@ -601,6 +607,7 @@ impl From<InvoiceDto> for Invoice {
             rate_currency_code: dto.rate_currency_code,
             rate_currency_symbol: dto.rate_currency_symbol,
             exchange_rate_source: dto.exchange_rate_source.filter(|s| !s.is_empty()),
+            amounts_in: AmountsIn::parse(&dto.amounts_in),
             items: dto
                 .items
                 .into_iter()
@@ -610,6 +617,7 @@ impl From<InvoiceDto> for Invoice {
                     description: item.description,
                     quantity: item.quantity,
                     unit_price: item.unit_price,
+                    base_unit_price: item.base_unit_price,
                 })
                 .collect(),
             taxes: dto
@@ -803,6 +811,9 @@ pub struct InvoiceItemInput<'a> {
     pub description: &'a str,
     pub quantity: f64,
     pub unit_price: f64,
+    /// Only sent in base mode, where the server derives `unit_price` from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_unit_price: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -849,6 +860,7 @@ pub struct InvoiceInput<'a> {
     /// Only sent for a rate applied from a suggestion.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exchange_rate_source: Option<&'a str>,
+    pub amounts_in: &'static str,
     pub items: Vec<InvoiceItemInput<'a>>,
     pub taxes: Vec<InvoiceTaxInput<'a>>,
     pub withholdings: Vec<InvoiceWithholdingInput<'a>>,
@@ -875,6 +887,7 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
                 .exchange_rate_source
                 .as_deref()
                 .filter(|_| invoice.needs_exchange_rate()),
+            amounts_in: invoice.amounts_in.as_str(),
             items: invoice
                 .items
                 .iter()
@@ -882,6 +895,9 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
                     description: &item.description,
                     quantity: item.quantity,
                     unit_price: item.unit_price,
+                    base_unit_price: item
+                        .base_unit_price
+                        .filter(|_| invoice.amounts_in.is_base()),
                 })
                 .collect(),
             taxes: invoice
@@ -1230,5 +1246,53 @@ mod tests {
         assert_eq!(body["direction"], "received");
         let issued = serde_json::to_value(InvoiceInput::from(&Invoice::new())).unwrap();
         assert!(issued.get("direction").is_none());
+    }
+
+    #[test]
+    fn invoice_amounts_in_and_base_prices_are_read_and_missing_means_invoice() {
+        let base: InvoiceDto = serde_json::from_str(
+            r#"{"id":1,"invoice_number":"A-1","date":"2026-11-20","client_id":4,"currency_code":"VES","exchange_rate":40,"rate_currency_code":"USD","amounts_in":"base","items":[{"description":"x","quantity":1,"unit_price":400,"base_unit_price":10}]}"#,
+        )
+        .unwrap();
+        let base = Invoice::from(base);
+        assert_eq!(base.amounts_in, AmountsIn::Base);
+        assert_eq!(base.items[0].base_unit_price, Some(10.0));
+        let old: InvoiceDto = serde_json::from_str(
+            r#"{"id":1,"invoice_number":"A-1","date":"2026-11-20","client_id":4,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD","items":[{"description":"x","quantity":1,"unit_price":5}]}"#,
+        )
+        .unwrap();
+        let old = Invoice::from(old);
+        assert_eq!(old.amounts_in, AmountsIn::Invoice);
+        assert_eq!(old.items[0].base_unit_price, None);
+    }
+
+    #[test]
+    fn invoice_input_sends_amounts_in_and_base_prices_only_in_base_mode() {
+        let item = |base| InvoiceItem {
+            description: "x".into(),
+            unit_price: 400.0,
+            base_unit_price: base,
+            ..InvoiceItem::new()
+        };
+        let base = Invoice {
+            amounts_in: AmountsIn::Base,
+            currency_code: "VES".into(),
+            exchange_rate: 40.0,
+            rate_currency_code: "USD".into(),
+            items: vec![item(Some(10.0))],
+            ..Invoice::new()
+        };
+        let body = serde_json::to_value(InvoiceInput::from(&base)).unwrap();
+        assert_eq!(body["amounts_in"], "base");
+        assert_eq!(body["items"][0]["base_unit_price"], 10.0);
+        assert_eq!(body["items"][0]["unit_price"], 400.0);
+        let plain = Invoice {
+            items: vec![item(Some(10.0))],
+            ..Invoice::new()
+        };
+        let body = serde_json::to_value(InvoiceInput::from(&plain)).unwrap();
+        assert_eq!(body["amounts_in"], "invoice");
+        assert!(body["items"][0].get("base_unit_price").is_none());
+        assert!(body.get("attach_pdf").is_none());
     }
 }

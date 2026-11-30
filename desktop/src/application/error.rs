@@ -20,6 +20,9 @@ pub enum AppError {
     /// A received invoice was saved without the supplier's number; nothing
     /// is sent.
     NumberRequired,
+    /// A note fixing its amounts in a base currency has the same currency
+    /// as the base; nothing is sent.
+    BaseCurrencySame,
     UnexpectedResponse {
         status: u16,
     },
@@ -58,6 +61,7 @@ impl AppError {
             AppError::NoSession => (keys::ERR_NO_SESSION, None),
             AppError::NothingSelected => (keys::INVOICES_EXPORT_NONE_SELECTED, None),
             AppError::NumberRequired => (keys::EDITOR_NUMBER_REQUIRED, None),
+            AppError::BaseCurrencySame => (keys::EDITOR_BASE_CURRENCY_SAME, None),
             AppError::UnexpectedResponse { status } => (
                 keys::ERR_UNEXPECTED_RESPONSE,
                 Some((keys::P_STATUS, status.to_string())),

@@ -737,5 +737,13 @@
   "totals.withholding_tax_rate": "{percent} of {tax}",
   "editor.withholding_tax_missing": "Apply the {tax} tax first to use this withholding.",
   "editor.withholding_tax_unresolved": "{name}: its tax is no longer in the document. Apply it again or remove the withholding.",
-  "editor.tax_removed_withholdings": "Also removed the withholding that depended on that tax: {name}."
+  "editor.tax_removed_withholdings": "Also removed the withholding that depended on that tax: {name}.",
+  "editor.amounts_in": "In which currency do you set the amounts?",
+  "editor.amounts_in_invoice": "In the note's currency",
+  "editor.amounts_in_base": "In a base currency, converted on generation",
+  "editor.note_currency": "Note currency (final)",
+  "editor.base_currency": "Base currency (the one you set amounts in)",
+  "editor.reference_currency": "Reference currency",
+  "editor.base_currency_same": "The base currency must differ from the note's currency.",
+  "editor.col_base_price": "Base price"
 }

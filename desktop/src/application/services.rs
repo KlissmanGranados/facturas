@@ -293,10 +293,16 @@ impl InvoiceService {
         {
             return Err(AppError::NumberRequired);
         }
+        if invoice.base_currency_conflict() {
+            return Err(AppError::BaseCurrencySame);
+        }
         let mut document = Invoice {
             items: billable_items(items),
             ..invoice.clone()
         };
+        let mut priced = std::mem::take(&mut document.items);
+        document.reprice_from_base(&mut priced);
+        document.items = priced;
         if !document.needs_exchange_rate() {
             document.exchange_rate = 1.0;
         }
@@ -872,6 +878,40 @@ mod tests {
             .unwrap();
         assert_eq!(outcome.invoice.direction, InvoiceDirection::Received);
         assert!(matches!(api.calls()[0], Call::CreateInvoice(1, _)));
+    }
+
+    #[test]
+    fn base_mode_needs_two_currencies_and_sends_converted_prices() {
+        let api = Rc::new(FakeApi::default());
+        let service = invoice_service(&api);
+        let same = Invoice {
+            amounts_in: crate::domain::AmountsIn::Base,
+            ..Invoice::new()
+        };
+        assert_eq!(
+            service.save(&owner(), &same, &[item("x")], &[], &[]),
+            Err(AppError::BaseCurrencySame)
+        );
+        assert!(api.calls().is_empty(), "{:?}", api.calls());
+        let base = Invoice {
+            amounts_in: crate::domain::AmountsIn::Base,
+            currency_code: "VES".into(),
+            rate_currency_code: "USD".into(),
+            exchange_rate: 40.0,
+            ..Invoice::new()
+        };
+        let items = [InvoiceItem {
+            base_unit_price: Some(10.0),
+            ..item("x")
+        }];
+        service.save(&owner(), &base, &items, &[], &[]).unwrap();
+        match &api.calls()[0] {
+            Call::CreateInvoice(1, sent) => {
+                assert_eq!(sent.items[0].unit_price, 400.0);
+                assert_eq!(sent.items[0].base_unit_price, Some(10.0));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

@@ -27,8 +27,8 @@ pub use exchange_rate::{
 pub use export::{Export, ExportStatus};
 pub use filter::InvoiceFilter;
 pub use invoice::{
-    DirectionSummary, DisplayTotals, Invoice, InvoiceDirection, InvoicePayment, InvoiceStatus,
-    monthly_totals, net_balance, recent,
+    AmountsIn, DirectionSummary, DisplayTotals, Invoice, InvoiceDirection, InvoicePayment,
+    InvoiceStatus, monthly_totals, net_balance, recent,
 };
 pub use invoice_item::InvoiceItem;
 pub use locale::Locale;
