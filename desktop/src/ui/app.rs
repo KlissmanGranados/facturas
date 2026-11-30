@@ -974,6 +974,16 @@ impl FacturadorApp {
     }
 
     pub(crate) fn blank_invoice(&self, direction: InvoiceDirection) -> Invoice {
+        let mut taxes = Vec::new();
+        for tax in self.taxes.iter().filter(|t| t.active && t.is_default) {
+            crate::domain::push_tax(&mut taxes, tax.to_invoice_tax());
+        }
+        let withholdings = self
+            .withholdings
+            .iter()
+            .filter(|w| w.active && w.is_default)
+            .filter_map(|w| w.to_invoice_withholding(&taxes).ok())
+            .collect();
         Invoice {
             direction,
             invoice_number: if direction.is_received() {
@@ -986,18 +996,8 @@ impl FacturadorApp {
             exchange_rate: 1.0,
             rate_currency_code: self.settings.currency_code.clone(),
             rate_currency_symbol: self.settings.currency_symbol.clone(),
-            taxes: self
-                .taxes
-                .iter()
-                .filter(|t| t.active && t.is_default)
-                .map(Tax::to_invoice_tax)
-                .collect(),
-            withholdings: self
-                .withholdings
-                .iter()
-                .filter(|w| w.active && w.is_default)
-                .map(Withholding::to_invoice_withholding)
-                .collect(),
+            taxes,
+            withholdings,
             ..Invoice::new()
         }
     }

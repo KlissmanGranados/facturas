@@ -72,7 +72,8 @@ impl FacturadorApp {
         });
         let two_panes = ui.available_width() >= TWO_PANE_MIN_WIDTH;
 
-        let blocked = !self.editor.invoice.unconvertible_withholdings().is_empty();
+        let blocked = !self.editor.invoice.unconvertible_withholdings().is_empty()
+            || !self.editor.invoice.withholdings_missing_tax().is_empty();
         let mut save = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
         save &= !blocked;
         let mut cancel = false;
@@ -87,9 +88,13 @@ impl FacturadorApp {
                 save |= ui
                     .add_enabled(!blocked, widgets::primary_button(&p, &t(keys::EDITOR_SAVE)))
                     .on_hover_text(
-                        match self.editor.invoice.unconvertible_withholdings().first() {
-                            Some(w) => labels::subtrahend_unavailable_message(w),
-                            None => t(keys::EDITOR_SAVE_SHORTCUT),
+                        match (
+                            self.editor.invoice.unconvertible_withholdings().first(),
+                            self.editor.invoice.withholdings_missing_tax().first(),
+                        ) {
+                            (Some(w), _) => labels::subtrahend_unavailable_message(w),
+                            (None, Some(w)) => labels::tax_unresolved_message(w),
+                            (None, None) => t(keys::EDITOR_SAVE_SHORTCUT),
                         },
                     )
                     .clicked();
@@ -481,6 +486,7 @@ impl FacturadorApp {
     fn editor_taxes_card(&mut self, ui: &mut Ui) {
         let p = self.palette;
         let mut manage = false;
+        let mut removed_tax: Option<usize> = None;
         let subtotal = self.editor_document().subtotal();
         let symbol = self.editor.invoice.currency_symbol.clone();
         widgets::card(&p).show(ui, |ui| {
@@ -535,10 +541,8 @@ impl FacturadorApp {
                         }
                         if response.changed() {
                             match position {
-                                Some(i) => {
-                                    applied.remove(i);
-                                }
-                                None => applied.push(tax.to_invoice_tax()),
+                                Some(i) => removed_tax = Some(i),
+                                None => crate::domain::push_tax(applied, tax.to_invoice_tax()),
                             }
                         }
                     }
@@ -564,12 +568,25 @@ impl FacturadorApp {
                             remove = Some(i);
                         }
                     }
-                    if let Some(i) = remove {
-                        applied.remove(i);
+                    if remove.is_some() {
+                        removed_tax = remove;
                     }
                 },
             );
         });
+        if let Some(i) = removed_tax {
+            let dropped = self.editor.invoice.remove_tax_line(i);
+            if !dropped.is_empty() {
+                let names: Vec<String> = dropped
+                    .iter()
+                    .map(|w| crate::domain::prefixed_name(&w.name))
+                    .collect();
+                self.toast_ok(t_with(
+                    keys::EDITOR_TAX_REMOVED_WITHHOLDINGS,
+                    &[(keys::P_NAME, &names.join(", "))],
+                ));
+            }
+        }
         if manage {
             self.navigate(View::Taxes);
         }
@@ -581,6 +598,7 @@ impl FacturadorApp {
         let document = self.editor_document();
         let subtotal = document.subtotal();
         let taxes_total = document.taxes_total();
+        let document_taxes = document.taxes.clone();
         let symbol = self.editor.invoice.currency_symbol.clone();
         let currency = self.editor.invoice.currency_code.clone();
         let rate_currency = self.editor.invoice.rate_currency_code.clone();
@@ -615,16 +633,36 @@ impl FacturadorApp {
                     for w in &active {
                         let position = applied.iter().position(|a| a.withholding_id == w.id);
                         let mut on = position.is_some();
-                        let current = position
-                            .map(|i| applied[i].clone())
-                            .unwrap_or_else(|| w.to_invoice_withholding());
+                        let current = match (position, w.to_invoice_withholding(&document_taxes)) {
+                            (Some(i), _) => applied[i].clone(),
+                            (None, Ok(fresh)) => fresh,
+                            (None, Err(_)) => {
+                                let message = t_with(
+                                    keys::EDITOR_WITHHOLDING_TAX_MISSING,
+                                    &[(
+                                        keys::P_TAX,
+                                        &labels::catalog_tax_name(w, &self.taxes),
+                                    )],
+                                );
+                                let label = format!(
+                                    "{} ({})  ·  {}",
+                                    crate::domain::prefixed_name(&w.name),
+                                    crate::domain::format::percent(w.rate),
+                                    labels::catalog_base_label(w, &self.taxes)
+                                );
+                                ui.add_enabled(false, egui::Checkbox::new(&mut false, label))
+                                    .on_disabled_hover_text(&message);
+                                ui.label(RichText::new(message).size(12.5).color(p.warning));
+                                continue;
+                            }
+                        };
                         let amount = crate::domain::format::money(
-                            current.amount(subtotal, taxes_total, &ctx),
+                            current.amount(subtotal, taxes_total, &document_taxes, &ctx),
                             &symbol,
                         );
                         let label = format!(
                             "{}  ·  {amount}",
-                            labels::withholding_label(&current, &ctx, &symbol)
+                            labels::withholding_label(&current, &document_taxes, &ctx, &symbol)
                         );
                         let response = ui.checkbox(&mut on, label);
                         let changed_in_catalog = position.is_some()
@@ -646,7 +684,11 @@ impl FacturadorApp {
                                 Some(i) => {
                                     applied.remove(i);
                                 }
-                                None => applied.push(w.to_invoice_withholding()),
+                                None => {
+                                    if let Ok(fresh) = w.to_invoice_withholding(&document_taxes) {
+                                        applied.push(fresh);
+                                    }
+                                }
                             }
                         }
                     }
@@ -661,9 +703,9 @@ impl FacturadorApp {
                         let mut on = true;
                         let label = format!(
                             "{}  ·  {}",
-                            labels::withholding_label(w, &ctx, &symbol),
+                            labels::withholding_label(w, &document_taxes, &ctx, &symbol),
                             crate::domain::format::money(
-                                w.amount(subtotal, taxes_total, &ctx),
+                                w.amount(subtotal, taxes_total, &document_taxes, &ctx),
                                 &symbol
                             )
                         );
@@ -680,6 +722,14 @@ impl FacturadorApp {
                     }
                 },
             );
+            for w in applied.iter().filter(|w| w.base_tax_missing(&document_taxes)) {
+                ui.add_space(SPACE_SM);
+                ui.label(
+                    RichText::new(labels::tax_unresolved_message(w))
+                        .size(12.5)
+                        .color(p.danger),
+                );
+            }
             for w in applied.iter().filter(|w| w.subtrahend_unavailable(&ctx)) {
                 ui.add_space(SPACE_SM);
                 ui.label(
@@ -1184,9 +1234,9 @@ pub(crate) fn totals_panel(ui: &mut Ui, p: &Palette, invoice: &Invoice) {
                 for w in &invoice.withholdings {
                     row(
                         ui,
-                        RichText::new(labels::withholding_label(w, &ctx, &invoice.currency_symbol))
+                        RichText::new(labels::withholding_label(w, &invoice.taxes, &ctx, &invoice.currency_symbol))
                             .color(p.text_muted),
-                        RichText::new(money(-w.amount(subtotal, taxes_total, &ctx))),
+                        RichText::new(money(-w.amount(subtotal, taxes_total, &invoice.taxes, &ctx))),
                         20.0,
                     );
                 }

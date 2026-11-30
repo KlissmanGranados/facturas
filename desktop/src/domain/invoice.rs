@@ -183,7 +183,9 @@ impl Invoice {
         super::round_money(
             self.withholdings
                 .iter()
-                .fold(0.0, |acc, w| acc + w.amount(subtotal, taxes, &ctx)),
+                .fold(0.0, |acc, w| {
+                    acc + w.amount(subtotal, taxes, &self.taxes, &ctx)
+                }),
         )
     }
 
@@ -194,6 +196,29 @@ impl Invoice {
         self.withholdings
             .iter()
             .filter(|w| w.subtrahend_unavailable(&ctx))
+            .collect()
+    }
+
+    /// Removes the tax line at `index` and every withholding pointing to its
+    /// key (its key may later go to a different tax). Returns the dropped
+    /// withholdings; an out-of-range index changes nothing.
+    pub fn remove_tax_line(&mut self, index: usize) -> Vec<InvoiceWithholding> {
+        if index >= self.taxes.len() {
+            return Vec::new();
+        }
+        let line = self.taxes.remove(index);
+        let (dropped, kept) = std::mem::take(&mut self.withholdings)
+            .into_iter()
+            .partition(|w| w.base_tax_key.as_deref() == Some(line.key.as_str()));
+        self.withholdings = kept;
+        dropped
+    }
+
+    /// Withholdings on one tax whose tax line is not in this invoice.
+    pub fn withholdings_missing_tax(&self) -> Vec<&InvoiceWithholding> {
+        self.withholdings
+            .iter()
+            .filter(|w| w.base_tax_missing(&self.taxes))
             .collect()
     }
 
@@ -557,12 +582,14 @@ mod tests {
             taxes: vec![
                 InvoiceTax {
                     id: None,
+                    key: "t1".into(),
                     tax_id: Some(1),
                     name: "IVA".into(),
                     rate: 16.0,
                 },
                 InvoiceTax {
                     id: None,
+                    key: "t2".into(),
                     tax_id: None,
                     name: "Otro".into(),
                     rate: 1.5,
@@ -595,6 +622,7 @@ mod tests {
             name: "Ret".into(),
             rate,
             base,
+            base_tax_key: None,
             subtrahend: None,
             subtrahend_currency_code: String::new(),
             subtrahend_currency_symbol: String::new(),
@@ -607,6 +635,7 @@ mod tests {
         let invoice = Invoice {
             taxes: vec![InvoiceTax {
                 id: None,
+                key: "t1".into(),
                 tax_id: None,
                 name: "IVA".into(),
                 rate: 16.0,
@@ -786,12 +815,14 @@ mod tests {
             taxes: vec![
                 InvoiceTax {
                     id: None,
+                    key: "t2".into(),
                     tax_id: None,
                     name: "IVA".into(),
                     rate: 16.0,
                 },
                 InvoiceTax {
                     id: None,
+                    key: "t2".into(),
                     tax_id: None,
                     name: "IGTF".into(),
                     rate: 3.0,
@@ -854,5 +885,37 @@ mod tests {
         assert_eq!(format!("{:.2}", invoice.subtotal()), "0.00");
         assert_eq!(format!("{:.2}", invoice.taxes_total()), "0.00");
         assert_eq!(format!("{:.2}", invoice.total_in_rate_currency()), "0.00");
+    }
+
+    #[test]
+    fn removing_a_tax_line_drops_only_the_withholdings_that_point_to_it() {
+        use super::super::WithholdingBase::{Subtotal, Tax};
+        let line = |key: &str| InvoiceTax {
+            id: None,
+            key: key.into(),
+            tax_id: None,
+            name: key.into(),
+            rate: 16.0,
+        };
+        let on = |key: &str| InvoiceWithholding {
+            base_tax_key: Some(key.into()),
+            name: format!("on {key}"),
+            ..withholding(100.0, Tax)
+        };
+        let mut invoice = Invoice {
+            taxes: vec![line("t1"), line("t2")],
+            withholdings: vec![on("t1"), withholding(2.0, Subtotal), on("t2")],
+            ..Invoice::new()
+        };
+        let dropped = invoice.remove_tax_line(0);
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].name, "on t1");
+        assert_eq!(invoice.taxes.len(), 1);
+        assert_eq!(invoice.taxes[0].key, "t2");
+        assert_eq!(invoice.withholdings.len(), 2);
+        assert_eq!(invoice.withholdings[0].base, Subtotal);
+        assert_eq!(invoice.withholdings[1].base_tax_key.as_deref(), Some("t2"));
+        assert!(invoice.remove_tax_line(9).is_empty());
+        assert_eq!(invoice.taxes.len(), 1);
     }
 }

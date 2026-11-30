@@ -3,8 +3,8 @@ use crate::domain::client::{
     DOCUMENT_TYPE_ID_CARD, DOCUMENT_TYPE_NIT, DOCUMENT_TYPE_PASSPORT, DOCUMENT_TYPE_RIF,
 };
 use crate::domain::{
-    ExportStatus, Invoice, InvoiceDirection, InvoiceStatus, InvoiceWithholding, Locale, RateAge,
-    RateContext, Role, WithholdingBase, format, prefixed_name,
+    ExportStatus, Invoice, InvoiceDirection, InvoiceStatus, InvoiceTax, InvoiceWithholding, Locale,
+    RateAge, RateContext, Role, Tax, Withholding, WithholdingBase, format, prefixed_name,
 };
 use crate::i18n::{keys, t, t_with};
 
@@ -28,14 +28,55 @@ pub fn withholding_base_name(base: WithholdingBase) -> String {
     t(match base {
         WithholdingBase::Subtotal => keys::WITHHOLDINGS_BASE_SUBTOTAL,
         WithholdingBase::Taxes => keys::WITHHOLDINGS_BASE_TAXES,
+        WithholdingBase::Tax => keys::WITHHOLDINGS_BASE_TAX,
     })
+}
+
+/// Catalog base column: `On IVA` for a tax base, the plain base name
+/// otherwise. A deleted catalog tax reads as `Tax deleted`.
+pub fn catalog_base_label(w: &Withholding, taxes: &[Tax]) -> String {
+    if w.base != WithholdingBase::Tax {
+        return withholding_base_name(w.base);
+    }
+    match catalog_tax_name(w, taxes) {
+        tax if tax.is_empty() => t(keys::WITHHOLDINGS_BASE_TAX_REMOVED),
+        tax => t_with(keys::WITHHOLDINGS_BASE_TAX_OF, &[(keys::P_TAX, &tax)]),
+    }
+}
+
+/// Name of the catalog tax a `Tax` base points to.
+pub fn catalog_tax_name(w: &Withholding, taxes: &[Tax]) -> String {
+    w.base_tax_id
+        .and_then(|id| taxes.iter().find(|t| t.id == Some(id)))
+        .map(|t| t.name.clone())
+        .unwrap_or_default()
+}
+
+/// Blocking message for a withholding whose tax line left the document.
+pub fn tax_unresolved_message(w: &InvoiceWithholding) -> String {
+    t_with(
+        keys::EDITOR_WITHHOLDING_TAX_UNRESOLVED,
+        &[(keys::P_NAME, &prefixed_name(&w.name))],
+    )
+}
+
+fn base_tax_name(w: &InvoiceWithholding, taxes: &[InvoiceTax]) -> String {
+    w.base_tax(taxes)
+        .map(|tax| tax.name.clone())
+        .or_else(|| w.base_tax_key.clone())
+        .unwrap_or_default()
 }
 
 /// `{name} ({percent})`, or `{name} ({percent} of taxes)` for a taxes base.
 /// With a subtrahend: `{name} ({percent} - subtrahend Bs 400,00)`, plus
 /// ` ≈ {converted}` (in `symbol`) when the subtrahend is not in the invoice
 /// currency. The name always carries the `Ret.` prefix, once.
-pub fn withholding_label(w: &InvoiceWithholding, ctx: &RateContext, symbol: &str) -> String {
+pub fn withholding_label(
+    w: &InvoiceWithholding,
+    taxes: &[InvoiceTax],
+    ctx: &RateContext,
+    symbol: &str,
+) -> String {
     let name = prefixed_name(&w.name);
     let percent = format::percent(w.rate);
     let Some(subtrahend) = w.effective_subtrahend() else {
@@ -45,6 +86,14 @@ pub fn withholding_label(w: &InvoiceWithholding, ctx: &RateContext, symbol: &str
                 keys::TOTALS_WITHHOLDING_TAXES,
                 &[(keys::P_NAME, &name), (keys::P_PERCENT, &percent)],
             ),
+            WithholdingBase::Tax => t_with(
+                keys::TOTALS_WITHHOLDING_TAX,
+                &[
+                    (keys::P_NAME, &name),
+                    (keys::P_PERCENT, &percent),
+                    (keys::P_TAX, &base_tax_name(w, taxes)),
+                ],
+            ),
         };
     };
     let rate = match w.base {
@@ -52,6 +101,13 @@ pub fn withholding_label(w: &InvoiceWithholding, ctx: &RateContext, symbol: &str
         WithholdingBase::Taxes => t_with(
             keys::TOTALS_WITHHOLDING_TAXES_RATE,
             &[(keys::P_PERCENT, &percent)],
+        ),
+        WithholdingBase::Tax => t_with(
+            keys::TOTALS_WITHHOLDING_TAX_RATE,
+            &[
+                (keys::P_PERCENT, &percent),
+                (keys::P_TAX, &base_tax_name(w, taxes)),
+            ],
         ),
     };
     let converted = match w.converted_subtrahend(ctx) {
@@ -325,6 +381,7 @@ mod tests {
             name: "Ret. ISLR".into(),
             rate: 3.0,
             base,
+            base_tax_key: None,
             subtrahend,
             subtrahend_currency_code: "VES".into(),
             subtrahend_currency_symbol: "Bs".into(),
@@ -346,23 +403,23 @@ mod tests {
         let plain = islr(None, WithholdingBase::Subtotal);
         let with = islr(Some(400.0), WithholdingBase::Subtotal);
         crate::i18n::set_locale(Locale::Es);
-        assert_eq!(withholding_label(&plain, &usd, "$"), "Ret. ISLR (3 %)");
+        assert_eq!(withholding_label(&plain, &[], &usd, "$"), "Ret. ISLR (3 %)");
         assert_eq!(
-            withholding_label(&with, &ves, "Bs"),
+            withholding_label(&with, &[], &ves, "Bs"),
             "Ret. ISLR (3 % \u{2212} sustraendo Bs 400,00)"
         );
         assert_eq!(
-            withholding_label(&with, &usd, "$"),
+            withholding_label(&with, &[], &usd, "$"),
             "Ret. ISLR (3 % \u{2212} sustraendo Bs 400,00 \u{2248} $10,00)"
         );
         let taxes = islr(Some(400.0), WithholdingBase::Taxes);
         assert_eq!(
-            withholding_label(&taxes, &ves, "Bs"),
+            withholding_label(&taxes, &[], &ves, "Bs"),
             "Ret. ISLR (3 % de impuestos \u{2212} sustraendo Bs 400,00)"
         );
         crate::i18n::set_locale(Locale::En);
         assert_eq!(
-            withholding_label(&with, &usd, "$"),
+            withholding_label(&with, &[], &usd, "$"),
             "Ret. ISLR (3 % \u{2212} subtrahend Bs 400,00 \u{2248} $10,00)"
         );
         crate::i18n::set_locale(Locale::Es);
@@ -380,7 +437,7 @@ mod tests {
             exchange_rate: 0.025,
         };
         assert_eq!(
-            withholding_label(&usd_sub, &usd_invoice, "$"),
+            withholding_label(&usd_sub, &[], &usd_invoice, "$"),
             "Ret. ISLR (3 % \u{2212} sustraendo $10,00)"
         );
         let ves_invoice = RateContext {
@@ -389,7 +446,7 @@ mod tests {
             exchange_rate: 40.0,
         };
         assert_eq!(
-            withholding_label(&usd_sub, &ves_invoice, "Bs"),
+            withholding_label(&usd_sub, &[], &ves_invoice, "Bs"),
             "Ret. ISLR (3 % \u{2212} sustraendo $10,00 \u{2248} Bs 400,00)"
         );
     }
@@ -421,19 +478,19 @@ mod tests {
         };
         let mut w = islr(None, WithholdingBase::Subtotal);
         w.name = "ISLR".into();
-        assert_eq!(withholding_label(&w, &c, "$"), "Ret. ISLR (3 %)");
+        assert_eq!(withholding_label(&w, &[], &c, "$"), "Ret. ISLR (3 %)");
         w.name = " ret. iva ".into();
-        assert_eq!(withholding_label(&w, &c, "$"), "ret. iva (3 %)");
+        assert_eq!(withholding_label(&w, &[], &c, "$"), "ret. iva (3 %)");
         w.name = "IVA".into();
         w.base = WithholdingBase::Taxes;
         assert_eq!(
-            withholding_label(&w, &c, "$"),
+            withholding_label(&w, &[], &c, "$"),
             "Ret. IVA (3 % de impuestos)"
         );
         crate::i18n::set_locale(Locale::En);
         w.subtrahend = Some(400.0);
         assert_eq!(
-            withholding_label(&w, &c, "$"),
+            withholding_label(&w, &[], &c, "$"),
             "Ret. IVA (3 % of taxes \u{2212} subtrahend Bs 400,00 \u{2248} $10,00)"
         );
         crate::i18n::set_locale(Locale::Es);
@@ -549,5 +606,48 @@ mod tests {
             "There are no exports yet."
         );
         crate::i18n::set_locale(Locale::Es);
+    }
+
+    #[test]
+    fn tax_base_label_names_the_tax_in_both_languages() {
+        let ctx = RateContext {
+            currency: "VES",
+            rate_currency: "USD",
+            exchange_rate: 40.0,
+        };
+        let taxes = [InvoiceTax {
+            id: None,
+            tax_id: Some(7),
+            key: "t1".into(),
+            name: "IVA".into(),
+            rate: 16.0,
+        }];
+        let mut w = islr(None, WithholdingBase::Tax);
+        w.name = "IVA".into();
+        w.rate = 75.0;
+        w.base_tax_key = Some("t1".into());
+        crate::i18n::set_locale(Locale::Es);
+        assert_eq!(
+            withholding_label(&w, &taxes, &ctx, "Bs"),
+            "Ret. IVA (75 % de IVA)"
+        );
+        crate::i18n::set_locale(Locale::En);
+        assert_eq!(
+            withholding_label(&w, &taxes, &ctx, "Bs"),
+            "Ret. IVA (75 % of IVA)"
+        );
+        crate::i18n::set_locale(Locale::Es);
+        let catalog = Withholding {
+            base: WithholdingBase::Tax,
+            base_tax_id: Some(7),
+            ..Withholding::new()
+        };
+        let tax = Tax {
+            id: Some(7),
+            name: "IVA".into(),
+            ..Tax::new()
+        };
+        assert_eq!(catalog_base_label(&catalog, &[tax]), "Sobre IVA");
+        assert_eq!(catalog_base_label(&catalog, &[]), "Impuesto eliminado");
     }
 }

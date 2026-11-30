@@ -712,5 +712,15 @@
   "recon.mismatch_unknown": "The movement amount cannot be compared with the invoice.",
   "recon.mismatch_confirm": "Link anyway",
   "recon.toast_linked": "Movement {reference} linked.",
-  "recon.toast_unlinked": "Movement unlinked."
+  "recon.toast_unlinked": "Movement unlinked.",
+  "withholdings.base_tax": "On a specific tax",
+  "withholdings.base_tax_of": "On {tax}",
+  "withholdings.field_base_tax": "Tax",
+  "withholdings.base_tax_removed": "Tax deleted",
+  "withholdings.base_tax_required": "Pick the tax to withhold on.",
+  "totals.withholding_tax": "{name} ({percent} of {tax})",
+  "totals.withholding_tax_rate": "{percent} of {tax}",
+  "editor.withholding_tax_missing": "Apply the {tax} tax first to use this withholding.",
+  "editor.withholding_tax_unresolved": "{name}: its tax is no longer in the document. Apply it again or remove the withholding.",
+  "editor.tax_removed_withholdings": "Also removed the withholding that depended on that tax: {name}."
 }

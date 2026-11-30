@@ -98,7 +98,7 @@ impl FacturadorApp {
                         let usage = self.withholding_usage.get(&id).copied().unwrap_or(0);
                         ui.label(RichText::new(&withholding.name).strong());
                         ui.label(format::percent(withholding.rate));
-                        ui.label(labels::withholding_base_name(withholding.base));
+                        ui.label(labels::catalog_base_label(withholding, &self.taxes));
                         match withholding.effective_subtrahend() {
                             Some(value) => {
                                 ui.label(format::money(
@@ -238,6 +238,7 @@ impl FacturadorApp {
             return;
         };
         let p = self.palette;
+        let taxes = self.taxes.clone();
         let editing = form.withholding.id.is_some();
         let mut save = false;
         let mut cancel = false;
@@ -294,7 +295,11 @@ impl FacturadorApp {
                     .selected_text(labels::withholding_base_name(withholding.base))
                     .width(260.0)
                     .show_ui(ui, |ui| {
-                        for base in [WithholdingBase::Subtotal, WithholdingBase::Taxes] {
+                        for base in [
+                            WithholdingBase::Subtotal,
+                            WithholdingBase::Taxes,
+                            WithholdingBase::Tax,
+                        ] {
                             ui.selectable_value(
                                 &mut withholding.base,
                                 base,
@@ -302,6 +307,26 @@ impl FacturadorApp {
                             );
                         }
                     });
+                if withholding.base == WithholdingBase::Tax {
+                    ui.add_space(SPACE_SM);
+                    widgets::field_label(ui, &p, &t(keys::WITHHOLDINGS_FIELD_BASE_TAX), true);
+                    let selected = match withholding.base_tax_id {
+                        Some(_) => labels::catalog_base_label(withholding, &taxes),
+                        None => t(keys::WITHHOLDINGS_BASE_TAX_REQUIRED),
+                    };
+                    egui::ComboBox::from_id_salt(ids::WITHHOLDING_BASE_TAX)
+                        .selected_text(selected)
+                        .width(260.0)
+                        .show_ui(ui, |ui| {
+                            for tax in taxes.iter().filter(|tax| tax.id.is_some()) {
+                                ui.selectable_value(
+                                    &mut withholding.base_tax_id,
+                                    tax.id,
+                                    format!("{} ({})", tax.name, format::percent(tax.rate)),
+                                );
+                            }
+                        });
+                }
                 ui.add_space(SPACE_SM);
                 widgets::field_label(ui, &p, &t(keys::WITHHOLDINGS_FIELD_SUBTRAHEND), false);
                 let mut subtrahend = withholding.subtrahend.unwrap_or(0.0);
@@ -405,6 +430,10 @@ impl FacturadorApp {
         let Some(form) = self.withholding_form.as_mut() else {
             return;
         };
+        if form.withholding.base == WithholdingBase::Tax && form.withholding.base_tax_id.is_none() {
+            form.error = Some(t(keys::WITHHOLDINGS_BASE_TAX_REQUIRED));
+            return;
+        }
         let result = if editing {
             self.withholding_service
                 .update(&account, &mut form.withholding)

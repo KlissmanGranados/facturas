@@ -606,8 +606,8 @@ fn totals(ui: &mut Ui, p: &Palette, invoice: &Invoice, width: f32) {
                     total_row(
                         ui,
                         p,
-                        &labels::withholding_label(w, &ctx, &invoice.currency_symbol),
-                        RichText::new(money(-w.amount(subtotal, taxes_total, &ctx))),
+                        &labels::withholding_label(w, &invoice.taxes, &ctx, &invoice.currency_symbol),
+                        RichText::new(money(-w.amount(subtotal, taxes_total, &invoice.taxes, &ctx))),
                         block,
                     );
                 }

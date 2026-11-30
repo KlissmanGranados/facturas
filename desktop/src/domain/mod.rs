@@ -30,7 +30,7 @@ pub use invoice::{
 pub use invoice_item::InvoiceItem;
 pub use locale::Locale;
 pub use settings::{AppSettings, ThemeMode};
-pub use tax::{InvoiceTax, Tax};
+pub use tax::{InvoiceTax, Tax, push_tax};
 pub use withholding::{
     InvoiceWithholding, RateContext, Withholding, WithholdingBase, prefixed_name,
 };

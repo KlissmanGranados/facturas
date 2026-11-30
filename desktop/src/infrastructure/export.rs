@@ -204,6 +204,7 @@ mod tests {
         invoice.rate_currency_symbol = "Bs".into();
         invoice.taxes = vec![crate::domain::InvoiceTax {
             id: None,
+            key: "t1".into(),
             tax_id: Some(1),
             name: "IVA".into(),
             rate: 16.0,
@@ -250,6 +251,7 @@ mod tests {
             name: "Ret".into(),
             rate: 2.0,
             base: crate::domain::WithholdingBase::Subtotal,
+            base_tax_key: None,
             subtrahend: None,
             subtrahend_currency_code: String::new(),
             subtrahend_currency_symbol: String::new(),

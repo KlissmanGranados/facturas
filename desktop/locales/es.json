@@ -712,5 +712,15 @@
   "recon.mismatch_unknown": "El monto del movimiento no puede compararse con la factura.",
   "recon.mismatch_confirm": "Vincular de todos modos",
   "recon.toast_linked": "Movimiento {reference} vinculado.",
-  "recon.toast_unlinked": "Movimiento desvinculado."
+  "recon.toast_unlinked": "Movimiento desvinculado.",
+  "withholdings.base_tax": "Sobre un impuesto específico",
+  "withholdings.base_tax_of": "Sobre {tax}",
+  "withholdings.field_base_tax": "Impuesto",
+  "withholdings.base_tax_removed": "Impuesto eliminado",
+  "withholdings.base_tax_required": "Elige el impuesto sobre el que se retiene.",
+  "totals.withholding_tax": "{name} ({percent} de {tax})",
+  "totals.withholding_tax_rate": "{percent} de {tax}",
+  "editor.withholding_tax_missing": "Aplica primero el impuesto {tax} para usar esta retención.",
+  "editor.withholding_tax_unresolved": "{name}: su impuesto ya no está en el documento. Vuelve a aplicarlo o quita la retención.",
+  "editor.tax_removed_withholdings": "Se quitó también la retención que dependía de ese impuesto: {name}."
 }

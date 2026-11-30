@@ -204,6 +204,7 @@ fn create_invoice_sends_the_contract_body() {
         }],
         taxes: vec![crate::domain::InvoiceTax {
             id: None,
+            key: String::new(),
             tax_id: None,
             name: "IVA".into(),
             rate: 16.0,
@@ -300,6 +301,7 @@ fn create_invoice_sends_withholdings_in_the_body() {
             name: "Ret IVA".into(),
             rate: 75.0,
             base: crate::domain::WithholdingBase::Taxes,
+            base_tax_key: None,
             subtrahend: None,
             subtrahend_currency_code: String::new(),
             subtrahend_currency_symbol: String::new(),
@@ -1584,4 +1586,112 @@ fn bank_links_parse_the_summary_and_send_the_confirm_flag() {
         (request.method.as_str(), request.target.as_str()),
         ("DELETE", "/api/v1/accounts/2/invoices/5/bank-links/9")
     );
+}
+
+#[test]
+fn tax_keys_and_tax_base_withholdings_round_trip_through_the_dtos() {
+    use crate::domain::{InvoiceTax, InvoiceWithholding, WithholdingBase};
+    let (address, requests) = serve(vec![
+        json(
+            200,
+            r#"[{"id":1,"invoice_number":"1","date":"2026-11-20","client_id":4,"currency_code":"VES","exchange_rate":1.0,"rate_currency_code":"VES","items":[{"description":"x","quantity":1,"unit_price":1000}],"taxes":[{"id":1,"tax_id":1,"key":"t1","name":"IVA","rate":16,"amount":160}],"withholdings":[{"id":1,"withholding_id":2,"name":"Ret. IVA","rate":75,"base":"tax","base_tax_key":"t1","amount":120}]}]"#,
+        ),
+        json(
+            201,
+            r#"{"id":5,"invoice_number":"F1","date":"2026-11-20","client_id":2,"currency_code":"VES","exchange_rate":1.0,"rate_currency_code":"VES"}"#,
+        ),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    let loaded = client
+        .search_invoices(9, &InvoiceFilter::default())
+        .unwrap()
+        .remove(0);
+    assert_eq!(loaded.taxes[0].key, "t1");
+    assert_eq!(loaded.withholdings[0].base, WithholdingBase::Tax);
+    assert_eq!(loaded.withholdings[0].base_tax_key.as_deref(), Some("t1"));
+    assert_eq!(loaded.withholdings_total(), 120.0);
+    let _ = requests.recv().unwrap();
+
+    let invoice = Invoice {
+        invoice_number: "F1".into(),
+        client_id: 2,
+        taxes: vec![
+            InvoiceTax {
+                id: None,
+                tax_id: Some(1),
+                key: "t1".into(),
+                name: "IVA".into(),
+                rate: 16.0,
+            },
+            InvoiceTax {
+                id: None,
+                tax_id: None,
+                key: String::new(),
+                name: "Otro".into(),
+                rate: 1.0,
+            },
+        ],
+        withholdings: vec![InvoiceWithholding {
+            base: WithholdingBase::Tax,
+            base_tax_key: Some("t1".into()),
+            ..loaded.withholdings[0].clone()
+        }],
+        ..Invoice::new()
+    };
+    client.create_invoice(9, &invoice).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert_eq!(body["taxes"][0]["key"], "t1");
+    assert!(body["taxes"][1].get("key").is_none());
+    assert_eq!(body["withholdings"][0]["base"], "tax");
+    assert_eq!(body["withholdings"][0]["base_tax_key"], "t1");
+}
+
+#[test]
+fn older_responses_without_keys_still_parse() {
+    use crate::domain::WithholdingBase;
+    let (address, _requests) = serve(vec![json(
+        200,
+        r#"[{"id":1,"invoice_number":"1","date":"2026-11-20","client_id":4,"currency_code":"USD","exchange_rate":1.0,"rate_currency_code":"USD","taxes":[{"tax_id":1,"name":"IVA","rate":16}],"withholdings":[{"name":"ISLR","rate":2,"base":"subtotal"}]}]"#,
+    )]);
+    let invoice = api(&address, Some("t"), Locale::Es)
+        .search_invoices(9, &InvoiceFilter::default())
+        .unwrap()
+        .remove(0);
+    assert_eq!(invoice.taxes[0].key, "");
+    assert_eq!(invoice.withholdings[0].base, WithholdingBase::Subtotal);
+    assert_eq!(invoice.withholdings[0].base_tax_key, None);
+}
+
+#[test]
+fn withholding_catalog_round_trips_the_tax_base() {
+    use crate::domain::{Withholding, WithholdingBase};
+    let (address, requests) = serve(vec![
+        json(
+            200,
+            r#"[{"id":3,"name":"Ret IVA","rate":100,"base":"tax","base_tax_id":1,"is_default":false,"active":true},{"id":4,"name":"Old","rate":2,"base":"subtotal","is_default":false,"active":true}]"#,
+        ),
+        json(
+            201,
+            r#"{"id":5,"name":"Ret IVA","rate":100,"base":"tax","base_tax_id":1,"is_default":false,"active":true}"#,
+        ),
+    ]);
+    let client = api(&address, Some("t"), Locale::Es);
+    let all = client.list_withholdings(9).unwrap();
+    assert_eq!(all[0].base, WithholdingBase::Tax);
+    assert_eq!(all[0].base_tax_id, Some(1));
+    assert_eq!(all[1].base_tax_id, None);
+    let _ = requests.recv().unwrap();
+    let mut w = Withholding {
+        name: "Ret IVA".into(),
+        rate: 100.0,
+        base: WithholdingBase::Tax,
+        base_tax_id: Some(1),
+        ..Withholding::new()
+    };
+    client.create_withholding(9, &w).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&requests.recv().unwrap().body).unwrap();
+    assert_eq!(body["base"], "tax");
+    assert_eq!(body["base_tax_id"], 1);
+    w.base = WithholdingBase::Taxes;
+    assert_eq!(super::dto::WithholdingInput::from(&w).base_tax_id, None);
 }

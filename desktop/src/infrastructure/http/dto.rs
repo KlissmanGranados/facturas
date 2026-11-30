@@ -390,6 +390,8 @@ pub struct WithholdingDto {
     #[serde(default)]
     pub base: String,
     #[serde(default)]
+    pub base_tax_id: Option<i64>,
+    #[serde(default)]
     pub subtrahend: Option<f64>,
     #[serde(default)]
     pub subtrahend_currency_code: Option<String>,
@@ -408,6 +410,7 @@ impl From<WithholdingDto> for Withholding {
             name: dto.name,
             rate: dto.rate,
             base: WithholdingBase::parse(&dto.base),
+            base_tax_id: dto.base_tax_id,
             subtrahend: dto.subtrahend,
             subtrahend_currency_code: dto.subtrahend_currency_code.unwrap_or_default(),
             subtrahend_currency_symbol: dto.subtrahend_currency_symbol.unwrap_or_default(),
@@ -422,6 +425,7 @@ pub struct WithholdingInput<'a> {
     pub name: &'a str,
     pub rate: f64,
     pub base: &'static str,
+    pub base_tax_id: Option<i64>,
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<&'a str>,
     pub subtrahend_currency_symbol: Option<&'a str>,
@@ -435,6 +439,9 @@ impl<'a> From<&'a Withholding> for WithholdingInput<'a> {
             name: &w.name,
             rate: w.rate,
             base: w.base.as_str(),
+            base_tax_id: (w.base == WithholdingBase::Tax)
+                .then_some(w.base_tax_id)
+                .flatten(),
             subtrahend: w.effective_subtrahend(),
             subtrahend_currency_code: w
                 .effective_subtrahend()
@@ -468,6 +475,8 @@ pub struct InvoiceWithholdingDto {
     #[serde(default)]
     pub base: String,
     #[serde(default)]
+    pub base_tax_key: Option<String>,
+    #[serde(default)]
     pub subtrahend: Option<f64>,
     #[serde(default)]
     pub subtrahend_currency_code: Option<String>,
@@ -481,6 +490,8 @@ pub struct InvoiceTaxDto {
     pub id: Option<i64>,
     #[serde(default)]
     pub tax_id: Option<i64>,
+    #[serde(default)]
+    pub key: String,
     pub name: String,
     pub rate: f64,
 }
@@ -569,6 +580,7 @@ impl From<InvoiceDto> for Invoice {
                 .map(|tax| InvoiceTax {
                     id: tax.id,
                     tax_id: tax.tax_id,
+                    key: tax.key,
                     name: tax.name,
                     rate: tax.rate,
                 })
@@ -582,6 +594,7 @@ impl From<InvoiceDto> for Invoice {
                     name: w.name,
                     rate: w.rate,
                     base: WithholdingBase::parse(&w.base),
+                    base_tax_key: w.base_tax_key.filter(|key| !key.is_empty()),
                     subtrahend: w.subtrahend,
                     subtrahend_currency_code: w.subtrahend_currency_code.unwrap_or_default(),
                     subtrahend_currency_symbol: w.subtrahend_currency_symbol.unwrap_or_default(),
@@ -754,6 +767,8 @@ pub struct InvoiceItemInput<'a> {
 #[derive(Debug, Serialize)]
 pub struct InvoiceTaxInput<'a> {
     pub tax_id: Option<i64>,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub key: &'a str,
     pub name: &'a str,
     pub rate: f64,
 }
@@ -764,6 +779,7 @@ pub struct InvoiceWithholdingInput<'a> {
     pub name: &'a str,
     pub rate: f64,
     pub base: &'static str,
+    pub base_tax_key: Option<&'a str>,
     pub subtrahend: Option<f64>,
     pub subtrahend_currency_code: Option<&'a str>,
     pub subtrahend_currency_symbol: Option<&'a str>,
@@ -823,6 +839,7 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
                 .iter()
                 .map(|tax| InvoiceTaxInput {
                     tax_id: tax.tax_id,
+                    key: tax.key.trim(),
                     name: &tax.name,
                     rate: tax.rate,
                 })
@@ -835,6 +852,9 @@ impl<'a> From<&'a Invoice> for InvoiceInput<'a> {
                     name: &w.name,
                     rate: w.rate,
                     base: w.base.as_str(),
+                    base_tax_key: (w.base == WithholdingBase::Tax)
+                        .then_some(w.base_tax_key.as_deref())
+                        .flatten(),
                     subtrahend: w.effective_subtrahend(),
                     subtrahend_currency_code: w
                         .effective_subtrahend()
