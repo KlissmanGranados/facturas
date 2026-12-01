@@ -7,7 +7,7 @@
 	import { currencyName } from '#lib/ui/labels';
 	import AmountInput from './AmountInput.svelte';
 	import CurrencyAmountsFields from '../parts/CurrencyAmountsFields.svelte';
-	import { currencyOptions, exchangeRateFor, sameCurrency, suggestionShown } from './rules';
+	import { currencyOptions, defaultBaseCurrency, exchangeRateFor, isLineErrorKey, sameCurrency, suggestionShown } from './rules';
 
 	let previewRequest = 0;
 
@@ -136,7 +136,13 @@
 		const target = editor;
 		if (target.invoice.amountsIn === next) return;
 		target.items = switchAmountsIn($state.snapshot(target.items), next, target.invoice.exchangeRate);
+		for (const key of Object.keys(target.errors)) if (isLineErrorKey(key)) delete target.errors[key];
 		target.invoice.amountsIn = next;
+		// A base note needs a base currency other than its own: start with a different one so no error shows up unprompted.
+		if (next === 'base' && sameCurrency(target.invoice.currencyCode, target.invoice.rateCurrencyCode)) {
+			const code = defaultBaseCurrency(target.invoice.currencyCode, options);
+			if (code) void pickCurrency('rate', code);
+		}
 	}
 
 	/**
@@ -193,7 +199,7 @@
 
 <section class="card">
 	<h2 class="section-title">{t('editor.details')}</h2>
-	<div class="fields">
+	<div class="fields" class:received>
 		<div class="field">
 			<label class="field-label" for="editor-number">{t('field.invoice_number')}</label>
 			<input id="editor-number" class="input" value={invoice.invoiceNumber} readonly aria-readonly="true" />
@@ -250,9 +256,10 @@
 			onamounts={setAmountsIn}
 			onpick={(kind, code) => void pickCurrency(kind, code)}
 			note={invoice.amountsIn === 'base' ? t('editor.base_note') : null}
+			invalidId={baseSame ? 'editor-base-same' : undefined}
 		/>
 		{#if baseSame}
-			<div class="alert" role="alert" data-testid="editor-base-same">{t('editor.err_base_same')}</div>
+			<div id="editor-base-same" class="alert" role="alert" data-testid="editor-base-same">{t('editor.err_base_same')}</div>
 		{/if}
 	</div>
 
@@ -308,6 +315,15 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 		gap: var(--space-md);
+	}
+
+	/* The long "Referencia del proveedor" label wraps on phones: every label takes the same two-line room so the inputs share a baseline. */
+	@media (max-width: 639px) {
+		.fields.received :global(.field-label) {
+			display: flex;
+			align-items: flex-end;
+			min-height: 3em;
+		}
 	}
 
 	.amounts {

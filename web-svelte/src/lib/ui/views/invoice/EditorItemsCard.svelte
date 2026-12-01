@@ -7,7 +7,7 @@
 	import type { EditorState } from '#lib/ui/editor.svelte';
 	import AmountInput from './AmountInput.svelte';
 	import TotalsPanel from './TotalsPanel.svelte';
-	import { editorDocument, lineAmounts, nextLine } from './rules';
+	import { editorDocument, lineAmounts, lineErrorKey, nextLine } from './rules';
 
 	const MAX_QUANTITY = 1_000_000_000;
 	const MAX_PRICE = 1_000_000_000_000;
@@ -52,6 +52,7 @@
 	}
 
 	function removeLine(index: number) {
+		for (const field of ['quantity', 'price'] as const) delete editor.errors[lineErrorKey(editor.items[index], field)];
 		editor.items.splice(index, 1);
 	}
 </script>
@@ -69,6 +70,8 @@
 			<span></span>
 		</div>
 		{#each editor.items as item, i (i)}
+			{@const quantityKey = lineErrorKey(item, 'quantity')}
+			{@const priceKey = lineErrorKey(item, 'price')}
 			{@const amounts = lineAmounts(item, { noteBase, symbol, noteSymbol, exchangeRate: editor.invoice.exchangeRate })}
 			<div class="line">
 				<input
@@ -77,6 +80,7 @@
 					bind:value={item.description}
 					placeholder={t('editor.item_hint')}
 					aria-label={t('col.description')}
+					enterkeyhint="next"
 					aria-invalid={i === 0 && editor.errors.items ? 'true' : undefined}
 					aria-describedby={i === 0 && editor.errors.items ? 'editor-items-error' : undefined}
 					oninput={() => delete editor.errors.items}
@@ -90,12 +94,16 @@
 						step="0.001"
 						title={t('editor.drag_hint')}
 						aria-label={t('col.quantity')}
+						positive
+						errorId="{quantityKey}-error"
+						bind:error={editor.errors[quantityKey]}
 						bind:value={item.quantity}
 					/>
 				</label>
-				<label class="cell">
+				<label class="cell price-cell">
 					<span class="cell-label">{t('col.unit_price')}</span>
 					<span class="price">
+					<span class="box">
 					<span class="symbol muted">{symbol.trim()}</span>
 					{#if noteBase}
 						<AmountInput
@@ -105,6 +113,8 @@
 							title={t('editor.drag_hint')}
 							aria-label={t('col.unit_price')}
 							data-testid="editor-base-price"
+							errorId="{priceKey}-error"
+							bind:error={editor.errors[priceKey]}
 							bind:value={item.baseUnitPrice}
 						/>
 					{:else}
@@ -114,9 +124,12 @@
 							step="0.01"
 							title={t('editor.drag_hint')}
 							aria-label={t('col.unit_price')}
+							errorId="{priceKey}-error"
+							bind:error={editor.errors[priceKey]}
 							bind:value={item.unitPrice}
 						/>
 					{/if}
+					</span>
 					{#if noteBase}
 						<span class="converted muted num" data-testid="editor-converted-price">= {money(converted(item), noteSymbol)}</span>
 					{/if}
@@ -137,6 +150,9 @@
 				>
 					<Icon name="close" />
 				</button>
+				{#each [[quantityKey, t('col.quantity')], [priceKey, t('col.unit_price')]] as [key, name] (key)}
+					{#if editor.errors[key]}<p id="{key}-error" class="field-error line-error">{name}: {editor.errors[key]}</p>{/if}
+				{/each}
 			</div>
 		{/each}
 	</div>
@@ -161,8 +177,8 @@
 
 	.line {
 		display: grid;
-		grid-template-columns: minmax(160px, 1fr) 72px 136px 132px 32px;
-		gap: 8px;
+		grid-template-columns: minmax(140px, 1fr) 64px 176px 112px 32px;
+		gap: 6px;
 		align-items: center;
 	}
 
@@ -193,12 +209,22 @@
 	}
 
 	.price {
+		display: block;
+	}
+
+	/* The prefix is placed against the input box alone, not the wrapper that also holds the "=" note under it. */
+	.box {
 		position: relative;
 		display: block;
 	}
 
+	.line-error {
+		grid-column: 1 / -1;
+		margin: 0;
+	}
+
 	.price :global(.input) {
-		padding-left: 30px;
+		padding-left: 28px;
 	}
 
 	.converted {
@@ -228,14 +254,14 @@
 		cursor: pointer;
 	}
 
-	/* Stacked lines: description on its own row, then quantity / price / amount / remove. Also serves the form pane at tablet widths. */
+	/* Stacked lines: description (and remove) on the first row, quantity and price on the second, the amount on the third. Also serves the form pane at tablet widths. */
 	@media (max-width: 1209px) {
 		.head {
 			display: none;
 		}
 
 		.line {
-			grid-template-columns: 72px minmax(0, 1fr) auto 44px;
+			grid-template-columns: 96px minmax(0, 1fr) 44px;
 			gap: 8px;
 			padding: 12px;
 			border: 1px solid var(--border);
@@ -244,7 +270,15 @@
 		}
 
 		.line > .input {
-			grid-column: 1 / -1;
+			grid-column: 1 / 3;
+		}
+
+		.remove {
+			grid-column: 3;
+			grid-row: 1;
+			width: 44px;
+			min-height: 44px;
+			justify-content: center;
 		}
 
 		.cell {
@@ -254,6 +288,10 @@
 			min-width: 0;
 		}
 
+		.price-cell {
+			grid-column: 2 / 4;
+		}
+
 		.cell-label {
 			display: block;
 			font-size: 11.5px;
@@ -261,21 +299,23 @@
 			color: var(--text-muted);
 		}
 
-		.total {
-			justify-content: flex-end;
+		.cell.total {
+			grid-column: 1 / -1;
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr);
+			align-items: baseline;
+			column-gap: 8px;
 			text-align: right;
 			overflow-wrap: anywhere;
-			min-height: 40px;
+		}
+
+		.total .num {
+			grid-column: 2;
 		}
 
 		.total .converted {
+			grid-column: 2;
 			margin-top: 0;
-		}
-
-		.remove {
-			width: 44px;
-			min-height: 44px;
-			justify-content: center;
 		}
 	}
 

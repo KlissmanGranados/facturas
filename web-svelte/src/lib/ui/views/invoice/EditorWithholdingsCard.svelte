@@ -119,11 +119,11 @@
 					class:disabled={needsTax}
 					title={choice.changed ? t('editor.withholding_rate_changed', { rate: percent(choice.rate), catalog: percent(choice.withholding.rate) }) : undefined}
 				>
-					<input type="checkbox" checked={choice.on} disabled={needsTax} onchange={(event) => toggle(choice.withholding, event)} />
+					<input type="checkbox" checked={choice.on} disabled={needsTax} aria-describedby={needsTax ? `withholding-needs-tax-${choice.withholding.id}` : undefined} onchange={(event) => toggle(choice.withholding, event)} />
 					{title(choice.withholding.name, choice.rate, shown, choice.withholding.baseTaxId)}  ·  {amount}
 				</label>
 				{#if needsTax}
-					<p class="formula muted" data-testid="withholding-needs-tax">{t('editor.withholding_needs_tax', { tax: taxName(shown, choice.withholding.baseTaxId) })}</p>
+					<p id="withholding-needs-tax-{choice.withholding.id}" class="formula muted" data-testid="withholding-needs-tax">{t('editor.withholding_needs_tax', { tax: taxName(shown, choice.withholding.baseTaxId) })}</p>
 				{/if}
 				{@const formula = taxUnitFormula(shown, t)}
 				{#if formula && choice.on}

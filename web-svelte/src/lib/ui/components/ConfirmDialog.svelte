@@ -28,7 +28,7 @@
 			{/if}
 		{/each}
 		{#snippet footer()}
-			<button type="button" class="btn" onclick={() => store.resolveConfirm(false)}>{t('action.cancel')}</button>
+			<button type="button" class="btn" onclick={() => store.resolveConfirm(false)}>{request.cancelLabel ?? t('action.cancel')}</button>
 			<button type="button" class="btn btn-danger" data-autofocus onclick={() => store.resolveConfirm(true)}>{request.confirmLabel}</button>
 		{/snippet}
 	</Modal>

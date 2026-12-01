@@ -27,7 +27,19 @@ export function listPath(direction: InvoiceDirection): string {
 	return direction === 'received' ? paths.payables : paths.invoices;
 }
 
-/** The editor route; the direction of a new invoice travels in the query (issued is the default). */
-export function editorPath(direction: InvoiceDirection): string {
+/**
+ * The editor route. A stored note travels as `?id=` (its direction comes with it); the direction of a
+ * new invoice travels in the query (issued is the default).
+ */
+export function editorPath(direction: InvoiceDirection, id?: number | null): string {
+	if (id != null) return `${paths.editor}?id=${id}`;
 	return direction === 'received' ? `${paths.editor}?direction=received` : paths.editor;
+}
+
+/** The note id named by the editor's query string, or null when absent or not a positive integer. */
+export function editorIdFrom(search: { get(name: string): string | null }): number | null {
+	const raw = search.get('id');
+	if (raw === null || !/^\d+$/.test(raw)) return null;
+	const id = Number(raw);
+	return Number.isSafeInteger(id) && id > 0 ? id : null;
 }

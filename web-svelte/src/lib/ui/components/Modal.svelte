@@ -11,8 +11,8 @@
 
 	interface Props {
 		title: string;
-		/** Dialog width in pixels (full screen below 640px). */
-		width?: number;
+		/** Dialog width in pixels, or any CSS length (full screen below 640px). */
+		width?: number | string;
 		onclose: () => void;
 		children: Snippet;
 		/** Actions kept visible below the scrolling body. */
@@ -80,7 +80,7 @@
 <svelte:window {onkeydown} />
 
 <div class="backdrop" role="presentation" style:z-index={zIndex} onclick={(event) => dismissable && event.target === event.currentTarget && onclose()}>
-	<div class="dialog" bind:this={dialog} tabindex="-1" {role} aria-modal="true" aria-label={title} aria-describedby={describedby} style:--dialog-width="{width}px">
+	<div class="dialog" bind:this={dialog} tabindex="-1" {role} aria-modal="true" aria-label={title} aria-describedby={describedby} style:--dialog-width={typeof width === 'number' ? `${width}px` : width}>
 		<header>
 			{@render icon?.()}
 			<h2>{title}</h2>

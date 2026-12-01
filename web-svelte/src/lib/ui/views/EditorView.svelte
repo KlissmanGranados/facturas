@@ -7,9 +7,11 @@
 	import { AppError } from '#lib/application/errors';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, errorText } from '#lib/ui/app.svelte';
-	import { listPath, paths } from '#lib/ui/paths';
+	import { editorIdFrom, editorPath, listPath, paths } from '#lib/ui/paths';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
+	import ErrorState from '#lib/ui/components/ErrorState.svelte';
 	import PageHeader from '#lib/ui/components/PageHeader.svelte';
+	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import ClientPicker from './invoice/ClientPicker.svelte';
 	import EditorDetailsCard from './invoice/EditorDetailsCard.svelte';
 	import EditorExtras from './invoice/EditorExtras.svelte';
@@ -20,7 +22,7 @@
 	import SheetFit from './invoice/SheetFit.svelte';
 	import Modal from '#lib/ui/components/Modal.svelte';
 	import { focusFirstInvalid } from './parts/forms';
-	import { contactLine, editorDocument, liveTotalText, supplierReferenceMissing, saveBlockedReason, saveBlockedReasonShown, subtrahendAlertVisible } from './invoice/rules';
+	import { contactLine, editorDocument, lineErrorKey, liveTotalText, standingLineErrors, supplierReferenceMissing, saveBlockedReason, saveBlockedReasonShown, subtrahendAlertVisible } from './invoice/rules';
 
 	const TOAST_GAP = 8;
 
@@ -92,8 +94,47 @@
 	$effect(() => {
 		const wanted = parseInvoiceDirection(page.url.searchParams.get('direction') ?? '');
 		const current = store.editor;
-		if (current.isEditing || current.isDirty || current.invoice.direction === wanted) return;
+		if (wantedId !== null || current.isEditing || current.isDirty || current.invoice.direction === wanted) return;
 		untrack(() => store.resetEditor(wanted));
+	});
+
+	// A stored note lives at `?id=`: a reload or a pasted link loads it once the account data is in. The in-memory editor
+	// (opened from the app) already holds it, so nothing is fetched then.
+	const wantedId = $derived(editorIdFrom(page.url.searchParams));
+	let missing = $state<number | null>(null);
+	/** The address id already dealt with (matched by the open editor, loaded or failed): later editor changes do not reload it. */
+	let settled = $state<number | null>(null);
+	const waitingForNote = $derived(wantedId !== null && settled !== wantedId && editor.invoice.id !== wantedId && !editor.isDirty);
+
+	async function loadWanted(id: number) {
+		settled = id;
+		missing = null;
+		const opened = await store.openEditorFromAddress(id);
+		if (!opened && wantedId === id) missing = id;
+	}
+
+	function retryWanted() {
+		if (wantedId !== null) void loadWanted(wantedId);
+	}
+
+	$effect(() => {
+		const id = wantedId;
+		if (id === null) {
+			settled = null;
+			return;
+		}
+		if (!store.signedIn || !store.canWrite || store.dataStatus === 'idle' || store.dataStatus === 'loading' || settled === id) return;
+		untrack(() => {
+			if (store.editor.invoice.id === id || store.editor.isDirty) settled = id;
+			else void loadWanted(id);
+		});
+	});
+
+	// A stored note kept open without its id in the address (e.g. after a menu link) gets it back, so a reload keeps it.
+	$effect(() => {
+		const current = store.editor;
+		if (wantedId !== null || !current.isEditing || page.url.pathname !== paths.editor) return;
+		untrack(() => void goto(editorPath(current.invoice.direction, current.invoice.id), { replaceState: true }));
 	});
 
 	function onkeydown(event: KeyboardEvent) {
@@ -113,7 +154,11 @@
 		if (saving || !account) return;
 		const target = editor;
 		const editing = target.isEditing;
-		const errors: Record<string, string> = {};
+		// Number fields already flagged while typing stay flagged; a billed line must also have a quantity above zero.
+		const errors: Record<string, string> = standingLineErrors(target.errors);
+		for (const item of billableItems(target.items)) {
+			if (item.quantity <= 0) errors[lineErrorKey(item, 'quantity')] = t('editor.err_quantity_positive');
+		}
 		if (!store.client(target.invoice.clientId)) errors.client = t(target.invoice.direction === 'received' ? 'editor.supplier_required' : 'editor.client_required');
 		if (supplierReferenceMissing(target.invoice)) errors.supplierReference = t('editor.supplier_reference_required');
 		if (billableItems(target.items).length === 0) errors.items = t('editor.items_required');
@@ -215,6 +260,14 @@
 	</div>
 {/snippet}
 
+{#if missing !== null && missing === wantedId}
+	<div class="page">
+		<ErrorState message={t('editor.load_failed_message')} title={t('editor.load_failed_title')} onretry={retryWanted} />
+		<p class="back"><a class="btn" href={paths.invoices}>{t('editor.back_to_notes')}</a></p>
+	</div>
+{:else if waitingForNote}
+	<div class="page" aria-busy="true"><Skeleton rows={4} height="1.4em" label={t('state.loading')} /></div>
+{:else}
 <div class="page">
 	<PageHeader {title} {subtitle} sticky>
 		{#snippet badge()}<EditorStatusBadge status={editor.status} direction={editor.invoice.direction} />{/snippet}
@@ -223,7 +276,7 @@
 			<button type="button" class="btn" onclick={cancel}>{t('action.cancel')}</button>
 			{#if previewScaled && !previewCollapsed}
 				<button type="button" class="btn btn-icon header-expand" aria-label={t('editor.preview_expand')} title={t('editor.preview_expand')} onclick={() => (previewExpanded = true)}>
-					<Icon name="search" />
+					<Icon name="expand" />
 				</button>
 			{/if}
 			<button
@@ -248,7 +301,7 @@
 		<div class="stack form">
 			<section class="card">
 				<div class="head">
-					<h2 class="section-title">{received ? t('counterparty.supplier') : t('sheet.bill_to')}</h2>
+					<h2 id="editor-party-heading" class="section-title">{received ? t('counterparty.supplier') : t('sheet.bill_to')}</h2>
 					<button
 						type="button"
 						class="btn-link"
@@ -258,7 +311,7 @@
 						<Icon name="add" /> {received ? t('editor.new_supplier') : t('clients.new')}
 					</button>
 				</div>
-				<ClientPicker />
+				<ClientPicker labelledby="editor-party-heading" />
 				{#if contact}<p class="contact muted">{contact}</p>{/if}
 			</section>
 			<EditorDetailsCard />
@@ -283,9 +336,10 @@
 		</div>
 	</div>
 </div>
+{/if}
 
 {#if previewExpanded}
-	<Modal title={t('editor.pane_preview')} width={760} onclose={() => (previewExpanded = false)}>
+	<Modal title={t('editor.pane_preview')} width="min(1000px, 90vw)" onclose={() => (previewExpanded = false)}>
 		<InvoiceSheet invoice={draft} client={picked} settings={store.settings} />
 	</Modal>
 {/if}

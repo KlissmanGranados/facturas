@@ -581,3 +581,31 @@ describe('sectionExpanded', () => {
 		expect(sectionExpanded({ ...base, desktop: true, choice: false })).toBe(true);
 	});
 });
+
+describe('defaultBaseCurrency', () => {
+	const options = [{ code: 'USD' }, { code: 'VES' }, { code: 'EUR' }];
+
+	it('starts a USD note on VES and any other note on USD', async () => {
+		const { defaultBaseCurrency } = await import('./rules');
+		expect(defaultBaseCurrency('USD', options)).toBe('VES');
+		expect(defaultBaseCurrency('VES', options)).toBe('USD');
+		expect(defaultBaseCurrency('eur', options)).toBe('USD');
+	});
+
+	it('never returns the note currency', async () => {
+		const { defaultBaseCurrency } = await import('./rules');
+		expect(defaultBaseCurrency('USD', [{ code: 'USD' }, { code: 'EUR' }])).toBe('EUR');
+		expect(defaultBaseCurrency('USD', [{ code: 'USD' }])).toBeNull();
+	});
+});
+
+describe('line number errors', () => {
+	it('keeps one stable key per item and field and drops cleared messages', async () => {
+		const { lineErrorKey, standingLineErrors } = await import('./rules');
+		const item = {};
+		expect(lineErrorKey(item, 'quantity')).toBe(lineErrorKey(item, 'quantity'));
+		expect(lineErrorKey(item, 'price')).not.toBe(lineErrorKey(item, 'quantity'));
+		expect(lineErrorKey({}, 'price')).not.toBe(lineErrorKey(item, 'price'));
+		expect(standingLineErrors({ [lineErrorKey(item, 'price')]: 'bad', [lineErrorKey(item, 'quantity')]: '', client: 'x' })).toEqual({ [lineErrorKey(item, 'price')]: 'bad' });
+	});
+});

@@ -464,3 +464,31 @@ export function sectionExpanded(state: { desktop: boolean; hasContent: boolean; 
 	if (state.desktop || state.alert) return true;
 	return state.choice ?? state.hasContent;
 }
+
+const lineKeys = new WeakMap<object, number>();
+let nextLineKey = 0;
+
+/** Key in `EditorState.errors` of a number field of an item; stable while the item lives, whatever its position. */
+export function lineErrorKey(item: object, field: 'quantity' | 'price'): string {
+	let key = lineKeys.get(item);
+	if (key === undefined) {
+		key = nextLineKey++;
+		lineKeys.set(item, key);
+	}
+	return `line-${key}-${field}`;
+}
+
+/** Whether the key belongs to a number field of an item line. */
+export const isLineErrorKey = (key: string): boolean => key.startsWith('line-');
+
+/** The item-line number errors still standing in `errors` (empty messages dropped). */
+export function standingLineErrors(errors: Record<string, string | undefined>): Record<string, string> {
+	return Object.fromEntries(Object.entries(errors).filter((entry): entry is [string, string] => isLineErrorKey(entry[0]) && Boolean(entry[1])));
+}
+
+/** The base currency a note switched to base mode starts with: VES for a USD note, USD for any other, never the note's own. */
+export function defaultBaseCurrency(noteCode: string, options: Array<{ code: string }>): string | null {
+	const preferred = sameCurrency(noteCode, 'USD') ? 'VES' : 'USD';
+	const found = options.find((option) => sameCurrency(option.code, preferred)) ?? options.find((option) => !sameCurrency(option.code, noteCode));
+	return found?.code ?? null;
+}

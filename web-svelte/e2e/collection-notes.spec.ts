@@ -156,8 +156,8 @@ test('a note can fix its amounts in a base currency: converted line price, total
 	await expect(page.getByTestId('editor-amounts-in')).toBeVisible();
 
 	await page.getByLabel('En una moneda base y convertir al generar').check();
-	await expect(page.getByTestId('editor-base-same')).toBeVisible();
-	await page.locator('#editor-rate-currency').selectOption('USD');
+	// The base currency starts different from the note's, so the same-currency error does not show up unprompted.
+	await expect(page.locator('#editor-rate-currency')).toHaveValue('USD');
 	await expect(page.getByTestId('editor-base-same')).toHaveCount(0);
 	await page.locator('#editor-rate').fill('40');
 

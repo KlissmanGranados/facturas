@@ -29,7 +29,8 @@
 	import EditorItemsCard from './invoice/EditorItemsCard.svelte';
 	import EditorTaxesCard from './invoice/EditorTaxesCard.svelte';
 	import EditorWithholdingsCard from './invoice/EditorWithholdingsCard.svelte';
-	import { currencyOptions, editorDocument } from './invoice/rules';
+	import { currencyOptions, editorDocument, lineErrorKey, standingLineErrors } from './invoice/rules';
+	import { focusFirstInvalid } from './parts/forms';
 	import { applyTemplateEditor, weekdayLabel } from './parts/recurring';
 	import CurrencyAmountsFields from './parts/CurrencyAmountsFields.svelte';
 
@@ -114,6 +115,17 @@
 		event.preventDefault();
 		const current = store.recurringForm;
 		if (!current || busy) return;
+		// Same rule as the note editor: a number flagged while typing (or a described line with no quantity) blocks the save.
+		const errors = standingLineErrors(current.editor.errors);
+		for (const item of current.editor.items) {
+			if (item.description.trim() !== '' && item.quantity <= 0) errors[lineErrorKey(item, 'quantity')] = t('editor.err_quantity_positive');
+		}
+		current.editor.errors = errors;
+		if (Object.keys(errors).length > 0) {
+			current.error = null;
+			await focusFirstInvalid(document.getElementById(FORM_ID));
+			return;
+		}
 		const draft = applyTemplateEditor($state.snapshot(current.recurring), $state.snapshot(current.editor.invoice), $state.snapshot(current.editor.items));
 		const problem = validateRecurring(draft);
 		if (problem) {

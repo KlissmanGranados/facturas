@@ -29,9 +29,11 @@
 		required?: boolean;
 		/** Wraps the whole block in a fieldset with the "Conversión" legend. */
 		grouped?: boolean;
+		/** Id of the message explaining why the pair is not acceptable; both selects are then marked invalid and linked to it. */
+		invalidId?: string;
 	}
 
-	let { amountsIn, options, currencyCode, rateCurrencyCode, onamounts, onpick, id, testid, stacked = false, note = null, required = false, grouped = false }: Props = $props();
+	let { amountsIn, options, currencyCode, rateCurrencyCode, onamounts, onpick, id, testid, stacked = false, note = null, required = false, grouped = false, invalidId }: Props = $props();
 
 	const isBase = $derived(amountsIn === 'base');
 	const amountsKeys = { invoice: 'recurring.amounts_invoice', base: 'recurring.amounts_base' } as const;
@@ -63,7 +65,7 @@
 	<div class="fields" class:stacked>
 		<div class="field">
 			<label class="field-label" for="{id}-currency">{t(isBase ? 'recurring.currency_final' : 'recurring.currency')}{#if required}<span class="required" aria-hidden="true">*</span>{/if}</label>
-			<select id="{id}-currency" class="select" value={codeOf(currencyCode)} onchange={(event) => pick(event, 'currency', currencyCode)}>
+			<select id="{id}-currency" class="select" aria-invalid={invalidId ? 'true' : undefined} aria-describedby={invalidId} value={codeOf(currencyCode)} onchange={(event) => pick(event, 'currency', currencyCode)}>
 				{#each options as option (option.code)}
 					<option value={option.code}>{currencyOptionLabel(option.symbol, option.code, option.name)}</option>
 				{/each}
@@ -71,7 +73,7 @@
 		</div>
 		<div class="field">
 			<label class="field-label" for="{id}-rate-currency">{t(isBase ? 'recurring.rate_currency_base' : 'recurring.rate_currency')}</label>
-			<select id="{id}-rate-currency" class="select" value={codeOf(rateCurrencyCode)} onchange={(event) => pick(event, 'rate', rateCurrencyCode)}>
+			<select id="{id}-rate-currency" class="select" aria-invalid={invalidId ? 'true' : undefined} aria-describedby={invalidId} value={codeOf(rateCurrencyCode)} onchange={(event) => pick(event, 'rate', rateCurrencyCode)}>
 				{#each options as option (option.code)}
 					<option value={option.code}>{currencyOptionLabel(option.symbol, option.code, option.name)}</option>
 				{/each}

@@ -1303,5 +1303,12 @@
   "form.field_required": "This field is required.",
   "editor.client_required": "Select a client.",
   "editor.supplier_required": "Select a supplier.",
-  "editor.items_required": "Add at least one item with a description."
+  "editor.items_required": "Add at least one item with a description.",
+  "confirm.discard_keep": "Keep editing",
+  "editor.load_failed_title": "The note could not be opened",
+  "editor.load_failed_message": "It does not exist or you do not have access to it. If the problem persists, go back to the notes list.",
+  "editor.back_to_notes": "Back to the notes",
+  "editor.err_number_invalid": "Enter a valid number.",
+  "editor.err_number_negative": "The value cannot be negative.",
+  "editor.err_quantity_positive": "The quantity must be greater than zero."
 }

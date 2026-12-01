@@ -1303,5 +1303,12 @@
   "form.field_required": "Este campo es obligatorio.",
   "editor.client_required": "Selecciona un cliente.",
   "editor.supplier_required": "Selecciona un proveedor.",
-  "editor.items_required": "Agrega al menos un concepto con descripción."
+  "editor.items_required": "Agrega al menos un concepto con descripción.",
+  "confirm.discard_keep": "Seguir editando",
+  "editor.load_failed_title": "No se pudo abrir la nota",
+  "editor.load_failed_message": "No existe o no tienes acceso a ella. Si el problema persiste, vuelve a la lista de notas.",
+  "editor.back_to_notes": "Volver a las notas",
+  "editor.err_number_invalid": "Escribe un número válido.",
+  "editor.err_number_negative": "El valor no puede ser negativo.",
+  "editor.err_quantity_positive": "La cantidad debe ser mayor que cero."
 }

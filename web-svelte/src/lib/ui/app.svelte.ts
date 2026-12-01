@@ -101,6 +101,8 @@ export interface ConfirmRequest {
 	title: string;
 	message: string;
 	confirmLabel: string;
+	/** Label of the dismiss button; «Cancelar» when omitted. */
+	cancelLabel?: string;
 	/** An optional choice shown in the dialog; its value reaches `onConfirm`. */
 	select?: ConfirmSelect;
 	/** A second choice shown below the first; its value reaches `onConfirm` as `extra`. */
@@ -879,6 +881,7 @@ export class AppStore {
 			title: t('confirm.discard_title'),
 			message: t(this.editor.isEditing ? 'confirm.discard_edit' : 'confirm.discard_new'),
 			confirmLabel: t('confirm.discard_action'),
+			cancelLabel: t('confirm.discard_keep'),
 			onConfirm: async () => {
 				this.resetEditor();
 				await after();
@@ -1132,7 +1135,7 @@ export class AppStore {
 		}
 		if (this.editor.invoice.id === id) {
 			this.detail = null;
-			void goto(editorPath(this.editor.invoice.direction));
+			void goto(editorPath(this.editor.invoice.direction, id));
 			return;
 		}
 		void this.openEditorFor(id);
@@ -1145,9 +1148,28 @@ export class AppStore {
 		if (!invoice) return;
 		const attachments = (await this.take(this.invoiceService.attachments(account, id))) ?? [];
 		if (!this.signedIn) return;
-		this.editor = new EditorState(invoice, attachments, invoice.direction === 'received' ? this.nextPaymentNumber : this.nextNumber);
+		this.editor = this.editorFor(invoice, attachments);
 		this.detail = null;
-		void goto(editorPath(invoice.direction));
+		void goto(editorPath(invoice.direction, id));
+	}
+
+	private editorFor(invoice: Invoice, attachments: Attachment[]): EditorState {
+		return new EditorState(invoice, attachments, invoice.direction === 'received' ? this.nextPaymentNumber : this.nextNumber);
+	}
+
+	/**
+	 * Opens the note named by the editor's address (a reload or a pasted link); false when it cannot be read
+	 * (unknown or forbidden id, network error), so the editor can say so instead of showing a blank note.
+	 */
+	async openEditorFromAddress(id: number): Promise<boolean> {
+		const account = this.account;
+		if (!account) return false;
+		const found = await this.attempt(this.invoiceService.get(account, id));
+		if (!('value' in found)) return false;
+		const attachments = (await this.take(this.invoiceService.attachments(account, id))) ?? [];
+		if (!this.signedIn) return false;
+		this.editor = this.editorFor(found.value, attachments);
+		return true;
 	}
 
 	/* Invoice actions */
