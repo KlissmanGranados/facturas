@@ -8,6 +8,7 @@
 	import { paths } from '../paths';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
+	import ErrorState from '../components/ErrorState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import Skeleton from '../components/Skeleton.svelte';
 	import DirectionCard from './dashboard/DirectionCard.svelte';
@@ -30,12 +31,16 @@
 	const RECENT_COUNT = 6;
 	const SHORT_MONTH_CHARS = 3;
 	const LINE_SEPARATOR = '\n';
+	/** Shown instead of an amount while the account data could not be loaded (a 0 would read as real data). */
+	const UNKNOWN = '—';
 
 	const store = app();
 	const today = new Date();
 	const prefix = monthPrefix(today);
 
-	const loading = $derived(!store.dataLoaded);
+	const failed = $derived(store.dataStatus === 'error');
+	const loading = $derived(!store.dataLoaded && !failed);
+	const amount = (value: string) => (failed ? UNKNOWN : value);
 	const code = $derived(store.settings.currencyCode);
 	const receivable = $derived(summarizeDirection(store.invoices, prefix, code));
 	const payable = $derived(summarizeDirection(store.receivedInvoices, prefix, code));
@@ -92,18 +97,22 @@
 
 	<p class="currency muted">{t('dashboard.amounts_in', { code })}</p>
 
+	{#if failed}
+		<ErrorState onretry={() => store.retryLoad()} />
+	{/if}
+
 	<div class="kpis">
 		<div class="kpi-hero">
 			<HeroCard
 				{loading}
 				label={t('dashboard.net_balance')}
-				value={store.money(net)}
+				value={amount(store.money(net))}
 				note={t('dashboard.net_hint')}
 				tone={net < 0 ? 'danger' : 'success'}
 				receivableLabel={t('dashboard.hero_receivable')}
-				receivableValue={store.money(receivable.pending.converted)}
+				receivableValue={amount(store.money(receivable.pending.converted))}
 				payableLabel={t('dashboard.hero_payable')}
-				payableValue={store.money(payable.pending.converted)}
+				payableValue={amount(store.money(payable.pending.converted))}
 			/>
 		</div>
 		<DirectionCard
@@ -112,13 +121,13 @@
 			title={t('dashboard.receivable_title')}
 			tone="accent"
 			monthLabel={t('dashboard.month_billed')}
-			monthValue={store.money(receivable.month.converted)}
-			monthNote={store.othersText(receivable.month, LINE_SEPARATOR)}
-			totalLine={`${t('dashboard.total_billed')}: ${store.money(receivable.total.converted)}`}
-			countLine={`${t('dashboard.month_count')}: ${receivable.monthCount}`}
+			monthValue={amount(store.money(receivable.month.converted))}
+			monthNote={failed ? null : store.othersText(receivable.month, LINE_SEPARATOR)}
+			totalLine={`${t('dashboard.total_billed')}: ${amount(store.money(receivable.total.converted))}`}
+			countLine={`${t('dashboard.month_count')}: ${failed ? UNKNOWN : receivable.monthCount}`}
 		>
 			{#snippet footer()}
-				<a class="btn-link" href={paths.clients}>{t('nav.clients')} ({store.clients.length})</a>
+				<a class="btn-link" href={paths.clients}>{t('nav.clients')} ({failed ? UNKNOWN : store.clients.length})</a>
 			{/snippet}
 		</DirectionCard>
 		<DirectionCard
@@ -127,10 +136,10 @@
 			title={t('dashboard.payable_title')}
 			tone="danger"
 			monthLabel={t('dashboard.month_paid_out')}
-			monthValue={store.money(payable.month.converted)}
-			monthNote={store.othersText(payable.month, LINE_SEPARATOR)}
-			totalLine={`${t('dashboard.total_received')}: ${store.money(payable.total.converted)}`}
-			countLine={`${t('dashboard.month_count_payable')}: ${payable.monthCount}`}
+			monthValue={amount(store.money(payable.month.converted))}
+			monthNote={failed ? null : store.othersText(payable.month, LINE_SEPARATOR)}
+			totalLine={`${t('dashboard.total_received')}: ${amount(store.money(payable.total.converted))}`}
+			countLine={`${t('dashboard.month_count_payable')}: ${failed ? UNKNOWN : payable.monthCount}`}
 		/>
 	</div>
 
@@ -181,6 +190,8 @@
 			</div>
 			{#if loading}
 				<Skeleton rows={4} height="2.4em" />
+			{:else if failed}
+				<p class="muted">{UNKNOWN}</p>
 			{:else if recent.length === 0}
 				<EmptyState icon="document" title={t('invoices.empty_title')} message={t('invoices.empty_message')} />
 			{:else}

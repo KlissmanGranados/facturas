@@ -22,6 +22,8 @@
 	--success-soft: rgb(74 201 134 / 13%);
 	--danger: rgb(244 112 112);
 	--danger-soft: rgb(244 112 112 / 13%);
+	/* Filled danger buttons: white text on it stays above 4.5:1 (the text-color --danger is too light for that on dark). */
+	--danger-solid: rgb(185 28 28);
 	--warning: rgb(240 180 70);
 	--warning-soft: rgb(240 180 70 / 13%);
 	--canvas: rgb(12 14 17);
@@ -46,6 +48,7 @@
 	--success-soft: rgb(14 128 72 / 9%);
 	--danger: rgb(200 36 36);
 	--danger-soft: rgb(200 36 36 / 9%);
+	--danger-solid: rgb(185 28 28);
 	--warning: rgb(166 92 0);
 	--warning-soft: rgb(214 130 0 / 12%);
 	--canvas: rgb(234 237 242);
@@ -225,15 +228,15 @@ h3 {
 }
 
 .btn-danger {
-	background: var(--danger);
-	border-color: var(--danger);
+	background: var(--danger-solid);
+	border-color: var(--danger-solid);
 	color: #fff;
 }
 
 .btn-danger:hover:not(:disabled) {
 	filter: brightness(1.08);
-	background: var(--danger);
-	border-color: var(--danger);
+	background: var(--danger-solid);
+	border-color: var(--danger-solid);
 }
 
 .btn-icon {
@@ -463,6 +466,32 @@ label.radio {
 	font-size: 16px;
 }
 
+/* Filter chip: a removable pill (active filters). */
+.chips .chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 36px;
+	padding: 4px 12px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--surface-alt);
+	color: var(--text);
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.chips .chip:hover {
+	border-color: var(--text-faint);
+}
+
+@media (pointer: coarse), (max-width: 899px) {
+	.chips .chip {
+		min-height: 44px;
+	}
+}
+
 /* Segmented control */
 .segmented {
 	display: inline-flex;
@@ -665,4 +694,17 @@ summary:focus-visible,
 		transition-duration: 0.01ms !important;
 		scroll-behavior: auto !important;
 	}
+}
+
+/* Field validation: the message sits under the field, linked to it with aria-describedby. */
+.field-error {
+	margin: 0;
+	color: var(--danger);
+	font-size: var(--font-sm);
+}
+
+.input[aria-invalid='true'],
+.select[aria-invalid='true'],
+.textarea[aria-invalid='true'] {
+	border-color: var(--danger);
 }

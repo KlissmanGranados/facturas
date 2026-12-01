@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultSettings } from '#lib/domain';
-import { clampRate, deleteTaxMessage, sameSettings, shortDate } from './forms';
+import { clampRate, deleteTaxMessage, requiredErrors, sameSettings, shortDate } from './forms';
 
 describe('tax form', () => {
 	it('keeps the rate between 0 and 100 with two decimals', () => {
@@ -33,5 +33,15 @@ describe('short dates', () => {
 	it('shows the day of a server timestamp', () => {
 		expect(shortDate('2026-11-21T10:20:30Z')).toBe('21/11/2026');
 		expect(shortDate('raro')).toBe('raro');
+	});
+});
+
+describe('requiredErrors', () => {
+	it('flags blank and whitespace-only fields and leaves filled ones out', () => {
+		expect(requiredErrors({ name: '', alias: '  ', code: '0102', note: null }, 'required')).toEqual({ name: 'required', alias: 'required', note: 'required' });
+	});
+
+	it('is empty when every field has a value', () => {
+		expect(requiredErrors({ name: 'Acme' }, 'required')).toEqual({});
 	});
 });

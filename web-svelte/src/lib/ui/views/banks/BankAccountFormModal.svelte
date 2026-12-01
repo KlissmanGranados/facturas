@@ -6,6 +6,7 @@
 	import { app } from '../../app.svelte';
 	import Modal from '../../components/Modal.svelte';
 	import TextField from '../../components/TextField.svelte';
+	import { focusFirstInvalid, requiredErrors, type FieldErrors } from '../parts/forms';
 
 	interface Props {
 		/** The account being edited, or a blank one for a new account. */
@@ -29,6 +30,7 @@
 	let choice = $state(KNOWN_BANKS.some((bank) => bank.code === initial.bankCode) ? initial.bankCode : OTHER);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
+	let errors = $state<FieldErrors>({});
 
 	function pickBank() {
 		if (choice === OTHER) return;
@@ -40,6 +42,12 @@
 		event.preventDefault();
 		const account = store.account;
 		if (!account || busy) return;
+		errors = requiredErrors({ bankCode: form.bankCode, alias: form.alias }, t('form.field_required'));
+		if (Object.keys(errors).length > 0) {
+			error = null;
+			await focusFirstInvalid(document.getElementById(FORM_ID));
+			return;
+		}
 		busy = true;
 		try {
 			onsaved(await store.bankService.saveAccount(account, $state.snapshot(form)));
@@ -63,9 +71,9 @@
 					<option value={OTHER}>{t('banks.bank_other')}</option>
 				</select>
 			</div>
-			<TextField label={t('banks.field_bank_code')} bind:value={form.bankCode} maxlength={4} inputmode="numeric" required />
+			<TextField label={t('banks.field_bank_code')} bind:value={form.bankCode} bind:error={errors.bankCode} maxlength={4} inputmode="numeric" required />
 		</div>
-		<TextField label={t('banks.field_alias')} bind:value={form.alias} required />
+		<TextField label={t('banks.field_alias')} bind:value={form.alias} bind:error={errors.alias} required />
 		<div class="grid-2">
 			<TextField label={t('banks.field_mask')} bind:value={form.accountMask} maxlength={40} />
 			<TextField label={t('banks.field_currency')} bind:value={form.currencyCode} maxlength={CURRENCY_CODE_MAX_LENGTH} />

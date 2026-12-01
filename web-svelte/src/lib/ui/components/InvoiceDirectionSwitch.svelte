@@ -58,7 +58,7 @@
 
 	a.active .count {
 		background: var(--on-accent);
-		color: var(--accent-hover);
+		color: var(--accent);
 	}
 
 	a:hover {

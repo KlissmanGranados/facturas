@@ -4,7 +4,7 @@
 	import { app } from '../app.svelte';
 	import Modal from '../components/Modal.svelte';
 	import TextField from '../components/TextField.svelte';
-	import { clampRate } from './parts/forms';
+	import { clampRate, focusFirstInvalid, requiredErrors, type FieldErrors } from './parts/forms';
 
 	const FORM_ID = 'tax-form';
 
@@ -16,6 +16,7 @@
 	/** The rate as typed; it is kept between 0 and 100 % when it is committed. */
 	let rate = $state<number | null>(form.tax.rate);
 	let busy = $state(false);
+	let errors = $state<FieldErrors>({});
 
 	function commitRate() {
 		rate = clampRate(rate ?? 0);
@@ -32,6 +33,12 @@
 		const current = store.taxForm;
 		if (!account || !current || busy) return;
 		commitRate();
+		errors = requiredErrors({ name: current.tax.name }, t('form.field_required'));
+		if (Object.keys(errors).length > 0) {
+			current.error = null;
+			await focusFirstInvalid(document.getElementById(FORM_ID));
+			return;
+		}
 		const wasEditing = current.tax.id !== null;
 		busy = true;
 		try {
@@ -54,7 +61,7 @@
 			<p class="muted hint">{t('taxes.edit_hint')}</p>
 		{/if}
 		<!-- svelte-ignore a11y_autofocus -->
-		<TextField label={t('taxes.field_name')} bind:value={form.tax.name} placeholder={t('taxes.name_hint')} required autofocus={!editing} />
+		<TextField label={t('taxes.field_name')} bind:value={form.tax.name} bind:error={errors.name} placeholder={t('taxes.name_hint')} required autofocus={!editing} />
 		<div class="field rate">
 			<label class="field-label" for="tax-form-rate">{t('taxes.col_rate')}<span class="required" aria-hidden="true">*</span></label>
 			<div class="row">

@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import { displayDate, type AppSettings } from '#lib/domain';
 import type { Params } from '#lib/i18n/catalog';
 
@@ -42,4 +43,18 @@ export function sameSettings(a: AppSettings, b: AppSettings): boolean {
 /** The date part of a server timestamp as `dd/mm/yyyy`. */
 export function shortDate(timestamp: string): string {
 	return displayDate(timestamp.slice(0, DATE_PREFIX_LEN));
+}
+
+/** Validation messages by field name; empty when the form is valid. */
+export type FieldErrors = Record<string, string>;
+
+/** One `message` per field whose value is blank (whitespace only counts as blank). */
+export function requiredErrors(fields: Record<string, string | null | undefined>, message: string): FieldErrors {
+	return Object.fromEntries(Object.entries(fields).filter(([, value]) => (value ?? '').trim() === '').map(([name]) => [name, message]));
+}
+
+/** Moves focus to the first field marked `aria-invalid` once the messages are rendered. */
+export async function focusFirstInvalid(root: ParentNode | null | undefined = document): Promise<void> {
+	await tick();
+	root?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
 }

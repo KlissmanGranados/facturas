@@ -1,13 +1,12 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { untrack } from 'svelte';
-	import { goto } from '$app/navigation';
 	import { newUser, ROLES } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { roleLabel } from '../labels';
-	import { paths } from '../paths';
 	import DataList, { type Column } from '../components/DataList.svelte';
+	import ForbiddenNotice from '../components/ForbiddenNotice.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import TextField from '../components/TextField.svelte';
 	import { shortDate } from './parts/forms';
@@ -16,10 +15,9 @@
 	type AppUser = (typeof store.users.list)[number];
 	let busy = $state(false);
 
-	// Only administrators manage users; anyone else goes back home.
+	// Only administrators manage users; anyone else sees a notice.
 	$effect(() => {
-		if (!store.isAdmin) void goto(paths.home, { replaceState: true });
-		else untrack(() => void store.loadUsers());
+		if (store.isAdmin) untrack(() => void store.loadUsers());
 	});
 
 	const columns: Column<AppUser>[] = [
@@ -87,6 +85,8 @@
 			<DataList rows={store.users.list} key={(user) => user.id} {columns} />
 		</section>
 	</div>
+{:else}
+	<ForbiddenNotice />
 {/if}
 
 <style>

@@ -1289,5 +1289,19 @@
   "editor.err_base_price": "Indica el precio base de cada renglón.",
   "sheet.amounts_base": "Montos fijados en {code}",
   "sheet.amounts_in": "Montos",
-  "sheet.base_price": "Precio base"
+  "sheet.base_price": "Precio base",
+  "action.retry": "Reintentar",
+  "error.load_title": "No se pudieron cargar los datos",
+  "error.load_message": "Revisa tu conexión e inténtalo de nuevo.",
+  "error.not_found_title": "Página no encontrada",
+  "error.not_found_message": "La dirección que abriste no existe o fue movida.",
+  "error.generic_title": "Algo salió mal",
+  "error.generic_message": "Ocurrió un error inesperado. Inténtalo de nuevo.",
+  "error.go_home": "Volver al inicio",
+  "forbidden.title": "No tienes permiso para ver esta sección",
+  "forbidden.message": "Esta sección es solo para administradores.",
+  "form.field_required": "Este campo es obligatorio.",
+  "editor.client_required": "Selecciona un cliente.",
+  "editor.supplier_required": "Selecciona un proveedor.",
+  "editor.items_required": "Agrega al menos un concepto con descripción."
 }

@@ -77,6 +77,9 @@
 					bind:value={item.description}
 					placeholder={t('editor.item_hint')}
 					aria-label={t('col.description')}
+					aria-invalid={i === 0 && editor.errors.items ? 'true' : undefined}
+					aria-describedby={i === 0 && editor.errors.items ? 'editor-items-error' : undefined}
+					oninput={() => delete editor.errors.items}
 					onkeydown={(event) => onDescriptionKey(event, i)}
 				/>
 				<label class="cell qty">
@@ -137,6 +140,7 @@
 			</div>
 		{/each}
 	</div>
+	{#if editor.errors.items}<p id="editor-items-error" class="field-error">{editor.errors.items}</p>{/if}
 
 	<button type="button" class="add" onclick={addLine}><Icon name="add" /> {t('editor.add_line')}</button>
 	<hr />

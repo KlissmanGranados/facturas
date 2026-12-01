@@ -6,16 +6,18 @@
 	import { app } from '../app.svelte';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
+	import ErrorState from '../components/ErrorState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import Skeleton from '../components/Skeleton.svelte';
 	import TextField from '../components/TextField.svelte';
-	import { shortDate } from './parts/forms';
+	import { focusFirstInvalid, requiredErrors, shortDate, type FieldErrors } from './parts/forms';
 
 	const store = app();
-	const ready = $derived(store.sharing.username.trim() !== '');
 	const shared = $derived(store.accounts.filter((account) => account.permission === 'read'));
 	const activeId = $derived(store.account ? accountId(store.account) : null);
 	let busy = $state(false);
+	let errors = $state<FieldErrors>({});
+	const FORM_ID = 'sharing-grant-form';
 
 	const grantColumns: Column<Grant>[] = $derived([
 		{ id: 'name', label: t('users.col_name'), cell: grantName, primary: true },
@@ -34,7 +36,13 @@
 
 	async function grant(event: SubmitEvent) {
 		event.preventDefault();
-		if (!ready || busy) return;
+		if (busy) return;
+		errors = requiredErrors({ username: store.sharing.username }, t('form.field_required'));
+		if (Object.keys(errors).length > 0) {
+			store.sharing.error = null;
+			await focusFirstInvalid(document.getElementById(FORM_ID));
+			return;
+		}
 		busy = true;
 		try {
 			const granted = await store.accountService.grant(store.sharing.username);
@@ -87,11 +95,11 @@
 	<section class="card">
 		<h2 class="section-title">{t('sharing.grant_title')}</h2>
 		<p class="muted">{t('sharing.grant_hint')}</p>
-		<form class="grant" novalidate onsubmit={grant}>
+		<form id={FORM_ID} class="grant" novalidate onsubmit={grant}>
 			<div class="username">
-				<TextField label={t('login.username')} bind:value={store.sharing.username} placeholder={t('sharing.username_hint')} required />
+				<TextField label={t('login.username')} bind:value={store.sharing.username} bind:error={errors.username} placeholder={t('sharing.username_hint')} required />
 			</div>
-			<button type="submit" class="btn btn-primary" disabled={!ready || busy}><Icon name="share" /> {t('sharing.grant_action')}</button>
+			<button type="submit" class="btn btn-primary" disabled={busy}><Icon name="share" /> {t('sharing.grant_action')}</button>
 		</form>
 		{#if store.sharing.error}
 			<div class="alert" role="alert">{store.sharing.error}</div>
@@ -103,7 +111,9 @@
 			<h2 class="section-title">{t('sharing.readers_title')}</h2>
 			{#if store.sharingLoaded}<span class="badge accent">{store.sharing.grants.length}</span>{/if}
 		</div>
-		{#if !store.sharingLoaded}
+		{#if store.sharingStatus === 'error'}
+			<ErrorState onretry={() => store.loadSharing()} />
+		{:else if !store.sharingLoaded}
 			<Skeleton rows={2} height="2.4em" />
 		{:else if store.sharing.grants.length === 0}
 			<EmptyState icon="readOnly" title={t('sharing.readers_empty_title')} message={t('sharing.readers_empty_message')} />

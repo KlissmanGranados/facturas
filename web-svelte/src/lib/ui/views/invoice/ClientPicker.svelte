@@ -27,6 +27,7 @@
 
 	function pick(id: number) {
 		editor.invoice.clientId = id;
+		delete editor.errors.client;
 		editor.clientQuery = '';
 		open = false;
 	}
@@ -47,9 +48,20 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="picker" bind:this={root} {onkeydown}>
-	<button type="button" class="select trigger" aria-haspopup="listbox" aria-expanded={open} onclick={toggle}>
+	<!-- aria-invalid on a button is not valid ARIA; the combobox rework (editor phase) turns the trigger into a combobox, where it is. -->
+	<!-- svelte-ignore a11y_role_supports_aria_props_implicit -->
+	<button
+		type="button"
+		class="select trigger"
+		aria-haspopup="listbox"
+		aria-expanded={open}
+		aria-invalid={editor.errors.client ? 'true' : undefined}
+		aria-describedby={editor.errors.client ? 'editor-client-error' : undefined}
+		onclick={toggle}
+	>
 		{picked ? `${picked.name} · ${picked.documentType} ${picked.documentNumber}` : t('editor.select_client')}
 	</button>
+	{#if editor.errors.client}<p id="editor-client-error" class="field-error">{editor.errors.client}</p>{/if}
 	{#if open}
 		<div class="popup">
 			<input

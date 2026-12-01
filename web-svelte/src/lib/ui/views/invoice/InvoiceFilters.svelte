@@ -247,13 +247,6 @@
 		list-style: none;
 	}
 
-	.chips .chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		min-height: 36px;
-	}
-
 	.sheet-fields {
 		display: flex;
 		flex-direction: column;

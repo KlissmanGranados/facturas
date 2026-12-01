@@ -10,6 +10,8 @@
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import { sortByColumn, type SortState } from '../components/data-list';
 	import EmptyState from '../components/EmptyState.svelte';
+	import ErrorState from '../components/ErrorState.svelte';
+	import Skeleton from '../components/Skeleton.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import Pagination from '../components/Pagination.svelte';
 	import ActionMenu from './invoice/ActionMenu.svelte';
@@ -139,9 +141,13 @@
 	<section class="card">
 		<div class="row">
 			<h2 class="section-title">{t('clients.list')}</h2>
-			<span class="badge accent">{visible.length}</span>
+			{#if store.dataLoaded}<span class="badge accent">{visible.length}</span>{/if}
 		</div>
-		{#if visible.length === 0}
+		{#if store.dataStatus === 'error'}
+			<ErrorState onretry={() => store.retryLoad()} />
+		{:else if !store.dataLoaded}
+			<Skeleton rows={3} height="2.4em" />
+		{:else if visible.length === 0}
 			{#if store.clients.length === 0}
 				<EmptyState icon="people" title={t('clients.empty_title')} message={t('clients.empty_message')} />
 			{:else}

@@ -1,9 +1,9 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { amountsInProblem, parseInvoiceDirection, pricedInvoice, withholdingsWithUnavailableCurrency } from '#lib/domain';
+	import { amountsInProblem, billableItems, parseInvoiceDirection, pricedInvoice, withholdingsWithUnavailableCurrency } from '#lib/domain';
 	import { AppError } from '#lib/application/errors';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, errorText } from '#lib/ui/app.svelte';
@@ -19,7 +19,10 @@
 	import InvoiceSheet from './invoice/InvoiceSheet.svelte';
 	import SheetFit from './invoice/SheetFit.svelte';
 	import Modal from '#lib/ui/components/Modal.svelte';
+	import { focusFirstInvalid } from './parts/forms';
 	import { contactLine, editorDocument, liveTotalText, supplierReferenceMissing, saveBlockedReason, saveBlockedReasonShown, subtrahendAlertVisible } from './invoice/rules';
+
+	const TOAST_GAP = 8;
 
 	const store = app();
 	const editor = $derived(store.editor);
@@ -62,11 +65,23 @@
 
 	const blockedBySubtrahend = $derived(withholdingsWithUnavailableCurrency(editor.invoice).length > 0);
 	let saving = $state(false);
+	let errorBanner: HTMLDivElement | undefined = $state();
+	let actionBar: HTMLDivElement | undefined = $state();
+	let actionBarHeight = $state(0);
 	const rawReason = $derived(saveBlockedReason(editor.invoice, saving));
 	// A save attempted on this very editor; a fresh editor (after saving or discarding) starts quiet again.
 	let attemptedOn = $state<unknown>(null);
 	const touched = $derived(editor.isDirty || subtrahendAlertVisible(editor.items, editor.invoice.currencyCode, editor.initialCurrencyCode));
 	const blockedReason = $derived(saveBlockedReasonShown(rawReason, touched, attemptedOn === editor) ? rawReason : null);
+
+	// Toasts sit above the fixed action bar of phones (it has no bottom nav under it); the offset is removed with the editor.
+	$effect(() => {
+		const bar = actionBar;
+		if (!bar || actionBarHeight === 0 || getComputedStyle(bar).position !== 'fixed') return;
+		const bottom = Number.parseFloat(getComputedStyle(bar).bottom) || 0;
+		document.documentElement.style.setProperty('--toast-bottom', `${bottom + Math.ceil(bar.getBoundingClientRect().height) + TOAST_GAP}px`);
+		return () => document.documentElement.style.removeProperty('--toast-bottom');
+	});
 
 	// Read-only accounts cannot edit invoices.
 	$effect(() => {
@@ -98,23 +113,30 @@
 		if (saving || !account) return;
 		const target = editor;
 		const editing = target.isEditing;
-		if (supplierReferenceMissing(target.invoice)) {
-			const text = t('editor.supplier_reference_required');
-			target.error = text;
-			store.toastError(text);
+		const errors: Record<string, string> = {};
+		if (!store.client(target.invoice.clientId)) errors.client = t(target.invoice.direction === 'received' ? 'editor.supplier_required' : 'editor.client_required');
+		if (supplierReferenceMissing(target.invoice)) errors.supplierReference = t('editor.supplier_reference_required');
+		if (billableItems(target.items).length === 0) errors.items = t('editor.items_required');
+		target.errors = errors;
+		// An unusable withholding currency explains itself next to the save button; it is shown together with the missing fields.
+		if (blockedBySubtrahend) attemptedOn = target;
+		if (Object.keys(errors).length > 0) {
+			target.error = null;
+			// On phones the fields live in the edit pane; show it so the first invalid one can take focus.
+			store.editorPane = 'edit';
+			await focusFirstInvalid(document.querySelector('main'));
 			return;
 		}
 		const amountsProblem = amountsInProblem(target.invoice, target.items);
 		if (amountsProblem) {
-			const text = t(amountsProblem);
-			target.error = text;
-			store.toastError(text);
+			await showError(target, t(amountsProblem));
 			return;
 		}
 		if (blockedBySubtrahend) {
 			attemptedOn = target;
 			return;
 		}
+		target.error = null;
 		saving = true;
 		let outcome;
 		try {
@@ -127,10 +149,7 @@
 			);
 		} catch (error) {
 			const text = store.fail(error);
-			if (text) {
-				target.error = text;
-				store.toastError(text);
-			}
+			if (text) await showError(target, text);
 			return;
 		} finally {
 			saving = false;
@@ -152,6 +171,13 @@
 		store.resetEditor();
 		await goto(listPath(invoice.direction));
 		if (invoice.id !== null) await store.openDetail(invoice.id);
+	}
+
+	/** Shows a save error once, in the banner under the header (not also as a toast), scrolled into view. */
+	async function showError(target: typeof editor, text: string) {
+		target.error = text;
+		await tick();
+		errorBanner?.scrollIntoView({ block: 'nearest' });
 	}
 
 	/** Back to the invoices; the draft is dropped only once the editor was left (it may ask first). */
@@ -215,7 +241,7 @@
 	</PageHeader>
 
 	{#if editor.error}
-		<div class="alert" role="alert">{editor.error}</div>
+		<div class="alert" role="alert" bind:this={errorBanner}>{editor.error}</div>
 	{/if}
 
 	<div class="panes" data-pane={store.editorPane} data-collapsed={previewCollapsed}>
@@ -248,7 +274,7 @@
 		</div>
 	</div>
 
-	<div class="action-bar" class:previewing={store.editorPane === 'preview'}>
+	<div class="action-bar" class:previewing={store.editorPane === 'preview'} bind:this={actionBar} bind:clientHeight={actionBarHeight}>
 		<p class="live-total num" data-testid="editor-live-total" aria-live="polite">{liveTotal}</p>
 		{#if blockedReason}<p class="bar-reason">{@render blockedNote('bar')}</p>{/if}
 		<div class="bar-row">

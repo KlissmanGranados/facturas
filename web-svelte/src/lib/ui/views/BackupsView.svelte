@@ -1,7 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { untrack } from 'svelte';
-	import { goto } from '$app/navigation';
 	import {
 		BACKUP_FREQUENCIES,
 		BACKUP_VALIDATION_CODES,
@@ -25,9 +24,9 @@
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
 	import { BACKUP_STATUS_TONE, backupKindLabel, backupStatusLabel } from '../labels';
-	import { paths } from '../paths';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
+	import ForbiddenNotice from '../components/ForbiddenNotice.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import TextField from '../components/TextField.svelte';
 
@@ -46,10 +45,9 @@
 
 	const active = $derived(hasActiveBackup(list));
 
-	// Only administrators manage backups; anyone else goes back home.
+	// Only administrators manage backups; anyone else sees a notice.
 	$effect(() => {
-		if (!store.isAdmin) void goto(paths.home, { replaceState: true });
-		else untrack(() => void loadAll());
+		if (store.isAdmin) untrack(() => void loadAll());
 	});
 
 	$effect(() => {
@@ -283,6 +281,8 @@
 			{/if}
 		</section>
 	</div>
+{:else}
+	<ForbiddenNotice />
 {/if}
 
 <style>

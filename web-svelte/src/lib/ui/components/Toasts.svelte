@@ -33,6 +33,16 @@
 		max-width: min(420px, calc(100vw - 40px));
 	}
 
+	/* Phones and tablets: above the bottom nav (Shell sets --toast-bottom-nav), or above the editor's action bar (EditorView sets --toast-bottom). */
+	@media (max-width: 899px) {
+		.toasts {
+			right: var(--space-md);
+			left: var(--space-md);
+			bottom: var(--toast-bottom, var(--toast-bottom-nav, calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-sm))));
+			max-width: none;
+		}
+	}
+
 	.toast {
 		display: flex;
 		align-items: flex-start;

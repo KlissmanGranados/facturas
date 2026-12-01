@@ -6,7 +6,7 @@
 	import { currencyName } from '../labels';
 	import Modal from '../components/Modal.svelte';
 	import TextField from '../components/TextField.svelte';
-	import { clampRate } from './parts/forms';
+	import { clampRate, focusFirstInvalid, requiredErrors, type FieldErrors } from './parts/forms';
 
 	const FORM_ID = 'withholding-form';
 
@@ -31,6 +31,7 @@
 		currencySymbol = symbol;
 	}
 	let busy = $state(false);
+	let errors = $state<FieldErrors>({});
 
 	function commitRate() {
 		rate = clampRate(rate ?? 0);
@@ -47,6 +48,12 @@
 		const current = store.withholdingForm;
 		if (!account || !current || busy) return;
 		commitRate();
+		errors = requiredErrors({ name: current.withholding.name }, t('form.field_required'));
+		if (Object.keys(errors).length > 0) {
+			current.error = null;
+			await focusFirstInvalid(document.getElementById(FORM_ID));
+			return;
+		}
 		if (form.withholding.base === 'tax' && form.withholding.baseTaxId == null) {
 			form.error = t('withholdings.base_tax_required');
 			return;
@@ -86,7 +93,7 @@
 			<p class="muted hint">{t('withholdings.edit_hint')}</p>
 		{/if}
 		<!-- svelte-ignore a11y_autofocus -->
-		<TextField label={t('withholdings.field_name')} bind:value={form.withholding.name} placeholder={t('withholdings.name_hint')} required autofocus={!editing} />
+		<TextField label={t('withholdings.field_name')} bind:value={form.withholding.name} bind:error={errors.name} placeholder={t('withholdings.name_hint')} required autofocus={!editing} />
 		<div class="field rate">
 			<label class="field-label" for="withholding-form-rate">{t('withholdings.col_rate')}<span class="required" aria-hidden="true">*</span></label>
 			<div class="row">

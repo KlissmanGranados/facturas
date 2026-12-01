@@ -131,7 +131,8 @@ test.describe('admin view', () => {
 		await mockApi(page);
 		await page.route('**/api/v1/me', (route) => json(route, { ...data.USER, role: 'user' }));
 		await page.goto('/bank-sync');
-		await expect(page).toHaveURL(/\/$/);
+		await expect(page.getByText('No tienes permiso para ver esta sección')).toBeVisible();
+		await expect(page).toHaveURL(/\/bank-sync$/);
 	});
 });
 

@@ -163,6 +163,9 @@ export interface DetailState {
 
 export type EditorPane = 'edit' | 'preview';
 
+/** Where a fetched collection stands: untouched, in flight, fetched or failed. */
+export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
+
 function storage(): Storage | null {
 	try {
 		return typeof localStorage === 'undefined' ? null : localStorage;
@@ -246,12 +249,12 @@ export class AppStore {
 	invoices = $state<Invoice[]>([]);
 	/** Pagar: every received invoice of the account. */
 	receivedInvoices = $state<Invoice[]>([]);
-	/** True once the account's clients and invoices were fetched; until then views show a skeleton, not "empty" or zero. */
-	dataLoaded = $state(false);
+	/** Load state of the account's clients, invoices and catalogs: views show a skeleton while loading and an error with a retry on failure, never "empty" or zero. */
+	dataStatus = $state<LoadStatus>('idle');
 	/** True once the history list's search resolved for the current direction. */
 	invoicesLoaded = $state(false);
-	/** True once the readers of the account were fetched. */
-	sharingLoaded = $state(false);
+	/** Load state of the readers of the account. */
+	sharingStatus = $state<LoadStatus>('idle');
 	taxes = $state<Tax[]>([]);
 	withholdings = $state<Withholding[]>([]);
 	/** Previews of the next fiscal / non-fiscal collection-note number; the server assigns the final one. */
@@ -354,6 +357,16 @@ export class AppStore {
 
 	get canWrite(): boolean {
 		return this.account?.permission === 'owner';
+	}
+
+	/** True once the account data was fetched successfully. */
+	get dataLoaded(): boolean {
+		return this.dataStatus === 'ready';
+	}
+
+	/** True once the readers of the account were fetched successfully. */
+	get sharingLoaded(): boolean {
+		return this.sharingStatus === 'ready';
 	}
 
 	get isAdmin(): boolean {
@@ -647,7 +660,7 @@ export class AppStore {
 		this.syncSession();
 		this.clearAccountState();
 		this.sharing = { grants: [], username: '', error: null };
-		this.sharingLoaded = false;
+		this.sharingStatus = 'idle';
 		this.users = { list: [], form: newUser(), error: null };
 		this.confirmRequest = null;
 		this.editor = new EditorState(draftInvoice('issued', defaultSettings(), [], ''));
@@ -656,7 +669,7 @@ export class AppStore {
 
 	private clearAccountState(): void {
 		this.clients = [];
-		this.dataLoaded = false;
+		this.dataStatus = 'idle';
 		this.invoicesLoaded = false;
 		this.invoices = [];
 		this.receivedInvoices = [];
@@ -722,6 +735,8 @@ export class AppStore {
 	async reload(): Promise<void> {
 		const account = this.account;
 		if (!account) return;
+		// A later reload keeps the data on screen; only the first load (or a retry after an error) shows the skeleton.
+		if (this.dataStatus !== 'ready') this.dataStatus = 'loading';
 		try {
 			const [clients, invoices, received, taxes, withholdings, next, nextNonFiscal, nextPayment] = await Promise.all([
 				this.clientService.all(account),
@@ -742,9 +757,11 @@ export class AppStore {
 			this.nextNumber = next;
 			this.nextNonFiscalNumber = nextNonFiscal;
 			this.nextPaymentNumber = nextPayment;
-			this.dataLoaded = true;
+			this.dataStatus = 'ready';
 		} catch (error) {
-			this.dataLoaded = true;
+			if (this.account !== account) return;
+			// A failed refresh of data already on screen keeps it; only a first load becomes the error state.
+			if (this.dataStatus !== 'ready') this.dataStatus = 'error';
 			this.invoicesLoaded = true;
 			this.report(error);
 			return;
@@ -753,6 +770,11 @@ export class AppStore {
 		if (this.signedIn && !this.editor.isEditing && !this.editor.isDirty) {
 			this.editor = new EditorState(this.blankInvoice(this.editor.invoice.direction));
 		}
+	}
+
+	/** Runs the account load again after it failed (the error state's «Reintentar»). */
+	async retryLoad(): Promise<void> {
+		await this.reload();
 	}
 
 	/** A new invoice of the direction, starting with the suggested number of its sequence. */
@@ -1329,12 +1351,20 @@ export class AppStore {
 
 	/* Settings, sharing, users */
 
-	/** Saves the theme in the user's own account settings. */
+	/** Applies the theme at once and syncs it to the user's own account settings; a failed sync keeps the local choice and warns. */
 	async setTheme(mode: ThemeMode): Promise<void> {
 		if (this.ownSettings.theme === mode || !this.session) return;
-		const updated = { ...$state.snapshot(this.ownSettings), theme: mode };
+		const previous = this.ownSettings;
+		const updated = { ...$state.snapshot(previous), theme: mode };
+		this.ownSettings = updated;
+		if (this.isOwnActive) {
+			this.settings.theme = mode;
+			this.settingsDraft.theme = mode;
+		}
 		const saved = await this.take(this.settingsService.save(this.session.own, updated));
 		if (!saved) return;
+		// The answer only confirms the choice: a later toggle made meanwhile wins.
+		if (this.ownSettings.theme !== mode) return;
 		this.ownSettings = saved;
 		if (this.isOwnActive) {
 			this.settings.theme = saved.theme;
@@ -1353,9 +1383,14 @@ export class AppStore {
 	}
 
 	async loadSharing(): Promise<void> {
+		if (this.sharingStatus !== 'ready') this.sharingStatus = 'loading';
 		const grants = await this.take(this.accountService.grants());
-		if (grants) this.sharing.grants = grants;
-		this.sharingLoaded = true;
+		if (grants) {
+			this.sharing.grants = grants;
+			this.sharingStatus = 'ready';
+		} else if (this.sharingStatus !== 'ready') {
+			this.sharingStatus = 'error';
+		}
 		await this.refreshAccounts();
 	}
 

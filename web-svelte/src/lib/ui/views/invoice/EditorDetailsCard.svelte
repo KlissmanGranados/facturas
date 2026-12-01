@@ -210,7 +210,11 @@
 					bind:value={invoice.supplierReference}
 					title={t('editor.supplier_reference_hint')}
 					required
+					aria-invalid={editor.errors.supplierReference ? 'true' : undefined}
+					aria-describedby={editor.errors.supplierReference ? 'editor-supplier-ref-error' : undefined}
+					oninput={() => delete editor.errors.supplierReference}
 				/>
+				{#if editor.errors.supplierReference}<p id="editor-supplier-ref-error" class="field-error">{editor.errors.supplierReference}</p>{/if}
 			</div>
 		{/if}
 		{#if !received}

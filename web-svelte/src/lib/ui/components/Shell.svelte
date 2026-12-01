@@ -26,6 +26,21 @@
 	const createHidden = $derived(hidesCreateAction(pathname));
 	const navItem = $derived(bottomNavItem(pathname, store.editor.isEditing));
 	const bottomNavHidden = $derived(hidesBottomNav(pathname));
+	let bottomNavHost: HTMLDivElement | undefined = $state();
+
+	// Toasts sit above the bottom nav, whose real height (fixed child: 56px plus its padding and the safe area) the CSS cannot know.
+	$effect(() => {
+		const nav = bottomNavHost?.firstElementChild;
+		if (!nav || bottomNavHidden) return;
+		const publish = () => document.documentElement.style.setProperty('--toast-bottom-nav', `${Math.ceil(nav.getBoundingClientRect().height) + TOAST_GAP}px`);
+		publish();
+		const observer = new ResizeObserver(publish);
+		observer.observe(nav);
+		return () => {
+			observer.disconnect();
+			document.documentElement.style.removeProperty('--toast-bottom-nav');
+		};
+	});
 	const groups = $derived(moreGroups(store.isAdmin));
 	const invoicesHref = $derived(listPath(store.listDirection));
 
@@ -82,6 +97,7 @@
 		document.getElementById('main')?.focus();
 	}
 
+	const TOAST_GAP = 8;
 	const LAST_CREATE_KEY = 'facturas.lastCreate';
 	let createOpen = $state(false);
 	let lastCreate = $state<CreateOption | null>(null);
@@ -230,7 +246,7 @@
 	{@render children()}
 </main>
 
-<div class="bottom-nav-host" class:hidden={bottomNavHidden}>
+<div class="bottom-nav-host" class:hidden={bottomNavHidden} bind:this={bottomNavHost}>
 	<BottomNav item={navItem} {invoicesHref} canWrite={store.canWrite} {moreOpen} onnew={create} onmore={() => (moreOpen = !moreOpen)} />
 </div>
 

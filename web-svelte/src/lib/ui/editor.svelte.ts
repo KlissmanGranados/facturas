@@ -15,6 +15,8 @@ export class EditorState {
 	suggestedNumber = $state('');
 	clientQuery = $state('');
 	error = $state<string | null>(null);
+	/** Validation messages of the required fields by name (`client`, `items`, `supplierReference`), set when a save was attempted. */
+	errors = $state<Record<string, string>>({});
 	private snapshot = $state('');
 	/** The currency the editor opened with, to tell whether the user changed it. */
 	readonly initialCurrencyCode: string;

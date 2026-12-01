@@ -30,6 +30,7 @@ test('a collection note gets its number from the server: read-only, per-sequence
 
 	await page.locator('button[aria-haspopup="listbox"]').click();
 	await page.getByRole('option').first().click();
+	await page.locator('input[data-line="0"]').fill('Servicio');
 	await page.getByRole('button', { name: 'Guardar nota' }).locator('visible=true').first().click();
 
 	await expect(page.getByText('NF-000007').first()).toBeVisible();
@@ -65,6 +66,7 @@ test('a payment note gets its number from the server and requires the supplier r
 
 	await page.locator('button[aria-haspopup="listbox"]').click();
 	await page.getByRole('option').first().click();
+	await page.locator('input[data-line="0"]').fill('Servicio');
 	const save = page.getByRole('button', { name: 'Guardar nota' }).locator('visible=true').first();
 	await save.click();
 	expect(created).toBeNull();
@@ -165,6 +167,7 @@ test('a note can fix its amounts in a base currency: converted line price, total
 
 	await page.locator('button[aria-haspopup="listbox"]').click();
 	await page.getByRole('option').first().click();
+	await page.locator('input[data-line="0"]').fill('Servicio');
 	await page.getByRole('button', { name: 'Guardar nota' }).locator('visible=true').first().click();
 	await expect(page.getByText('F-000009').first()).toBeVisible();
 	expect(created).toMatchObject({ amounts_in: 'base', rate_currency_code: 'USD', exchange_rate: 40 });

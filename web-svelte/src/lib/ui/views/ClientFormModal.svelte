@@ -6,6 +6,7 @@
 	import { documentType } from '../labels';
 	import Modal from '../components/Modal.svelte';
 	import TextField from '../components/TextField.svelte';
+	import { focusFirstInvalid, requiredErrors, type FieldErrors } from './parts/forms';
 
 	const DOCUMENT_EXAMPLE = 'J-12345678-9';
 	const PHONE_EXAMPLE = '0414-0000000';
@@ -17,6 +18,7 @@
 	const form = store.clientForm!;
 	const editing = form.client.id !== null;
 	let busy = $state(false);
+	let errors = $state<FieldErrors>({});
 
 	function close() {
 		store.clientForm = null;
@@ -27,6 +29,12 @@
 		const account = store.account;
 		const current = store.clientForm;
 		if (!account || !current || busy) return;
+		errors = requiredErrors({ name: current.client.name, documentNumber: current.client.documentNumber }, t('form.field_required'));
+		if (Object.keys(errors).length > 0) {
+			current.error = null;
+			await focusFirstInvalid(document.getElementById(FORM_ID));
+			return;
+		}
 		if (!isBillingEmailValid(current.client.billingEmail)) {
 			current.error = t('clients.billing_email_invalid', { email: current.client.billingEmail.trim() });
 			return;
@@ -53,7 +61,7 @@
 	<form id={FORM_ID} class="stack" novalidate onsubmit={save}>
 		<p class="muted hint">{t('form.required_hint')}</p>
 		<!-- svelte-ignore a11y_autofocus -->
-		<TextField label={t('field.name')} bind:value={form.client.name} placeholder={t('clients.name_hint')} required autofocus={!editing} />
+		<TextField label={t('field.name')} bind:value={form.client.name} bind:error={errors.name} placeholder={t('clients.name_hint')} required autofocus={!editing} />
 		<div class="grid-2">
 			<div class="field">
 				<label class="field-label" for="client-form-doc-type">{t('field.document_type')}<span class="required" aria-hidden="true">*</span></label>
@@ -66,6 +74,7 @@
 			<TextField
 				label={t('field.document_number')}
 				bind:value={form.client.documentNumber}
+				bind:error={errors.documentNumber}
 				placeholder={t('hint.example', { value: DOCUMENT_EXAMPLE })}
 				required
 			/>

@@ -51,6 +51,26 @@ describe('collection loading flags', () => {
 		await again;
 	});
 
+	it('a failed first load is an error state, not loaded data, and retry recovers', async () => {
+		const store = storeWith(Promise.resolve([]));
+		const clients = vi.spyOn(store.clientService, 'all').mockRejectedValueOnce(new Error('boom'));
+		await store.reload();
+		expect(store.dataStatus).toBe('error');
+		expect(store.dataLoaded).toBe(false);
+		clients.mockResolvedValue([]);
+		await store.retryLoad();
+		expect(store.dataStatus).toBe('ready');
+		expect(store.dataLoaded).toBe(true);
+	});
+
+	it('a failed refresh keeps data already on screen', async () => {
+		const store = storeWith(Promise.resolve([]));
+		await store.reload();
+		vi.spyOn(store.clientService, 'all').mockRejectedValueOnce(new Error('boom'));
+		await store.reload();
+		expect(store.dataStatus).toBe('ready');
+	});
+
 	it('sharing is loaded after its fetch resolves', async () => {
 		const store = new AppStore();
 		store.account = account;

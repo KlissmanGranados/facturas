@@ -6,6 +6,8 @@
 	import { icons } from '../icons';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
+	import ErrorState from '../components/ErrorState.svelte';
+	import Skeleton from '../components/Skeleton.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
 	import { deleteTaxMessage } from './parts/forms';
 
@@ -100,9 +102,13 @@
 	<section class="card">
 		<div class="row">
 			<h2 class="section-title">{t('taxes.catalog')}</h2>
-			<span class="badge accent">{store.taxes.length}</span>
+			{#if store.dataLoaded}<span class="badge accent">{store.taxes.length}</span>{/if}
 		</div>
-		{#if store.taxes.length === 0}
+		{#if store.dataStatus === 'error'}
+			<ErrorState onretry={() => store.retryLoad()} />
+		{:else if !store.dataLoaded}
+			<Skeleton rows={3} height="2.4em" />
+		{:else if store.taxes.length === 0}
 			<EmptyState
 				icon="percent"
 				title={t('taxes.empty_title')}

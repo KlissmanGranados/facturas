@@ -1289,5 +1289,19 @@
   "editor.err_base_price": "Enter the base price of every line.",
   "sheet.amounts_base": "Amounts set in {code}",
   "sheet.amounts_in": "Amounts",
-  "sheet.base_price": "Base price"
+  "sheet.base_price": "Base price",
+  "action.retry": "Retry",
+  "error.load_title": "The data could not be loaded",
+  "error.load_message": "Check your connection and try again.",
+  "error.not_found_title": "Page not found",
+  "error.not_found_message": "The address you opened does not exist or was moved.",
+  "error.generic_title": "Something went wrong",
+  "error.generic_message": "An unexpected error occurred. Try again.",
+  "error.go_home": "Back to home",
+  "forbidden.title": "You do not have permission to view this section",
+  "forbidden.message": "This section is for administrators only.",
+  "form.field_required": "This field is required.",
+  "editor.client_required": "Select a client.",
+  "editor.supplier_required": "Select a supplier.",
+  "editor.items_required": "Add at least one item with a description."
 }
