@@ -25,7 +25,7 @@ test.describe('dashboard recent invoices', () => {
 			for (let i = 0; i < count; i++) {
 				const cell = (await cells.nth(i).boundingBox())!;
 				expect(cell.x + cell.width).toBeLessThanOrEqual(box.x + box.width + 1);
-				const text = cells.nth(i).locator('.strong');
+				const text = cells.nth(i).locator('.total-main');
 				const inner = await text.evaluate((node) => node.scrollWidth <= node.clientWidth + 1);
 				expect(inner).toBe(true);
 			}

@@ -6,7 +6,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
-	import { bottomNavItem, createOptionsOrdered, parseCreateOption, type CreateOption, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from '../nav';
+	import { bottomNavItem, createMenuOptions, parseCreateOption, type CreateMenuOption, type CreateOption, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from '../nav';
 	import { editorPath, listPath, paths } from '../paths';
 	import BottomNav from './BottomNav.svelte';
 	import BottomSheet from './BottomSheet.svelte';
@@ -101,7 +101,10 @@
 	const LAST_CREATE_KEY = 'facturas.lastCreate';
 	let createOpen = $state(false);
 	let lastCreate = $state<CreateOption | null>(null);
-	const createOptions = $derived(createOptionsOrdered(lastCreate));
+	const createOptions = $derived(createMenuOptions(lastCreate));
+	const desktopCreateOptions = createMenuOptions();
+
+	const createLabel = (option: CreateMenuOption) => t(option === 'payable' ? 'nav.create_payable' : option === 'client' ? 'nav.create_client' : 'nav.create_receivable');
 
 	function readLastCreate(): CreateOption | null {
 		try {
@@ -118,15 +121,22 @@
 		createOpen = true;
 	}
 
-	function pickCreate(option: CreateOption) {
-		createOpen = false;
-		lastCreate = option;
-		try {
-			localStorage.setItem(LAST_CREATE_KEY, option);
-		} catch {
-			// Remembering the choice is a convenience only.
-		}
+	function pickCreate(option: CreateMenuOption) {
+		if (option === 'client') return store.openClientForm(null);
 		store.newInvoice(option === 'payable' ? 'received' : 'issued');
+	}
+
+	function pickSheetCreate(option: CreateMenuOption) {
+		createOpen = false;
+		if (option !== 'client') {
+			lastCreate = option;
+			try {
+				localStorage.setItem(LAST_CREATE_KEY, option);
+			} catch {
+				// Remembering the choice is a convenience only.
+			}
+		}
+		pickCreate(option);
 	}
 </script>
 
@@ -208,9 +218,9 @@
 			{#if !createHidden}
 				<Menu label={t('nav.new')} buttonClass="btn btn-primary create">
 					{#snippet trigger()}<Icon name="add" /> <span class="create-label">{t('nav.new')}</span>{/snippet}
-					<button type="button" role="menuitem" onclick={() => store.newInvoice('issued')}>{t('nav.create_receivable')}</button>
-					<button type="button" role="menuitem" onclick={() => store.newInvoice('received')}>{t('nav.create_payable')}</button>
-					<button type="button" role="menuitem" onclick={() => store.openClientForm(null)}>{t('nav.create_client')}</button>
+					{#each desktopCreateOptions as option (option)}
+						<button type="button" role="menuitem" onclick={() => pickCreate(option)}>{createLabel(option)}</button>
+					{/each}
 				</Menu>
 			{/if}
 		{:else if store.account}
@@ -254,8 +264,8 @@
 	<BottomSheet title={t('nav.create_title')} onclose={() => (createOpen = false)}>
 		<div class="create-options" role="menu">
 			{#each createOptions as option (option)}
-				<button type="button" role="menuitem" class="create-option" onclick={() => pickCreate(option)}>
-					<Icon name="add" /> {option === 'payable' ? t('nav.create_payable') : t('nav.create_receivable')}
+				<button type="button" role="menuitem" class="create-option" onclick={() => pickSheetCreate(option)}>
+					<Icon name="add" /> {createLabel(option)}
 				</button>
 			{/each}
 		</div>

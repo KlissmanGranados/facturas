@@ -1,12 +1,12 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { goto } from '$app/navigation';
-	import { displayDate, isoDate, total, type Invoice } from '#lib/domain';
+	import { displayDate, isoDate, type Invoice } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { directionLabel } from '../labels';
-	import { paths } from '../paths';
+		import { paths } from '../paths';
 	import DataList, { type Column } from '../components/DataList.svelte';
+	import InvoiceTotalCell from './invoice/InvoiceTotalCell.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import ErrorState from '../components/ErrorState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
@@ -79,23 +79,24 @@
 
 {#snippet dateCell(invoice: Invoice)}<span class="muted">{displayDate(invoice.date)}</span>{/snippet}
 {#snippet numberCell(invoice: Invoice)}
-	<span class="dir {invoice.direction}" role="img" aria-label={directionLabel(invoice.direction)} title={directionLabel(invoice.direction)}></span>
+	<span class="dir {invoice.direction}" aria-hidden="true"></span>
+	<span class="dir-label {invoice.direction}">{t(invoice.direction === 'received' ? 'dashboard.kind_received' : 'dashboard.kind_issued')}</span>
 	<button type="button" class="btn-link strong" title={t('action.view_detail')} onclick={() => invoice.id !== null && store.openDetail(invoice.id)}>{invoice.invoiceNumber}</button>
 {/snippet}
 {#snippet clientCell(invoice: Invoice)}<span class="client" title={clientOf(invoice)}>{clientOf(invoice)}</span>{/snippet}
-{#snippet totalCell(invoice: Invoice)}<span class="strong">{store.invoiceMoney(invoice, total(invoice))}</span>{/snippet}
+{#snippet totalCell(invoice: Invoice)}<InvoiceTotalCell {invoice} />{/snippet}
 
 <div class="page">
-	<PageHeader title={t('nav.home')} subtitle={t('dashboard.subtitle', { date: displayDate(isoDate(today)) })}>
+	<PageHeader title={t('nav.home')} subtitle={`${t('dashboard.subtitle', { date: displayDate(isoDate(today)) })} · ${t('dashboard.amounts_in', { code })}`}>
 		{#snippet actions()}
 			{#if store.canWrite}
-				<button type="button" class="btn btn-primary create-receivable" onclick={() => store.newInvoice()}>{t('action.create_invoice')}</button>
-				<button type="button" class="btn" onclick={() => store.newInvoice('received')}>{t('nav.record_invoice')}</button>
+				<span class="create-actions">
+					<button type="button" class="btn btn-primary create-receivable" onclick={() => store.newInvoice()}>{t('action.create_invoice')}</button>
+					<button type="button" class="btn" onclick={() => store.newInvoice('received')}>{t('nav.record_invoice')}</button>
+				</span>
 			{/if}
 		{/snippet}
 	</PageHeader>
-
-	<p class="currency muted">{t('dashboard.amounts_in', { code })}</p>
 
 	{#if failed}
 		<ErrorState onretry={() => store.retryLoad()} />
@@ -196,7 +197,7 @@
 				<EmptyState icon="document" title={t('invoices.empty_title')} message={t('invoices.empty_message')} />
 			{:else}
 				<div class="recent">
-					<DataList rows={recent} key={(invoice) => `${invoice.direction}-${invoice.id}`} columns={recentColumns} />
+					<DataList rows={recent} key={(invoice) => `${invoice.direction}-${invoice.id}`} columns={recentColumns} onCardClick={(invoice) => invoice.id !== null && store.openDetail(invoice.id)} />
 				</div>
 			{/if}
 		</section>
@@ -219,10 +220,6 @@
 <style>
 	p {
 		margin: 0;
-	}
-
-	.currency {
-		font-size: 12.5px;
 	}
 
 	.kpis {
@@ -251,15 +248,20 @@
 		}
 	}
 
-	/* On phones the bottom nav already offers "Nueva" (only to users who can write, like these buttons). */
+	.create-actions {
+		display: contents;
+	}
+
+	/* On phones the bottom nav already offers "Nueva" with both notes (only to users who can write, like these buttons). */
 	@media (max-width: 639px) {
-		.create-receivable {
+		.create-actions {
 			display: none;
 		}
 	}
 
 	.panels {
 		display: grid;
+		align-items: start;
 		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-md);
 	}
@@ -339,7 +341,7 @@
 		bottom: calc(100% + 4px);
 		left: 50%;
 		transform: translateX(-50%);
-		font-size: 11px;
+		font-size: 12px;
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 		color: var(--text);
@@ -403,6 +405,13 @@
 
 	.dir.received {
 		background: var(--warning);
+	}
+
+	.dir-label {
+		margin-right: 6px;
+		font-size: var(--font-sm);
+		font-weight: 600;
+		color: var(--text-muted);
 	}
 
 	.client {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { displayDate, isFilterActive, isUnsent, total, totalIn, type Invoice, type InvoiceDirection } from '#lib/domain';
+	import { displayDate, emptyFilter, isFilterActive, isUnsent, total, type Invoice, type InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, PAGE_SIZE } from '#lib/ui/app.svelte';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
@@ -13,7 +13,8 @@
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import Pagination from '#lib/ui/components/Pagination.svelte';
 	import ActionMenu from './ActionMenu.svelte';
-	import { rowStatus, sameCurrency } from './rules';
+	import InvoiceTotalCell from './InvoiceTotalCell.svelte';
+	import { rowStatus } from './rules';
 
 	let { direction }: { direction: InvoiceDirection } = $props();
 
@@ -31,14 +32,14 @@
 		return others ? `${store.money(totals.converted)}  ${others}` : store.money(totals.converted);
 	});
 
-	/** Total in the account currency when the invoice is in another one and it converts. */
-	function converted(invoice: Invoice): number | null {
-		return sameCurrency(invoice.currencyCode, displayCode) ? null : totalIn(invoice, displayCode);
+	function clearFilters() {
+		store.invoiceFilter = emptyFilter();
+		void store.searchInvoicesAnew();
 	}
 
 	const columns: Column<Invoice>[] = $derived([
 		{ id: 'date', label: t('col.date'), sortValue: (invoice) => invoice.date, cell: dateCell, cardSlot: 'meta' },
-		{ id: 'number', label: t('col.number'), cell: numberCell, cardSlot: 'title' },
+		{ id: 'number', label: t('col.number'), sortValue: (invoice) => invoice.invoiceNumber, cell: numberCell, cardSlot: 'title' },
 		{
 			id: 'client',
 			label: received ? t('counterparty.supplier') : t('col.client'),
@@ -102,13 +103,7 @@
 	</div>
 {/snippet}
 
-{#snippet totalCell(invoice: Invoice)}
-	{@const other = converted(invoice)}
-	<strong class="total-main">{store.invoiceMoney(invoice, total(invoice))}</strong>
-	{#if other !== null}
-		<div class="muted small equivalent">≈ {store.money(other)}</div>
-	{/if}
-{/snippet}
+{#snippet totalCell(invoice: Invoice)}<InvoiceTotalCell {invoice} />{/snippet}
 
 {#snippet actions(invoice: Invoice)}
 	{@const id = invoice.id ?? 0}
@@ -156,7 +151,11 @@
 		<Skeleton rows={4} height="3em" />
 	{:else if results.length === 0}
 		{#if filtered}
-			<EmptyState icon="noResults" title={t('empty.no_results')} message={t('invoices.empty_filtered')} />
+			<EmptyState icon="noResults" title={t('empty.no_results')} message={t('invoices.empty_filtered')}>
+				{#snippet action()}
+					<button type="button" class="btn" onclick={clearFilters}>{t('invoices.clear_filters')}</button>
+				{/snippet}
+			</EmptyState>
 		{:else}
 			<EmptyState
 				icon="document"
@@ -220,18 +219,6 @@
 	}
 
 	@media (max-width: 639px) {
-		/* Amount hierarchy on cards: the total at 16px, its equivalence at 12px below, both right-aligned. */
-		.total-main {
-			font-size: 16px;
-			line-height: 1.3;
-		}
-
-		.equivalent {
-			font-size: 12px;
-			font-weight: 400;
-			text-align: right;
-		}
-
 		.status {
 			flex-wrap: nowrap;
 			justify-content: flex-end;

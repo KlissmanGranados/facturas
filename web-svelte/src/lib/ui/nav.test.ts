@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bottomNavItem, createOptionsOrdered, parseCreateOption, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from './nav';
+import { bottomNavItem, createMenuOptions, createOptionsOrdered, parseCreateOption, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from './nav';
 import { paths } from './paths';
 
 const hrefs = (isAdmin: boolean) => moreGroups(isAdmin).flatMap((g) => g.links.map((l) => l.href));
@@ -111,5 +111,12 @@ describe('create options', () => {
 		expect(parseCreateOption('receivable')).toBe('receivable');
 		expect(parseCreateOption('nope')).toBeNull();
 		expect(parseCreateOption(null)).toBeNull();
+	});
+});
+
+describe('createMenuOptions', () => {
+	it('lists the notes (last used first) and then the client, for the desktop menu and the phone sheet alike', () => {
+		expect(createMenuOptions()).toEqual(['receivable', 'payable', 'client']);
+		expect(createMenuOptions('payable')).toEqual(['payable', 'receivable', 'client']);
 	});
 });

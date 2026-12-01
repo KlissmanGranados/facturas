@@ -47,18 +47,18 @@ for (const width of [360, 390]) {
 			await page.setViewportSize({ width, height: 800 });
 		});
 
-		test('bottom-nav "Nueva" opens a two-option sheet that remembers the last one used', async ({ page }) => {
+		test('bottom-nav "Nueva" opens a create sheet that remembers the last one used', async ({ page }) => {
 			await page.goto('/');
 			const bottom = page.locator('nav.bottom-nav');
 			await bottom.getByRole('button', { name: 'Nueva' }).click();
 			const sheet = page.getByRole('dialog', { name: 'Crear' });
-			await expect(sheet.getByRole('menuitem')).toHaveText([/Nota de cobro/, /Nota de pago/]);
+			await expect(sheet.getByRole('menuitem')).toHaveText([/Nota de cobro/, /Nota de pago/, /Cliente/]);
 			await sheet.getByRole('menuitem', { name: /Nota de pago/ }).click();
 			await expect(page).toHaveURL(/\/editor\?direction=received/);
 
 			await page.goto('/');
 			await bottom.getByRole('button', { name: 'Nueva' }).click();
-			await expect(page.getByRole('dialog', { name: 'Crear' }).getByRole('menuitem')).toHaveText([/Nota de pago/, /Nota de cobro/]);
+			await expect(page.getByRole('dialog', { name: 'Crear' }).getByRole('menuitem')).toHaveText([/Nota de pago/, /Nota de cobro/, /Cliente/]);
 		});
 	});
 }

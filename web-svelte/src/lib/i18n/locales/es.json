@@ -102,6 +102,8 @@
   "dashboard.month_count": "Notas de cobro del mes",
   "dashboard.recent": "Últimas notas de cobro",
   "dashboard.see_all": "Ver cobros",
+  "dashboard.kind_issued": "Cobro",
+  "dashboard.kind_received": "Pago",
   "dashboard.subtitle": "Resumen al {date}",
   "dashboard.total_billed": "Facturado total",
   "date.clear": "Limpiar",

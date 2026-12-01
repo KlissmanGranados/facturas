@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
 	import { INVOICE_STATUSES, type InvoiceDirection, type InvoiceStatus } from '#lib/domain';
+	import Icon from './Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import { invoiceStatusLabel } from '../labels';
 	import { SHEET_CONTEXT, type SheetContext } from './popover';
@@ -38,12 +39,18 @@
 	<div class="menu-caption">{t('invoice_status.change')}</div>
 	{#each INVOICE_STATUSES as status (status)}
 		<button type="button" role="menuitemradio" aria-checked={status === current} onclick={() => status !== current && onpick(status)}>
-			{status === current ? '●' : '○'} {invoiceStatusLabel(status, direction)}
+			<span class="mark">{#if status === current}<Icon name="ok" />{/if}</span>
+			{invoiceStatusLabel(status, direction)}
 		</button>
 	{/each}
 {/if}
 
 <style>
+	.mark {
+		display: inline-flex;
+		width: 1em;
+	}
+
 	.segmented {
 		display: flex;
 		margin: 4px 12px 8px;

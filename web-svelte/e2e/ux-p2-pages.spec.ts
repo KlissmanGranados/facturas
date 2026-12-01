@@ -71,10 +71,10 @@ test('S18 dashboard: the recent table has no "Tipo" column and the control filte
 	await expect(card.getByRole('button', { name: 'Pagos' })).toHaveAttribute('aria-pressed', 'true');
 	const rows = card.locator('tbody tr');
 	expect(await rows.count()).toBeLessThanOrEqual(all);
-	for (const marker of await rows.locator('.dir').all()) await expect(marker).toHaveAttribute('aria-label', 'Por pagar');
+	for (const marker of await rows.locator('.dir-label').all()) await expect(marker).toHaveText('Pago');
 
 	await card.getByRole('button', { name: 'Cobros' }).click();
-	for (const marker of await rows.locator('.dir').all()) await expect(marker).toHaveAttribute('aria-label', 'Por cobrar');
+	for (const marker of await rows.locator('.dir-label').all()) await expect(marker).toHaveText('Cobro');
 
 	await card.getByRole('button', { name: 'Pagos' }).click();
 	await card.getByTestId('recent-see-all').click();

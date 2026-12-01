@@ -173,6 +173,11 @@
 		.actions {
 			justify-content: flex-start;
 		}
+
+		/* Delete sits at the far end of the row, apart from the status button it used to touch. */
+		.actions .danger {
+			margin-inline-start: auto;
+		}
 	}
 
 	.attachments {
@@ -213,6 +218,7 @@
 	@media (max-width: 899px) {
 		.send-flag {
 			min-height: 44px;
+			padding-inline: 4px;
 		}
 	}
 

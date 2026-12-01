@@ -102,6 +102,8 @@
   "dashboard.month_count": "Collection notes this month",
   "dashboard.recent": "Latest collection notes",
   "dashboard.see_all": "See collections",
+  "dashboard.kind_issued": "Collection",
+  "dashboard.kind_received": "Payment",
   "dashboard.subtitle": "Summary as of {date}",
   "dashboard.total_billed": "Total billed",
   "date.clear": "Clear",

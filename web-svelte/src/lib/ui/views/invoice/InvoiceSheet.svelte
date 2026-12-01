@@ -133,7 +133,13 @@
 		<tbody>
 			{#each invoice.items as item, i (i)}
 				<tr>
-					<td class="description">{item.description}</td>
+					<td class="description">
+						{item.description}
+						<div class="stacked paper-muted" data-testid="sheet-item-stack">
+							{amount(item.quantity)} × {cash(item.unitPrice)}
+							{#if baseNote && item.baseUnitPrice != null}<span>({money(item.baseUnitPrice, invoice.rateCurrencySymbol)})</span>{/if}
+						</div>
+					</td>
 					<td class="num">{amount(item.quantity)}</td>
 					<td class="num">
 						{cash(item.unitPrice)}
@@ -417,6 +423,7 @@
 	}
 
 	.items-scroll {
+		container-type: inline-size;
 		overflow-x: auto;
 		margin-bottom: calc(var(--space-md) - var(--space-lg));
 	}
@@ -456,6 +463,26 @@
 	.items td.num,
 	.items th.num {
 		white-space: nowrap;
+	}
+
+	.stacked {
+		display: none;
+		font-size: 12px;
+		white-space: nowrap;
+	}
+
+	/* A narrow sheet (a phone) keeps description and amount side by side: quantity and price stack under the description. */
+	@container (max-width: 420px) {
+		.items th:nth-child(2),
+		.items th:nth-child(3),
+		.items tbody td:nth-child(2):not([colspan]),
+		.items tbody td:nth-child(3):not([colspan]) {
+			display: none;
+		}
+
+		.stacked {
+			display: block;
+		}
 	}
 
 	.no-items {

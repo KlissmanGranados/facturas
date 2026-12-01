@@ -110,3 +110,11 @@ export function parseCreateOption(value: string | null): CreateOption | null {
 export function createOptionsOrdered(last: CreateOption | null): CreateOption[] {
 	return last === 'payable' ? ['payable', 'receivable'] : [...CREATE_OPTIONS];
 }
+
+/** Everything the "New" entry creates, on desktop (menu) and phones (sheet) alike. */
+export type CreateMenuOption = CreateOption | 'client';
+
+/** The "New" options: the notes (last used one first on request), then the client. */
+export function createMenuOptions(last: CreateOption | null = null): CreateMenuOption[] {
+	return [...createOptionsOrdered(last), 'client'];
+}
