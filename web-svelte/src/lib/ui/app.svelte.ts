@@ -126,6 +126,8 @@ export interface ClientFormState {
 	error: string | null;
 	/** Opened from the editor's quick-add: the new client is picked on save. */
 	fromEditor: boolean;
+	/** The client as it opened, serialized: the dialog is unmounted while a confirmation shows, so the baseline lives here. */
+	opened: string;
 }
 
 export interface WithholdingFormState {
@@ -933,7 +935,8 @@ export class AppStore {
 
 	openClientForm(client: Client | null, fromEditor = false): void {
 		if (!this.canWrite) return;
-		this.clientForm = { client: structuredClone(client ? $state.snapshot(client) : newClient()), error: null, fromEditor };
+		const draft = structuredClone(client ? $state.snapshot(client) : newClient());
+		this.clientForm = { client: draft, error: null, fromEditor, opened: JSON.stringify(draft) };
 	}
 
 	openTaxForm(tax: Tax | null): void {

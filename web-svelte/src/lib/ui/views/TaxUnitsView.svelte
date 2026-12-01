@@ -76,8 +76,8 @@
 	const columns: Column<TaxUnit>[] = $derived([
 		{ id: 'from', label: t('tax_units.col_valid_from'), cell: from, primary: true },
 		{ id: 'value', label: t('tax_units.col_value'), cell: value, align: 'end' },
-		{ id: 'gazette', label: t('tax_units.col_gazette'), cell: gazette, hideOnMobile: true },
-		{ id: 'source', label: t('tax_units.col_source'), cell: source, hideOnMobile: true }
+		{ id: 'gazette', label: t('tax_units.col_gazette'), cell: gazette },
+		{ id: 'source', label: t('tax_units.col_source'), cell: source }
 	]);
 </script>
 

@@ -13,6 +13,7 @@ export type NavLabelKey =
 	| 'nav.bank_sync'
 	| 'nav.settings'
 	| 'nav.catalogs'
+	| 'nav.reports'
 	| 'nav.administration';
 
 export interface NavLink {
@@ -26,7 +27,7 @@ export interface NavGroupDef {
 	links: NavLink[];
 }
 
-/** The grouped links behind "More" (mobile sheet) and the desktop menus; everyone sees the tax unit history (under Catalogs, so a non-admin's Administration stays the single "Compartir" link); Users, Backups and Bank sync are admin-only. */
+/** The grouped links behind "More" (mobile sheet) and the desktop menus; everyone sees the tax unit history (under Data, so a non-admin's Administration stays the single "Compartir" link); Users, Backups and Bank sync are admin-only. */
 export function moreGroups(isAdmin: boolean): NavGroupDef[] {
 	const administration: NavLink[] = [{ labelKey: 'nav.sharing', href: paths.sharing }];
 	if (isAdmin) administration.push({ labelKey: 'nav.users', href: paths.users }, { labelKey: 'nav.backups', href: paths.backups }, { labelKey: 'nav.bank_sync', href: paths.bankSync });
@@ -41,7 +42,7 @@ export function moreGroups(isAdmin: boolean): NavGroupDef[] {
 				{ labelKey: 'nav.tax_units', href: paths.taxUnits }
 			]
 		},
-		{ id: 'exports', labelKey: 'nav.exports', links: [{ labelKey: 'nav.exports', href: paths.exports }] },
+		{ id: 'exports', labelKey: 'nav.reports', links: [{ labelKey: 'nav.exports', href: paths.exports }] },
 		{ id: 'administration', labelKey: 'nav.administration', links: administration },
 		{ id: 'settings', labelKey: 'nav.settings', links: [{ labelKey: 'nav.settings', href: paths.settings }] }
 	];

@@ -6,6 +6,7 @@
 	import { localeName } from '../labels';
 	import TextField from '../components/TextField.svelte';
 	import { isCode, normalizeCode } from './parts/security';
+	import { focusFirstInvalid, type FieldErrors } from './parts/forms';
 
 	const store = app();
 	let username = $state('');
@@ -14,14 +15,23 @@
 	let busy = $state(false);
 
 	const flow = $derived(store.loginState);
-	const ready = $derived(username.trim() !== '' && password !== '' && !busy);
+	let showPassword = $state(false);
+	let errors = $state<FieldErrors>({});
+	let form: HTMLFormElement | undefined = $state();
 	const codeReady = $derived(isCode(code) && !busy);
 	const recovering = $derived(flow.step === 'recovery');
 	const awaitingEmail = $derived(flow.step === 'recovery' && flow.hint === null);
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		if (!ready) return;
+		if (busy) return;
+		errors = {};
+		if (username.trim() === '') errors.username = t('form.field_required');
+		if (password === '') errors.password = t('form.field_required');
+		if (Object.keys(errors).length > 0) {
+			await focusFirstInvalid(form);
+			return;
+		}
 		busy = true;
 		await store.signIn(username, password);
 		password = '';
@@ -57,7 +67,7 @@
 
 <div class="login">
 	{#if flow.step === 'password'}
-		<form class="card" onsubmit={submit}>
+		<form class="card" novalidate bind:this={form} onsubmit={submit}>
 			<div class="row">
 				<span class="brand">{icons.brand}</span>
 				<h1>{t('app.name')}</h1>
@@ -67,8 +77,12 @@
 				<div class="alert warning" role="status">{t('login.mfa_expired')}</div>
 			{/if}
 			<!-- svelte-ignore a11y_autofocus -->
-			<TextField label={t('login.username')} bind:value={username} placeholder={t('login.username_hint')} autocomplete="username" required autofocus />
-			<TextField label={t('login.password')} bind:value={password} type="password" autocomplete="current-password" required />
+			<TextField label={t('login.username')} bind:value={username} bind:error={errors.username} placeholder={t('login.username_hint')} autocomplete="username" required autofocus />
+			<TextField label={t('login.password')} bind:value={password} bind:error={errors.password} type={showPassword ? 'text' : 'password'} autocomplete="current-password" required>
+				{#snippet trailing()}
+					<button type="button" class="btn" aria-pressed={showPassword} aria-label={t(showPassword ? 'login.hide_password' : 'login.show_password')} onclick={() => (showPassword = !showPassword)}>{t(showPassword ? 'login.hide' : 'login.show')}</button>
+				{/snippet}
+			</TextField>
 			<div class="field">
 				<label class="field-label" for="login-locale">{t('login.language')}</label>
 				<select
@@ -85,7 +99,7 @@
 			{#if store.loginError}
 				<div class="alert" role="alert">{store.loginError}</div>
 			{/if}
-			<button type="submit" class="btn btn-primary" disabled={!ready}>{t('login.submit')}</button>
+			<button type="submit" class="btn btn-primary" disabled={busy}>{t('login.submit')}</button>
 		</form>
 	{:else}
 		<form class="card" onsubmit={submitCode}>
@@ -144,6 +158,16 @@
 		display: flex;
 		justify-content: center;
 		padding: 60px 16px;
+	}
+
+	/* Desktop: the card sits in the middle of the window instead of hugging the top. */
+	@media (min-width: 900px) {
+		.login {
+			min-height: 100dvh;
+			box-sizing: border-box;
+			align-items: center;
+			padding-block: 24px;
+		}
 	}
 
 	form {

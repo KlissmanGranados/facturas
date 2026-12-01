@@ -32,11 +32,11 @@
 	const automationInfo = $derived(automating?.id != null ? sync[automating.id] : undefined);
 
 	const columns: Column<BankAccount>[] = [
-		{ id: 'alias', label: t('banks.field_alias'), cell: aliasCell, primary: true },
-		{ id: 'bank', label: t('banks.col_bank'), cell: bankCell },
-		{ id: 'mask', label: t('banks.field_mask'), cell: maskCell, hideOnMobile: true },
-		{ id: 'currency', label: t('banks.field_currency'), cell: currencyCell },
-		{ id: 'automation', label: t('bank_sync.col_automation'), cell: automationCell }
+		{ id: 'alias', label: t('banks.field_alias'), cell: aliasCell, primary: true, cardSlot: 'title' },
+		{ id: 'bank', label: t('banks.col_bank'), cell: bankCell, cardCell: bankMaskCell, cardSlot: 'subtitle' },
+		{ id: 'mask', label: t('banks.field_mask'), cell: maskCell, cardSlot: 'hidden' },
+		{ id: 'currency', label: t('banks.field_currency'), cell: currencyCell, cardSlot: 'badge' },
+		{ id: 'automation', label: t('bank_sync.col_automation'), cell: automationCell, cardCell: automationBadge, cardSlot: 'badge' }
 	];
 
 	function saved(account: BankAccount) {
@@ -73,8 +73,16 @@
 	</strong>
 {/snippet}
 {#snippet bankCell(item: BankAccount)}{item.bankName ?? item.bankCode} <span class="muted">({item.bankCode})</span>{/snippet}
+{#snippet bankMaskCell(item: BankAccount)}{item.bankName ?? item.bankCode}{#if maskedAccountNumber(item.accountMask)} · {maskedAccountNumber(item.accountMask)}{/if}{/snippet}
 {#snippet maskCell(item: BankAccount)}<span class="muted">{maskedAccountNumber(item.accountMask) || icons.emptyCell}</span>{/snippet}
 {#snippet currencyCell(item: BankAccount)}{item.currencyCode}{/snippet}
+{#snippet automationBadge(item: BankAccount)}
+	{@const info = item.id === null ? undefined : sync[item.id]}
+	{#if info}
+		{@const indicator = bankSyncIndicator(info.config)}
+		<span class="badge {BANK_SYNC_INDICATOR_TONE[indicator]}" data-testid="bank-sync-indicator">{bankSyncIndicatorLabel(indicator)}</span>
+	{/if}
+{/snippet}
 {#snippet automationCell(item: BankAccount)}
 	{@const info = item.id === null ? undefined : sync[item.id]}
 	{#if info}
@@ -99,21 +107,27 @@
 				{@const offered = item.id !== null && sync[item.id] !== undefined}
 				{#if store.canWrite || offered}
 					{@const locked = item.movementCount > 0}
-					<div class="row actions">
+					<div class="row actions labelled">
 						{#if offered}
 							<button type="button" class="btn" title={t('bank_sync.automation_tip')} onclick={() => (automating = item)}><Icon name="reset" /> {t('bank_sync.automation')}</button>
 						{/if}
 						{#if store.canWrite}
-							<button type="button" class="btn" onclick={() => (editing = { ...item })}><Icon name="edit" /> {t('action.edit')}</button>
-							<ActionMenu label={t('action.more')} title={item.alias}>
-								<button
-									type="button"
-									role="menuitem"
-									class="danger"
-									disabled={locked}
-									title={locked ? t('banks.account_delete_blocked', { count: item.movementCount }) : undefined}
-									onclick={() => askDelete(item)}><Icon name="delete" /> {t('action.delete')}</button>
-							</ActionMenu>
+							<div class="row pair">
+								<button type="button" class="btn" onclick={() => (editing = { ...item })}><Icon name="edit" /> {t('action.edit')}</button>
+								<ActionMenu label={t('action.more')} title={item.alias}>
+									<button
+										type="button"
+										role="menuitem"
+										class="danger"
+										disabled={locked}
+										title={locked ? t('banks.account_delete_blocked', { count: item.movementCount }) : undefined}
+										onclick={() => askDelete(item)}
+									>
+										<span class="menu-label"><Icon name="delete" /> {t('action.delete')}</span>
+										{#if locked}<span class="menu-reason">{t('banks.account_delete_blocked', { count: item.movementCount })}</span>{/if}
+									</button>
+								</ActionMenu>
+							</div>
 						{/if}
 					</div>
 				{/if}
@@ -172,6 +186,12 @@
 			justify-content: flex-end;
 			min-width: 0;
 		}
+	}
+
+	/* «Editar» and «⋯» wrap together, so the menu never drops to a row of its own. */
+	.pair {
+		flex-wrap: nowrap;
+		gap: var(--space-sm);
 	}
 
 	/* The selected account: tinted row with an accent bar on its left edge (aria-current sits on its alias). */

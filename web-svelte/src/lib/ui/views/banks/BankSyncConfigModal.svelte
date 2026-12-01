@@ -188,7 +188,7 @@
 						{@const isKey = field.key === FIELD_API_KEY}
 						{@const stored = isKey ? (saved?.apiKeySet ?? false) : (saved?.passwordSet ?? false)}
 						<div class="field field-wrap" class:invalid={invalidAt(field.key)}>
-							<label class="field-label" for="bank-sync-{field.key}">{bankSyncFieldLabel(field.key, t)}{#if field.required}<span class="required" aria-hidden="true">*</span>{/if}</label>
+							<label class="field-label" for="bank-sync-{field.key}">{bankSyncFieldLabel(field.key, t)}{#if field.required && !stored}<span class="required" aria-hidden="true">*</span>{/if}</label>
 							{#if isKey}
 								<input
 									id="bank-sync-{field.key}"
@@ -215,7 +215,7 @@
 						</div>
 					{:else if field.kind === 'secret' && field.key === FIELD_PASSWORD}
 						<div class="field field-wrap" class:invalid={invalidAt(field.key)}>
-							<label class="field-label" for="bank-sync-password">{bankSyncFieldLabel(field.key, t)}{#if field.required}<span class="required" aria-hidden="true">*</span>{/if}</label>
+							<label class="field-label" for="bank-sync-password">{bankSyncFieldLabel(field.key, t)}{#if field.required && !saved?.passwordSet}<span class="required" aria-hidden="true">*</span>{/if}</label>
 							<input
 								id="bank-sync-password"
 								class="input"
@@ -296,7 +296,8 @@
 
 	{#snippet footer()}
 		{#if !readOnly}
-			<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={loading || !dirty || busy}><Icon name="save" /> {t('bank_sync.save_config')}</button>
+			{#if !loading && !dirty && !busy}<span id="bank-sync-save-hint" class="muted note idle-hint">{t('bank_sync.save_idle_hint')}</span>{/if}
+			<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={loading || !dirty || busy} aria-describedby={!loading && !dirty && !busy ? 'bank-sync-save-hint' : undefined}><Icon name="save" /> {t('bank_sync.save_config')}</button>
 		{/if}
 		<button type="button" class="btn" onclick={onclose}>{t('action.close')}</button>
 	{/snippet}
@@ -343,6 +344,11 @@
 	.qa .grid-2 {
 		flex: 1;
 		min-width: 0;
+	}
+
+	.idle-hint {
+		margin: 0;
+		align-self: center;
 	}
 
 	.reenable {

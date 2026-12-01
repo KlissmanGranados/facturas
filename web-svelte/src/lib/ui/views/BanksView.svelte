@@ -137,7 +137,8 @@
 		<div class="alert warning" role="status">{t('banks.read_only_hint')}</div>
 	{/if}
 	<Tabs {tabs} bind:value={() => activeTab, (next) => (tab = next)} prefix="banks" label={t('banks.tabs_label')} />
-	{#if selected}<p class="muted selected-account" class:sr-only={activeTab === 'accounts'} role="status">{t('banks.selected_account', { name: selected.alias })}</p>{/if}
+	{#if selected && (activeTab === 'accounts' || activeTab === 'imports')}<p class="muted selected-account" class:sr-only={activeTab === 'accounts'} role="status">{t('banks.selected_account', { name: selected.alias })}</p>{/if}
+	<!-- The selected account only matters on the accounts and imports tabs; the movements filter has its own account choice. -->
 	<!-- Panels stay mounted so the filters and the loaded movements survive a tab switch. -->
 	<div class="panel" role="tabpanel" id="banks-panel-accounts" aria-labelledby="banks-tab-accounts" hidden={activeTab !== 'accounts'}>
 		<BankAccountsCard {accounts} {selectedId} onselect={select} onchanged={loadAccounts} {sync} onsyncchanged={syncChanged} />

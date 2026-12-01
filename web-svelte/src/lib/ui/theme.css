@@ -559,6 +559,29 @@ label.radio {
 	color: var(--danger);
 }
 
+/* A disabled item looks disabled everywhere; a `.menu-reason` line inside it says why. */
+.menu-list button:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+
+.menu-list button:has(.menu-reason) {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	justify-content: center;
+	gap: 2px;
+	padding-top: 6px;
+	padding-bottom: 6px;
+}
+
+.menu-list .menu-reason {
+	font-size: var(--font-xs);
+	font-weight: 400;
+	color: var(--text);
+	white-space: normal;
+}
+
 .menu-list hr {
 	border: 0;
 	border-top: 1px solid var(--border);

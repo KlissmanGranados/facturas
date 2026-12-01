@@ -96,7 +96,8 @@
 					title={invoices > 0 ? t('clients.delete_blocked') : ''}
 					onclick={() => client.id !== null && store.askDeleteClient(client.id, client.name)}
 				>
-					<Icon name="delete" /> {t('confirm.delete_client_title')}
+					<span class="menu-label"><Icon name="delete" /> {t('confirm.delete_client_title')}</span>
+					{#if invoices > 0}<span class="menu-reason">{t('clients.delete_blocked')}</span>{/if}
 				</button>
 			{/if}
 		</ActionMenu>
@@ -119,7 +120,7 @@
 				id="client-search"
 				class="input"
 				type="search"
-				placeholder={t('clients.search_hint')}
+				placeholder={t(phoneCards.current ? 'clients.search_hint_short' : 'clients.search_hint')}
 				value={store.clientQuery}
 				oninput={(event) => setQuery(event.currentTarget.value)}
 			/>
@@ -137,6 +138,8 @@
 			<button type="button" class="btn clear" onclick={clear}>{t('action.clear')}</button>
 		{/if}
 	</section>
+
+	<p class="sr-only" role="status">{store.dataLoaded ? t('clients.results', { count: visible.length }) : ''}</p>
 
 	<section class="card">
 		<div class="row">
@@ -189,6 +192,18 @@
 	}
 
 	.nowrap {
+		white-space: nowrap;
+	}
+
+	/* Announced to assistive technology only. */
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
 		white-space: nowrap;
 	}
 

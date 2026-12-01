@@ -22,6 +22,12 @@ describe('nav', () => {
 		expect(groups.find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing, paths.users, paths.backups, paths.bankSync]);
 	});
 
+	it('gives Exportaciones a group heading of its own, apart from the link label', () => {
+		const exports = moreGroups(false).find((g) => g.id === 'exports');
+		expect(exports?.labelKey).toBe('nav.reports');
+		expect(exports?.links.map((l) => l.labelKey)).toEqual(['nav.exports']);
+	});
+
 	it('keeps a non-admin Administration group to the single Compartir link, so it renders as a direct link', () => {
 		expect(moreGroups(false).find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing]);
 	});

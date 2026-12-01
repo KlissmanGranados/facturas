@@ -20,8 +20,26 @@
 	let busy = $state(false);
 	let errors = $state<FieldErrors>({});
 
+	/** Whether anything was typed since the dialog opened. */
+	const dirty = () => JSON.stringify($state.snapshot(form.client)) !== form.opened;
+
 	function close() {
 		store.clientForm = null;
+	}
+
+	/** Escape, the backdrop, the close button and «Cancelar» ask first when something was typed. */
+	function requestClose() {
+		if (!dirty()) {
+			close();
+			return;
+		}
+		store.confirm({
+			title: t('confirm.discard_title'),
+			message: t('confirm.discard_client'),
+			confirmLabel: t('confirm.discard_action'),
+			cancelLabel: t('confirm.discard_keep'),
+			onConfirm: close
+		});
 	}
 
 	async function save(event: SubmitEvent) {
@@ -57,11 +75,11 @@
 	}
 </script>
 
-<Modal title={t(editing ? 'clients.edit' : 'clients.new')} width={620} onclose={close}>
+<Modal title={t(editing ? 'clients.edit' : 'clients.new')} width={620} onclose={requestClose}>
 	<form id={FORM_ID} class="stack" novalidate onsubmit={save}>
 		<p class="muted hint">{t('form.required_hint')}</p>
 		<!-- svelte-ignore a11y_autofocus -->
-		<TextField label={t('field.name')} bind:value={form.client.name} bind:error={errors.name} placeholder={t('clients.name_hint')} required autofocus={!editing} />
+		<TextField label={t('field.name')} bind:value={form.client.name} bind:error={errors.name} placeholder={t('clients.name_hint')} autocomplete="off" required autofocus={!editing} />
 		<div class="grid-2">
 			<div class="field">
 				<label class="field-label" for="client-form-doc-type">{t('field.document_type')}<span class="required" aria-hidden="true">*</span></label>
@@ -76,24 +94,27 @@
 				bind:value={form.client.documentNumber}
 				bind:error={errors.documentNumber}
 				placeholder={t('hint.example', { value: DOCUMENT_EXAMPLE })}
+				autocomplete="off"
 				required
 			/>
 		</div>
 		<div class="grid-2">
-			<TextField label={t('field.email')} bind:value={form.client.email} placeholder={t('clients.email_hint')} />
-			<TextField label={t('field.phone')} bind:value={form.client.phone} placeholder={PHONE_EXAMPLE} />
+			<TextField label={t('field.email')} type="email" inputmode="email" autocomplete="off" bind:value={form.client.email} placeholder={t('clients.email_hint')} />
+			<TextField label={t('field.phone')} type="tel" inputmode="tel" autocomplete="off" bind:value={form.client.phone} placeholder={PHONE_EXAMPLE} />
 		</div>
 		<TextField
 			label={t('field.billing_email')}
 			type="email"
+			inputmode="email"
+			autocomplete="off"
 			bind:value={form.client.billingEmail}
 			placeholder={t('clients.billing_email_hint')}
 			aria-describedby="client-form-billing-help"
 		/>
 		<p id="client-form-billing-help" class="muted hint">{t('clients.billing_email_help')}</p>
-		<TextField label={t('field.address')} bind:value={form.client.address} placeholder={t('clients.address_hint')} />
+		<TextField label={t('field.address')} autocomplete="off" bind:value={form.client.address} placeholder={t('clients.address_hint')} />
 		<div class="grid-2">
-			<TextField label={t('field.city')} bind:value={form.client.city} placeholder={t('clients.city_hint')} />
+			<TextField label={t('field.city')} autocomplete="off" bind:value={form.client.city} placeholder={t('clients.city_hint')} />
 		</div>
 		{#if form.error}
 			<div class="alert" role="alert">{form.error}</div>
@@ -102,7 +123,7 @@
 
 	{#snippet footer()}
 		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy}><Icon name="save" /> {t('clients.save')}</button>
-		<button type="button" class="btn" onclick={close}>{t('action.cancel')}</button>
+		<button type="button" class="btn" onclick={requestClose}>{t('action.cancel')}</button>
 	{/snippet}
 </Modal>
 

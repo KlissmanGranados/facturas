@@ -72,17 +72,22 @@
 	onMount(() => {
 		const targets = () => SECTIONS.map((section) => document.getElementById(section.id)).filter((node): node is HTMLElement => node !== null);
 		const visible = new Set<string>();
+		/** The section in view; at the very bottom the last one wins, since a short last section never reaches the top. */
+		const update = () => {
+			if (pinned) return;
+			const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+			const shown = SECTIONS.map((section) => section.id).filter((id) => visible.has(id));
+			const last = SECTIONS.map((section) => section.id).filter((id) => present.includes(id)).at(-1);
+			const current = atBottom ? (last ?? shown.at(-1)) : shown[0];
+			if (current) active = current;
+		};
 		const spy = new IntersectionObserver(
 			(changes) => {
 				for (const change of changes) {
 					if (change.isIntersecting) visible.add(change.target.id);
 					else visible.delete(change.target.id);
 				}
-				if (pinned) return;
-				const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
-				const shown = SECTIONS.map((section) => section.id).filter((id) => visible.has(id));
-				const current = atBottom ? shown.at(-1) : shown[0];
-				if (current) active = current;
+				update();
 			},
 			{ rootMargin: '-120px 0px -55% 0px' }
 		);
@@ -99,7 +104,9 @@
 		window.addEventListener('wheel', release, { passive: true });
 		window.addEventListener('touchmove', release, { passive: true });
 		window.addEventListener('keydown', release);
+		window.addEventListener('scroll', update, { passive: true });
 		return () => {
+			window.removeEventListener('scroll', update);
 			spy.disconnect();
 			sizes.disconnect();
 			window.removeEventListener('wheel', release);
@@ -150,6 +157,7 @@
 			<section class="card" id="issuer">
 				<h2 class="section-title">{t('settings.issuer')}</h2>
 				<p class="muted">{t('settings.issuer_hint')}</p>
+				<p class="muted note save-note">{t('settings.saved_with_bar')}</p>
 				<div class="issuer stack">
 					<div class="grid-2">
 						<TextField label={t('field.name')} bind:value={draft.issuerName} placeholder={t('settings.issuer_name_hint')} />
@@ -174,6 +182,7 @@
 			<section class="card" id="language">
 				<h2 class="section-title">{t('settings.language')}</h2>
 				<p class="muted">{t('settings.language_hint')}</p>
+				<p class="muted note save-note">{t('settings.saved_with_bar')}</p>
 				<select class="select locale" aria-label={t('settings.language')} bind:value={draft.locale}>
 					{#each LOCALES as option (option)}
 						<option value={option}>{localeName(option)}</option>
@@ -185,6 +194,7 @@
 				<h2 class="section-title">{t('sheet.currency')}</h2>
 				<p class="muted">{t('settings.currency_hint')}</p>
 				<p class="muted note"><Icon name="info" /> {t('settings.currency_note')}</p>
+				<p class="muted note save-note">{t('settings.saved_with_bar')}</p>
 				<div class="choices">
 					{#each PRESET_CURRENCIES as [code, symbol] (code)}
 						<button

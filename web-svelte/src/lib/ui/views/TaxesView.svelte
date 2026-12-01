@@ -3,7 +3,6 @@
 	import { newTax, percent, type Tax } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
-	import { icons } from '../icons';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import ErrorState from '../components/ErrorState.svelte';
@@ -29,9 +28,9 @@
 	const columns: Column<Tax>[] = $derived([
 		{ id: 'name', label: t('taxes.col_tax'), cell: name, primary: true },
 		{ id: 'rate', label: t('taxes.col_rate'), cell: rate, align: 'end' },
-		{ id: 'default', label: t('taxes.col_default'), cell: isDefault, hideOnMobile: true },
+		{ id: 'default', label: t('taxes.col_default'), cell: isDefault },
 		{ id: 'status', label: t('col.status'), cell: status },
-		{ id: 'usage', label: t('taxes.col_used_in'), cell: usedIn, hideOnMobile: true }
+		{ id: 'usage', label: t('taxes.col_used_in'), cell: usedIn }
 	]);
 
 	async function toggle(tax: Tax) {
@@ -65,7 +64,7 @@
 
 {#snippet name(tax: Tax)}<span class="strong">{tax.name}</span>{/snippet}
 {#snippet rate(tax: Tax)}{percent(tax.rate)}{/snippet}
-{#snippet isDefault(tax: Tax)}{tax.isDefault ? t('yes.') : icons.emptyCell}{/snippet}
+{#snippet isDefault(tax: Tax)}{t(tax.isDefault ? 'yes.' : 'no.')}{/snippet}
 {#snippet status(tax: Tax)}
 	{#if tax.active}
 		<span class="badge success">{t('taxes.active')}</span>
@@ -80,8 +79,8 @@
 		{@const toggleTip = t(tax.active ? 'taxes.deactivate_tip' : 'taxes.activate_tip')}
 		<div class="row actions">
 			<button type="button" class="btn btn-icon" title={t('taxes.edit')} aria-label={t('taxes.edit')} onclick={() => store.openTaxForm(tax)}><Icon name="edit" /></button>
-			<button type="button" class="btn btn-icon" title={toggleTip} aria-label={toggleTip} onclick={() => toggle(tax)}>{#if tax.active}<Icon name="pause" />{:else}<Icon name="play" />{/if}</button>
-			<button type="button" class="btn btn-icon danger" title={t('taxes.delete')} aria-label={t('taxes.delete')} onclick={() => askDelete(tax, usage)}><Icon name="delete" /></button>
+			<button type="button" class="btn" title={toggleTip} onclick={() => toggle(tax)}>{#if tax.active}<Icon name="pause" /> {t('action.deactivate')}{:else}<Icon name="play" /> {t('action.activate')}{/if}</button>
+			<button type="button" class="btn btn-icon danger apart" title={t('taxes.delete')} aria-label={t('taxes.delete')} onclick={() => askDelete(tax, usage)}><Icon name="delete" /></button>
 		</div>
 	{/if}
 {/snippet}
@@ -142,5 +141,10 @@
 	.actions {
 		gap: 4px;
 		flex-wrap: nowrap;
+	}
+
+	/* Delete sits apart from the other actions so a slip does not hit it. */
+	.apart {
+		margin-left: var(--space-md);
 	}
 </style>

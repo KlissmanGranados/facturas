@@ -16,11 +16,11 @@
 	const columns: Column<Withholding>[] = $derived([
 		{ id: 'name', label: t('withholdings.col_withholding'), cell: name, primary: true },
 		{ id: 'rate', label: t('withholdings.col_rate'), cell: rate, align: 'end' },
-		{ id: 'base', label: t('withholdings.col_base'), cell: base, hideOnMobile: true },
-		{ id: 'subtrahend', label: t('withholdings.col_subtrahend'), cell: subtrahend, align: 'end', hideOnMobile: true },
-		{ id: 'default', label: t('withholdings.col_default'), cell: isDefault, hideOnMobile: true },
+		{ id: 'base', label: t('withholdings.col_base'), cell: base },
+		{ id: 'subtrahend', label: t('withholdings.col_subtrahend'), cell: subtrahend, align: 'end' },
+		{ id: 'default', label: t('withholdings.col_default'), cell: isDefault },
 		{ id: 'status', label: t('col.status'), cell: status },
-		{ id: 'usage', label: t('withholdings.col_used_in'), cell: usedIn, hideOnMobile: true }
+		{ id: 'usage', label: t('withholdings.col_used_in'), cell: usedIn }
 	]);
 
 	async function toggle(withholding: Withholding) {
@@ -66,7 +66,7 @@
 {#snippet subtrahend(withholding: Withholding)}
 	<span class="muted">{withholding.subtrahendKind === 'tax_unit_factor' ? t('withholdings.subtrahend_tax_unit_list', { factor: formatRate(withholding.subtrahendFactor ?? 0) }) : (withholding.subtrahend ?? 0) > 0 ? money(withholding.subtrahend ?? 0, withholding.subtrahendCurrencySymbol ?? withholding.subtrahendCurrencyCode ?? '') : icons.emptyCell}</span>
 {/snippet}
-{#snippet isDefault(withholding: Withholding)}{withholding.isDefault ? t('yes.') : icons.emptyCell}{/snippet}
+{#snippet isDefault(withholding: Withholding)}{t(withholding.isDefault ? 'yes.' : 'no.')}{/snippet}
 {#snippet status(withholding: Withholding)}
 	{#if withholding.active}
 		<span class="badge success">{t('withholdings.active')}</span>
@@ -81,8 +81,8 @@
 		{@const toggleTip = t(withholding.active ? 'withholdings.deactivate_tip' : 'withholdings.activate_tip')}
 		<div class="row actions">
 			<button type="button" class="btn btn-icon" title={t('withholdings.edit')} aria-label={t('withholdings.edit')} onclick={() => store.openWithholdingForm(withholding)}><Icon name="edit" /></button>
-			<button type="button" class="btn btn-icon" title={toggleTip} aria-label={toggleTip} onclick={() => toggle(withholding)}>{#if withholding.active}<Icon name="pause" />{:else}<Icon name="play" />{/if}</button>
-			<button type="button" class="btn btn-icon danger" title={t('withholdings.delete')} aria-label={t('withholdings.delete')} onclick={() => askDelete(withholding, usage)}><Icon name="delete" /></button>
+			<button type="button" class="btn" title={toggleTip} onclick={() => toggle(withholding)}>{#if withholding.active}<Icon name="pause" /> {t('action.deactivate')}{:else}<Icon name="play" /> {t('action.activate')}{/if}</button>
+			<button type="button" class="btn btn-icon danger apart" title={t('withholdings.delete')} aria-label={t('withholdings.delete')} onclick={() => askDelete(withholding, usage)}><Icon name="delete" /></button>
 		</div>
 	{/if}
 {/snippet}
@@ -133,5 +133,10 @@
 	.actions {
 		gap: 4px;
 		flex-wrap: nowrap;
+	}
+
+	/* Delete sits apart from the other actions so a slip does not hit it. */
+	.apart {
+		margin-left: var(--space-md);
 	}
 </style>
