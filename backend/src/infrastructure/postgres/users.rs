@@ -22,7 +22,8 @@ macro_rules! user_columns {
     () => {
         "id, username, display_name, role, created_at, email, \
          (email_verified_at IS NOT NULL) AS email_verified, \
-         (mfa_enabled_at IS NOT NULL) AS mfa_enabled"
+         (mfa_enabled_at IS NOT NULL) AS mfa_enabled, \
+         EXISTS (SELECT 1 FROM user_passkeys WHERE user_id = users.id) AS has_passkeys"
     };
 }
 
@@ -38,6 +39,7 @@ pub(super) fn map_user(row: &PgRow) -> DomainResult<User> {
         email: row.try_get("email").map_err(failure)?,
         email_verified: row.try_get("email_verified").map_err(failure)?,
         mfa_enabled: row.try_get("mfa_enabled").map_err(failure)?,
+        has_passkeys: row.try_get("has_passkeys").map_err(failure)?,
     })
 }
 
@@ -105,7 +107,7 @@ impl UserRepository for PgUserRepository {
         let row = sqlx::query(
             "INSERT INTO users (username, display_name, password_hash, role) VALUES ($1, $2, $3, $4) \
              RETURNING id, username, display_name, role, created_at, email, \
-             false AS email_verified, false AS mfa_enabled",
+             false AS email_verified, false AS mfa_enabled, false AS has_passkeys",
         )
         .bind(&record.username)
         .bind(&record.display_name)

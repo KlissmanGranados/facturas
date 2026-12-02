@@ -23,6 +23,8 @@ export interface User extends UserSummary {
 	email: string | null;
 	emailVerified: boolean;
 	mfaEnabled: boolean;
+	/** True when the user registered at least one passkey. */
+	hasPasskeys: boolean;
 }
 
 export interface NewUser {

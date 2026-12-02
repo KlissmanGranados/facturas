@@ -454,6 +454,9 @@ pub async fn app_on_pool(
                 host_resolver: resolver.clone(),
                 allow_private_smtp_hosts: options.allow_private_smtp_hosts,
                 microsoft,
+                passkeys: Arc::new(
+                    facturas_backend::infrastructure::security::passkeys::WebauthnEngine::development(),
+                ),
                 bank_sync: if options.bank_sync_queue {
                     BankSyncAdapters {
                         publisher: Arc::new(AcceptingBankSyncQueue),

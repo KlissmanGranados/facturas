@@ -19,6 +19,7 @@ pub const BANK_SYNC_CONFIGS_ACCOUNT_FKEY: &str = "bank_sync_configs_account_fkey
 pub const BANK_SYNC_RUNS_CONFIG_FKEY: &str = "bank_sync_runs_config_fkey";
 pub const BANK_SYNC_RUNS_ACCOUNT_FKEY: &str = "bank_sync_runs_account_fkey";
 pub const TAX_UNITS_VALID_FROM_KEY: &str = "tax_units_valid_from_key";
+pub const USER_PASSKEYS_CREDENTIAL_KEY: &str = "user_passkeys_credential_key";
 pub const INVOICE_BANK_LINKS_MOVEMENT_KEY: &str = "invoice_bank_links_movement_key";
 
 fn constraint_code(constraint: &str) -> Option<ErrorCode> {
@@ -44,6 +45,7 @@ fn constraint_code(constraint: &str) -> Option<ErrorCode> {
         BANK_SYNC_CONFIGS_ACCOUNT_FKEY => Some(ErrorCode::BankAccountNotFound),
         TAX_UNITS_VALID_FROM_KEY => Some(ErrorCode::TaxUnitDateDuplicated),
         INVOICE_BANK_LINKS_MOVEMENT_KEY => Some(ErrorCode::ReconciliationMovementAlreadyLinked),
+        USER_PASSKEYS_CREDENTIAL_KEY => Some(ErrorCode::PasskeyAlreadyRegistered),
         _ => None,
     }
 }

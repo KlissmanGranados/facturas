@@ -1,0 +1,40 @@
+meta {
+  name: Passkey register finish
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/me/passkeys/register/finish
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "challenge_id": "{{passkeyChallengeId}}",
+    "name": "Pixel 8",
+    "credential": {
+      "id": "...",
+      "rawId": "...",
+      "type": "public-key",
+      "response": { "attestationObject": "...", "clientDataJSON": "..." }
+    }
+  }
+}
+
+docs {
+  Verifies the browser's answer to `POST /me/passkeys/register/start` and stores the passkey.
+
+  - Body: `{ "challenge_id", "name", "credential" }`. `credential` is the `PublicKeyCredential` from `navigator.credentials.create` as WebAuthn JSON (`credential.toJSON()`, base64url fields). `name` is trimmed, 1 to 60 characters.
+  - `201`: `{ "id", "name", "created_at", "last_used_at" }` (`last_used_at` is `null` until the passkey signs in).
+  - `422 passkey.name_invalid` (the challenge is kept, so the name can be fixed); `422 passkey.challenge_invalid` (unknown, expired, already used or started by another account); `422 passkey.registration_failed` (the answer does not verify: wrong origin or relying party, missing user verification; the challenge is spent, start again); `409 passkey.already_registered` (that credential is already stored).
+}

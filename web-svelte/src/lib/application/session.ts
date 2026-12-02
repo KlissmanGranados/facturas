@@ -134,7 +134,8 @@ export class AuthService {
 		return this.open(await this.auth.recoverMfa(mfaToken, code), locale);
 	}
 
-	private async open(login: LoginResult & { mfaReset?: boolean }, locale: Locale): Promise<Granted> {
+	/** Adopts a login answered by another route (a passkey): installs the token and loads the session. */
+	async open(login: LoginResult & { mfaReset?: boolean }, locale: Locale): Promise<Granted> {
 		this.connection.setToken(login.token);
 		try {
 			const { session, settings } = await this.load(login.user, login.expiresAt);

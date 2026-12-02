@@ -42,6 +42,7 @@ pub struct User {
     pub email: Option<String>,
     pub email_verified: bool,
     pub mfa_enabled: bool,
+    pub has_passkeys: bool,
 }
 
 impl User {

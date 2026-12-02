@@ -43,7 +43,7 @@ pub struct ClientContext {
 }
 
 impl ClientContext {
-    fn address(&self) -> &str {
+    pub(super) fn address(&self) -> &str {
         self.ip.as_deref().unwrap_or(UNKNOWN_CLIENT)
     }
 
@@ -256,7 +256,13 @@ impl AuthService {
         Ok(credentials)
     }
 
-    async fn open_session(&self, user: User, client: &ClientContext) -> DomainResult<Session> {
+    /// Opens a session for a user a trusted first factor already verified
+    /// (a passkey): no password and no second step.
+    pub(super) async fn open_session(
+        &self,
+        user: User,
+        client: &ClientContext,
+    ) -> DomainResult<Session> {
         let refresh_token = self.tokens.new_refresh_token()?;
         let stored = self
             .sessions

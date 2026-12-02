@@ -45,6 +45,7 @@ import {
 	type Withholding,
 	parseWithholdingBase,
 	inferSubtrahendKind,
+	type Passkey,
 	type User,
 	type UserSummary
 } from '#lib/domain';
@@ -67,7 +68,27 @@ export interface UserDto extends UserSummaryDto {
 	email?: string | null;
 	email_verified?: boolean;
 	mfa_enabled?: boolean;
+	has_passkeys?: boolean;
 }
+
+export interface PasskeyDto {
+	id: string;
+	name: string;
+	created_at: string;
+	last_used_at?: string | null;
+}
+
+export interface PasskeyChallengeDto {
+	challenge_id: string;
+	options: { publicKey: Record<string, unknown> };
+}
+
+export const toPasskey = (dto: PasskeyDto): Passkey => ({
+	id: dto.id,
+	name: dto.name,
+	createdAt: dto.created_at,
+	lastUsedAt: dto.last_used_at ?? null
+});
 
 export interface MfaEmailResponse {
 	email_hint?: string;
@@ -279,7 +300,8 @@ export const toUser = (dto: UserDto): User => ({
 	createdAt: dto.created_at ?? '',
 	email: dto.email ?? null,
 	emailVerified: dto.email_verified ?? false,
-	mfaEnabled: dto.mfa_enabled ?? false
+	mfaEnabled: dto.mfa_enabled ?? false,
+	hasPasskeys: dto.has_passkeys ?? false
 });
 
 export const fromNewUser = (user: NewUser) => ({

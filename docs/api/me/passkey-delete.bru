@@ -1,0 +1,26 @@
+meta {
+  name: Passkey delete
+  type: http
+  seq: 10
+}
+
+delete {
+  url: {{baseUrl}}/me/passkeys/1
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes one of the authenticated account's passkeys. The id comes from `GET /me/passkeys`.
+
+  - `204` on success.
+  - `404 passkey.not_found`: the id does not exist or belongs to another account (the two are indistinguishable).
+}

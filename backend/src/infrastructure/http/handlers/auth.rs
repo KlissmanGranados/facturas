@@ -21,7 +21,7 @@ fn cookie_header(value: String) -> Result<HeaderValue, ApiError> {
     HeaderValue::from_str(&value).map_err(|error| Failure::internal(error).into())
 }
 
-fn session_response(state: &AppState, session: Session) -> Result<Response, ApiError> {
+pub(super) fn session_response(state: &AppState, session: Session) -> Result<Response, ApiError> {
     session_response_with(state, session, None)
 }
 

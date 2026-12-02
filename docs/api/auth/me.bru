@@ -19,7 +19,7 @@ auth:bearer {
 }
 
 docs {
-  Returns the authenticated `User`: `{ id, username, display_name, role, created_at, email (string|null), email_verified (bool), mfa_enabled (bool) }`.
+  Returns the authenticated `User`: `{ id, username, display_name, role, created_at, email (string|null), email_verified (bool), mfa_enabled (bool), has_passkeys (bool: the account has at least one passkey) }`.
 
   - `200 User`.
   - `401 auth.token_missing`, `auth.token_invalid` (forged, or its session was revoked/expired) or `auth.token_expired` (JWT past its expiry: refresh it with a still-valid JWT, or sign in again).

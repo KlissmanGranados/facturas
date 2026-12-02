@@ -204,6 +204,14 @@ pub enum ErrorCode {
     MfaCodeInvalid,
     MfaPasswordInvalid,
     MfaTokenInvalid,
+    PasskeyPasswordInvalid,
+    PasskeyNameInvalid,
+    PasskeyChallengeInvalid,
+    PasskeyRegistrationFailed,
+    PasskeyAlreadyRegistered,
+    PasskeyNotFound,
+    PasskeyUnknownCredential,
+    PasskeyAuthenticationFailed,
     BankSyncAlreadyRunning,
     BankSyncProviderUnsupported,
     BankSyncConfigNotFound,
@@ -454,6 +462,14 @@ impl ErrorCode {
             Self::MfaCodeInvalid => "mfa.code_invalid",
             Self::MfaPasswordInvalid => "mfa.password_invalid",
             Self::MfaTokenInvalid => "mfa.token_invalid",
+            Self::PasskeyPasswordInvalid => "passkey.password_invalid",
+            Self::PasskeyNameInvalid => "passkey.name_invalid",
+            Self::PasskeyChallengeInvalid => "passkey.challenge_invalid",
+            Self::PasskeyRegistrationFailed => "passkey.registration_failed",
+            Self::PasskeyAlreadyRegistered => "passkey.already_registered",
+            Self::PasskeyNotFound => "passkey.not_found",
+            Self::PasskeyUnknownCredential => "passkey.unknown_credential",
+            Self::PasskeyAuthenticationFailed => "passkey.authentication_failed",
             Self::InternalUnexpected => "internal.unexpected",
         }
     }
@@ -471,7 +487,9 @@ impl ErrorCode {
             | Self::AuthTokenInvalid
             | Self::AuthTokenExpired
             | Self::AuthRefreshInvalid
-            | Self::MfaTokenInvalid => ErrorCategory::Unauthorized,
+            | Self::MfaTokenInvalid
+            | Self::PasskeyUnknownCredential
+            | Self::PasskeyAuthenticationFailed => ErrorCategory::Unauthorized,
             Self::AuthRateLimited => ErrorCategory::TooManyRequests,
             Self::AccessAdminRequired | Self::AccessReadOnly | Self::AccessDenied => {
                 ErrorCategory::Forbidden
@@ -497,6 +515,7 @@ impl ErrorCode {
             | Self::ReconciliationLinkNotFound
             | Self::SmtpMicrosoftSessionNotFound
             | Self::MailSenderNotFound
+            | Self::PasskeyNotFound
             | Self::MailTemplateNotFound => ErrorCategory::NotFound,
             Self::UserUsernameTaken
             | Self::GrantDuplicated
@@ -518,6 +537,7 @@ impl ErrorCode {
             | Self::MfaAlreadyEnabled
             | Self::MfaNotEnabled
             | Self::MfaSetupRequired
+            | Self::PasskeyAlreadyRegistered
             | Self::BankAccountInUse
             | Self::StatementAlreadyImported
             | Self::ReconciliationInvoiceAnnulled
@@ -660,6 +680,10 @@ impl ErrorCode {
             | Self::EmailCodeInvalid
             | Self::MfaCodeInvalid
             | Self::MfaPasswordInvalid
+            | Self::PasskeyPasswordInvalid
+            | Self::PasskeyNameInvalid
+            | Self::PasskeyChallengeInvalid
+            | Self::PasskeyRegistrationFailed
             | Self::BankAccountCodeInvalid
             | Self::BankAccountAliasRequired
             | Self::BankAccountCurrencyInvalid

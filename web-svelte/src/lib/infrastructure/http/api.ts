@@ -46,11 +46,12 @@ import type {
 	StatementPreview,
 	Tax,
 	Withholding,
+	Passkey,
 	User
 } from '#lib/domain';
 import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE, RATE_UNAVAILABLE, smtpTestBody, type RateSuggestion } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
-import type { Api, LoginResult, MfaChallenge, MfaEmailSent, MfaLoginResult, MfaSetup, SessionGrant } from '#lib/application/ports';
+import type { Api, LoginResult, MfaChallenge, MfaEmailSent, MfaLoginResult, MfaSetup, PasskeyChallenge, PasskeyCredentialJson, SessionGrant } from '#lib/application/ports';
 import * as bank from './bank-dto';
 import * as bankSync from './bank-sync-dto';
 import * as dto from './dto';
@@ -62,6 +63,8 @@ const REQUEST_TIMEOUT_MS = 120_000;
 const UNAUTHORIZED = 401;
 
 type Query = Record<string, string>;
+
+const toChallenge = (response: dto.PasskeyChallengeDto): PasskeyChallenge => ({ challengeId: response.challenge_id, options: response.options });
 type Fetch = typeof fetch;
 
 /** The server defaults to issued, so only received requests carry the parameter. */
@@ -196,6 +199,31 @@ export class HttpApi implements Api {
 
 	async verifyEmail(code: string): Promise<User> {
 		return dto.toUser(await this.write<dto.UserDto>('POST', routes.ME_EMAIL_VERIFY, { code }));
+	}
+
+	async passkeyLoginStart(): Promise<PasskeyChallenge> {
+		return toChallenge(await this.write<dto.PasskeyChallengeDto>('POST', routes.AUTH_PASSKEY_START, {}));
+	}
+
+	async passkeyLoginFinish(challengeId: string, credential: PasskeyCredentialJson): Promise<LoginResult> {
+		const response = await this.write<dto.LoginResponse>('POST', routes.AUTH_PASSKEY_FINISH, { challenge_id: challengeId, credential });
+		return { token: response.token, expiresAt: response.expires_at ?? '', user: dto.toUser(response.user) };
+	}
+
+	async listPasskeys(): Promise<Passkey[]> {
+		return (await this.get<dto.PasskeyDto[]>(routes.ME_PASSKEYS)).map(dto.toPasskey);
+	}
+
+	async passkeyRegisterStart(password: string): Promise<PasskeyChallenge> {
+		return toChallenge(await this.write<dto.PasskeyChallengeDto>('POST', routes.ME_PASSKEY_REGISTER_START, { password }));
+	}
+
+	async passkeyRegisterFinish(challengeId: string, name: string, credential: PasskeyCredentialJson): Promise<Passkey> {
+		return dto.toPasskey(await this.write<dto.PasskeyDto>('POST', routes.ME_PASSKEY_REGISTER_FINISH, { challenge_id: challengeId, name, credential }));
+	}
+
+	async deletePasskey(id: string): Promise<void> {
+		await this.remove(`${routes.ME_PASSKEYS}/${encodeURIComponent(id)}`);
 	}
 
 	async mfaSetup(): Promise<MfaSetup> {

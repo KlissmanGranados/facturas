@@ -15,6 +15,7 @@ pub mod invoices;
 pub mod mail_templates;
 pub mod mfa;
 pub mod notifications;
+pub mod passkeys;
 pub mod ports;
 pub mod reconciliation;
 pub mod recurring;
@@ -47,6 +48,7 @@ use invoice_mail::InvoiceMailService;
 use invoices::InvoiceService;
 use mail_templates::MailTemplateService;
 use mfa::MfaService;
+use passkeys::PasskeyService;
 use ports::{
     AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue, BackupRepository,
     BankAccountRepository, BankSyncConfigRepository, BankSyncCycleRepository, BankSyncJobPublisher,
@@ -54,10 +56,11 @@ use ports::{
     ClientRepository, Clock, EmailCodeRepository, ExchangeRateRepository, ExportArchiver,
     ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRenderer,
     InvoiceRepository, MailSenderRepository, MailTemplateRepository, Mailer, MailerFactory,
-    MicrosoftOAuth, PasswordHasher, PdfTextExtractor, RateLimiter, RateProvider,
-    ReconciliationRepository, RecurringInvoiceRepository, SecretSealer, SecurityRepository,
-    SessionRepository, SettingsRepository, SmtpOAuthRepository, StatementRepository, TaxRepository,
-    TaxUnitRepository, TokenService, TotpEngine, UserRepository, WithholdingRepository,
+    MicrosoftOAuth, PasskeyEngine, PasskeyRepository, PasswordHasher, PdfTextExtractor,
+    RateLimiter, RateProvider, ReconciliationRepository, RecurringInvoiceRepository, SecretSealer,
+    SecurityRepository, SessionRepository, SettingsRepository, SmtpOAuthRepository,
+    StatementRepository, TaxRepository, TaxUnitRepository, TokenService, TotpEngine,
+    UserRepository, WebauthnChallengeStore, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
 use recurring::RecurringInvoiceService;
@@ -125,6 +128,9 @@ pub struct Ports {
     pub sessions: Arc<dyn SessionRepository>,
     pub security: Arc<dyn SecurityRepository>,
     pub email_codes: Arc<dyn EmailCodeRepository>,
+    pub passkeys: Arc<dyn PasskeyRepository>,
+    pub webauthn_challenges: Arc<dyn WebauthnChallengeStore>,
+    pub passkey_engine: Arc<dyn PasskeyEngine>,
     pub mailer: Arc<dyn Mailer>,
     pub totp: Arc<dyn TotpEngine>,
     pub rate_limiter: Arc<dyn RateLimiter>,
@@ -132,8 +138,9 @@ pub struct Ports {
 }
 
 pub struct Services {
-    pub auth: AuthService,
+    pub auth: Arc<AuthService>,
     pub mfa: Arc<MfaService>,
+    pub passkeys: Arc<PasskeyService>,
     pub users: UserService,
     pub access: Arc<AccessService>,
     pub grants: GrantService,
@@ -178,6 +185,25 @@ impl Services {
             ports.settings.clone(),
             ports.sessions.clone(),
             ports.rate_limiter.clone(),
+        ));
+        let auth = Arc::new(AuthService::new(
+            ports.users.clone(),
+            ports.hasher.clone(),
+            ports.tokens.clone(),
+            ports.sessions.clone(),
+            ports.rate_limiter.clone(),
+            mfa.clone(),
+            ports.session_lifetime,
+        ));
+        let passkeys = Arc::new(PasskeyService::new(
+            ports.users.clone(),
+            ports.passkeys.clone(),
+            ports.webauthn_challenges.clone(),
+            ports.passkey_engine.clone(),
+            ports.hasher.clone(),
+            ports.rate_limiter.clone(),
+            ports.clock.clone(),
+            auth.clone(),
         ));
         let invoices = Arc::new(InvoiceService::new(
             access.clone(),
@@ -291,16 +317,9 @@ impl Services {
             invoices,
             smtp,
             microsoft_smtp,
-            auth: AuthService::new(
-                ports.users.clone(),
-                ports.hasher.clone(),
-                ports.tokens.clone(),
-                ports.sessions.clone(),
-                ports.rate_limiter.clone(),
-                mfa.clone(),
-                ports.session_lifetime,
-            ),
+            auth,
             mfa,
+            passkeys,
             users: UserService::new(ports.users.clone(), ports.hasher.clone()),
             grants: GrantService::new(ports.users.clone(), ports.grants.clone()),
             clients: ClientService::new(access.clone(), ports.clients.clone()),

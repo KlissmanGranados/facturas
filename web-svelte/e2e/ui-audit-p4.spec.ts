@@ -275,7 +275,7 @@ test.describe('S31 login and sharing', () => {
 		await mockSignedOut(page);
 		const sent: string[] = [];
 		page.on('request', (request) => {
-			if (request.url().includes('/auth/login')) sent.push(request.url());
+			if (request.url().includes('/auth/login') && !request.url().includes('/passkey')) sent.push(request.url());
 		});
 		await page.goto('/login');
 		const submit = page.getByRole('button', { name: 'Iniciar sesión' });

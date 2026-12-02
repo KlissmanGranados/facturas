@@ -3,7 +3,10 @@ import type { MfaChallenge } from './ports';
 
 /** Steps of the sign-in form: password, authenticator code, or email recovery of a lost second factor. */
 export type LoginState =
-	| { step: 'password'; expired: boolean }
+	/** `username` prefills the form when it comes from the passkey step. */
+	| { step: 'password'; expired: boolean; username?: string }
+	/** Sign in with the passkey remembered on this device; `username` only greets the user. */
+	| { step: 'passkey'; username: string }
 	| { step: 'code'; token: string }
 	/** `hint` is the masked address once the recovery code was sent. */
 	| { step: 'recovery'; token: string; hint: string | null };
@@ -27,4 +30,19 @@ export function backToCode(state: LoginState): LoginState {
 /** An invalid or expired MFA token sends the user back to the password step; anything else stays. */
 export function afterError(state: LoginState, error: AppError): LoginState {
 	return state.step !== 'password' && error.hasCode('mfa.token_invalid') ? { step: 'password', expired: true } : state;
+}
+
+/** The first step: the passkey one when this device remembers a passkey and can use it, else the password form. */
+export function entryState(hint: { username: string } | null, supported: boolean): LoginState {
+	return hint && supported ? { step: 'passkey', username: hint.username } : LOGIN_START;
+}
+
+/** «Use password»: the password form with the hinted username. */
+export function usePassword(state: LoginState): LoginState {
+	return state.step === 'passkey' ? { step: 'password', expired: false, username: state.username } : state;
+}
+
+/** A dismissed passkey prompt keeps the passkey step (the user may tap again); any other failure shows the password form. */
+export function afterPasskeyError(state: LoginState, error: AppError): LoginState {
+	return state.step === 'passkey' && !error.isCancelled ? usePassword(state) : state;
 }

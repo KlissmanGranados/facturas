@@ -50,6 +50,10 @@ import {
 	type User
 } from '#lib/domain';
 import { AMOUNTS_IN_CODE_KEYS, AppError, toAppError } from '#lib/application/errors';
+import { PasskeyService, shouldOfferPasskey } from '#lib/application/passkeys';
+import type { PasskeyAuthenticator, PasskeyMediation } from '#lib/application/ports';
+import { PasskeyHintStore } from '#lib/infrastructure/browser/passkey-hint';
+import { BrowserPasskeys } from '#lib/infrastructure/browser/webauthn';
 import {
 	AccountService,
 	ClientService,
@@ -67,7 +71,7 @@ import { BankSyncAdminService, BankSyncService } from '#lib/application/bank-syn
 import { RecurringService } from '#lib/application/recurring';
 import { TaxUnitService } from '#lib/application/tax-unit';
 import { AuthService, Session, type Granted } from '#lib/application/session';
-import { LOGIN_START, afterError, backToCode, challenged, emailSent, lostFactor, type LoginState } from '#lib/application/login-flow';
+import { LOGIN_START, afterError, afterPasskeyError, backToCode, challenged, emailSent, entryState, lostFactor, usePassword, type LoginState } from '#lib/application/login-flow';
 import { ExpiryWatcher } from '#lib/application/expiry';
 import { SessionSync, TokenStore, type SessionMessage } from '#lib/application/session-sync';
 import type { DocumentPort } from '#lib/application/ports';
@@ -204,6 +208,8 @@ export function errorText(error: unknown): string {
  */
 export class AppStore {
 	readonly api: HttpApi;
+	readonly passkeys: PasskeyService;
+	readonly passkeyHint: PasskeyHintStore;
 	readonly documents: DocumentPort;
 	readonly auth: AuthService;
 	private readonly tokens: TokenStore;
@@ -239,9 +245,15 @@ export class AppStore {
 	loginError = $state<string | null>(null);
 	/** Step of the sign-in form (password, 2FA code, email recovery). */
 	loginState = $state<LoginState>(LOGIN_START);
+	/** The passkey prompt opens by itself once per page load; later visits to the passkey step wait for the tap. */
+	passkeyAutoStarted = false;
 	/** Set after an email recovery switched 2FA off: Settings > Security asks to set it up again. */
 	mfaResetNotice = $state(false);
 	private landing: string | null = null;
+	/** Username the one-time «enable a passkey» offer is shown for (null: no offer). */
+	passkeyOffer = $state<string | null>(null);
+	/** Set by the offer's «Enable»: Settings > Security opens the add-passkey dialog once. */
+	passkeyAddRequested = $state(false);
 
 	ownSettings = $state<AppSettings>(defaultSettings());
 	/** Settings of the active account (currency, issuer). */
@@ -315,8 +327,15 @@ export class AppStore {
 		countBy(this.allInvoices(), (invoice) => invoice.taxes.flatMap((tax) => (tax.taxId === null ? [] : [tax.taxId])))
 	);
 
-	constructor(api = new HttpApi(import.meta.env.VITE_API_URL ?? ''), documents: DocumentPort = new BrowserFiles()) {
+	constructor(
+		api = new HttpApi(import.meta.env.VITE_API_URL ?? ''),
+		documents: DocumentPort = new BrowserFiles(),
+		authenticator: PasskeyAuthenticator = new BrowserPasskeys()
+	) {
 		this.api = api;
+		this.passkeys = new PasskeyService(api, authenticator);
+		this.passkeyHint = new PasskeyHintStore(storage());
+		this.loginState = this.entryState();
 		this.documents = documents;
 		this.auth = new AuthService(api, api, api, api);
 		this.tokens = new TokenStore(storage(), legacyStorage());
@@ -481,10 +500,44 @@ export class AppStore {
 		}
 	}
 
+	/** The first login step: the passkey one when this device remembers a passkey and the browser can use it. */
+	private entryState(): LoginState {
+		return entryState(this.passkeyHint.get(), this.passkeys.authenticator.isSupported());
+	}
+
+	/**
+	 * Signs in with a passkey (usernameless, skips password and TOTP). Resolves false without a message when the user
+	 * dismissed the prompt; other failures show the password step (or the message, when already there).
+	 */
+	async signInWithPasskey(mediation?: PasskeyMediation, signal?: AbortSignal): Promise<boolean> {
+		const locale = this.loginLocale;
+		this.applyLocale(locale);
+		try {
+			const login = await this.passkeys.signIn(mediation, signal);
+			const granted = await this.auth.open(login, locale);
+			this.passkeyHint.set(login.user.username);
+			this.finishLogin(granted);
+			return true;
+		} catch (error) {
+			const appError = toAppError(error);
+			if (appError.isCancelled) return false;
+			if (appError.hasCode('passkey.unknown_credential')) this.passkeyHint.clear();
+			this.loginState = afterPasskeyError(this.loginState, appError);
+			this.loginError = errorText(appError);
+			return false;
+		}
+	}
+
+	/** «Use password» on the passkey step. */
+	usePassword(): void {
+		this.loginError = null;
+		this.loginState = usePassword(this.loginState);
+	}
+
 	/** Second step: the authenticator code (or the emailed one while recovering). */
 	async submitCode(code: string): Promise<boolean> {
 		const state = this.loginState;
-		if (state.step === 'password') return false;
+		if (state.step === 'password' || state.step === 'passkey') return false;
 		return this.secondStep(
 			state.step === 'recovery'
 				? this.auth.recoverMfa(state.token, code, this.loginLocale)
@@ -549,6 +602,33 @@ export class AppStore {
 		this.mfaResetNotice = mfaReset;
 		this.landing = mfaReset ? `${paths.settings}#security` : null;
 		this.startSession(session, settings);
+		void this.maybeOfferPasskey(session.user);
+	}
+
+	/** After a password login: offers once to enable a passkey when the device can use one. Never blocks or throws. */
+	private async maybeOfferPasskey(user: User): Promise<void> {
+		try {
+			const supported = this.passkeys.authenticator.isSupported();
+			const platformAvailable = supported && (await this.passkeys.authenticator.platformAvailable());
+			const dismissed = this.passkeyHint.offerDismissed(user.username);
+			if (this.user?.id !== user.id) return;
+			if (shouldOfferPasskey({ hasPasskeys: user.hasPasskeys, supported, platformAvailable, dismissed })) this.passkeyOffer = user.username;
+		} catch {
+			// The offer is a convenience: any failure just skips it.
+		}
+	}
+
+	/** «Not now»: remembers on this device not to offer again to this account. */
+	dismissPasskeyOffer(): void {
+		if (this.passkeyOffer) this.passkeyHint.dismissOffer(this.passkeyOffer);
+		this.passkeyOffer = null;
+	}
+
+	/** «Enable»: goes to Settings > Security and opens the add-passkey dialog there. */
+	acceptPasskeyOffer(): void {
+		this.passkeyOffer = null;
+		this.passkeyAddRequested = true;
+		void goto(`${paths.settings}#security`);
 	}
 
 	/** Where to go right after signing in (consumed once). */
@@ -656,7 +736,10 @@ export class AppStore {
 	}
 
 	private endSession(): void {
+		this.loginState = this.entryState();
 		this.mfaResetNotice = false;
+		this.passkeyOffer = null;
+		this.passkeyAddRequested = false;
 		this.expiry.stop();
 		this.expiryRemainingMs = null;
 		this.tokens.clear();

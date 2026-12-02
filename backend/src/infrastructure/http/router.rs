@@ -15,8 +15,8 @@ use tower_http::trace::TraceLayer;
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
     accounts, attachments, auth, backups, bank_sync, banks, clients, exchange_rates, exports,
-    health, invoices, mail_senders, mail_templates, recurring, security, settings, tax_units,
-    taxes, users, withholdings,
+    health, invoices, mail_senders, mail_templates, passkeys, recurring, security, settings,
+    tax_units, taxes, users, withholdings,
 };
 use super::routes::{
     ACCOUNTS, API_PREFIX, ATTACHMENT, ATTACHMENT_SEND_BY_EMAIL, ATTACHMENTS, BACKUP,
@@ -27,14 +27,16 @@ use super::routes::{
     BANK_SYNC_SETTINGS, CLIENT, CLIENTS, EXCHANGE_RATE_SUGGESTION, EXPORT, EXPORT_DOWNLOAD,
     EXPORTS, HEALTH, INVOICE, INVOICE_BANK_LINK, INVOICE_BANK_LINKS, INVOICE_EMAIL,
     INVOICE_LAST_RATE, INVOICE_NEXT_NUMBER, INVOICE_PDF, INVOICE_STATUS, INVOICES, INVOICES_EXPORT,
-    LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGOUT, MAIL_SENDER, MAIL_SENDER_DEFAULT,
-    MAIL_SENDER_MICROSOFT, MAIL_SENDER_MICROSOFT_CONNECT, MAIL_SENDER_MICROSOFT_POLL,
-    MAIL_SENDER_TEST, MAIL_SENDERS, MAIL_TEMPLATE, MAIL_TEMPLATE_DEFAULT, MAIL_TEMPLATE_PREVIEW,
-    MAIL_TEMPLATE_VARIABLES, MAIL_TEMPLATES, ME, MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS,
-    MY_MFA_DISABLE, MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP, RECURRING_INVOICE,
-    RECURRING_INVOICE_ACTIVE, RECURRING_INVOICE_AUTO_SEND, RECURRING_INVOICE_GENERATE,
-    RECURRING_INVOICE_RUNS, RECURRING_INVOICES, REFRESH, SETTINGS, STATEMENT, TAX, TAX_UNIT,
-    TAX_UNITS, TAX_UNITS_ON, TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
+    LOGIN, LOGIN_MFA, LOGIN_MFA_EMAIL, LOGIN_MFA_RECOVER, LOGIN_PASSKEY_FINISH,
+    LOGIN_PASSKEY_START, LOGOUT, MAIL_SENDER, MAIL_SENDER_DEFAULT, MAIL_SENDER_MICROSOFT,
+    MAIL_SENDER_MICROSOFT_CONNECT, MAIL_SENDER_MICROSOFT_POLL, MAIL_SENDER_TEST, MAIL_SENDERS,
+    MAIL_TEMPLATE, MAIL_TEMPLATE_DEFAULT, MAIL_TEMPLATE_PREVIEW, MAIL_TEMPLATE_VARIABLES,
+    MAIL_TEMPLATES, ME, MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE,
+    MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP, MY_PASSKEY, MY_PASSKEY_REGISTER_FINISH,
+    MY_PASSKEY_REGISTER_START, MY_PASSKEYS, RECURRING_INVOICE, RECURRING_INVOICE_ACTIVE,
+    RECURRING_INVOICE_AUTO_SEND, RECURRING_INVOICE_GENERATE, RECURRING_INVOICE_RUNS,
+    RECURRING_INVOICES, REFRESH, SETTINGS, STATEMENT, TAX, TAX_UNIT, TAX_UNITS, TAX_UNITS_ON,
+    TAXES, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 
@@ -82,12 +84,24 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
         .route(LOGIN_MFA, post(auth::login_mfa))
         .route(LOGIN_MFA_EMAIL, post(auth::login_mfa_email))
         .route(LOGIN_MFA_RECOVER, post(auth::login_mfa_recover))
+        .route(LOGIN_PASSKEY_START, post(passkeys::start_login))
+        .route(LOGIN_PASSKEY_FINISH, post(passkeys::finish_login))
         .route(MY_EMAIL, put(security::set_email))
         .route(MY_EMAIL_VERIFY, post(security::verify_email))
         .route(MY_MFA_SETUP, post(security::setup))
         .route(MY_MFA_ENABLE, post(security::enable))
         .route(MY_MFA_DISABLE, post(security::disable))
         .route(MY_MFA_DISABLE_EMAIL, post(security::disable_email))
+        .route(MY_PASSKEYS, get(passkeys::list))
+        .route(
+            MY_PASSKEY_REGISTER_START,
+            post(passkeys::start_registration),
+        )
+        .route(
+            MY_PASSKEY_REGISTER_FINISH,
+            post(passkeys::finish_registration),
+        )
+        .route(MY_PASSKEY, delete(passkeys::delete))
         .route(ME, get(auth::me))
         .route(MY_GRANTS, get(accounts::grants).post(accounts::grant))
         .route(MY_GRANT, delete(accounts::revoke))

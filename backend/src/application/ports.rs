@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use uuid::Uuid;
 
 use crate::domain::access::Grant;
 use crate::domain::attachment::{Attachment, NewAttachment, StoredAttachment, UploadedFile};
@@ -25,6 +26,7 @@ use crate::domain::invoice::{
 };
 use crate::domain::mail_template::{MailTemplate, MailTemplateDraft};
 use crate::domain::mfa::EmailPurpose;
+use crate::domain::passkey::ChallengeKind;
 use crate::domain::reconciliation::{InvoiceBankLink, LinkContext};
 use crate::domain::recurring::{NewRun, RecurringDraft, RecurringInvoice, RecurringRun};
 use crate::domain::settings::Settings;
@@ -442,6 +444,8 @@ pub enum RateScope {
     EmailVerify,
     SmtpTest,
     SmtpOAuth,
+    PasskeyLogin,
+    PasskeyLoginStart,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -454,7 +458,7 @@ const RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60)
 const SMTP_TEST_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 impl RateScope {
-    pub const ALL: [RateScope; 10] = [
+    pub const ALL: [RateScope; 12] = [
         Self::Login,
         Self::LoginUser,
         Self::Refresh,
@@ -465,14 +469,19 @@ impl RateScope {
         Self::EmailVerify,
         Self::SmtpTest,
         Self::SmtpOAuth,
+        Self::PasskeyLogin,
+        Self::PasskeyLoginStart,
     ];
 
     pub fn default_policy(self) -> RatePolicy {
         let max_failures = match self {
-            Self::Login | Self::Refresh | Self::MfaVerify | Self::MfaToken => 5,
+            Self::Login | Self::Refresh | Self::MfaVerify | Self::MfaToken | Self::PasskeyLogin => {
+                5
+            }
             Self::LoginUser | Self::MfaUser => 20,
             Self::EmailSend => 3,
             Self::EmailVerify => 10,
+            Self::PasskeyLoginStart => 30,
             Self::SmtpTest | Self::SmtpOAuth => 5,
         };
         let window = match self {
@@ -524,6 +533,147 @@ pub trait SecurityRepository: Send + Sync {
     async fn disable_mfa(&self, user_id: i64) -> DomainResult<()>;
     /// Records `step` only when it is newer than the last accepted one.
     async fn claim_step(&self, user_id: i64, step: i64) -> DomainResult<bool>;
+}
+
+/// A passkey to store: the credential id is what the browser presents at sign-in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewPasskey {
+    pub user_id: i64,
+    pub credential_id: Vec<u8>,
+    /// The serialized credential (public key, counter, flags).
+    pub credential: serde_json::Value,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredPasskey {
+    pub id: i64,
+    pub user_id: i64,
+    pub credential_id: Vec<u8>,
+    pub credential: serde_json::Value,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: Option<DateTime<Utc>>,
+}
+
+#[async_trait]
+pub trait PasskeyRepository: Send + Sync {
+    /// `PasskeyAlreadyRegistered` when the credential id is already stored.
+    async fn insert(&self, passkey: NewPasskey) -> DomainResult<StoredPasskey>;
+    /// The account's passkeys, oldest first.
+    async fn list(&self, user_id: i64) -> DomainResult<Vec<StoredPasskey>>;
+    /// Removes the passkey only when it belongs to `user_id`; false when it does not.
+    async fn delete(&self, user_id: i64, id: i64) -> DomainResult<bool>;
+    /// The passkey a browser presented at sign-in, whoever owns it.
+    async fn find_by_credential_id(
+        &self,
+        credential_id: &[u8],
+    ) -> DomainResult<Option<StoredPasskey>>;
+    /// Stores the credential as updated by a sign-in (counter, backup state)
+    /// and stamps `last_used_at` with `used_at`.
+    async fn record_use(
+        &self,
+        id: i64,
+        credential: &serde_json::Value,
+        used_at: DateTime<Utc>,
+    ) -> DomainResult<()>;
+}
+
+/// The server-side state of a started WebAuthn ceremony.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewChallenge {
+    pub id: Uuid,
+    /// `None` for the usernameless sign-in, where the account is not known yet.
+    pub user_id: Option<i64>,
+    pub kind: ChallengeKind,
+    pub state: serde_json::Value,
+    pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredChallenge {
+    pub user_id: Option<i64>,
+    pub state: serde_json::Value,
+}
+
+#[async_trait]
+pub trait WebauthnChallengeStore: Send + Sync {
+    async fn issue(&self, challenge: NewChallenge) -> DomainResult<()>;
+    /// Removes the challenge and returns it, so it works exactly once; `None`
+    /// when it does not exist, is of another kind, or expired before `now`.
+    async fn consume(
+        &self,
+        id: Uuid,
+        kind: ChallengeKind,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<StoredChallenge>>;
+}
+
+/// A registration ceremony the browser has to answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PasskeyRegistrationStart {
+    /// The WebAuthn `publicKey` creation options, as the browser expects them.
+    pub options: serde_json::Value,
+    /// Opaque state to keep server-side until the browser answers.
+    pub state: serde_json::Value,
+}
+
+/// A usernameless sign-in ceremony the browser has to answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PasskeyAuthenticationStart {
+    /// The WebAuthn `publicKey` request options, as the browser expects them.
+    pub options: serde_json::Value,
+    /// Opaque state to keep server-side until the browser answers.
+    pub state: serde_json::Value,
+}
+
+/// Who a sign-in answer claims to be, before it is verified.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PresentedCredential {
+    pub user_handle: Uuid,
+    pub credential_id: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VerifiedPasskey {
+    pub credential_id: Vec<u8>,
+    pub credential: serde_json::Value,
+}
+
+/// The WebAuthn relying party: builds ceremonies and verifies the browser's answers.
+pub trait PasskeyEngine: Send + Sync {
+    /// Starts a registration asking for a discoverable credential with user
+    /// verification; `exclude` lists the credential ids already registered.
+    fn start_registration(
+        &self,
+        user_handle: Uuid,
+        username: &str,
+        display_name: &str,
+        exclude: &[Vec<u8>],
+    ) -> DomainResult<PasskeyRegistrationStart>;
+    /// `PasskeyRegistrationFailed` when the answer does not verify against `state`.
+    fn finish_registration(
+        &self,
+        response: &serde_json::Value,
+        state: &serde_json::Value,
+    ) -> DomainResult<VerifiedPasskey>;
+    /// Starts a usernameless sign-in: no allowed credentials, user verification required.
+    fn start_authentication(&self) -> DomainResult<PasskeyAuthenticationStart>;
+    /// Reads the credential id and user handle out of the browser's answer.
+    /// `PasskeyAuthenticationFailed` when the answer is malformed.
+    fn identify_authentication(
+        &self,
+        response: &serde_json::Value,
+    ) -> DomainResult<PresentedCredential>;
+    /// Verifies the answer against `state` and the `stored` credential and
+    /// returns the credential with its counter and backup state brought up to
+    /// date. `PasskeyAuthenticationFailed` when it does not verify.
+    fn finish_authentication(
+        &self,
+        response: &serde_json::Value,
+        state: &serde_json::Value,
+        stored: &serde_json::Value,
+    ) -> DomainResult<serde_json::Value>;
 }
 
 #[derive(Debug, Clone, PartialEq)]

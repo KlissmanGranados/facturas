@@ -11,6 +11,7 @@ pub mod health;
 pub mod invoices;
 pub mod mail_senders;
 pub mod mail_templates;
+pub mod passkeys;
 pub mod recurring;
 pub mod security;
 pub mod settings;

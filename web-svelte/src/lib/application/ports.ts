@@ -32,6 +32,7 @@ import type {
 	Tax,
 	TaxUnit,
 	NewTaxUnit,
+	Passkey,
 	Withholding,
 	User,
 	RateSuggestion,
@@ -85,6 +86,47 @@ export interface MfaSetup {
 	secret: string;
 	otpauthUrl: string;
 	qrPngBase64: string;
+}
+
+/** WebAuthn creation or request options as the server sends them (`{publicKey}` with base64url fields). */
+export interface PasskeyOptions {
+	publicKey: Record<string, unknown>;
+}
+
+/** A server-issued, single-use WebAuthn challenge. */
+export interface PasskeyChallenge {
+	challengeId: string;
+	options: PasskeyOptions;
+}
+
+/** `PublicKeyCredential.toJSON()` of a registration or an assertion, ready to send to the server. */
+export type PasskeyCredentialJson = Record<string, unknown>;
+
+export type PasskeyMediation = 'conditional' | 'optional' | 'required' | 'silent';
+
+/** The browser's WebAuthn API. Cancelling a prompt rejects with a `cancelled` AppError. */
+export interface PasskeyAuthenticator {
+	/** True when the browser exposes WebAuthn. */
+	isSupported(): boolean;
+	/** True when the device has a built-in authenticator (biometrics / screen lock). */
+	platformAvailable(): Promise<boolean>;
+	/** True when passkeys can be offered in the username field's autofill. */
+	conditionalAvailable(): Promise<boolean>;
+	create(options: PasskeyOptions): Promise<PasskeyCredentialJson>;
+	get(options: PasskeyOptions, mediation?: PasskeyMediation, signal?: AbortSignal): Promise<PasskeyCredentialJson>;
+	/** Tells the browser a credential no longer exists on the server so it stops offering it (best effort). */
+	signalUnknown(credentialId: string, rpId?: string): Promise<void>;
+}
+
+/** Passkey sign-in (public) and management (signed-in user) endpoints. */
+export interface PasskeyPort {
+	passkeyLoginStart(): Promise<PasskeyChallenge>;
+	passkeyLoginFinish(challengeId: string, credential: PasskeyCredentialJson): Promise<LoginResult>;
+	listPasskeys(): Promise<Passkey[]>;
+	/** Starts a registration; the current password is re-checked. */
+	passkeyRegisterStart(password: string): Promise<PasskeyChallenge>;
+	passkeyRegisterFinish(challengeId: string, name: string, credential: PasskeyCredentialJson): Promise<Passkey>;
+	deletePasskey(id: string): Promise<void>;
 }
 
 export interface ConnectionPort {
@@ -314,6 +356,7 @@ export interface MailTemplatePort {
 export type Api = ConnectionPort &
 	AuthPort &
 	SecurityPort &
+	PasskeyPort &
 	UserPort &
 	AccountPort &
 	ClientPort &

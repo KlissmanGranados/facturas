@@ -9,6 +9,7 @@
 	import { paths } from '#lib/ui/paths';
 	import ConfirmDialog from '#lib/ui/components/ConfirmDialog.svelte';
 	import ExpiryDialog from '#lib/ui/components/ExpiryDialog.svelte';
+	import PasskeyOffer from '#lib/ui/components/PasskeyOffer.svelte';
 	import PageSkeleton from '#lib/ui/components/PageSkeleton.svelte';
 	import Shell from '#lib/ui/components/Shell.svelte';
 	import Toasts from '#lib/ui/components/Toasts.svelte';
@@ -81,6 +82,9 @@
 	{/if}
 {/if}
 
+{#if store.signedIn}
+	<PasskeyOffer />
+{/if}
 <ConfirmDialog />
 <ExpiryDialog />
 <Toasts />

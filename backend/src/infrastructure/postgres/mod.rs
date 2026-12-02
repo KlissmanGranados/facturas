@@ -11,6 +11,7 @@ pub mod exports;
 pub mod grants;
 pub mod invoices;
 pub mod mail_templates;
+pub mod passkeys;
 pub mod reconciliation;
 pub mod recurring;
 pub mod security;
@@ -49,6 +50,8 @@ pub struct PostgresRepositories {
     pub sessions: Arc<sessions::PgSessionRepository>,
     pub security: Arc<security::PgSecurityRepository>,
     pub email_codes: Arc<email_codes::PgEmailCodeRepository>,
+    pub passkeys: Arc<passkeys::PgPasskeyRepository>,
+    pub webauthn_challenges: Arc<passkeys::PgWebauthnChallengeStore>,
     pub grants: Arc<grants::PgGrantRepository>,
     pub clients: Arc<clients::PgClientRepository>,
     pub taxes: Arc<taxes::PgTaxRepository>,
@@ -77,6 +80,8 @@ impl PostgresRepositories {
             sessions: Arc::new(sessions::PgSessionRepository::new(pool.clone())),
             security: Arc::new(security::PgSecurityRepository::new(pool.clone())),
             email_codes: Arc::new(email_codes::PgEmailCodeRepository::new(pool.clone())),
+            passkeys: Arc::new(passkeys::PgPasskeyRepository::new(pool.clone())),
+            webauthn_challenges: Arc::new(passkeys::PgWebauthnChallengeStore::new(pool.clone())),
             grants: Arc::new(grants::PgGrantRepository::new(pool.clone())),
             clients: Arc::new(clients::PgClientRepository::new(pool.clone())),
             taxes: Arc::new(taxes::PgTaxRepository::new(pool.clone())),

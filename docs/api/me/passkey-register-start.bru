@@ -1,0 +1,41 @@
+meta {
+  name: Passkey register start
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/me/passkeys/register/start
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "password": "change-me-please"
+  }
+}
+
+script:post-response {
+  if (res.status === 200) {
+    bru.setEnvVar("passkeyChallengeId", res.body.challenge_id);
+  }
+}
+
+docs {
+  Starts registering a passkey (WebAuthn) for the authenticated account. Requires the current password, like enabling 2FA.
+
+  - Body: `{ "password" }`.
+  - `200`: `{ "challenge_id", "options" }`. `options` is the WebAuthn `PublicKeyCredentialCreationOptions` wrapped as `{ "publicKey": { ... } }` (binary fields are base64url strings): discoverable (resident) credential required, user verification required, the account's existing credentials in `excludeCredentials`. Decode `challenge`, `user.id` and `excludeCredentials[].id` to buffers before calling `navigator.credentials.create`, or use `PublicKeyCredential.parseCreationOptionsFromJSON`.
+  - The challenge lives 5 minutes and works once; send it to `POST /me/passkeys/register/finish`.
+  - `422 passkey.password_invalid`; `429 auth.rate_limited` (shares the failed-password budget of the MFA routes).
+  - The relying party comes from `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGIN`.
+}
