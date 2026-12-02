@@ -1,4 +1,8 @@
 FROM rust:1.100-slim-bookworm AS builder
+# webauthn-rs links OpenSSL.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends pkg-config libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY locales ./locales
@@ -11,7 +15,7 @@ FROM debian:bookworm-slim AS runtime
 # newer server, so the client comes from the PGDG repository. poppler-utils
 # provides pdftotext, which reads PDF bank statements.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg libssl3 \
     && install -d /usr/share/keyrings \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg \
     && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
