@@ -122,3 +122,19 @@ for (const width of [1280, 1920]) {
 		expect(shown.x + shown.width).toBeLessThanOrEqual(preview.x + preview.width);
 	});
 }
+
+test('at 1600 a base-mode item line keeps description, quantity and price inputs on one row', async ({ page }) => {
+	await page.setViewportSize({ width: 1600, height: 900 });
+	await mockApi(page);
+	await page.goto('/editor');
+	await page.getByLabel('En una moneda base y convertir al generar').check();
+	await page.locator('#editor-rate').fill('40');
+	const line = page.locator('.lines .line:not(.head)').first();
+	await line.locator('[data-line="0"]').fill('a');
+	await line.getByTestId('editor-base-price').fill('100');
+	await expect(line.getByTestId('editor-converted-price')).toBeVisible();
+	const tops = await Promise.all(
+		[line.locator('[data-line="0"]'), line.getByLabel('Cant.'), line.getByTestId('editor-base-price')].map(async (input) => (await input.boundingBox())!.y)
+	);
+	expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+});

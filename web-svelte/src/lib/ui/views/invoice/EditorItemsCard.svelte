@@ -179,7 +179,13 @@
 		display: grid;
 		grid-template-columns: minmax(140px, 1fr) 64px 176px 112px 32px;
 		gap: 6px;
-		align-items: center;
+		/* Top-aligned so the price's "=" note under its box does not push the inputs out of line. */
+		align-items: start;
+	}
+
+	/* The non-input cells take an input's height so they sit centred on the input row. */
+	.remove {
+		min-height: 34px;
 	}
 
 	.cell {
@@ -195,6 +201,8 @@
 		display: flex;
 		flex-direction: column;
 		align-items: flex-end;
+		justify-content: center;
+		min-height: 34px;
 		min-width: 0;
 		text-align: right;
 		overflow-wrap: anywhere;
