@@ -3,6 +3,7 @@ mod bank_sync;
 mod bank_sync_service;
 mod fakes;
 mod invoice_mail;
+mod passkeys;
 mod recurring;
 mod recurring_generator;
 mod smtp;

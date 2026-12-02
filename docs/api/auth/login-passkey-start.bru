@@ -1,0 +1,35 @@
+meta {
+  name: Login with passkey (start)
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/auth/login/passkey/start
+  body: json
+  auth: none
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+body:json {
+  {}
+}
+
+script:post-response {
+  if (res.status === 200) {
+    bru.setEnvVar("passkeyChallengeId", res.body.challenge_id);
+  }
+}
+
+docs {
+  First step of a usernameless sign-in with a passkey (discoverable credential). No authentication, no body.
+
+  - `200`: `{ "challenge_id", "options" }`. `options` is the WebAuthn `PublicKeyCredentialRequestOptions` wrapped in `publicKey` (`rpId`, `challenge`, `allowCredentials: []`, `userVerification: "required"`). Pass it to `navigator.credentials.get`; choosing a modal prompt or conditional UI (`mediation`) is up to the client.
+  - The challenge lives 5 minutes and works once.
+  - `429 auth.rate_limited` with `Retry-After`: this client IP has used up its passkey sign-in budget (30 start calls, or 5 failed sign-ins, per 15 minutes).
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

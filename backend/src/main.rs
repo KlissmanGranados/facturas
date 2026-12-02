@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use facturas_backend::application::Services;
-use facturas_backend::application::ports::{Mailer, MicrosoftOAuth};
+use facturas_backend::application::ports::{Mailer, MicrosoftOAuth, PasskeyEngine};
 use facturas_backend::domain::exchange_rate::CurrencyPair;
 use facturas_backend::infrastructure::backup::files::LocalBackupFiles;
 use facturas_backend::infrastructure::backup::pg_dump::PgDumpArchiver;
@@ -32,6 +32,7 @@ use facturas_backend::infrastructure::postgres::{self, DEFAULT_MAX_CONNECTIONS};
 use facturas_backend::infrastructure::recurring::worker::{
     POLL_INTERVAL as RECURRING_POLL_INTERVAL, spawn_recurring_worker,
 };
+use facturas_backend::infrastructure::security::passkeys::WebauthnEngine;
 use facturas_backend::infrastructure::statements::pdftotext::PdftotextExtractor;
 use facturas_backend::infrastructure::storage::local::LocalFileStorage;
 use facturas_backend::infrastructure::wiring::{
@@ -110,6 +111,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         )?),
         None => Arc::new(UnavailableMicrosoft),
     };
+    let passkeys: Arc<dyn PasskeyEngine> = Arc::new(WebauthnEngine::new(
+        &config.webauthn_rp_id,
+        &config.webauthn_rp_origin,
+    )?);
     let bank_sync = BankSyncRuntime::prepare(
         config.redis_url.as_deref(),
         config.bank_sync_payload_key,
@@ -142,6 +147,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             microsoft,
             bank_sync: bank_sync_adapters,
             binance,
+            passkeys,
             ..SecurityOptions::new(mailer, config.mfa_encryption_key)
         },
     )?);

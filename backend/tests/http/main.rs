@@ -8,6 +8,7 @@ mod mail_senders;
 mod mail_templates;
 mod mfa;
 mod numbering;
+mod passkeys;
 mod reconciliation;
 mod recurring;
 mod smtp;

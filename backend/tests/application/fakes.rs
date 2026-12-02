@@ -823,6 +823,9 @@ impl Memory {
             sessions: shared.clone(),
             security: shared.clone(),
             email_codes: shared.clone(),
+            passkeys: Arc::new(crate::passkeys::FakePasskeys::default()),
+            webauthn_challenges: Arc::new(crate::passkeys::FakeChallenges::default()),
+            passkey_engine: Arc::new(crate::passkeys::FakeEngine),
             mailer: shared,
             totp: Arc::new(Aes256GcmTotp::new(Some([5; 32]))),
             rate_limiter: Arc::new(InMemoryRateLimiter::default()),
@@ -841,6 +844,7 @@ impl Memory {
             email: None,
             email_verified: false,
             mfa_enabled: false,
+            has_passkeys: false,
         };
         state
             .users
@@ -1305,6 +1309,7 @@ impl UserRepository for Memory {
             email: None,
             email_verified: false,
             mfa_enabled: false,
+            has_passkeys: false,
         };
         state.users.push((user.clone(), record.password_hash));
         Ok(user)

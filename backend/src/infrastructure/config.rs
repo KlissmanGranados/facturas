@@ -13,6 +13,7 @@ use crate::infrastructure::exchange_rates::{
 };
 use crate::infrastructure::mail::{SmtpConfig, SmtpTls};
 use crate::infrastructure::microsoft::DEFAULT_AUTHORITY;
+use crate::infrastructure::security::passkeys::{DEFAULT_RP_ID, DEFAULT_RP_ORIGIN};
 use crate::infrastructure::security::totp::KEY_BYTES;
 
 pub const ENV_DATABASE_URL: &str = "DATABASE_URL";
@@ -50,6 +51,8 @@ pub const ENV_SMTP_TLS: &str = "SMTP_TLS";
 pub const ENV_SMTP_ALLOW_PRIVATE_HOSTS: &str = "SMTP_ALLOW_PRIVATE_HOSTS";
 pub const ENV_MS_OAUTH_CLIENT_ID: &str = "MS_OAUTH_CLIENT_ID";
 pub const ENV_MS_OAUTH_AUTHORITY: &str = "MS_OAUTH_AUTHORITY";
+pub const ENV_WEBAUTHN_RP_ID: &str = "WEBAUTHN_RP_ID";
+pub const ENV_WEBAUTHN_RP_ORIGIN: &str = "WEBAUTHN_RP_ORIGIN";
 pub const ENV_REDIS_URL: &str = "REDIS_URL";
 pub const ENV_BANK_SYNC_PAYLOAD_KEY: &str = "BANK_SYNC_PAYLOAD_KEY";
 pub const ENV_BANK_SYNC_RUN_TIMEOUT_MINUTES: &str = "BANK_SYNC_RUN_TIMEOUT_MINUTES";
@@ -127,6 +130,10 @@ pub struct Config {
     /// mailboxes (device code flow). Without it that option is unavailable.
     pub ms_oauth_client_id: Option<String>,
     pub ms_oauth_authority: String,
+    /// WebAuthn relying party id: the domain passkeys are bound to.
+    pub webauthn_rp_id: String,
+    /// Exact origin of the web app that registers and uses passkeys.
+    pub webauthn_rp_origin: String,
     /// Redis the bank-sync queue lives in; without it (and the payload key)
     /// the automation is unavailable.
     pub redis_url: Option<String>,
@@ -174,6 +181,8 @@ impl std::fmt::Debug for Config {
             .field("smtp_allow_private_hosts", &self.smtp_allow_private_hosts)
             .field("ms_oauth_client_id", &self.ms_oauth_client_id)
             .field("ms_oauth_authority", &self.ms_oauth_authority)
+            .field("webauthn_rp_id", &self.webauthn_rp_id)
+            .field("webauthn_rp_origin", &self.webauthn_rp_origin)
             .field("redis_url", &self.redis_url.as_ref().map(|_| REDACTED))
             .field(
                 "bank_sync_payload_key",
@@ -253,6 +262,7 @@ impl Config {
                 .ok_or(ConfigError::Invalid(name)),
             None => Ok(default.to_string()),
         };
+        let webauthn_rp_origin = url(ENV_WEBAUTHN_RP_ORIGIN, DEFAULT_RP_ORIGIN)?;
         let bcv_rates_url = url(ENV_BCV_RATES_URL, DEFAULT_BCV_URL)?;
         let frankfurter_url = url(ENV_FRANKFURTER_URL, DEFAULT_FRANKFURTER_URL)?;
         let binance_p2p_url = url(ENV_BINANCE_P2P_URL, DEFAULT_BINANCE_P2P_URL)?;
@@ -404,6 +414,8 @@ impl Config {
                 .unwrap_or(DEFAULT_AUTHORITY)
                 .trim_end_matches('/')
                 .to_string(),
+            webauthn_rp_id: get(ENV_WEBAUTHN_RP_ID).unwrap_or(DEFAULT_RP_ID).to_string(),
+            webauthn_rp_origin: webauthn_rp_origin.trim_end_matches('/').to_string(),
             redis_url: get(ENV_REDIS_URL).map(str::to_string),
             bank_sync_payload_key,
             bank_sync_run_timeout_minutes,
@@ -649,6 +661,29 @@ mod tests {
         .unwrap();
         assert_eq!(config.ms_oauth_client_id.as_deref(), Some("abc"));
         assert_eq!(config.ms_oauth_authority, "http://127.0.0.1:9/oauth2/v2.0");
+    }
+
+    #[test]
+    fn webauthn_relying_party_defaults_to_localhost_and_validates_the_origin() {
+        let base = [(ENV_DATABASE_URL, "x"), (ENV_JWT_SECRET, SECRET)];
+        let with = |extra: &[(&str, &str)]| Config::from_map(&vars(&[&base[..], extra].concat()));
+        let config = with(&[]).unwrap();
+        assert_eq!(config.webauthn_rp_id, "localhost");
+        assert_eq!(config.webauthn_rp_origin, "http://localhost:8081");
+        let config = with(&[
+            (ENV_WEBAUTHN_RP_ID, " facturas.example.com "),
+            (ENV_WEBAUTHN_RP_ORIGIN, "https://app.facturas.example.com/"),
+        ])
+        .unwrap();
+        assert_eq!(config.webauthn_rp_id, "facturas.example.com");
+        assert_eq!(
+            config.webauthn_rp_origin,
+            "https://app.facturas.example.com"
+        );
+        assert_eq!(
+            with(&[(ENV_WEBAUTHN_RP_ORIGIN, "not a url")]).unwrap_err(),
+            ConfigError::Invalid(ENV_WEBAUTHN_RP_ORIGIN)
+        );
     }
 
     #[test]

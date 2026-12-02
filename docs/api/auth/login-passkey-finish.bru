@@ -1,0 +1,43 @@
+meta {
+  name: Login with passkey (finish)
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/auth/login/passkey/finish
+  body: json
+  auth: none
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+body:json {
+  {
+    "challenge_id": "{{passkeyChallengeId}}",
+    "credential": {}
+  }
+}
+
+script:post-response {
+  if (res.status === 200) {
+    bru.setEnvVar("token", res.body.token);
+    bru.setEnvVar("refreshToken", res.body.refresh_token);
+    bru.setEnvVar("accountId", res.body.user.id);
+  }
+}
+
+docs {
+  Second step of a sign-in with a passkey. No authentication. The passkey replaces the password and the second factor: it never asks for TOTP, even when the account has two-step verification.
+
+  - Body: `{ "challenge_id", "credential" }`. `credential` is the `PublicKeyCredential` returned by `navigator.credentials.get`, as WebAuthn JSON (`id`, `rawId`, `type`, `response.{authenticatorData, clientDataJSON, signature, userHandle}`, `extensions`).
+  - `200`: exactly the normal login response (`{ "token", "expires_at", "user", "refresh_token" }`) plus the `facturador_refresh` cookie. The credential's counter and `last_used_at` are updated.
+  - `422 passkey.challenge_invalid`: the `challenge_id` is malformed, unknown, expired (5 minutes) or already used. A failed attempt also spends it: start again.
+  - `401 passkey.unknown_credential`: the credential (or its user handle) is not registered on any account, e.g. the passkey was deleted. The client should forget its local passkey hint.
+  - `401 passkey.authentication_failed`: the answer is malformed or the signature does not verify.
+  - `429 auth.rate_limited` with `Retry-After`: 5 failed attempts in 15 minutes per client IP.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

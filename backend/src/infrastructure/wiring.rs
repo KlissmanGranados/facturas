@@ -6,7 +6,7 @@ use crate::application::backups::BackupWorker;
 use crate::application::ports::{
     BackupArchiver, BackupFiles, BackupQueue, BankSyncJobPublisher, BankSyncWake,
     BinanceAccountClient, ExportArchiver, ExportQueue, FileStorage, HostResolver, Mailer,
-    MailerFactory, MicrosoftOAuth, PdfTextExtractor, RateProvider,
+    MailerFactory, MicrosoftOAuth, PasskeyEngine, PdfTextExtractor, RateProvider,
 };
 use crate::application::{Ports, Services};
 
@@ -21,6 +21,7 @@ use super::postgres::PostgresRepositories;
 use super::security::argon::Argon2Hasher;
 use super::security::cipher::SecretCipher;
 use super::security::jwt::JwtTokenService;
+use super::security::passkeys::WebauthnEngine;
 use super::security::rate_limit::InMemoryRateLimiter;
 use super::security::totp::{Aes256GcmTotp, KEY_BYTES};
 
@@ -61,6 +62,9 @@ pub struct SecurityOptions {
     /// Microsoft OAuth for personal Outlook mailboxes; unavailable without
     /// `MS_OAUTH_CLIENT_ID`.
     pub microsoft: Arc<dyn MicrosoftOAuth>,
+    /// WebAuthn relying party (`WEBAUTHN_RP_ID`, `WEBAUTHN_RP_ORIGIN`); the
+    /// localhost development one by default.
+    pub passkeys: Arc<dyn PasskeyEngine>,
 }
 
 impl SecurityOptions {
@@ -74,6 +78,7 @@ impl SecurityOptions {
             host_resolver: Arc::new(SystemHostResolver),
             allow_private_smtp_hosts: false,
             microsoft: Arc::new(UnavailableMicrosoft),
+            passkeys: Arc::new(WebauthnEngine::development()),
         }
     }
 }
@@ -166,6 +171,9 @@ pub fn postgres_services(
         sessions: repositories.sessions,
         security: repositories.security,
         email_codes: repositories.email_codes,
+        passkeys: repositories.passkeys,
+        webauthn_challenges: repositories.webauthn_challenges,
+        passkey_engine: security.passkeys,
         mailer: security.mailer,
         totp: Arc::new(Aes256GcmTotp::new(security.mfa_key)),
         rate_limiter: Arc::new(InMemoryRateLimiter::default()),

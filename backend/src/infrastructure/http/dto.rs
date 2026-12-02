@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::auth::{MfaChallenge, Session};
 use crate::application::mfa::{MfaSetup, RecoveryNotice};
+use crate::application::passkeys::{PasskeyLoginOffer, PasskeyRegistrationOffer};
 use crate::application::ports::InvoiceView;
 use crate::application::smtp::MailSenderInput;
 use crate::domain::access::{AccountAccess, Grant};
@@ -19,6 +20,7 @@ use crate::domain::invoice::{
     InvoiceTaxInput, InvoiceWithholdingInput,
 };
 use crate::domain::mail_template::{MailTemplate, MailTemplateInput};
+use crate::domain::passkey::Passkey;
 use crate::domain::settings::{Settings, SettingsInput};
 use crate::domain::smtp::{AccountSmtpInput, MailSender, SmtpAuthMethod};
 use crate::domain::tax::{Tax, TaxInput};
@@ -69,6 +71,7 @@ pub struct UserDto {
     pub email: Option<String>,
     pub email_verified: bool,
     pub mfa_enabled: bool,
+    pub has_passkeys: bool,
 }
 
 impl From<User> for UserDto {
@@ -82,6 +85,7 @@ impl From<User> for UserDto {
             email: user.email,
             email_verified: user.email_verified,
             mfa_enabled: user.mfa_enabled,
+            has_passkeys: user.has_passkeys,
         }
     }
 }
@@ -177,6 +181,84 @@ pub struct DisableMfaRequest {
 pub struct EnableMfaRequest {
     pub password: String,
     pub code: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct StartPasskeyRequest {
+    pub password: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct FinishPasskeyRequest {
+    pub challenge_id: String,
+    pub name: String,
+    /// The browser's `PublicKeyCredential`, as WebAuthn JSON.
+    pub credential: serde_json::Value,
+}
+
+#[derive(Serialize)]
+pub struct PasskeyRegistrationDto {
+    pub challenge_id: String,
+    /// WebAuthn `PublicKeyCredentialCreationOptions` wrapped in `publicKey`.
+    pub options: serde_json::Value,
+}
+
+impl From<PasskeyRegistrationOffer> for PasskeyRegistrationDto {
+    fn from(offer: PasskeyRegistrationOffer) -> Self {
+        Self {
+            challenge_id: offer.challenge_id.to_string(),
+            options: offer.options,
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct PasskeyLoginFinishRequest {
+    pub challenge_id: String,
+    /// The browser's `PublicKeyCredential` assertion, as WebAuthn JSON.
+    pub credential: serde_json::Value,
+}
+
+#[derive(Serialize)]
+pub struct PasskeyLoginDto {
+    pub challenge_id: String,
+    pub options: serde_json::Value,
+}
+
+impl From<PasskeyLoginOffer> for PasskeyLoginDto {
+    fn from(offer: PasskeyLoginOffer) -> Self {
+        Self {
+            challenge_id: offer.challenge_id.to_string(),
+            options: offer.options,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct PasskeyDto {
+    pub id: i64,
+    pub name: String,
+    pub created_at: String,
+    pub last_used_at: Option<String>,
+}
+
+impl From<Passkey> for PasskeyDto {
+    fn from(passkey: Passkey) -> Self {
+        Self {
+            id: passkey.id,
+            name: passkey.name,
+            created_at: timestamp(passkey.created_at),
+            last_used_at: passkey.last_used_at.map(timestamp),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct PasskeyPath {
+    pub id: i64,
 }
 
 #[derive(Serialize)]
