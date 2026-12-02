@@ -92,7 +92,7 @@
 {/snippet}
 
 <section class="card accounts-card">
-	<div class="row">
+	<div class="row card-head">
 		<h2 class="section-title">{t('banks.accounts')}</h2>
 		<span class="badge accent">{accounts.length}</span>
 		{#if store.canWrite}
@@ -181,9 +181,9 @@
 
 	/* On a phone card the actions fill its width: «Automatización» on its own row, «Editar» stretched beside «⋯». */
 	@media (max-width: 899px) {
-		.push {
-			flex: 1 0 100%;
-			justify-content: center;
+		/* The button wraps under the title; it keeps clear of the first account below it. */
+		.card-head {
+			margin-bottom: var(--space-md);
 		}
 
 		.actions {

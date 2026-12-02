@@ -53,7 +53,7 @@
 {#snippet uploadedCell(item: StatementImport)}<span class="muted nowrap">{displayLocalTimestamp(item.uploadedAt)}</span>{/snippet}
 
 <section class="card">
-	<div class="row">
+	<div class="row card-head">
 		<h2 class="section-title">{t('banks.imports')}{bankAccount ? `: ${bankAccount.alias}` : ''}</h2>
 		{#if store.canWrite && bankAccount}
 			<button type="button" class="btn btn-primary push" onclick={onimport}><Icon name="add" /> {t('banks.import')}</button>
@@ -73,10 +73,10 @@
 		margin-left: auto;
 	}
 
-	/* On a phone the primary action takes the full card width under the title instead of hanging to the right. */
+	/* On a phone the button wraps under the title; it keeps clear of the list below it. */
 	@media (max-width: 899px) {
-		.btn-primary.push {
-			flex: 1 0 100%;
+		.card-head {
+			margin-bottom: var(--space-md);
 		}
 	}
 

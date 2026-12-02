@@ -93,14 +93,14 @@ test('movement rows are compact and the page does not scroll sideways', async ({
 	expect(metrics.scroll).toBeLessThanOrEqual(metrics.client);
 });
 
-test('phone account cards stretch their actions to the card width and the primary actions fill the card', async ({ page }) => {
+test('phone account cards stretch their actions to the card width and the primary actions keep clear of the list', async ({ page }) => {
 	test.skip(!mobile(page), 'phone layout only');
 	const card = page.locator('.accounts-card');
 	const newAccount = card.getByRole('button', { name: 'Nueva cuenta bancaria' });
 	const cardBox = (await card.boundingBox())!;
 	const newBox = (await newAccount.boundingBox())!;
-	expect(newBox.width).toBeGreaterThan(cardBox.width * 0.8);
 	const item = card.locator('li').first();
+	expect((await item.boundingBox())!.y - (newBox.y + newBox.height)).toBeGreaterThanOrEqual(12);
 	const edit = (await item.getByRole('button', { name: 'Editar' }).boundingBox())!;
 	const footer = (await item.locator('.actions').boundingBox())!;
 	expect(edit.width).toBeGreaterThan(footer.width * 0.6);
@@ -109,6 +109,6 @@ test('phone account cards stretch their actions to the card width and the primar
 	await page.getByRole('tab', { name: 'Importaciones' }).click();
 	const panel = page.getByRole('tabpanel');
 	const importButton = (await panel.getByRole('button', { name: 'Importar estado de cuenta' }).boundingBox())!;
-	const importCard = (await panel.locator('section.card').first().boundingBox())!;
-	expect(importButton.width).toBeGreaterThan(importCard.width * 0.8);
+	const firstImport = (await panel.locator('section.card li').first().boundingBox())!;
+	expect(firstImport.y - (importButton.y + importButton.height)).toBeGreaterThanOrEqual(12);
 });
