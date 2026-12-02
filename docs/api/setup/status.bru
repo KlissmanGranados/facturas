@@ -1,0 +1,21 @@
+meta {
+  name: Setup status
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/setup/status
+  body: none
+  auth: none
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+docs {
+  Public. Tells the web app whether the first-run setup screen must be shown.
+
+  Response `200`: `{ "needs_setup": true|false }`. It is computed live from the database: `true` while no active user is a pure admin (`role = admin`) or has admin rights (`admin_granted`).
+}

@@ -6,6 +6,7 @@ use crate::application::mfa::{MfaSetup, RecoveryNotice};
 use crate::application::passkeys::{PasskeyLoginOffer, PasskeyRegistrationOffer};
 use crate::application::ports::InvoiceView;
 use crate::application::smtp::MailSenderInput;
+use crate::application::system_mail::SystemMailInput;
 use crate::domain::access::{AccountAccess, Grant};
 use crate::domain::amounts_in::AmountsIn;
 use crate::domain::attachment::Attachment;
@@ -22,7 +23,8 @@ use crate::domain::invoice::{
 use crate::domain::mail_template::{MailTemplate, MailTemplateInput};
 use crate::domain::passkey::Passkey;
 use crate::domain::settings::{Settings, SettingsInput};
-use crate::domain::smtp::{AccountSmtpInput, MailSender, SmtpAuthMethod};
+use crate::domain::smtp::{AccountSmtp, AccountSmtpInput, MailSender, SmtpAuthMethod};
+use crate::domain::system_mail::StoredSystemMail;
 use crate::domain::tax::{Tax, TaxInput};
 use crate::domain::tax_unit::{TaxUnit, TaxUnitInput};
 use crate::domain::user::{User, UserInput, UserSummary};
@@ -67,6 +69,11 @@ pub struct UserDto {
     pub username: String,
     pub display_name: String,
     pub role: &'static str,
+    pub admin_granted: bool,
+    /// Pure admin or granted administration rights.
+    pub can_admin: bool,
+    pub disabled: bool,
+    pub must_change_password: bool,
     pub created_at: String,
     pub email: Option<String>,
     pub email_verified: bool,
@@ -78,9 +85,13 @@ impl From<User> for UserDto {
     fn from(user: User) -> Self {
         Self {
             id: user.id,
+            can_admin: user.can_admin(),
+            disabled: user.is_disabled(),
             username: user.username,
             display_name: user.display_name,
             role: user.role.as_str(),
+            admin_granted: user.admin_granted,
+            must_change_password: user.must_change_password,
             created_at: timestamp(user.created_at),
             email: user.email,
             email_verified: user.email_verified,
@@ -298,6 +309,50 @@ impl From<CreateUserRequest> for UserInput {
     }
 }
 
+#[derive(Deserialize)]
+pub struct UserPath {
+    pub id: i64,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct UserStatusRequest {
+    pub disabled: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct UserAdminRequest {
+    pub granted: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ResetPasswordRequest {
+    pub password: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Serialize)]
+pub struct SetupStatusDto {
+    pub needs_setup: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct SetupAdminRequest {
+    pub token: String,
+    pub username: String,
+    pub display_name: String,
+    pub password: String,
+}
+
 #[derive(Serialize)]
 pub struct UserSummaryDto {
     pub id: i64,
@@ -333,6 +388,7 @@ impl From<AccountAccess> for AccountDto {
 #[derive(Serialize)]
 pub struct GrantDto {
     pub reader: UserSummaryDto,
+    pub level: &'static str,
     pub created_at: String,
 }
 
@@ -340,6 +396,7 @@ impl From<Grant> for GrantDto {
     fn from(grant: Grant) -> Self {
         Self {
             reader: grant.reader.into(),
+            level: grant.level.as_str(),
             created_at: timestamp(grant.created_at),
         }
     }
@@ -349,6 +406,20 @@ impl From<Grant> for GrantDto {
 #[serde(default)]
 pub struct GrantRequest {
     pub username: String,
+    /// `read` (default) or `full`.
+    pub level: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct GrantLevelRequest {
+    pub level: String,
+}
+
+#[derive(Deserialize)]
+pub struct AccountReaderPath {
+    pub account_id: i64,
+    pub reader_id: i64,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1534,4 +1605,100 @@ pub struct MailPreviewRequest {
 pub struct MailPreviewDto {
     pub subject: String,
     pub body: String,
+}
+
+/// Body of `PUT /admin/mail/settings` (and `settings` of `POST /admin/mail/test`).
+/// The password is write-only: an empty or absent one keeps the stored one,
+/// `clear_password: true` removes it.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct SystemMailRequest {
+    pub host: String,
+    pub port: i64,
+    pub tls: String,
+    pub username: String,
+    pub password: Option<String>,
+    pub clear_password: bool,
+    pub from_email: String,
+    pub from_name: String,
+    pub enabled: bool,
+}
+
+impl From<SystemMailRequest> for SystemMailInput {
+    fn from(dto: SystemMailRequest) -> Self {
+        Self {
+            clear_password: dto.clear_password,
+            smtp: AccountSmtpInput {
+                host: dto.host,
+                port: dto.port,
+                tls: dto.tls,
+                username: dto.username,
+                password: dto.password,
+                from_email: dto.from_email,
+                from_name: dto.from_name,
+                enabled: dto.enabled,
+            },
+        }
+    }
+}
+
+/// The server's outgoing mail settings; never the password.
+#[derive(Serialize)]
+pub struct SystemMailDto {
+    /// False until settings exist (the other fields are then defaults).
+    pub configured: bool,
+    pub host: String,
+    pub port: i64,
+    pub tls: String,
+    pub username: String,
+    pub from_email: String,
+    pub from_name: String,
+    pub enabled: bool,
+    pub password_set: bool,
+    pub updated_at: Option<DateTime<Utc>>,
+    pub updated_by: Option<i64>,
+}
+
+impl From<Option<StoredSystemMail>> for SystemMailDto {
+    fn from(row: Option<StoredSystemMail>) -> Self {
+        let Some(row) = row else {
+            let smtp = AccountSmtp::default();
+            return Self {
+                configured: false,
+                host: smtp.host,
+                port: i64::from(smtp.port),
+                tls: smtp.tls.as_str().to_string(),
+                username: smtp.username,
+                from_email: smtp.from_email,
+                from_name: smtp.from_name,
+                enabled: false,
+                password_set: false,
+                updated_at: None,
+                updated_by: None,
+            };
+        };
+        let smtp = row.stored.smtp;
+        Self {
+            configured: true,
+            host: smtp.host,
+            port: i64::from(smtp.port),
+            tls: smtp.tls.as_str().to_string(),
+            username: smtp.username,
+            from_email: smtp.from_email,
+            from_name: smtp.from_name,
+            enabled: smtp.enabled,
+            password_set: row.stored.sealed_password.is_some(),
+            updated_at: Some(row.updated_at),
+            updated_by: row.updated_by,
+        }
+    }
+}
+
+/// Body of `POST /admin/mail/test`: `settings` (optional) are tried without
+/// being saved; without them the saved ones are used.
+#[derive(Deserialize)]
+pub struct SystemMailTestRequest {
+    pub to: String,
+    #[serde(default)]
+    pub settings: Option<SystemMailRequest>,
 }

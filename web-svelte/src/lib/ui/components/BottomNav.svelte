@@ -2,22 +2,35 @@
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import { paths } from '../paths';
-	import type { BottomNavItem } from '../nav';
+	import { adminBottomLinks, isLinkActive, type BottomNavItem } from '../nav';
 
 	interface Props {
 		item: BottomNavItem;
 		invoicesHref: string;
 		canWrite: boolean;
+		/** The Administration context: system shortcuts instead of the business ones. */
+		admin?: boolean;
+		pathname?: string;
 		moreOpen: boolean;
 		onnew: () => void;
 		onmore: () => void;
 	}
 
 	/** The mobile (<900px) bottom bar: Home, Invoices, + New, Banks, More. */
-	let { item, invoicesHref, canWrite, moreOpen, onnew, onmore }: Props = $props();
+	let { item, invoicesHref, canWrite, admin = false, pathname = '', moreOpen, onnew, onmore }: Props = $props();
+	const adminIcons = { 'nav.users': 'people', 'nav.backups': 'save', 'nav.system_mail': 'share' } as const;
 </script>
 
 <nav class="bottom-nav" aria-label={t('nav.main_label')}>
+	{#if admin}
+		{#each adminBottomLinks() as link (link.href)}
+			{@const current = isLinkActive(pathname, link.href)}
+			<a href={link.href} class:active={current && !moreOpen} aria-current={current ? 'page' : undefined}>
+				<span class="glyph" aria-hidden="true"><Icon name={adminIcons[link.labelKey as keyof typeof adminIcons]} /></span>
+				<span class="label">{t(link.labelKey)}</span>
+			</a>
+		{/each}
+	{:else}
 	<a href={paths.home} class:active={item === 'home' && !moreOpen} aria-current={item === 'home' ? 'page' : undefined}>
 		<span class="glyph" aria-hidden="true"><Icon name="home" /></span>
 		<span class="label">{t('nav.home')}</span>
@@ -36,6 +49,7 @@
 		<span class="glyph" aria-hidden="true"><Icon name="bank" /></span>
 		<span class="label">{t('nav.banks')}</span>
 	</a>
+	{/if}
 	<button type="button" class:active={item === 'more' || moreOpen} aria-haspopup="dialog" aria-expanded={moreOpen} onclick={onmore}>
 		<span class="glyph" aria-hidden="true"><Icon name="menu" /></span>
 		<span class="label">{t('nav.more')}</span>

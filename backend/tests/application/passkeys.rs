@@ -743,3 +743,27 @@ async fn starting_logins_is_throttled_per_client_without_touching_finish_failure
     };
     assert!(w.service.start_login(&other_client).await.is_ok());
 }
+
+#[tokio::test]
+async fn a_deactivated_account_cannot_sign_in_with_a_passkey() {
+    let w = world();
+    registered(&w, &w.owner, &[7]).await;
+    w.memory.disable(w.owner.id);
+    let offer = w.service.start_login(&client()).await.unwrap();
+    assert_eq!(
+        code(
+            w.service
+                .finish_login(offer.challenge_id, &assertion(&w.owner, &[7]), &client())
+                .await
+        ),
+        ErrorCode::AuthAccountDisabled
+    );
+    w.memory.enable(w.owner.id);
+    let offer = w.service.start_login(&client()).await.unwrap();
+    assert!(
+        w.service
+            .finish_login(offer.challenge_id, &assertion(&w.owner, &[7]), &client())
+            .await
+            .is_ok()
+    );
+}

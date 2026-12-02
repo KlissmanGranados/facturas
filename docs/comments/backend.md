@@ -5,8 +5,8 @@ The `backend/` crate (`facturas-backend`) is the multi-user API defined in [`api
 ## Quick path
 
 1. Start PostgreSQL and export the required variables (see [Configuration](#configuration)):
-   `DATABASE_URL=postgres://... JWT_SECRET=<32+ bytes> ADMIN_USERNAME=admin ADMIN_PASSWORD=<8+ chars>`
-2. Run `cargo run` inside `backend/`. Migrations run on startup and the admin is created if no admin exists.
+   `DATABASE_URL=postgres://... JWT_SECRET=<32+ bytes>`
+2. Run `cargo run` inside `backend/`. Migrations run on startup. When no active admin exists the backend logs a one-time setup token and `POST /setup/admin` (token, username, display name, password) creates the first pure admin; `GET /setup/status` tells whether setup is still needed.
 3. Check `GET http://localhost:8080/api/v1/health` returns `{ "status": "ok" }`, then log in with the Bruno collection in `docs/api/` (environment `local`).
 
 Run the tests:
@@ -28,7 +28,7 @@ Hexagonal: dependencies only point inwards.
 | Domain | `src/domain/` | Entities, value objects, validation (`prepare` functions), totals, numbering, error codes | `chrono`, `strum`, `thiserror` only |
 | Application | `src/application/` | Ports (`ports.rs`) and use-case services; all authorization decisions | Domain |
 | Infrastructure | `src/infrastructure/` | Adapters: `postgres/`, `security/`, `storage/`, `http/`, `config.rs`, `i18n.rs`, `wiring.rs` | Application, domain, frameworks |
-| Composition root | `src/main.rs` | Reads config, connects, migrates, bootstraps the admin, serves | Everything |
+| Composition root | `src/main.rs` | Reads config, connects, migrates, issues the first-run setup token when no admin exists, serves | Everything |
 
 Key files:
 
@@ -65,7 +65,7 @@ Every user owns exactly one account whose id is the user id.
 - `AccessService::permission` reads `account_grants` on every request, so a revoke takes effect on the reader's next request.
 - A non-existent account answers `403 access.denied`, so account ids cannot be probed.
 - Every repository method receives `owner_id` and every SQL statement filters by it. Ids from the path (client, tax, invoice, attachment) are always resolved inside the addressed account, so a foreign id answers 404.
-- Admin-only routes (`GET/POST /users`) check `role == admin`; admins have no special access to other accounts (assumption A4).
+- Admin-only routes (`/users`, `/users/{id}/status|password|admin`) go through the `AdminUser` extractor (pure admin or `admin_granted`, never deactivated); admins have no special access to other accounts (assumption A4).
 - `/me/grants` always acts on the caller's own account.
 
 ## Data model
@@ -128,10 +128,10 @@ Names and defaults are constants in `src/infrastructure/config.rs` and match the
 | `EXPORTS_DIR` | `./storage/exports` | created on startup; finished export archives (`<id>.zip`) |
 | `MAX_UPLOAD_BYTES` | `10485760` | positive integer, per file |
 | `DEFAULT_LOCALE` | `es` | `es` or `en`, case-insensitive |
-| `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME` | unset | Admin is created only when both username and password are set and no admin exists; display name falls back to the username |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME` | removed | No longer read; the backend logs a warning when they are set. The first admin is created through the `/setup` flow |
 | `RUST_LOG` | `info` | standard `tracing` filter |
 
-`Config` and `AdminBootstrap` implement `Debug` by hand so the secret, the database URL and the admin password print as `<redacted>`.
+`Config` implements `Debug` by hand so the secret and the database URL print as `<redacted>`.
 
 ## Security notes
 
@@ -270,3 +270,7 @@ HTTP tests need `TEST_DATABASE_URL` and print a skip message when it is unset. T
 `SubtrahendKind { None, Fixed, TaxUnitFactor }` (`domain/withholding.rs`, serialized `none` / `fixed` / `tax_unit_factor`) is structured on purpose: there is no expression engine. `SubtrahendKind::infer` keeps older clients and stored templates working (an amount without a kind is `fixed`). `tax_unit_subtrahend(ut, rate, factor) = round_money(ut * rate / 100 * factor)`.
 
 `InvoiceInput::prepare` stays synchronous and pure: for a `tax_unit_factor` line it validates the factor (`invoice.withholding_invalid`) and computes `subtrahend` in VES/Bs from `InvoiceWithholdingInput.tax_unit_value`, ignoring any sent `subtrahend*`; it checks VES is convertible even when no U.T. is known yet (recurring templates are validated before any run, and keep only kind and factor). `InvoiceService::prepare` (create, update and `generated_draft`, so recurring generation too) first calls `resolve_tax_unit`: when any line is `tax_unit_factor` and the date parses, it reads `TaxUnitService::value_on(date)` (`tax_unit.unavailable` when none) and overwrites `tax_unit_value` on every line (`None` for other kinds), so the server value is authoritative and the HTTP request has no `tax_unit_value` field. The PDF (`pdf/invoice.rs`, `subtrahend_tax_unit` label) spells out `U.T. x % x factor = amount` for those rows.
+
+### System mail (migration `0045_system_mail_settings`)
+
+`system_mail_settings` is a single row (`id BOOLEAN ... CHECK (id)`) with the SMTP settings and a sealed password (`SecretCipher`). `SystemMailSettingsRepository` (`get`/`save`/`seed`) is implemented by `PgSystemMailRepository`. `SystemMailer` (application) implements the `Mailer` port: it caches the mailer the `MailerFactory` builds from the stored row (`refresh()`); it is unavailable (`available() == false`, `send` -> `mfa.email_unavailable`) while there is no row or it is disabled. `Ports.mailer` is that `SystemMailer` in production (`SecurityOptions.mailer: None`), shared by `MfaService`, `SmtpService` (fallback) and notices; tests may pass `Some(fake)` instead. `SystemMailService::update` validates with `AccountSmtpInput::prepare`, checks the host (`smtp::ensure_host_allowed`, shared with `SmtpService`), seals with `smtp::seal_settings` (shared: keep password unless a new one or `clear_password`; a new host/user needs a new password) and calls `refresh()`, so a save needs no restart. The runtime build does not re-check private hosts (an administrator or the environment seeded it). `main.rs::load_system_mail` seeds from `SMTP_*` once (`SeedOutcome`) and logs the ignored-env warning at every startup while the row exists. The cache is per process (one backend instance).

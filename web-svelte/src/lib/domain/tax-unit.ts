@@ -1,5 +1,3 @@
-import type { Role } from './account';
-
 export const MAX_GAZETTE_LENGTH = 200;
 
 export type TaxUnitSource = 'seed' | 'manual';
@@ -25,9 +23,9 @@ export interface NewTaxUnit {
 /** Server error codes of an invalid entry, shown next to the form. */
 export const TAX_UNIT_FORM_CODES = ['tax_unit.date_duplicated', 'tax_unit.value_invalid', 'tax_unit.gazette_too_long'] as const;
 
-/** Only administrators add or delete values; everyone else only reads the history. */
-export function canManageTaxUnits(role: Role | undefined): boolean {
-	return role === 'admin';
+/** Values are added or deleted from the Administration context only; business accounts just read the history. */
+export function canManageTaxUnits(context: 'business' | 'admin' | undefined): boolean {
+	return context === 'admin';
 }
 
 /** i18n key of the first problem the server would reject, or null. */

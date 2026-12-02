@@ -14,7 +14,7 @@ use crate::infrastructure::http::dto::{
     BackupDto, BackupPath, BackupSettingsDto, BackupSettingsRequest,
 };
 use crate::infrastructure::http::error::ApiError;
-use crate::infrastructure::http::extractors::{ApiJson, ApiPath, CurrentUser};
+use crate::infrastructure::http::extractors::{AdminUser, ApiJson, ApiPath};
 use crate::infrastructure::http::headers::content_disposition;
 use crate::infrastructure::http::state::AppState;
 
@@ -25,7 +25,7 @@ const DOWNLOAD_CHUNK_BYTES: usize = 64 * 1024;
 
 pub async fn get_settings(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
 ) -> Result<Json<BackupSettingsDto>, ApiError> {
     let settings = state.services.backups.get_settings(&actor).await?;
     Ok(Json(settings.into()))
@@ -33,7 +33,7 @@ pub async fn get_settings(
 
 pub async fn save_settings(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
     ApiJson(request): ApiJson<BackupSettingsRequest>,
 ) -> Result<Json<BackupSettingsDto>, ApiError> {
     let settings = state
@@ -46,7 +46,7 @@ pub async fn save_settings(
 
 pub async fn list(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
 ) -> Result<Json<Vec<BackupDto>>, ApiError> {
     let backups = state.services.backups.list(&actor).await?;
     Ok(Json(backups.into_iter().map(BackupDto::from).collect()))
@@ -55,7 +55,7 @@ pub async fn list(
 /// Queues a manual backup and answers at once.
 pub async fn trigger(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
 ) -> Result<(StatusCode, Json<BackupDto>), ApiError> {
     let backup = state.services.backups.trigger_manual(&actor).await?;
     Ok((StatusCode::ACCEPTED, Json(backup.into())))
@@ -64,7 +64,7 @@ pub async fn trigger(
 /// The finished archive, streamed from disk in fixed-size chunks.
 pub async fn download(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
     ApiPath(path): ApiPath<BackupPath>,
 ) -> Result<Response, ApiError> {
     let (backup, file) = state.services.backups.download(&actor, path.id).await?;
@@ -98,7 +98,7 @@ pub async fn download(
 
 pub async fn delete(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
     ApiPath(path): ApiPath<BackupPath>,
 ) -> Result<StatusCode, ApiError> {
     state.services.backups.delete(&actor, path.id).await?;

@@ -36,7 +36,7 @@ impl BankAccountService {
         account_id: i64,
         input: &BankAccountInput,
     ) -> DomainResult<BankAccount> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let draft = input.prepare()?;
         self.accounts.create(account_id, &draft).await
     }
@@ -48,7 +48,7 @@ impl BankAccountService {
         id: i64,
         input: &BankAccountInput,
     ) -> DomainResult<BankAccount> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let draft = input.prepare()?;
         self.accounts
             .update(account_id, id, &draft)
@@ -57,7 +57,7 @@ impl BankAccountService {
     }
 
     pub async fn delete(&self, actor: &User, account_id: i64, id: i64) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         if self.accounts.delete(account_id, id).await? {
             Ok(())
         } else {

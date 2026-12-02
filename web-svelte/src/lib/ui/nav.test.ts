@@ -1,35 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { bottomNavItem, createMenuOptions, createOptionsOrdered, parseCreateOption, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from './nav';
+import type { AppContext } from '#lib/domain';
+import { adminLinks, bottomNavItem, createMenuOptions, createOptionsOrdered, parseCreateOption, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from './nav';
 import { paths } from './paths';
 
-const hrefs = (isAdmin: boolean) => moreGroups(isAdmin).flatMap((g) => g.links.map((l) => l.href));
+const hrefs = (context: AppContext) => moreGroups(context).flatMap((g) => g.links.map((l) => l.href));
 
 describe('nav', () => {
-	it('keeps every secondary page reachable and hides admin pages from non-admins', () => {
-		const user = hrefs(false);
+	it('keeps every business page reachable in a business account and hides every admin page there', () => {
+		const business = hrefs('business');
 		for (const href of [paths.clients, paths.taxes, paths.withholdings, paths.exports, paths.sharing, paths.taxUnits, paths.settings]) {
-			expect(user).toContain(href);
+			expect(business).toContain(href);
 		}
-		expect(user).not.toContain(paths.users);
-		expect(user).not.toContain(paths.backups);
-		expect(user).not.toContain(paths.bankSync);
-		expect(hrefs(true)).toEqual(expect.arrayContaining([paths.users, paths.backups, paths.bankSync]));
+		for (const href of [paths.users, paths.backups, paths.bankSync, paths.systemMail]) expect(business).not.toContain(href);
+	});
+
+	it('shows only the system pages (and Settings) in Administration', () => {
+		expect(hrefs('admin')).toEqual([paths.users, paths.backups, paths.bankSync, paths.taxUnits, paths.systemMail, paths.settings]);
+		expect(adminLinks().map((l) => l.href)).toEqual([paths.users, paths.backups, paths.bankSync, paths.taxUnits, paths.systemMail]);
 	});
 
 	it('groups catalogs and administration', () => {
-		const groups = moreGroups(true);
-		expect(groups.find((g) => g.id === 'catalogs')?.links).toHaveLength(4);
-		expect(groups.find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing, paths.users, paths.backups, paths.bankSync]);
+		const groups = moreGroups('admin');
+		expect(moreGroups('business').find((g) => g.id === 'catalogs')?.links).toHaveLength(4);
+		expect(groups.find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.users, paths.backups, paths.bankSync, paths.taxUnits, paths.systemMail]);
 	});
 
 	it('gives Exportaciones a group heading of its own, apart from the link label', () => {
-		const exports = moreGroups(false).find((g) => g.id === 'exports');
+		const exports = moreGroups('business').find((g) => g.id === 'exports');
 		expect(exports?.labelKey).toBe('nav.reports');
 		expect(exports?.links.map((l) => l.labelKey)).toEqual(['nav.exports']);
 	});
 
-	it('keeps a non-admin Administration group to the single Compartir link, so it renders as a direct link', () => {
-		expect(moreGroups(false).find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing]);
+	it('keeps the business Administration group to the single Compartir link, so it renders as a direct link', () => {
+		expect(moreGroups('business').find((g) => g.id === 'administration')?.links.map((l) => l.href)).toEqual([paths.sharing]);
 	});
 
 	it('maps routes to sections', () => {

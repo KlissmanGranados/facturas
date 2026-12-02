@@ -12,7 +12,7 @@ use crate::infrastructure::http::dto::{
     RecoveryNoticeDto, RefreshRequest, UserDto,
 };
 use crate::infrastructure::http::error::ApiError;
-use crate::infrastructure::http::extractors::{ApiJson, BearerToken, ClientInfo, CurrentUser};
+use crate::infrastructure::http::extractors::{ApiJson, BearerToken, ClientInfo, SessionUser};
 use crate::infrastructure::http::headers::{REFRESH_COOKIE, read_cookie, refresh_cookie};
 use crate::infrastructure::http::routes::AUTH_COOKIE_PATH;
 use crate::infrastructure::http::state::AppState;
@@ -151,6 +151,6 @@ pub async fn logout(
         .into_response())
 }
 
-pub async fn me(CurrentUser(user): CurrentUser) -> Json<UserDto> {
+pub async fn me(SessionUser(user): SessionUser) -> Json<UserDto> {
     Json(user.into())
 }

@@ -42,7 +42,7 @@ impl BackupService {
     }
 
     pub async fn get_settings(&self, actor: &User) -> DomainResult<BackupSettings> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         self.backups.settings().await
     }
 
@@ -55,7 +55,7 @@ impl BackupService {
         input: &BackupScheduleInput,
         now: DateTime<Utc>,
     ) -> DomainResult<BackupSettings> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         let schedule = input.prepare()?;
         self.backups.update_schedule(&schedule, now).await
     }
@@ -63,7 +63,7 @@ impl BackupService {
     /// Queues a manual backup and wakes the worker. Allowed while scheduling
     /// is disabled; `backup.already_running` when one is pending or running.
     pub async fn trigger_manual(&self, actor: &User) -> DomainResult<Backup> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         let backup = self.backups.enqueue_manual(actor.id).await?;
         self.queue.wake();
         Ok(backup)
@@ -71,13 +71,13 @@ impl BackupService {
 
     /// Newest first.
     pub async fn list(&self, actor: &User) -> DomainResult<Vec<Backup>> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         self.backups.list().await
     }
 
     /// The backup, only once it succeeded; anything else is not found.
     pub async fn get_for_download(&self, actor: &User, id: i64) -> DomainResult<Backup> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         self.backups
             .find(id)
             .await?
@@ -100,7 +100,7 @@ impl BackupService {
     /// Removes the file, then the row. A backup still pending or running
     /// cannot be deleted.
     pub async fn delete(&self, actor: &User, id: i64) -> DomainResult<()> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         let backup = self
             .backups
             .find(id)
@@ -311,13 +311,5 @@ impl BackupWorker {
         if let Err(failure) = self.files.remove(file_name).await {
             tracing::warn!(file_name, code = %failure.code, "file of a lost backup left behind");
         }
-    }
-}
-
-fn require_admin(actor: &User) -> DomainResult<()> {
-    if actor.is_admin() {
-        Ok(())
-    } else {
-        Err(ErrorCode::AccessAdminRequired.into())
     }
 }

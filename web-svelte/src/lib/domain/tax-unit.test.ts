@@ -6,7 +6,7 @@ const unit = (id: number, validFrom: string, value: number): TaxUnit => ({ id, v
 describe('tax unit rules', () => {
 	it('lets only administrators manage the registry', () => {
 		expect(canManageTaxUnits('admin')).toBe(true);
-		expect(canManageTaxUnits('user')).toBe(false);
+		expect(canManageTaxUnits('business')).toBe(false);
 		expect(canManageTaxUnits(undefined)).toBe(false);
 	});
 

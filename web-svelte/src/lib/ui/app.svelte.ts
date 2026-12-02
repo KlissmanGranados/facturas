@@ -6,6 +6,14 @@ import {
 	displayTotals,
 	emptyFilter,
 	isoDate,
+	initialContext,
+	isPureAdmin,
+	isWritable,
+	passwordChangeProblem,
+	type AppContext,
+	type GrantLevel,
+	type PasswordChange,
+	type SetupDraft,
 	type BankAccount,
 	type BankMovement,
 	type MovementFilter,
@@ -64,7 +72,9 @@ import {
 	SettingsService,
 	TaxService,
 	WithholdingService,
-	UserService
+	UserService,
+	SetupService,
+	SystemMailService
 } from '#lib/application/services';
 import { BankService } from '#lib/application/banks';
 import { BankSyncAdminService, BankSyncService } from '#lib/application/bank-sync';
@@ -83,6 +93,7 @@ import { locale as activeLocale, setLocale, t } from '#lib/i18n/index.svelte';
 import { EditorState } from './editor.svelte';
 import { invoiceStatusLabel } from './labels';
 import { editorPath, listPath, paths } from './paths';
+import { homeFor } from './route-guard';
 import { Selection } from './selection.svelte';
 import { draftInvoice } from './views/invoice/rules';
 import { applyTemplateEditor, templateEditor } from './views/parts/recurring';
@@ -93,6 +104,10 @@ const MAX_TOASTS = 4;
 const TOAST_OK_MS = 4_000;
 const TOAST_ERROR_MS = 7_000;
 const LOCALE_KEY = 'facturador.locale';
+const CONTEXT_KEY = 'facturas.context';
+const THEME_KEY = 'facturas.theme';
+
+const PASSWORD_CHANGE_REQUIRED = 'auth.password_change_required';
 
 export interface Toast {
 	id: number;
@@ -174,6 +189,11 @@ export type EditorPane = 'edit' | 'preview';
 /** Where a fetched collection stands: untouched, in flight, fetched or failed. */
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
 
+function storedTheme(): ThemeMode | null {
+	const value = storage()?.getItem(THEME_KEY);
+	return value === 'dark' || value === 'light' ? value : null;
+}
+
 function storage(): Storage | null {
 	try {
 		return typeof localStorage === 'undefined' ? null : localStorage;
@@ -230,6 +250,8 @@ export class AppStore {
 	readonly withholdingService: WithholdingService;
 	readonly accountService: AccountService;
 	readonly userService: UserService;
+	readonly setupService: SetupService;
+	readonly systemMailService: SystemMailService;
 
 	private session: Session | null = null;
 
@@ -240,6 +262,10 @@ export class AppStore {
 	user = $state<User | null>(null);
 	accounts = $state<AccountAccess[]>([]);
 	account = $state<AccountAccess | null>(null);
+	/** `business` works on an account; `admin` is the system Administration (a pure administrator is always there). */
+	context = $state<AppContext>('business');
+	/** True while no administrator exists (first-run setup); null until the server answered. */
+	needsSetup = $state<boolean | null>(null);
 
 	loginLocale = $state<Locale>(DEFAULT_LOCALE);
 	loginError = $state<string | null>(null);
@@ -307,7 +333,7 @@ export class AppStore {
 	expiryRemainingMs = $state<number | null>(null);
 	expiryBusy = $state(false);
 
-	sharing = $state<{ grants: Grant[]; username: string; error: string | null }>({ grants: [], username: '', error: null });
+	sharing = $state<{ grants: Grant[]; username: string; level: GrantLevel; error: string | null }>({ grants: [], username: '', level: 'read', error: null });
 	users = $state<{ list: User[]; form: NewUser; error: string | null }>({ list: [], form: newUser(), error: null });
 	exports = $state<{ list: Export[]; loadedAt: number | null }>({ list: [], loadedAt: null });
 	readonly exportsOutage = new ReloadOutage();
@@ -361,6 +387,8 @@ export class AppStore {
 		this.withholdingService = new WithholdingService(api);
 		this.accountService = new AccountService(api);
 		this.userService = new UserService(api);
+		this.setupService = new SetupService(api);
+		this.systemMailService = new SystemMailService(api);
 		const stored = parseLocale(storage()?.getItem(LOCALE_KEY) ?? '');
 		this.applyLocale(stored ?? DEFAULT_LOCALE);
 	}
@@ -378,8 +406,9 @@ export class AppStore {
 		return this.user !== null;
 	}
 
+	/** Owner and full access write; read access only browses. Nothing is writable in Administration. */
 	get canWrite(): boolean {
-		return this.account?.permission === 'owner';
+		return this.context === 'business' && this.account !== null && isWritable(this.account);
 	}
 
 	/** True once the account data was fetched successfully. */
@@ -392,8 +421,28 @@ export class AppStore {
 		return this.sharingStatus === 'ready';
 	}
 
+	/** May use the system administration (pure administrator or granted): capability, not the current context. */
 	get isAdmin(): boolean {
-		return this.user?.role === 'admin';
+		return this.user?.canAdmin === true;
+	}
+
+	/** The Administration context is open. */
+	get inAdmin(): boolean {
+		return this.context === 'admin';
+	}
+
+	get isPureAdmin(): boolean {
+		return this.user !== null && isPureAdmin(this.user);
+	}
+
+	/** Blocking state: the user has to set a new password before anything else. */
+	get mustChangePassword(): boolean {
+		return this.user?.mustChangePassword === true;
+	}
+
+	/** The account whose sharing the Sharing page manages: the own one (`null`) or a shared account the user may write to. */
+	get sharingScope(): number | null {
+		return this.account && !this.isOwnActive && this.canWrite ? accountId(this.account) : null;
 	}
 
 	get isOwnActive(): boolean {
@@ -415,6 +464,11 @@ export class AppStore {
 		if (appError.isUnauthorized) {
 			this.auth.forget();
 			this.expireSession();
+			return null;
+		}
+		if (appError.hasCode(PASSWORD_CHANGE_REQUIRED) && this.user) {
+			// The server wants a new password first: the blocking screen takes over.
+			this.applyUser({ ...$state.snapshot(this.user), mustChangePassword: true });
 			return null;
 		}
 		return errorText(appError);
@@ -466,6 +520,7 @@ export class AppStore {
 	async restore(): Promise<void> {
 		const stored = this.tokens.resumable();
 		if (!stored) {
+			await this.checkSetup();
 			this.ready = true;
 			return;
 		}
@@ -476,10 +531,37 @@ export class AppStore {
 		} catch (error) {
 			this.tokens.clear();
 			if (!toAppError(error).isUnauthorized) this.loginError = errorText(error);
+			await this.checkSetup();
 		} finally {
 			this.restoring = false;
 			this.ready = true;
 		}
+	}
+
+	/** Asks the server whether the first administrator still has to be created (nobody is signed in yet). */
+	private async checkSetup(): Promise<void> {
+		this.needsSetup = await this.setupService.needed();
+	}
+
+	/**
+	 * First-run setup: creates the administrator with the one-time token, then signs in with those credentials.
+	 * Resolves the error text (null when signed in or when the session ended).
+	 */
+	async completeSetup(draft: SetupDraft): Promise<string | null> {
+		try {
+			await this.setupService.create($state.snapshot(draft));
+		} catch (error) {
+			// Someone else finished the setup meanwhile: the login page is the right place now.
+			if (toAppError(error).hasCode('setup.already_done')) {
+				this.needsSetup = false;
+				void goto(paths.login, { replaceState: true });
+			}
+			return errorText(error);
+		}
+		this.needsSetup = false;
+		this.loginError = null;
+		const signedIn = await this.signIn(draft.username.trim(), draft.password);
+		return signedIn ? null : this.loginError;
 	}
 
 	async signIn(username: string, password: string): Promise<boolean> {
@@ -633,7 +715,7 @@ export class AppStore {
 
 	/** Where to go right after signing in (consumed once). */
 	takeLanding(): string {
-		const to = this.landing ?? paths.home;
+		const to = this.landing ?? homeFor(this.context);
 		this.landing = null;
 		return to;
 	}
@@ -656,10 +738,13 @@ export class AppStore {
 
 	private startSession(session: Session, own: AppSettings): void {
 		this.applyLocale(own.locale);
+		// A pure administrator has no settings on the server: the theme is a device preference.
+		if (isPureAdmin(session.user)) own = { ...own, theme: storedTheme() ?? own.theme };
 		this.ownSettings = own;
 		this.settings = structuredClone(own);
 		this.settingsDraft = structuredClone(own);
 		this.session = session;
+		this.context = initialContext(session.user, storage()?.getItem(CONTEXT_KEY) ?? null);
 		this.syncSession();
 		this.clearAccountState();
 		this.resetEditor();
@@ -744,9 +829,10 @@ export class AppStore {
 		this.expiryRemainingMs = null;
 		this.tokens.clear();
 		this.session = null;
+		this.context = 'business';
 		this.syncSession();
 		this.clearAccountState();
-		this.sharing = { grants: [], username: '', error: null };
+		this.sharing = { grants: [], username: '', level: 'read', error: null };
 		this.sharingStatus = 'idle';
 		this.users = { list: [], form: newUser(), error: null };
 		this.confirmRequest = null;
@@ -781,6 +867,41 @@ export class AppStore {
 		this.recurringForm = null;
 		this.detail = null;
 		this.exports = { list: [], loadedAt: null };
+	}
+
+	/** The account switcher: a business account id, or `'admin'` for the Administration context. */
+	switchContext(target: number | 'admin', to: string = paths.users): void {
+		if (target === 'admin') {
+			if (!this.isAdmin || this.inAdmin) return;
+			if (this.editor.isDirty) this.askDiscard(() => this.enterAdmin(to));
+			else this.enterAdmin(to);
+			return;
+		}
+		if (!this.inAdmin) return this.switchAccount(target);
+		if (this.isPureAdmin) return;
+		void this.leaveAdmin(target);
+	}
+
+	private setContext(context: AppContext): void {
+		this.context = context;
+		try {
+			storage()?.setItem(CONTEXT_KEY, context);
+		} catch {
+			// Remembering the choice is a convenience only.
+		}
+	}
+
+	private enterAdmin(to: string): void {
+		this.setContext('admin');
+		this.clearAccountState();
+		this.resetEditor();
+		if (location.pathname !== to) void goto(to);
+	}
+
+	private async leaveAdmin(id: number): Promise<void> {
+		this.setContext('business');
+		await this.activateAccount(id);
+		void goto(paths.home);
 	}
 
 	switchAccount(id: number): void {
@@ -821,7 +942,8 @@ export class AppStore {
 	/** Loads clients, invoices, taxes and the next number of the active account. */
 	async reload(): Promise<void> {
 		const account = this.account;
-		if (!account) return;
+		// Administration and a pending password change have no account data to load.
+		if (!account || this.inAdmin || this.mustChangePassword) return;
 		// A later reload keeps the data on screen; only the first load (or a retry after an error) shows the skeleton.
 		if (this.dataStatus !== 'ready') this.dataStatus = 'loading';
 		try {
@@ -831,9 +953,9 @@ export class AppStore {
 				this.invoiceService.all(account, 'received'),
 				this.taxService.all(account),
 				this.withholdingService.all(account),
-				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account, true) : Promise.resolve(''),
-				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account, false) : Promise.resolve(''),
-				account.permission === 'owner' ? this.invoiceService.nextInvoiceNumber(account, true, 'received') : Promise.resolve('')
+				isWritable(account) ? this.invoiceService.nextInvoiceNumber(account, true) : Promise.resolve(''),
+				isWritable(account) ? this.invoiceService.nextInvoiceNumber(account, false) : Promise.resolve(''),
+				isWritable(account) ? this.invoiceService.nextInvoiceNumber(account, true, 'received') : Promise.resolve('')
 			]);
 			if (this.account !== account) return;
 			this.clients = clients;
@@ -1469,6 +1591,14 @@ export class AppStore {
 			this.settings.theme = mode;
 			this.settingsDraft.theme = mode;
 		}
+		if (this.isPureAdmin) {
+			try {
+				storage()?.setItem(THEME_KEY, mode);
+			} catch {
+				// A device preference only.
+			}
+			return;
+		}
 		const saved = await this.take(this.settingsService.save(this.session.own, updated));
 		if (!saved) return;
 		// The answer only confirms the choice: a later toggle made meanwhile wins.
@@ -1490,9 +1620,10 @@ export class AppStore {
 		}
 	}
 
+	/** Loads who can open the account the Sharing page manages (see `sharingScope`). */
 	async loadSharing(): Promise<void> {
 		if (this.sharingStatus !== 'ready') this.sharingStatus = 'loading';
-		const grants = await this.take(this.accountService.grants());
+		const grants = await this.take(this.accountService.grants(this.sharingScope));
 		if (grants) {
 			this.sharing.grants = grants;
 			this.sharingStatus = 'ready';
@@ -1505,6 +1636,43 @@ export class AppStore {
 	async loadUsers(): Promise<void> {
 		const users = await this.take(this.userService.all());
 		if (users) this.users.list = users;
+	}
+
+	/** Replaces a user of the admin list with the server's copy. */
+	applyListedUser(user: User): void {
+		this.users.list = this.users.list.map((item) => (item.id === user.id ? user : item));
+		if (this.user?.id === user.id) this.applyUser(user);
+	}
+
+	/**
+	 * Changes the own password. Resolves the error text, or null once changed (the session continues; after a forced
+	 * change the data the blocked start skipped is loaded now).
+	 */
+	async changePassword(change: PasswordChange): Promise<string | null> {
+		const problem = passwordChangeProblem(change);
+		if (problem) return t(`password.err_${problem}`);
+		const session = this.session;
+		if (!session) return null;
+		const forced = this.mustChangePassword;
+		try {
+			const user = await this.auth.changePassword(change.current, change.next);
+			if (forced) {
+				const loaded = await this.auth.completeStart(session, user, this.loginLocale);
+				const settings = isPureAdmin(user) ? { ...loaded, theme: storedTheme() ?? loaded.theme } : loaded;
+				this.ownSettings = settings;
+				this.settings = structuredClone(settings);
+				this.settingsDraft = structuredClone(settings);
+				this.applyLocale(settings.locale);
+				this.applyUser(user);
+				void this.reload();
+			} else {
+				this.applyUser(user);
+			}
+			this.toastOk(t('toast.password_changed'));
+			return null;
+		} catch (error) {
+			return this.fail(error);
+		}
 	}
 
 	/** The locale the UI is showing right now. */

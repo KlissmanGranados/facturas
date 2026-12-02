@@ -12,7 +12,7 @@ use crate::infrastructure::http::bank_sync_dto::{
 };
 use crate::infrastructure::http::dto::{AccountPath, ResourcePath};
 use crate::infrastructure::http::error::ApiError;
-use crate::infrastructure::http::extractors::{ApiJson, ApiPath, ApiQuery, CurrentUser};
+use crate::infrastructure::http::extractors::{AdminUser, ApiJson, ApiPath, ApiQuery, CurrentUser};
 use crate::infrastructure::http::state::AppState;
 
 fn language(state: &AppState, headers: &HeaderMap) -> Language {
@@ -27,7 +27,7 @@ fn language(state: &AppState, headers: &HeaderMap) -> Language {
 
 pub async fn get_settings(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
 ) -> Result<Json<BankSyncSettingsDto>, ApiError> {
     let admin = &state.services.bank_sync_admin;
     let settings = admin.get_settings(&actor).await?;
@@ -36,7 +36,7 @@ pub async fn get_settings(
 
 pub async fn save_settings(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
     ApiJson(request): ApiJson<BankSyncSettingsRequest>,
 ) -> Result<Json<BankSyncSettingsDto>, ApiError> {
     let admin = &state.services.bank_sync_admin;
@@ -49,7 +49,7 @@ pub async fn save_settings(
 /// Queues a manual cycle and answers at once.
 pub async fn trigger(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
 ) -> Result<(StatusCode, Json<BankSyncCycleDto>), ApiError> {
     let cycle = state
         .services
@@ -61,7 +61,7 @@ pub async fn trigger(
 
 pub async fn list_cycles(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
     ApiQuery(page): ApiQuery<PageQuery>,
 ) -> Result<Json<PageDto<BankSyncCycleDto>>, ApiError> {
     let (limit, offset) = (page.limit(), page.offset());
@@ -81,7 +81,7 @@ pub async fn list_cycles(
 /// The queued or running cycle; `null` when there is none.
 pub async fn active_cycle(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
 ) -> Result<Json<Option<BankSyncCycleDto>>, ApiError> {
     let cycle = state.services.bank_sync_admin.active_cycle(&actor).await?;
     Ok(Json(cycle.map(BankSyncCycleDto::from)))
@@ -90,7 +90,7 @@ pub async fn active_cycle(
 pub async fn get_cycle(
     State(state): State<AppState>,
     headers: HeaderMap,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
     ApiPath(path): ApiPath<CyclePath>,
 ) -> Result<Json<CycleDetailDto>, ApiError> {
     let (cycle, runs) = state

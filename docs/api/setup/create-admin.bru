@@ -1,0 +1,39 @@
+meta {
+  name: Create first admin
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/setup/admin
+  body: json
+  auth: none
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+body:json {
+  {
+    "token": "<token printed in the backend log>",
+    "username": "admin",
+    "display_name": "Administrator",
+    "password": "change-me-please"
+  }
+}
+
+docs {
+  Public, first-run only. Creates the first PURE admin (`role = admin`: system administration only, no business data).
+
+  When the backend starts and no admin exists it generates a random one-time token (256 bits, base64url), keeps it in memory only and logs it at WARN level ("First-run setup: ... use this token ..."). A restart while still unconfigured issues a new token.
+
+  - Body: `{ "token", "username", "display_name", "password" }`. Username, display name and password follow the same rules as `POST /users`; the role is always `admin`.
+  - `201` with the created user (same shape as `GET /me`: `role: "admin"`, `admin_granted: false`, `can_admin: true`). No session is opened: sign in afterwards with `POST /auth/login`. The token is discarded after success.
+  - `403 setup.token_invalid`: wrong token (constant-time comparison), or the backend has no token because an admin already existed at startup.
+  - `409 setup.already_done`: an admin already exists. Creation is serialized with a database advisory lock, so two simultaneous calls create exactly one admin and the other gets this error.
+  - Validation errors are the same as `POST /users` (`user.username_invalid`, `user.display_name_required`, `user.password_too_short`, `user.username_taken`).
+  - `429 auth.rate_limited` with `Retry-After`: 5 wrong tokens in 15 minutes from the same client IP.
+
+  The `ADMIN_USERNAME`, `ADMIN_PASSWORD` and `ADMIN_DISPLAY_NAME` environment variables no longer exist; the backend ignores them and logs a warning if they are set.
+}

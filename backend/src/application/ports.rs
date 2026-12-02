@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use uuid::Uuid;
 
-use crate::domain::access::Grant;
+use crate::domain::access::{Grant, GrantLevel};
 use crate::domain::attachment::{Attachment, NewAttachment, StoredAttachment, UploadedFile};
 use crate::domain::backup::{Backup, BackupSchedule, BackupSettings};
 use crate::domain::bank::{BankAccount, BankAccountDraft};
@@ -36,9 +36,10 @@ use crate::domain::smtp::{
 use crate::domain::statement::{
     BankMovement, MovementFilter, NewImport, NewMovement, StatementImport,
 };
+use crate::domain::system_mail::StoredSystemMail;
 use crate::domain::tax::{Tax, TaxDraft};
 use crate::domain::tax_unit::{TaxUnit, TaxUnitDraft};
-use crate::domain::user::{Role, User, UserSummary};
+use crate::domain::user::{AdminChange, Role, User, UserSummary};
 use crate::domain::withholding::{Withholding, WithholdingDraft};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,15 +120,47 @@ pub trait UserRepository: Send + Sync {
     async fn find_credentials(&self, username: &str) -> DomainResult<Option<UserCredentials>>;
     async fn list(&self) -> DomainResult<Vec<User>>;
     async fn create(&self, record: NewUserRecord) -> DomainResult<User>;
+    /// An active user with role admin or admin rights exists.
     async fn admin_exists(&self) -> DomainResult<bool>;
+    /// Creates `record` only while no admin exists, atomically: `None` when
+    /// one already does, so two concurrent calls create at most one.
+    async fn create_first_admin(&self, record: NewUserRecord) -> DomainResult<Option<User>>;
+    /// Applies an administrator change to `target_id` atomically: the rules of
+    /// `AdminChange::check` are evaluated under a lock together with the
+    /// update, and sessions are revoked in the same transaction when the
+    /// change requires it. `None` when the user does not exist.
+    async fn apply_admin_change(
+        &self,
+        actor_id: i64,
+        target_id: i64,
+        change: &AdminChange,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<User>>;
+    /// Stores the user's own new password and clears `must_change_password`.
+    async fn change_own_password(&self, user_id: i64, password_hash: &str) -> DomainResult<()>;
 }
 
 #[async_trait]
 pub trait GrantRepository: Send + Sync {
     async fn readers_of(&self, owner_id: i64) -> DomainResult<Vec<Grant>>;
-    async fn owners_shared_with(&self, reader_id: i64) -> DomainResult<Vec<UserSummary>>;
-    async fn exists(&self, owner_id: i64, reader_id: i64) -> DomainResult<bool>;
-    async fn create(&self, owner_id: i64, reader: &UserSummary) -> DomainResult<Grant>;
+    async fn owners_shared_with(
+        &self,
+        reader_id: i64,
+    ) -> DomainResult<Vec<(UserSummary, GrantLevel)>>;
+    async fn level_of(&self, owner_id: i64, reader_id: i64) -> DomainResult<Option<GrantLevel>>;
+    async fn create(
+        &self,
+        owner_id: i64,
+        reader: &UserSummary,
+        level: GrantLevel,
+    ) -> DomainResult<Grant>;
+    /// Changes an existing grant's level; `None` when there is no such grant.
+    async fn set_level(
+        &self,
+        owner_id: i64,
+        reader_id: i64,
+        level: GrantLevel,
+    ) -> DomainResult<Option<Grant>>;
     async fn delete(&self, owner_id: i64, reader_id: i64) -> DomainResult<bool>;
 }
 
@@ -446,6 +479,8 @@ pub enum RateScope {
     SmtpOAuth,
     PasskeyLogin,
     PasskeyLoginStart,
+    Setup,
+    PasswordChange,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -458,7 +493,7 @@ const RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60)
 const SMTP_TEST_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 impl RateScope {
-    pub const ALL: [RateScope; 12] = [
+    pub const ALL: [RateScope; 14] = [
         Self::Login,
         Self::LoginUser,
         Self::Refresh,
@@ -471,13 +506,19 @@ impl RateScope {
         Self::SmtpOAuth,
         Self::PasskeyLogin,
         Self::PasskeyLoginStart,
+        Self::Setup,
+        Self::PasswordChange,
     ];
 
     pub fn default_policy(self) -> RatePolicy {
         let max_failures = match self {
-            Self::Login | Self::Refresh | Self::MfaVerify | Self::MfaToken | Self::PasskeyLogin => {
-                5
-            }
+            Self::Login
+            | Self::Refresh
+            | Self::MfaVerify
+            | Self::MfaToken
+            | Self::PasskeyLogin
+            | Self::Setup
+            | Self::PasswordChange => 5,
             Self::LoginUser | Self::MfaUser => 20,
             Self::EmailSend => 3,
             Self::EmailVerify => 10,
@@ -1633,4 +1674,18 @@ pub trait BinanceAccountClient: Send + Sync {
 /// Wakes the bank-sync dispatcher when a cycle is queued.
 pub trait BankSyncWake: Send + Sync {
     fn wake(&self);
+}
+
+/// The server's own outgoing mail settings (a single row).
+#[async_trait]
+pub trait SystemMailSettingsRepository: Send + Sync {
+    async fn get(&self) -> DomainResult<Option<StoredSystemMail>>;
+    /// Creates or replaces the row.
+    async fn save(
+        &self,
+        stored: &StoredAccountSmtp,
+        updated_by: Option<i64>,
+    ) -> DomainResult<StoredSystemMail>;
+    /// Creates the row only when there is none; true when it did.
+    async fn seed(&self, stored: &StoredAccountSmtp) -> DomainResult<bool>;
 }

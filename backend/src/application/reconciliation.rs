@@ -57,7 +57,7 @@ impl ReconciliationService {
         invoice_id: i64,
         request: LinkRequest,
     ) -> DomainResult<InvoiceLinks> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let amounts = self.amounts(account_id, invoice_id).await?;
         let confirm = request.confirm_amount_mismatch;
         self.links
@@ -83,7 +83,7 @@ impl ReconciliationService {
         invoice_id: i64,
         movement_id: i64,
     ) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         if !self.invoices.exists(account_id, invoice_id).await? {
             return Err(ErrorCode::InvoiceNotFound.into());
         }

@@ -1,0 +1,40 @@
+meta {
+  name: Deactivate or reactivate user
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/users/{{readerId}}/status
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "disabled": true
+  }
+}
+
+docs {
+  Deactivates (`disabled: true`) or reactivates (`false`) an account. Admin only.
+
+  - Body: `{ "disabled": bool }`. `200 User` (`disabled` reflects the new state).
+  - Deactivating revokes ALL the user's sessions in the same transaction: their JWTs answer `401 auth.token_invalid` and refresh fails immediately. While deactivated, password, two-step and passkey sign-in answer `403 auth.account_disabled` (shown only after the password is verified, so it does not reveal accounts to guessers).
+  - Reactivating clears the deactivation; the user can sign in again.
+  - `403 users.self_action_forbidden`: you cannot deactivate yourself.
+  - `409 users.last_admin`: the change would leave no active administrator (active = not deactivated and pure admin or granted). Checked under a database lock, so concurrent requests cannot empty the admin set.
+  - A user with a verified email gets a localized notice (skipped silently when mail is unavailable).
+  - `403 access.admin_required` for non-admin callers; `403 auth.account_disabled` if the caller itself is deactivated; `403 auth.password_change_required` while the caller still has to replace an administrator-set password.
+  - `404 user.not_found` for an unknown id.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

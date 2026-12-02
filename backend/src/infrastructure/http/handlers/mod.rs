@@ -15,6 +15,8 @@ pub mod passkeys;
 pub mod recurring;
 pub mod security;
 pub mod settings;
+pub mod setup;
+pub mod system_mail;
 pub mod tax_units;
 pub mod taxes;
 pub mod users;

@@ -16,13 +16,16 @@ impl AccessService {
     }
 
     pub async fn permission(&self, actor: &User, account_id: i64) -> DomainResult<Permission> {
+        if actor.is_admin() {
+            // A pure admin only manages the system; it has no business access.
+            return Err(ErrorCode::AccessBusinessForbidden.into());
+        }
         if actor.id == account_id {
             return Ok(Permission::Owner);
         }
-        if self.grants.exists(account_id, actor.id).await? {
-            Ok(Permission::Read)
-        } else {
-            Err(ErrorCode::AccessDenied.into())
+        match self.grants.level_of(account_id, actor.id).await? {
+            Some(level) => Ok(level.permission()),
+            None => Err(ErrorCode::AccessDenied.into()),
         }
     }
 
@@ -30,9 +33,10 @@ impl AccessService {
         self.permission(actor, account_id).await
     }
 
-    pub async fn require_owner(&self, actor: &User, account_id: i64) -> DomainResult<()> {
+    /// Owner or full grantee; a read-only grantee is refused.
+    pub async fn require_write(&self, actor: &User, account_id: i64) -> DomainResult<()> {
         match self.permission(actor, account_id).await? {
-            Permission::Owner => Ok(()),
+            Permission::Owner | Permission::Full => Ok(()),
             Permission::Read => Err(ErrorCode::AccessReadOnly.into()),
         }
     }

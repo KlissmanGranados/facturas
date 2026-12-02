@@ -23,7 +23,7 @@
 	/** Flips when the view is left so late answers are dropped. */
 	let alive = true;
 
-	const manage = $derived(canManageTaxUnits(store.user?.role));
+	const manage = $derived(canManageTaxUnits(store.context));
 	const current = $derived(currentTaxUnit(list, isoDate(new Date())));
 
 	$effect(() => {

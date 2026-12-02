@@ -19,6 +19,7 @@ function build(overrides: Partial<AuthPort> = {}) {
 		logout: async () => void log.push('logout'),
 		loginMfa: async () => ({ token: 'jwt', expiresAt: '2099-01-01T00:00:00Z', user, mfaReset: false }),
 		sendMfaEmail: async () => ({ emailHint: 'a***@x.co', expiresAt: '' }),
+		changePassword: async () => user,
 		recoverMfa: async () => ({ token: 'jwt', expiresAt: '2099-01-01T00:00:00Z', user, mfaReset: true }),
 		...overrides
 	};

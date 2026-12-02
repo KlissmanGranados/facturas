@@ -19,9 +19,9 @@ auth:bearer {
 }
 
 docs {
-  Users who can read the caller's account.
+  Users the caller's account is shared with, with their level.
 
-  - `200 [{ "reader": UserSummary, "created_at" }]`.
+  - `200 [{ "reader": UserSummary, "level": "read" | "full", "created_at" }]`.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

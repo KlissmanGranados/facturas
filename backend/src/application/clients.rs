@@ -28,7 +28,7 @@ impl ClientService {
         account_id: i64,
         input: &ClientInput,
     ) -> DomainResult<Client> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let draft = input.prepare()?;
         if self
             .clients
@@ -52,7 +52,7 @@ impl ClientService {
         id: i64,
         input: &ClientInput,
     ) -> DomainResult<Client> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         if self.clients.find(account_id, id).await?.is_none() {
             return Err(ErrorCode::ClientNotFound.into());
         }
@@ -76,7 +76,7 @@ impl ClientService {
     }
 
     pub async fn delete(&self, actor: &User, account_id: i64, id: i64) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         if self.clients.find(account_id, id).await?.is_none() {
             return Err(ErrorCode::ClientNotFound.into());
         }

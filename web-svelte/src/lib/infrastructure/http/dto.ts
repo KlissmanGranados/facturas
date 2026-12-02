@@ -12,6 +12,7 @@ import {
 	parseInvoiceStatus,
 	parseLocaleOrDefault,
 	parsePermission,
+	parseGrantLevel,
 	parseRole,
 	parseSmtpTls,
 	parseTheme,
@@ -29,6 +30,7 @@ import {
 	type MicrosoftPollResult,
 	type MicrosoftPollStatus,
 	type SmtpSettings,
+	type SystemMail,
 	type MailSender,
 	type MailSenderDraft,
 	type MailSenderList,
@@ -64,6 +66,10 @@ export interface UserSummaryDto {
 
 export interface UserDto extends UserSummaryDto {
 	role?: string;
+	admin_granted?: boolean;
+	can_admin?: boolean;
+	disabled?: boolean;
+	must_change_password?: boolean;
 	created_at?: string;
 	email?: string | null;
 	email_verified?: boolean;
@@ -119,6 +125,7 @@ export interface AccountDto {
 
 export interface GrantDto {
 	reader: UserSummaryDto;
+	level?: string;
 	created_at?: string;
 }
 
@@ -297,6 +304,10 @@ export const toUserSummary = (dto: UserSummaryDto): UserSummary => ({
 export const toUser = (dto: UserDto): User => ({
 	...toUserSummary(dto),
 	role: parseRole(dto.role ?? ''),
+	adminGranted: dto.admin_granted ?? false,
+	canAdmin: dto.can_admin ?? (dto.role === 'admin' || dto.admin_granted === true),
+	disabled: dto.disabled ?? false,
+	mustChangePassword: dto.must_change_password ?? false,
 	createdAt: dto.created_at ?? '',
 	email: dto.email ?? null,
 	emailVerified: dto.email_verified ?? false,
@@ -318,6 +329,7 @@ export const toAccount = (dto: AccountDto): AccountAccess => ({
 
 export const toGrant = (dto: GrantDto): Grant => ({
 	reader: toUserSummary(dto.reader),
+	level: parseGrantLevel(dto.level ?? ''),
 	createdAt: dto.created_at ?? ''
 });
 
@@ -738,3 +750,31 @@ export const toRateSuggestion = (dto: RateSuggestionDto): RateSuggestion => {
 	if (typeof dto.stale === 'boolean') suggestion.stale = dto.stale;
 	return suggestion;
 };
+
+export interface SystemMailDto {
+	configured?: boolean;
+	host?: string;
+	port?: number;
+	tls?: string;
+	username?: string;
+	from_email?: string;
+	from_name?: string;
+	enabled?: boolean;
+	password_set?: boolean;
+	updated_at?: string | null;
+	updated_by?: number | null;
+}
+
+export const toSystemMail = (dto: SystemMailDto): SystemMail => ({
+	configured: dto.configured ?? false,
+	host: dto.host ?? '',
+	port: dto.port ?? 587,
+	tls: parseSmtpTls(dto.tls ?? ''),
+	username: dto.username ?? '',
+	fromEmail: dto.from_email ?? '',
+	fromName: dto.from_name ?? '',
+	enabled: dto.enabled ?? false,
+	passwordSet: dto.password_set ?? false,
+	updatedAt: dto.updated_at ?? null,
+	updatedBy: dto.updated_by ?? null
+});

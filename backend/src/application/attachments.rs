@@ -53,7 +53,7 @@ impl AttachmentService {
         invoice_id: i64,
         source: &mut dyn UploadSource,
     ) -> DomainResult<Vec<Attachment>> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         self.require_invoice(account_id, invoice_id).await?;
         let mut stored: Vec<Attachment> = Vec::new();
         loop {
@@ -109,7 +109,7 @@ impl AttachmentService {
         invoice_id: i64,
         id: i64,
     ) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         self.require_invoice(account_id, invoice_id).await?;
         let stored_name = self
             .attachments
@@ -129,7 +129,7 @@ impl AttachmentService {
         id: i64,
         send_by_email: bool,
     ) -> DomainResult<Attachment> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         self.require_invoice(account_id, invoice_id).await?;
         self.attachments
             .set_send_by_email(account_id, invoice_id, id, send_by_email)

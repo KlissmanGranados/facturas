@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { USER } from './fixtures/data';
+import { PLAIN_USER } from './fixtures/data';
 import { mockApi } from './fixtures/session';
 
 const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
@@ -104,18 +104,20 @@ test.describe('S17 client actions', () => {
 test.describe('S18 administration link', () => {
 	test('non-admin sees Compartir as a direct link', async ({ page }) => {
 		test.skip(!desktop(page), 'desktop nav');
-		await page.route('**/api/v1/me', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ...USER, role: 'user' }) }));
+		await page.route('**/api/v1/me', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(PLAIN_USER) }));
 		await page.goto('/');
 		const nav = page.getByRole('navigation', { name: /principal/i }).first();
 		await expect(nav.getByRole('link', { name: 'Compartir' })).toBeVisible();
 		await expect(nav.getByRole('button', { name: 'Administración' })).toHaveCount(0);
 	});
 
-	test('admin keeps the Administración dropdown', async ({ page }) => {
+	test('an admin-granted user in their account also sees Compartir as a direct link; Administration is a separate context', async ({ page }) => {
 		test.skip(!desktop(page), 'desktop nav');
 		await page.goto('/');
 		const nav = page.getByRole('navigation', { name: /principal/i }).first();
-		await expect(nav.getByRole('button', { name: 'Administración' })).toBeVisible();
+		await expect(nav.getByRole('link', { name: 'Compartir' })).toBeVisible();
+		await expect(nav.getByRole('link', { name: 'Usuarios' })).toHaveCount(0);
+		await expect(nav.getByRole('button', { name: 'Administración' })).toHaveCount(0);
 	});
 });
 

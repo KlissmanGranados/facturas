@@ -28,7 +28,7 @@ impl TaxService {
         account_id: i64,
         input: &TaxInput,
     ) -> DomainResult<Tax> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let draft = input.prepare()?;
         if self
             .taxes
@@ -47,7 +47,7 @@ impl TaxService {
         id: i64,
         input: &TaxInput,
     ) -> DomainResult<Tax> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         if !self.taxes.exists(account_id, id).await? {
             return Err(ErrorCode::TaxNotFound.into());
         }
@@ -66,7 +66,7 @@ impl TaxService {
     }
 
     pub async fn delete(&self, actor: &User, account_id: i64, id: i64) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         if self.taxes.delete(account_id, id).await? {
             Ok(())
         } else {

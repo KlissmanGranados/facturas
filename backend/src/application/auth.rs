@@ -77,6 +77,15 @@ pub(super) fn constant_time_eq(a: &str, b: &str) -> bool {
     difference == 0
 }
 
+/// A deactivated account can neither sign in nor keep using a session.
+pub(super) fn reject_disabled(user: &User) -> DomainResult<()> {
+    if user.is_disabled() {
+        Err(ErrorCode::AuthAccountDisabled.into())
+    } else {
+        Ok(())
+    }
+}
+
 pub(super) fn rate_limited(retry_after: Duration) -> Failure {
     Failure::new(ErrorCode::AuthRateLimited).with(ErrorParam::Seconds, retry_after.as_secs().max(1))
 }
@@ -129,6 +138,8 @@ impl AuthService {
             }
         };
         self.limiter.reset(RateScope::Login, &key);
+        // Only after the password is proven: a wrong one never learns the status.
+        reject_disabled(&credentials.user)?;
         if credentials.user.mfa_enabled {
             let token = self.tokens.issue_mfa(credentials.user.id)?;
             return Ok(LoginOutcome::MfaRequired(MfaChallenge { token }));
@@ -170,10 +181,13 @@ impl AuthService {
 
     pub async fn authenticate(&self, token: &str) -> DomainResult<User> {
         let claims = self.tokens.verify(token)?;
-        self.sessions
+        let user = self
+            .sessions
             .find_active_user(claims.session_id, claims.user_id, Utc::now())
             .await?
-            .ok_or(Failure::new(ErrorCode::AuthTokenInvalid))
+            .ok_or(Failure::new(ErrorCode::AuthTokenInvalid))?;
+        reject_disabled(&user)?;
+        Ok(user)
     }
 
     pub async fn refresh(&self, token: &str, refresh_token: Option<&str>) -> DomainResult<Session> {
@@ -186,6 +200,12 @@ impl AuthService {
         let session = self
             .active_session(claims.session_id, claims.user_id, now)
             .await?;
+        let user = self
+            .users
+            .find_by_id(session.user_id)
+            .await?
+            .ok_or(Failure::new(ErrorCode::AuthTokenInvalid))?;
+        reject_disabled(&user)?;
         let presented = refresh_token
             .map(str::trim)
             .filter(|presented| !presented.is_empty())
@@ -214,11 +234,6 @@ impl AuthService {
         if !rotated {
             return Err(ErrorCode::AuthRefreshInvalid.into());
         }
-        let user = self
-            .users
-            .find_by_id(session.user_id)
-            .await?
-            .ok_or(Failure::new(ErrorCode::AuthTokenInvalid))?;
         let token = self.tokens.issue(user.id, session.id)?;
         self.limiter.reset(RateScope::Refresh, &key);
         Ok(Session {
@@ -263,6 +278,7 @@ impl AuthService {
         user: User,
         client: &ClientContext,
     ) -> DomainResult<Session> {
+        reject_disabled(&user)?;
         let refresh_token = self.tokens.new_refresh_token()?;
         let stored = self
             .sessions

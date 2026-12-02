@@ -9,7 +9,7 @@ use crate::domain::mfa::{
 use crate::domain::settings::Language;
 use crate::domain::user::User;
 
-use super::auth::{constant_time_eq, rate_limited};
+use super::auth::{constant_time_eq, rate_limited, reject_disabled};
 use super::notifications::{Notice, compose};
 use super::ports::{
     EmailCodeRepository, Mailer, NewEmailCode, PasswordHasher, RateLimiter, RateScope,
@@ -360,6 +360,7 @@ impl MfaService {
             .await?
             .filter(|user| user.mfa_enabled)
             .ok_or(Failure::new(ErrorCode::MfaTokenInvalid))
+            .and_then(|user| reject_disabled(&user).map(|()| user))
     }
 
     fn reject_code(&self, scope: RateScope, key: &str) -> Failure {

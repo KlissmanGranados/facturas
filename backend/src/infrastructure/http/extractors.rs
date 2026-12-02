@@ -16,7 +16,17 @@ use super::error::ApiError;
 use super::headers::{AUTH_SCHEME_SEPARATOR, BEARER_SCHEME, FORWARDED_SEPARATOR, X_FORWARDED_FOR};
 use super::state::AppState;
 
+/// The authenticated user. Rejected with `auth.password_change_required`
+/// while an administrator-set password still has to be replaced; only
+/// `SessionUser` endpoints (`GET /me`, `PUT /me/password`) stay reachable.
 pub struct CurrentUser(pub User);
+
+/// The authenticated user, even while a password change is pending.
+pub struct SessionUser(pub User);
+
+/// A user allowed to administer the system: a pure admin or a user that was
+/// granted administration rights.
+pub struct AdminUser(pub User);
 
 pub struct BearerToken(pub String);
 
@@ -73,7 +83,7 @@ impl FromRequestParts<AppState> for ClientInfo {
     }
 }
 
-impl FromRequestParts<AppState> for CurrentUser {
+impl FromRequestParts<AppState> for SessionUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(
@@ -82,6 +92,34 @@ impl FromRequestParts<AppState> for CurrentUser {
     ) -> Result<Self, Self::Rejection> {
         let BearerToken(token) = BearerToken::from_request_parts(parts, state).await?;
         let user = state.services.auth.authenticate(&token).await?;
+        Ok(Self(user))
+    }
+}
+
+impl FromRequestParts<AppState> for CurrentUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let SessionUser(user) = SessionUser::from_request_parts(parts, state).await?;
+        if user.must_change_password {
+            return Err(ErrorCode::AuthPasswordChangeRequired.into());
+        }
+        Ok(Self(user))
+    }
+}
+
+impl FromRequestParts<AppState> for AdminUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let CurrentUser(user) = CurrentUser::from_request_parts(parts, state).await?;
+        user.require_admin()?;
         Ok(Self(user))
     }
 }

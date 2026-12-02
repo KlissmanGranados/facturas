@@ -1,3 +1,4 @@
+import type { AppContext } from '#lib/domain';
 import { paths } from './paths';
 
 /** Translation keys are literal so the catalog test can see them. */
@@ -11,6 +12,7 @@ export type NavLabelKey =
 	| 'nav.users'
 	| 'nav.backups'
 	| 'nav.bank_sync'
+	| 'nav.system_mail'
 	| 'nav.settings'
 	| 'nav.catalogs'
 	| 'nav.reports'
@@ -27,10 +29,25 @@ export interface NavGroupDef {
 	links: NavLink[];
 }
 
-/** The grouped links behind "More" (mobile sheet) and the desktop menus; everyone sees the tax unit history (under Data, so a non-admin's Administration stays the single "Compartir" link); Users, Backups and Bank sync are admin-only. */
-export function moreGroups(isAdmin: boolean): NavGroupDef[] {
-	const administration: NavLink[] = [{ labelKey: 'nav.sharing', href: paths.sharing }];
-	if (isAdmin) administration.push({ labelKey: 'nav.users', href: paths.users }, { labelKey: 'nav.backups', href: paths.backups }, { labelKey: 'nav.bank_sync', href: paths.bankSync });
+/** The Administration pages, in menu order: users, backups, bank sync, tax units (management) and the system mail. */
+export function adminLinks(): NavLink[] {
+	return [
+		{ labelKey: 'nav.users', href: paths.users },
+		{ labelKey: 'nav.backups', href: paths.backups },
+		{ labelKey: 'nav.bank_sync', href: paths.bankSync },
+		{ labelKey: 'nav.tax_units', href: paths.taxUnits },
+		{ labelKey: 'nav.system_mail', href: paths.systemMail }
+	];
+}
+
+/**
+ * The grouped links behind "More" (mobile sheet) and the desktop menus. A business account has the catalogs (the tax unit
+ * history included, read-only), reports and sharing; Administration holds only the system pages (plus Settings for the
+ * administrator's own security).
+ */
+export function moreGroups(context: AppContext): NavGroupDef[] {
+	const settings: NavGroupDef = { id: 'settings', labelKey: 'nav.settings', links: [{ labelKey: 'nav.settings', href: paths.settings }] };
+	if (context === 'admin') return [{ id: 'administration', labelKey: 'nav.administration', links: adminLinks() }, settings];
 	return [
 		{
 			id: 'catalogs',
@@ -43,8 +60,8 @@ export function moreGroups(isAdmin: boolean): NavGroupDef[] {
 			]
 		},
 		{ id: 'exports', labelKey: 'nav.reports', links: [{ labelKey: 'nav.exports', href: paths.exports }] },
-		{ id: 'administration', labelKey: 'nav.administration', links: administration },
-		{ id: 'settings', labelKey: 'nav.settings', links: [{ labelKey: 'nav.settings', href: paths.settings }] }
+		{ id: 'administration', labelKey: 'nav.administration', links: [{ labelKey: 'nav.sharing', href: paths.sharing }] },
+		settings
 	];
 }
 
@@ -67,6 +84,15 @@ export function isLinkActive(pathname: string, href: string): boolean {
 }
 
 export type BottomNavItem = 'home' | 'invoices' | 'new' | 'banks' | 'more';
+
+/** The three Administration shortcuts of the phone bottom bar (everything else is behind "More"). */
+export function adminBottomLinks(): NavLink[] {
+	return [
+		{ labelKey: 'nav.users', href: paths.users },
+		{ labelKey: 'nav.backups', href: paths.backups },
+		{ labelKey: 'nav.system_mail', href: paths.systemMail }
+	];
+}
 
 /** The mobile editor owns the bottom of the screen with its own action bar, so the bottom nav steps aside. */
 export function hidesBottomNav(pathname: string): boolean {

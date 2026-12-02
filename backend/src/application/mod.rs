@@ -21,10 +21,12 @@ pub mod reconciliation;
 pub mod recurring;
 pub mod recurring_generator;
 pub mod settings;
+pub mod setup;
 pub mod smtp;
 pub mod smtp_microsoft;
 pub mod statement_imports;
 pub mod statements;
+pub mod system_mail;
 pub mod tax_units;
 pub mod taxes;
 pub mod users;
@@ -59,17 +61,19 @@ use ports::{
     MicrosoftOAuth, PasskeyEngine, PasskeyRepository, PasswordHasher, PdfTextExtractor,
     RateLimiter, RateProvider, ReconciliationRepository, RecurringInvoiceRepository, SecretSealer,
     SecurityRepository, SessionRepository, SettingsRepository, SmtpOAuthRepository,
-    StatementRepository, TaxRepository, TaxUnitRepository, TokenService, TotpEngine,
-    UserRepository, WebauthnChallengeStore, WithholdingRepository,
+    StatementRepository, SystemMailSettingsRepository, TaxRepository, TaxUnitRepository,
+    TokenService, TotpEngine, UserRepository, WebauthnChallengeStore, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
 use recurring::RecurringInvoiceService;
 use recurring_generator::RecurringGenerator;
 use settings::SettingsService;
+use setup::SetupService;
 use smtp::SmtpService;
 use smtp_microsoft::MicrosoftSmtp;
 use statement_imports::StatementImportService;
 use statements::ParserRegistry;
+use system_mail::{SystemMailService, SystemMailer};
 use tax_units::TaxUnitService;
 use taxes::TaxService;
 use users::UserService;
@@ -132,6 +136,10 @@ pub struct Ports {
     pub webauthn_challenges: Arc<dyn WebauthnChallengeStore>,
     pub passkey_engine: Arc<dyn PasskeyEngine>,
     pub mailer: Arc<dyn Mailer>,
+    /// The server's mail settings and the runtime mailer built from them
+    /// (`mailer` is that mailer unless a test replaces it).
+    pub system_mail: Arc<dyn SystemMailSettingsRepository>,
+    pub system_mailer: Arc<SystemMailer>,
     pub totp: Arc<dyn TotpEngine>,
     pub rate_limiter: Arc<dyn RateLimiter>,
     pub session_lifetime: chrono::Duration,
@@ -142,6 +150,7 @@ pub struct Services {
     pub mfa: Arc<MfaService>,
     pub passkeys: Arc<PasskeyService>,
     pub users: UserService,
+    pub setup: SetupService,
     pub access: Arc<AccessService>,
     pub grants: GrantService,
     pub clients: ClientService,
@@ -168,6 +177,7 @@ pub struct Services {
     pub bank_movements: BankMovementService,
     pub reconciliation: ReconciliationService,
     pub recurring: RecurringInvoiceService,
+    pub system_mail: SystemMailService,
     pub recurring_generator: Arc<RecurringGenerator>,
 }
 
@@ -320,8 +330,20 @@ impl Services {
             auth,
             mfa,
             passkeys,
-            users: UserService::new(ports.users.clone(), ports.hasher.clone()),
-            grants: GrantService::new(ports.users.clone(), ports.grants.clone()),
+            users: UserService::new(
+                ports.users.clone(),
+                ports.hasher.clone(),
+                ports.sessions.clone(),
+                ports.settings.clone(),
+                ports.mailer.clone(),
+                ports.rate_limiter.clone(),
+            ),
+            setup: SetupService::new(
+                ports.users.clone(),
+                ports.hasher.clone(),
+                ports.rate_limiter.clone(),
+            ),
+            grants: GrantService::new(ports.users.clone(), ports.grants.clone(), access.clone()),
             clients: ClientService::new(access.clone(), ports.clients.clone()),
             taxes: TaxService::new(access.clone(), ports.taxes.clone()),
             withholdings: WithholdingService::new(
@@ -370,6 +392,15 @@ impl Services {
                 access.clone(),
                 ports.invoices.clone(),
                 ports.reconciliation.clone(),
+            ),
+            system_mail: SystemMailService::new(
+                ports.system_mail.clone(),
+                ports.system_mailer.clone(),
+                ports.secrets.clone(),
+                ports.mailer_factory.clone(),
+                ports.host_resolver.clone(),
+                ports.allow_private_smtp_hosts,
+                ports.rate_limiter.clone(),
             ),
             recurring: RecurringInvoiceService::new(
                 access.clone(),

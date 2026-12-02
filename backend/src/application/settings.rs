@@ -28,7 +28,7 @@ impl SettingsService {
         account_id: i64,
         input: &SettingsInput,
     ) -> DomainResult<Settings> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let settings = input.prepare()?;
         self.settings.save(account_id, &settings).await
     }

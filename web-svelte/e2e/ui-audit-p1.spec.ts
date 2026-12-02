@@ -101,7 +101,7 @@ test.describe('S2 client-side validation', () => {
 		await mockApi(page);
 		const writes = trackWrites(page);
 		await page.goto('/sharing');
-		await page.getByRole('button', { name: 'Dar acceso de lectura' }).click();
+		await page.getByRole('button', { name: 'Dar acceso' }).click();
 		await expectInvalid(page, page.locator('main'), writes);
 	});
 

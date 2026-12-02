@@ -1,0 +1,35 @@
+meta {
+  name: Change a grant level
+  type: http
+  seq: 8
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/grants/{{readerId}}
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "level": "read"
+  }
+}
+
+docs {
+  Switches a grantee between read and full. Takes effect on their next request.
+
+  - Body: `{ "level" }`.
+  - `200 { "reader": UserSummary, "level": "read" | "full", "created_at" }`.
+  - `422 grant.level_invalid`; `404 grant.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

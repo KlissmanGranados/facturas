@@ -17,6 +17,11 @@ export const ME_MFA_SETUP = '/me/mfa/setup';
 export const ME_MFA_ENABLE = '/me/mfa/enable';
 export const ME_MFA_DISABLE = '/me/mfa/disable';
 export const ME_MFA_DISABLE_EMAIL = '/me/mfa/disable/email';
+export const ME_PASSWORD = '/me/password';
+export const SETUP_STATUS = '/setup/status';
+export const SETUP_ADMIN = '/setup/admin';
+export const ADMIN_MAIL_SETTINGS = '/admin/mail/settings';
+export const ADMIN_MAIL_TEST = '/admin/mail/test';
 export const USERS = '/users';
 export const ACCOUNTS = '/accounts';
 export const ME_GRANTS = '/me/grants';
@@ -38,6 +43,12 @@ export const BANK_MOVEMENTS = '/bank-movements';
 export const MULTIPART_FILE_FIELD = 'file';
 
 export const grant = (readerId: number) => `${ME_GRANTS}/${readerId}`;
+export const userStatus = (userId: number) => `${USERS}/${userId}/status`;
+export const userPassword = (userId: number) => `${USERS}/${userId}/password`;
+export const userAdmin = (userId: number) => `${USERS}/${userId}/admin`;
+/** The grants of the caller's own account (`null`) or of an account they may write to. */
+export const grantsOf = (accountId: number | null) => (accountId === null ? ME_GRANTS : `${ACCOUNTS}/${accountId}/grants`);
+export const grantOf = (accountId: number | null, readerId: number) => `${grantsOf(accountId)}/${readerId}`;
 export const account = (accountId: number, resource: string) => `${ACCOUNTS}/${accountId}${resource}`;
 export const accountItem = (accountId: number, resource: string, id: number) =>
 	`${account(accountId, resource)}/${id}`;

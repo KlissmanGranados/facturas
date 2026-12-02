@@ -1,0 +1,36 @@
+meta {
+  name: Grant access to an account
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/grants
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "username": "{{readerUsername}}",
+    "level": "full"
+  }
+}
+
+docs {
+  Shares the account. Needs write access.
+
+  - Body: `{ "username", "level"? }`; `level` is `read` (default) or `full`.
+  - `201 { "reader": UserSummary, "level": "read" | "full", "created_at" }`.
+  - `422 grant.self` for the owner; `422 grant.level_invalid`; `404 user.not_found`; `409 grant.duplicated`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

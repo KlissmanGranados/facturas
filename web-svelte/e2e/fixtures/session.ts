@@ -19,6 +19,8 @@ function resolve(path: string, params: URLSearchParams): unknown {
 		'/me': data.USER,
 		'/accounts': data.ACCOUNTS,
 		'/me/grants': data.GRANTS,
+		'/setup/status': { needs_setup: false },
+		'/admin/mail/settings': data.SYSTEM_MAIL,
 		'/users': data.USERS,
 		'/tax-units': data.TAX_UNITS,
 		'/admin/backups': data.BACKUPS,

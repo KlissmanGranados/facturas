@@ -1,0 +1,28 @@
+meta {
+  name: Revoke access to an account
+  type: http
+  seq: 9
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/grants/{{readerId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Removes a grantee. Needs write access, except that any grantee may remove their own grant (leave).
+
+  - `204`.
+  - `404 grant.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

@@ -1,6 +1,7 @@
 import {
 	accountId,
-	isAdmin,
+	isPureAdmin,
+	defaultSettings,
 	isWritable,
 	userSummary,
 	type AccountAccess,
@@ -48,10 +49,12 @@ export class Session {
 		const previous = this.accounts[this.activeIndex] ? accountId(this.accounts[this.activeIndex]) : null;
 		const ownId = this.user.id;
 		let list = [...accounts];
-		if (!list.some((a) => accountId(a) === ownId && a.permission === 'owner')) {
+		// A pure administrator has no business account: the list stays empty.
+		if (!this.pureAdmin && !list.some((a) => accountId(a) === ownId && a.permission === 'owner')) {
 			list = list.filter((a) => accountId(a) !== ownId);
 			list.unshift({ owner: userSummary(this.user), permission: 'owner' });
 		}
+		if (this.pureAdmin) list = [];
 		this.accounts = list;
 		const kept = previous === null ? -1 : list.findIndex((a) => accountId(a) === previous);
 		this.activeIndex = kept >= 0 ? kept : this.ownIndex();
@@ -64,12 +67,22 @@ export class Session {
 		);
 	}
 
+	/** The user has no business accounts and works in Administration only. */
+	get pureAdmin(): boolean {
+		return isPureAdmin(this.user);
+	}
+
+	/** The active account; for a pure administrator a placeholder of their own (never used for data). */
 	get active(): AccountAccess {
-		return this.accounts[this.activeIndex];
+		return this.accounts[this.activeIndex] ?? this.placeholder();
 	}
 
 	get own(): AccountAccess {
-		return this.accounts[this.ownIndex()];
+		return this.accounts[this.ownIndex()] ?? this.placeholder();
+	}
+
+	private placeholder(): AccountAccess {
+		return { owner: userSummary(this.user), permission: 'owner' };
 	}
 
 	get isOwnActive(): boolean {
@@ -80,8 +93,9 @@ export class Session {
 		return isWritable(this.active);
 	}
 
-	get isAdmin(): boolean {
-		return isAdmin(this.user);
+	/** May open the Administration context (pure administrator or granted). */
+	get canAdmin(): boolean {
+		return this.user.canAdmin;
 	}
 
 	select(id: number): boolean {
@@ -92,7 +106,7 @@ export class Session {
 	}
 
 	sharedWithMe(): AccountAccess[] {
-		return this.accounts.filter((a) => a.permission === 'read');
+		return this.accounts.filter((a) => a.permission !== 'owner');
 	}
 }
 
@@ -138,7 +152,7 @@ export class AuthService {
 	async open(login: LoginResult & { mfaReset?: boolean }, locale: Locale): Promise<Granted> {
 		this.connection.setToken(login.token);
 		try {
-			const { session, settings } = await this.load(login.user, login.expiresAt);
+			const { session, settings } = await this.load(login.user, login.expiresAt, locale);
 			this.connection.setLocale(effectiveLocale(locale, settings));
 			return { session, settings, token: login.token, expiresAt: login.expiresAt, mfaReset: login.mfaReset === true };
 		} catch (error) {
@@ -153,7 +167,7 @@ export class AuthService {
 		this.connection.setToken(token);
 		try {
 			const user = await this.auth.me();
-			const loaded = await this.load(user, expiresAt);
+			const loaded = await this.load(user, expiresAt, locale);
 			this.connection.setLocale(effectiveLocale(locale, loaded.settings));
 			return loaded;
 		} catch (error) {
@@ -162,10 +176,31 @@ export class AuthService {
 		}
 	}
 
-	private async load(user: User, expiresAt: string): Promise<{ session: Session; settings: AppSettings }> {
+	/**
+	 * A pure administrator has no business data and a user who must change the password can call nothing else yet:
+	 * both start with default settings (in the chosen language) and no account list.
+	 */
+	private async load(user: User, expiresAt: string, locale: Locale): Promise<{ session: Session; settings: AppSettings }> {
+		if (isPureAdmin(user) || user.mustChangePassword) {
+			return { session: new Session(user, expiresAt, []), settings: { ...defaultSettings(), locale } };
+		}
 		const session = new Session(user, expiresAt, await this.accounts.accounts());
 		const settings = await this.settings.getSettings(session.user.id);
 		return { session, settings };
+	}
+
+	/** Sets the own password; the answer is the user without the forced-change flag. */
+	changePassword(currentPassword: string, newPassword: string): Promise<User> {
+		return this.auth.changePassword(currentPassword, newPassword);
+	}
+
+	/** After a forced password change: loads what the blocked start skipped. */
+	async completeStart(session: Session, user: User, locale: Locale): Promise<AppSettings> {
+		session.user = user;
+		const loaded = await this.load(user, session.expiresAt, locale);
+		session.setAccounts(loaded.session.accounts);
+		this.connection.setLocale(effectiveLocale(locale, loaded.settings));
+		return loaded.settings;
 	}
 
 	async refreshAccounts(session: Session): Promise<void> {

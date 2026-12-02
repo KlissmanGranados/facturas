@@ -91,7 +91,7 @@ impl SmtpService {
 
     /// The account's senders, the default first, then by name.
     pub async fn list(&self, actor: &User, account_id: i64) -> DomainResult<Vec<MailSender>> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         Ok(self
             .repository
             .list(account_id)
@@ -109,7 +109,7 @@ impl SmtpService {
         account_id: i64,
         input: &MailSenderInput,
     ) -> DomainResult<MailSender> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let name = sender_name(&input.name)?;
         let stored = if input.microsoft {
             if !self.microsoft.available() {
@@ -136,7 +136,7 @@ impl SmtpService {
         sender_id: i64,
         input: &MailSenderInput,
     ) -> DomainResult<MailSender> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let name = sender_name(&input.name)?;
         let current = self.require(account_id, sender_id).await?;
         let stored = if current.sender.smtp.auth_method == SmtpAuthMethod::Microsoft {
@@ -159,37 +159,15 @@ impl SmtpService {
     async fn prepare_stored(
         &self,
         current: Option<&StoredMailSender>,
-        mut prepared: PreparedSmtp,
+        prepared: PreparedSmtp,
     ) -> DomainResult<StoredAccountSmtp> {
         self.ensure_host_allowed(&prepared.smtp.host).await?;
-        if prepared.new_password.is_none()
-            && let Some(stored) = current
-            && stored.sealed_password.is_some()
-            && (!stored
-                .sender
-                .smtp
-                .host
-                .eq_ignore_ascii_case(&prepared.smtp.host)
-                || stored.sender.smtp.username != prepared.smtp.username)
-        {
-            // The stored password was given to another server or user: it
-            // must not travel to the new one without being typed again.
-            return Err(ErrorCode::SmtpPasswordRequired.into());
-        }
-        let sealed_password = match &prepared.new_password {
-            Some(password) => {
-                if !self.secrets.available() {
-                    return Err(ErrorCode::SmtpSecretKeyMissing.into());
-                }
-                Some(self.secrets.seal(password.as_bytes())?)
-            }
-            None => current.and_then(|stored| stored.sealed_password.clone()),
-        };
-        prepared.smtp.password_set = sealed_password.is_some();
-        Ok(StoredAccountSmtp {
-            smtp: prepared.smtp,
-            sealed_password,
-        })
+        seal_settings(
+            self.secrets.as_ref(),
+            current.map(StoredMailSender::settings).as_ref(),
+            prepared,
+            false,
+        )
     }
 
     /// A Microsoft sender: server, port, encryption and user are fixed
@@ -222,7 +200,7 @@ impl SmtpService {
     /// recurring templates use it; deleting the default promotes the oldest
     /// remaining sender.
     pub async fn delete(&self, actor: &User, account_id: i64, sender_id: i64) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         match self.repository.delete(account_id, sender_id).await? {
             SenderDeletion::Deleted => Ok(()),
             SenderDeletion::NotFound => Err(ErrorCode::MailSenderNotFound.into()),
@@ -239,7 +217,7 @@ impl SmtpService {
         account_id: i64,
         sender_id: i64,
     ) -> DomainResult<MailSender> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         self.repository
             .set_default(account_id, sender_id)
             .await?
@@ -297,7 +275,7 @@ impl SmtpService {
         sender_id: i64,
         request: &TestEmailRequest<'_>,
     ) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let (subject, body) = test_email_content(request.subject, request.body)?;
         let key = account_id.to_string();
         self.limiter
@@ -410,17 +388,7 @@ impl SmtpService {
     /// saving and again before every connection, as DNS can change. A name
     /// that does not resolve is let through: it cannot be connected to.
     async fn ensure_host_allowed(&self, host: &str) -> DomainResult<()> {
-        if self.allow_private_hosts {
-            return Ok(());
-        }
-        let addresses = match ip_literal(host) {
-            Some(ip) => vec![ip],
-            None => self.resolver.resolve(host).await,
-        };
-        if addresses.into_iter().any(is_restricted_ip) {
-            return Err(Failure::new(ErrorCode::SmtpHostNotAllowed).with(ErrorParam::Name, host));
-        }
-        Ok(())
+        ensure_host_allowed(self.resolver.as_ref(), self.allow_private_hosts, host).await
     }
 
     /// The secret the mailer authenticates with: the stored password, or for
@@ -463,7 +431,65 @@ impl SmtpService {
     }
 }
 
-fn redact(reason: &str, password: Option<&str>) -> String {
+/// Refuses an SMTP host that is, or resolves to, an internal address unless
+/// `allow_private_hosts` (see `SmtpService::ensure_host_allowed`).
+pub(super) async fn ensure_host_allowed(
+    resolver: &dyn HostResolver,
+    allow_private_hosts: bool,
+    host: &str,
+) -> DomainResult<()> {
+    if allow_private_hosts {
+        return Ok(());
+    }
+    let addresses = match ip_literal(host) {
+        Some(ip) => vec![ip],
+        None => resolver.resolve(host).await,
+    };
+    if addresses.into_iter().any(is_restricted_ip) {
+        return Err(Failure::new(ErrorCode::SmtpHostNotAllowed).with(ErrorParam::Name, host));
+    }
+    Ok(())
+}
+
+/// Seals a validated password sender's settings: the stored password is kept
+/// unless a new one comes (or `clear_password`), and it must be typed again
+/// when the host or user changes.
+pub(super) fn seal_settings(
+    secrets: &dyn SecretSealer,
+    current: Option<&StoredAccountSmtp>,
+    mut prepared: PreparedSmtp,
+    clear_password: bool,
+) -> DomainResult<StoredAccountSmtp> {
+    let keep = !clear_password
+        && prepared.new_password.is_none()
+        && current.is_some_and(|stored| stored.sealed_password.is_some());
+    if keep
+        && let Some(stored) = current
+        && (!stored.smtp.host.eq_ignore_ascii_case(&prepared.smtp.host)
+            || stored.smtp.username != prepared.smtp.username)
+    {
+        // The stored password was given to another server or user: it
+        // must not travel to the new one without being typed again.
+        return Err(ErrorCode::SmtpPasswordRequired.into());
+    }
+    let sealed_password = match &prepared.new_password {
+        Some(password) => {
+            if !secrets.available() {
+                return Err(ErrorCode::SmtpSecretKeyMissing.into());
+            }
+            Some(secrets.seal(password.as_bytes())?)
+        }
+        None if clear_password => None,
+        None => current.and_then(|stored| stored.sealed_password.clone()),
+    };
+    prepared.smtp.password_set = sealed_password.is_some();
+    Ok(StoredAccountSmtp {
+        smtp: prepared.smtp,
+        sealed_password,
+    })
+}
+
+pub(super) fn redact(reason: &str, password: Option<&str>) -> String {
     match password {
         Some(password) if !password.is_empty() => reason.replace(password, "***"),
         _ => reason.to_string(),

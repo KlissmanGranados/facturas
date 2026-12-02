@@ -7,6 +7,8 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import { paths } from '#lib/ui/paths';
+	import { routeGuard } from '#lib/ui/route-guard';
+	import ChangePasswordView from '#lib/ui/views/ChangePasswordView.svelte';
 	import ConfirmDialog from '#lib/ui/components/ConfirmDialog.svelte';
 	import ExpiryDialog from '#lib/ui/components/ExpiryDialog.svelte';
 	import PasskeyOffer from '#lib/ui/components/PasskeyOffer.svelte';
@@ -26,16 +28,35 @@
 	void store.restore();
 
 	const onLogin = $derived(page.url.pathname === paths.login);
+	const onSetup = $derived(page.url.pathname === paths.setup);
 
 	$effect(() => {
 		document.documentElement.dataset.theme = store.ownSettings.theme;
 	});
 
-	// Signed-out users only see the login page; signed-in ones never do.
+	/** The route the guard last looked at: opening an admin page switches to Administration only when navigating to it, not when the context changes under it. */
+	let guardedPath = '';
+
+	// One routing rule (route-guard.ts): signed-out users see login or the first-run setup; Administration never shows business pages.
 	$effect(() => {
 		if (!store.ready) return;
-		if (!store.signedIn && !onLogin) void goto(paths.login, { replaceState: true });
-		else if (store.signedIn && onLogin) void goto(store.takeLanding(), { replaceState: true });
+		if (store.signedIn && (onLogin || onSetup)) {
+			void goto(store.takeLanding(), { replaceState: true });
+			return;
+		}
+		// A pending password change blocks everything: the blocking screen replaces the app.
+		if (store.signedIn && store.mustChangePassword) return;
+		const guard = routeGuard({
+			signedIn: store.signedIn,
+			needsSetup: store.needsSetup,
+			context: store.context,
+			canAdmin: store.isAdmin,
+			pathname: page.url.pathname
+		});
+		const arrived = page.url.pathname !== guardedPath;
+		guardedPath = page.url.pathname;
+		if (guard.kind === 'redirect') void goto(guard.to, { replaceState: true });
+		else if (guard.kind === 'enter-admin' && arrived) store.switchContext('admin', page.url.pathname);
 	});
 
 	// Leaving the editor with unsaved changes asks first (closing the tab too).
@@ -61,8 +82,10 @@
 	<PageSkeleton />
 {:else if !store.ready}
 	<div class="boot muted">{t('app.name')}…</div>
-{:else if onLogin || !store.signedIn}
+{:else if onLogin || onSetup || !store.signedIn}
 	{@render children()}
+{:else if store.mustChangePassword}
+	<ChangePasswordView />
 {:else}
 	<Shell>{@render children()}</Shell>
 	{#if !store.confirmRequest}
@@ -82,7 +105,7 @@
 	{/if}
 {/if}
 
-{#if store.signedIn}
+{#if store.signedIn && !store.mustChangePassword}
 	<PasskeyOffer />
 {/if}
 <ConfirmDialog />

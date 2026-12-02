@@ -1,0 +1,28 @@
+meta {
+  name: List account grants
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/grants
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Users the account is shared with. Needs write access (owner or full grantee).
+
+  - `200 [{ "reader": UserSummary, "level": "read" | "full", "created_at" }]`.
+  - `403 access.read_only` for a read grantee.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}
