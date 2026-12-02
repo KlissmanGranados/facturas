@@ -2,11 +2,11 @@
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { page } from '$app/state';
 	import type { Snippet } from 'svelte';
-	import { accountId } from '#lib/domain';
+	import { accountId, isShared, type AccountAccess } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
-	import { bottomNavItem, createMenuOptions, parseCreateOption, type CreateMenuOption, type CreateOption, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from '../nav';
+	import { adminLinks, bottomNavItem, createMenuOptions, parseCreateOption, type CreateMenuOption, type CreateOption, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from '../nav';
 	import { editorPath, listPath, paths } from '../paths';
 	import BottomNav from './BottomNav.svelte';
 	import BottomSheet from './BottomSheet.svelte';
@@ -41,7 +41,8 @@
 			document.documentElement.style.removeProperty('--toast-bottom-nav');
 		};
 	});
-	const groups = $derived(moreGroups(store.isAdmin));
+	const groups = $derived(moreGroups(store.context));
+	const adminTabs = $derived(adminLinks());
 	const invoicesHref = $derived(listPath(store.listDirection));
 
 	// Navigating (or leaving a page through any route) closes the sheet and the account menu.
@@ -76,12 +77,16 @@
 
 	const theme = $derived(store.ownSettings.theme);
 
-	function accountLabel(id: number, displayName: string, username: string): string {
-		return id === store.user?.id ? t('account.mine') : t('account.shared_item', { name: displayName, username });
+	function accountLabel(account: AccountAccess): string {
+		if (accountId(account) === store.user?.id) return t('account.mine');
+		const params = { name: account.owner.displayName, username: account.owner.username };
+		return t(account.permission === 'full' ? 'account.shared_item_full' : 'account.shared_item', params);
 	}
 
-	// Name of the account being viewed when it belongs to someone else (read-only share).
-	const sharedOwner = $derived(store.account && store.account.owner.id !== store.user?.id ? store.account.owner.displayName : '');
+	// Name of the account being viewed when it belongs to someone else (a share, read-only or full).
+	const sharedOwner = $derived(!store.inAdmin && store.account && isShared(store.account) ? store.account.owner.displayName : '');
+	const sharedTip = $derived(t(store.canWrite ? 'account.full_by' : 'account.read_only_by', { name: sharedOwner }));
+	const ADMIN_OPTION = 'admin';
 
 	function onwindowclick(event: MouseEvent) {
 		if (accountOpen && accountRoot && !accountRoot.contains(event.target as Node)) accountOpen = false;
@@ -155,27 +160,35 @@
 		{@const active = store.account}
 		<div class="account-controls">
 			<label class="muted" for="account-switcher-{withTheme ? 'sheet' : 'menu'}">{t('account.label')}</label>
-			<select
-				id="account-switcher-{withTheme ? 'sheet' : 'menu'}"
-				class="select account-select"
-				value={accountId(active)}
-				onchange={(event) => {
-					const target = event.currentTarget;
-					const id = Number(target.value);
-					target.value = String(accountId(active));
-					store.switchAccount(id);
-				}}
-			>
-				{#each store.accounts as account (accountId(account))}
-					<option value={accountId(account)}>{accountLabel(accountId(account), account.owner.displayName, account.owner.username)}</option>
-				{/each}
-			</select>
-			{#if !store.canWrite}
+			{#if store.isPureAdmin}
+				<span class="muted" data-testid="context-admin-only">{t('account.administration')}</span>
+			{:else}
+				<select
+					id="account-switcher-{withTheme ? 'sheet' : 'menu'}"
+					class="select account-select"
+					data-testid="account-switcher"
+					value={store.inAdmin ? ADMIN_OPTION : accountId(active)}
+					onchange={(event) => {
+						const target = event.currentTarget;
+						const value = target.value;
+						target.value = store.inAdmin ? ADMIN_OPTION : String(accountId(active));
+						store.switchContext(value === ADMIN_OPTION ? 'admin' : Number(value));
+					}}
+				>
+					{#each store.accounts as account (accountId(account))}
+						<option value={accountId(account)}>{accountLabel(account)}</option>
+					{/each}
+					{#if store.isAdmin}
+						<option value={ADMIN_OPTION}>{t('account.administration')}</option>
+					{/if}
+				</select>
+			{/if}
+			{#if !store.inAdmin && !store.canWrite}
 				<span class="badge warning"><Icon name="readOnly" /> {t('account.read_only_by', { name: active.owner.displayName })}</span>
 			{/if}
 			<div class="who">
 				<span class="who-name"><Icon name="user" /> {store.user.displayName}</span>
-				<span class="badge accent">{t(store.isAdmin ? 'role.admin' : 'role.user')}</span>
+				<span class="badge accent">{t(store.inAdmin ? 'role.admin' : 'role.user')}</span>
 				{#if withTheme}
 					<span class="spacer"></span>
 					{@render themeToggle()}
@@ -193,23 +206,30 @@
 		<span class="brand" title={brandTip}>{icons.brand}</span>
 		<div class="title">
 			<strong class="app-name">{t('app.name')}</strong>
-			{#if sharedOwner}<span class="shared-account" title={t('account.read_only_by', { name: sharedOwner })}><Icon name="readOnly" size="0.9em" /> {sharedOwner}</span>{/if}
+			{#if sharedOwner}<span class="shared-account" title={sharedTip}><Icon name={store.canWrite ? 'people' : 'readOnly'} size="0.9em" /> {sharedOwner}</span>{/if}
 		</div>
 		<nav aria-label={t('nav.main_label')}>
-			<a href={paths.home} class="tab" class:active={section === 'home'} aria-current={section === 'home' ? 'page' : undefined}>{t('nav.home')}</a>
-			<a href={invoicesHref} class="tab" class:active={section === 'invoices'} aria-current={section === 'invoices' ? 'page' : undefined}>{t('nav.invoices')}</a>
-			{#if draft && showsDraftTab(pathname, true)}
-				<a href={draft.href} class="tab draft-tab" title={draft.label}>{draft.label}</a>
-			{/if}
-			<a href={paths.banks} class="tab" class:active={section === 'banks'} aria-current={section === 'banks' ? 'page' : undefined}>{t('nav.banks')}</a>
-			<a href={paths.exports} class="tab" class:active={isLinkActive(pathname, paths.exports)} aria-current={isLinkActive(pathname, paths.exports) ? 'page' : undefined}>{t('nav.exports')}</a>
-			<NavGroup label={t('nav.catalogs')} items={catalogItems} active={groupActive(catalogItems)} />
-			{#if adminItems.length === 1 && adminItems[0].href}
-				{@const only = adminItems[0]}
-				{@const current = isLinkActive(pathname, only.href!)}
-				<a href={only.href} class="tab" class:active={current} aria-current={current ? 'page' : undefined}>{only.label}</a>
+			{#if store.inAdmin}
+				{#each adminTabs as link (link.href)}
+					{@const current = isLinkActive(pathname, link.href)}
+					<a href={link.href} class="tab" class:active={current} aria-current={current ? 'page' : undefined}>{t(link.labelKey)}</a>
+				{/each}
 			{:else}
-				<NavGroup label={t('nav.administration')} items={adminItems} active={groupActive(adminItems)} />
+				<a href={paths.home} class="tab" class:active={section === 'home'} aria-current={section === 'home' ? 'page' : undefined}>{t('nav.home')}</a>
+				<a href={invoicesHref} class="tab" class:active={section === 'invoices'} aria-current={section === 'invoices' ? 'page' : undefined}>{t('nav.invoices')}</a>
+				{#if draft && showsDraftTab(pathname, true)}
+					<a href={draft.href} class="tab draft-tab" title={draft.label}>{draft.label}</a>
+				{/if}
+				<a href={paths.banks} class="tab" class:active={section === 'banks'} aria-current={section === 'banks' ? 'page' : undefined}>{t('nav.banks')}</a>
+				<a href={paths.exports} class="tab" class:active={isLinkActive(pathname, paths.exports)} aria-current={isLinkActive(pathname, paths.exports) ? 'page' : undefined}>{t('nav.exports')}</a>
+				<NavGroup label={t('nav.catalogs')} items={catalogItems} active={groupActive(catalogItems)} />
+				{#if adminItems.length === 1 && adminItems[0].href}
+					{@const only = adminItems[0]}
+					{@const current = isLinkActive(pathname, only.href!)}
+					<a href={only.href} class="tab" class:active={current} aria-current={current ? 'page' : undefined}>{only.label}</a>
+				{:else}
+					<NavGroup label={t('nav.administration')} items={adminItems} active={groupActive(adminItems)} />
+				{/if}
 			{/if}
 			<a href={paths.settings} class="tab" class:active={isLinkActive(pathname, paths.settings)} aria-current={isLinkActive(pathname, paths.settings) ? 'page' : undefined}>{t('nav.settings')}</a>
 		</nav>
@@ -223,7 +243,7 @@
 					{/each}
 				</Menu>
 			{/if}
-		{:else if store.account}
+		{:else if store.account && !store.inAdmin}
 			<span class="badge warning" title={t('account.read_only_by', { name: store.account.owner.displayName })}><Icon name="readOnly" /></span>
 		{/if}
 		{@render themeToggle()}
@@ -247,7 +267,7 @@
 		<span class="brand" title={brandTip}>{icons.brand}</span>
 		<div class="title">
 			<strong class="app-name">{t('app.name')}</strong>
-			{#if sharedOwner}<span class="shared-account" title={t('account.read_only_by', { name: sharedOwner })}><Icon name="readOnly" size="0.9em" /> {sharedOwner}</span>{/if}
+			{#if sharedOwner}<span class="shared-account" title={sharedTip}><Icon name={store.canWrite ? 'people' : 'readOnly'} size="0.9em" /> {sharedOwner}</span>{/if}
 		</div>
 	</div>
 </header>
@@ -257,7 +277,7 @@
 </main>
 
 <div class="bottom-nav-host" class:hidden={bottomNavHidden} bind:this={bottomNavHost}>
-	<BottomNav item={navItem} {invoicesHref} canWrite={store.canWrite} {moreOpen} onnew={create} onmore={() => (moreOpen = !moreOpen)} />
+	<BottomNav item={navItem} {invoicesHref} canWrite={store.canWrite} admin={store.inAdmin} {pathname} {moreOpen} onnew={create} onmore={() => (moreOpen = !moreOpen)} />
 </div>
 
 {#if createOpen}

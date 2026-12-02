@@ -3,6 +3,8 @@ import type { InvoiceDirection } from '#lib/domain';
 /** Routes of the app (SvelteKit file routes under src/routes). */
 export const paths = {
 	login: '/login',
+	/** First-run creation of the administrator. */
+	setup: '/setup',
 	home: '/',
 	/** Cobrar: issued invoices. */
 	invoices: '/invoices',
@@ -16,6 +18,7 @@ export const paths = {
 	sharing: '/sharing',
 	taxUnits: '/tax-units',
 	users: '/users',
+	systemMail: '/system-mail',
 	banks: '/banks',
 	backups: '/backups',
 	bankSync: '/bank-sync',

@@ -19,6 +19,11 @@ import type {
 	Client,
 	Export,
 	Grant,
+	GrantLevel,
+	SystemMail,
+	SystemMailDraft,
+	SystemMailSecret,
+	SetupDraft,
 	Invoice,
 	InvoiceDirection,
 	InvoiceFilter,
@@ -148,6 +153,16 @@ export interface AuthPort {
 	logout(): Promise<void>;
 	/** The signed-in user of the current token. */
 	me(): Promise<User>;
+	/** Changes the own password; answers the user with `mustChangePassword` cleared. */
+	changePassword(currentPassword: string, newPassword: string): Promise<User>;
+}
+
+/** First-run setup: runs before any session exists. */
+export interface SetupPort {
+	/** True while no administrator exists. */
+	setupNeeded(): Promise<boolean>;
+	/** Creates the first (pure) administrator; no session is started. */
+	createFirstAdmin(draft: SetupDraft): Promise<User>;
 }
 
 /** Email and two-step verification of the signed-in user; every call answers the updated user. */
@@ -164,13 +179,29 @@ export interface SecurityPort {
 export interface UserPort {
 	listUsers(): Promise<User[]>;
 	createUser(user: NewUser): Promise<User>;
+	/** Deactivates or reactivates a user; deactivating revokes their sessions. */
+	setUserDisabled(userId: number, disabled: boolean): Promise<User>;
+	/** Sets a new password: the user must change it at the next sign-in. */
+	setUserPassword(userId: number, password: string): Promise<User>;
+	/** Grants or revokes administration rights on a regular user. */
+	setUserAdmin(userId: number, granted: boolean): Promise<User>;
 }
 
+/** Outgoing mail of the whole system (administrators only). */
+export interface SystemMailPort {
+	getSystemMail(): Promise<SystemMail>;
+	saveSystemMail(draft: SystemMailDraft, secret: SystemMailSecret): Promise<SystemMail>;
+	/** Sends a test message; with `settings` it tries those values without saving them. */
+	sendSystemMailTest(to: string, settings?: { draft: SystemMailDraft; secret: SystemMailSecret }): Promise<void>;
+}
+
+/** Grants of one account: `accountId` null is the caller's own (`/me/grants`), otherwise an account they may write to. */
 export interface AccountPort {
 	accounts(): Promise<AccountAccess[]>;
-	grants(): Promise<Grant[]>;
-	grant(username: string): Promise<Grant>;
-	revoke(readerId: number): Promise<void>;
+	grants(accountId: number | null): Promise<Grant[]>;
+	grant(accountId: number | null, username: string, level: GrantLevel): Promise<Grant>;
+	setGrantLevel(accountId: number | null, readerId: number, level: GrantLevel): Promise<Grant>;
+	revoke(accountId: number | null, readerId: number): Promise<void>;
 }
 
 export interface ClientPort {
@@ -355,6 +386,8 @@ export interface MailTemplatePort {
 
 export type Api = ConnectionPort &
 	AuthPort &
+	SetupPort &
+	SystemMailPort &
 	SecurityPort &
 	PasskeyPort &
 	UserPort &

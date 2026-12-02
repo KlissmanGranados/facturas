@@ -15,6 +15,11 @@ import {
 	type Client,
 	type Export,
 	type Grant,
+	type GrantLevel,
+	type SetupDraft,
+	type SystemMail,
+	type SystemMailDraft,
+	type SystemMailSecret,
 	type Invoice,
 	type InvoiceDirection,
 	type InvoiceFilter,
@@ -37,6 +42,8 @@ import type {
 	ExportPort,
 	InvoicePort,
 	SettingsPort,
+	SetupPort,
+	SystemMailPort,
 	TaxPort,
 	WithholdingPort,
 	UserPort
@@ -119,19 +126,24 @@ export class SettingsService {
 	}
 }
 
+/** Sharing of an account: `accountId` null is the caller's own, otherwise the account they may write to. */
 export class AccountService {
 	constructor(private readonly port: AccountPort) {}
 
-	grants(): Promise<Grant[]> {
-		return this.port.grants();
+	grants(accountId: number | null = null): Promise<Grant[]> {
+		return this.port.grants(accountId);
 	}
 
-	grant(username: string): Promise<Grant> {
-		return this.port.grant(username.trim());
+	grant(username: string, level: GrantLevel = 'read', accountId: number | null = null): Promise<Grant> {
+		return this.port.grant(accountId, username.trim(), level);
 	}
 
-	revoke(readerId: number): Promise<void> {
-		return this.port.revoke(readerId);
+	setLevel(readerId: number, level: GrantLevel, accountId: number | null = null): Promise<Grant> {
+		return this.port.setGrantLevel(accountId, readerId, level);
+	}
+
+	revoke(readerId: number, accountId: number | null = null): Promise<void> {
+		return this.port.revoke(accountId, readerId);
 	}
 }
 
@@ -144,6 +156,53 @@ export class UserService {
 
 	create(user: NewUser): Promise<User> {
 		return this.port.createUser(user);
+	}
+
+	setDisabled(userId: number, disabled: boolean): Promise<User> {
+		return this.port.setUserDisabled(userId, disabled);
+	}
+
+	setPassword(userId: number, password: string): Promise<User> {
+		return this.port.setUserPassword(userId, password);
+	}
+
+	setAdmin(userId: number, granted: boolean): Promise<User> {
+		return this.port.setUserAdmin(userId, granted);
+	}
+}
+
+/** First-run setup of the first administrator. */
+export class SetupService {
+	constructor(private readonly port: SetupPort) {}
+
+	/** Whether the app still needs its first administrator; an unreachable server is treated as "no". */
+	async needed(): Promise<boolean> {
+		try {
+			return await this.port.setupNeeded();
+		} catch {
+			return false;
+		}
+	}
+
+	create(draft: SetupDraft): Promise<User> {
+		return this.port.createFirstAdmin(draft);
+	}
+}
+
+export class SystemMailService {
+	constructor(private readonly port: SystemMailPort) {}
+
+	get(): Promise<SystemMail> {
+		return this.port.getSystemMail();
+	}
+
+	save(draft: SystemMailDraft, secret: SystemMailSecret): Promise<SystemMail> {
+		return this.port.saveSystemMail(draft, secret);
+	}
+
+	/** Tests the form's current values without saving them. */
+	test(to: string, draft: SystemMailDraft, secret: SystemMailSecret): Promise<void> {
+		return this.port.sendSystemMailTest(to, { draft, secret });
 	}
 }
 

@@ -71,7 +71,7 @@ describe('application services', () => {
 });
 
 describe('session', () => {
-	const me: User = { id: 1, username: 'ana', displayName: 'Ana', role: 'user', createdAt: '', email: null, emailVerified: false, mfaEnabled: false, hasPasskeys: false };
+	const me: User = { id: 1, username: 'ana', displayName: 'Ana', role: 'user', adminGranted: false, canAdmin: false, disabled: false, mustChangePassword: false, createdAt: '', email: null, emailVerified: false, mfaEnabled: false, hasPasskeys: false };
 
 	it('always lists the own account first and keeps the active one on refresh', () => {
 		const session = new Session(me, '', [reader]);

@@ -34,6 +34,11 @@ import type {
 	Client,
 	Export,
 	Grant,
+	GrantLevel,
+	SetupDraft,
+	SystemMail,
+	SystemMailDraft,
+	SystemMailSecret,
 	Invoice,
 	InvoiceDirection,
 	InvoiceFilter,
@@ -49,7 +54,7 @@ import type {
 	Passkey,
 	User
 } from '#lib/domain';
-import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE, RATE_UNAVAILABLE, smtpTestBody, type RateSuggestion } from '#lib/domain';
+import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE, RATE_UNAVAILABLE, smtpTestBody, systemMailBody, type RateSuggestion } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
 import type { Api, LoginResult, MfaChallenge, MfaEmailSent, MfaLoginResult, MfaSetup, PasskeyChallenge, PasskeyCredentialJson, SessionGrant } from '#lib/application/ports';
 import * as bank from './bank-dto';
@@ -270,16 +275,58 @@ export class HttpApi implements Api {
 		return (await this.get<dto.AccountDto[]>(routes.ACCOUNTS)).map(dto.toAccount);
 	}
 
-	async grants(): Promise<Grant[]> {
-		return (await this.get<dto.GrantDto[]>(routes.ME_GRANTS)).map(dto.toGrant);
+	async grants(accountId: number | null): Promise<Grant[]> {
+		return (await this.get<dto.GrantDto[]>(routes.grantsOf(accountId))).map(dto.toGrant);
 	}
 
-	async grant(username: string): Promise<Grant> {
-		return dto.toGrant(await this.write<dto.GrantDto>('POST', routes.ME_GRANTS, { username }));
+	async grant(accountId: number | null, username: string, level: GrantLevel): Promise<Grant> {
+		return dto.toGrant(await this.write<dto.GrantDto>('POST', routes.grantsOf(accountId), { username, level }));
 	}
 
-	revoke(readerId: number): Promise<void> {
-		return this.remove(routes.grant(readerId));
+	async setGrantLevel(accountId: number | null, readerId: number, level: GrantLevel): Promise<Grant> {
+		return dto.toGrant(await this.write<dto.GrantDto>('PUT', routes.grantOf(accountId, readerId), { level }));
+	}
+
+	revoke(accountId: number | null, readerId: number): Promise<void> {
+		return this.remove(routes.grantOf(accountId, readerId));
+	}
+
+	async changePassword(currentPassword: string, newPassword: string): Promise<User> {
+		return dto.toUser(await this.write<dto.UserDto>('PUT', routes.ME_PASSWORD, { current_password: currentPassword, new_password: newPassword }));
+	}
+
+	async setupNeeded(): Promise<boolean> {
+		return (await this.get<{ needs_setup?: boolean }>(routes.SETUP_STATUS)).needs_setup === true;
+	}
+
+	async createFirstAdmin(draft: SetupDraft): Promise<User> {
+		const body = { token: draft.token.trim(), username: draft.username.trim(), display_name: draft.displayName.trim(), password: draft.password };
+		return dto.toUser(await this.write<dto.UserDto>('POST', routes.SETUP_ADMIN, body));
+	}
+
+	async setUserDisabled(userId: number, disabled: boolean): Promise<User> {
+		return dto.toUser(await this.write<dto.UserDto>('PUT', routes.userStatus(userId), { disabled }));
+	}
+
+	async setUserPassword(userId: number, password: string): Promise<User> {
+		return dto.toUser(await this.write<dto.UserDto>('PUT', routes.userPassword(userId), { password }));
+	}
+
+	async setUserAdmin(userId: number, granted: boolean): Promise<User> {
+		return dto.toUser(await this.write<dto.UserDto>('PUT', routes.userAdmin(userId), { granted }));
+	}
+
+	async getSystemMail(): Promise<SystemMail> {
+		return dto.toSystemMail(await this.get<dto.SystemMailDto>(routes.ADMIN_MAIL_SETTINGS));
+	}
+
+	async saveSystemMail(draft: SystemMailDraft, secret: SystemMailSecret): Promise<SystemMail> {
+		return dto.toSystemMail(await this.write<dto.SystemMailDto>('PUT', routes.ADMIN_MAIL_SETTINGS, systemMailBody(draft, secret)));
+	}
+
+	async sendSystemMailTest(to: string, settings?: { draft: SystemMailDraft; secret: SystemMailSecret }): Promise<void> {
+		const body = { to: to.trim(), ...(settings ? { settings: systemMailBody(settings.draft, settings.secret) } : {}) };
+		await this.send('POST', routes.ADMIN_MAIL_TEST, { body });
 	}
 
 	async listClients(accountId: number): Promise<Client[]> {

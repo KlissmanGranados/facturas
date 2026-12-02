@@ -297,9 +297,9 @@ test.describe('S31 login and sharing', () => {
 		expect(Math.abs(centre - 400)).toBeLessThan(40);
 	});
 
-	test('«Dar acceso de lectura» is enabled on an empty form', async ({ page }) => {
+	test('«Dar acceso» is enabled on an empty form', async ({ page }) => {
 		await mockApi(page);
 		await page.goto('/sharing');
-		await expect(page.getByRole('button', { name: 'Dar acceso de lectura' })).toBeEnabled();
+		await expect(page.getByRole('button', { name: 'Dar acceso' })).toBeEnabled();
 	});
 });

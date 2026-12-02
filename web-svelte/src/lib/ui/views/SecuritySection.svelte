@@ -4,6 +4,7 @@
 	import { app } from '../app.svelte';
 	import TextField from '../components/TextField.svelte';
 	import PasskeysBlock from './PasskeysBlock.svelte';
+	import PasswordChangeForm from './PasswordChangeForm.svelte';
 	import { canDisableMfa, canEnableMfa, copyToClipboard, isCode, mfaPanel, normalizeCode } from './parts/security';
 
 	const store = app();
@@ -12,6 +13,7 @@
 	const pendingVerify = $derived(user !== null && user.email !== null && !user.emailVerified);
 
 	let busy = $state(false);
+	let changingPassword = $state(false);
 
 	/* Email */
 	let emailInput = $state('');
@@ -154,6 +156,15 @@
 	<p class="muted">{t('security.hint')}</p>
 	{#if store.mfaResetNotice}
 		<div class="alert warning" role="status">{t('security.reset_notice')}</div>
+	{/if}
+
+	<h3 class="sub">{t('password.title')}</h3>
+	{#if changingPassword}
+		<PasswordChangeForm ondone={() => (changingPassword = false)} cancel={() => (changingPassword = false)} />
+	{:else}
+		<div>
+			<button type="button" class="btn" data-testid="password-change-open" onclick={() => (changingPassword = true)}>{t('password.change')}</button>
+		</div>
 	{/if}
 
 	<h3 class="sub">{t('security.email')}</h3>

@@ -4,12 +4,23 @@ export const USER = {
 	id: 1,
 	username: 'admin',
 	display_name: 'Administrador con un nombre bastante largo',
-	role: 'admin',
+	// A regular user with granted administration rights: works on their account and can switch to Administration.
+	role: 'user',
+	admin_granted: true,
+	can_admin: true,
+	disabled: false,
+	must_change_password: false,
 	created_at: '2025-01-01T00:00:00Z',
 	email: 'admin@example.com',
 	email_verified: true,
 	mfa_enabled: false
 };
+
+/** The same person without administration rights. */
+export const PLAIN_USER = { ...USER, admin_granted: false, can_admin: false };
+
+/** A pure administrator: system only, no business accounts. */
+export const PURE_ADMIN = { ...USER, id: 9, username: 'root', display_name: 'Root', role: 'admin', admin_granted: false, can_admin: true };
 
 export const ACCOUNTS = [{ owner: { id: 1, username: 'admin', display_name: USER.display_name }, permission: 'owner' }];
 
@@ -152,10 +163,26 @@ export const BACKUP_SETTINGS = { enabled: true, frequency: 'weekly', weekday: 'm
 
 export const USERS = [
 	USER,
-	{ id: 2, username: 'lector.con.nombre.de.usuario.largo', display_name: 'Lector de Prueba con Apellidos Muy Largos y Compuestos', role: 'user', created_at: '2025-02-01T00:00:00Z', email: null, email_verified: false, mfa_enabled: true }
+	{ id: 2, username: 'lector.con.nombre.de.usuario.largo', display_name: 'Lector de Prueba con Apellidos Muy Largos y Compuestos', role: 'user', admin_granted: false, can_admin: false, disabled: false, must_change_password: false, created_at: '2025-02-01T00:00:00Z', email: null, email_verified: false, mfa_enabled: true },
+	{ id: 3, username: 'inactivo', display_name: 'Usuario Inactivo', role: 'user', admin_granted: false, can_admin: false, disabled: true, must_change_password: false, created_at: '2025-02-02T00:00:00Z', email: null, email_verified: false, mfa_enabled: false },
+	PURE_ADMIN
 ];
 
-export const GRANTS = [{ reader: { id: 2, username: USERS[1].username, display_name: USERS[1].display_name }, created_at: '2025-03-01T00:00:00Z' }];
+export const GRANTS = [{ reader: { id: 2, username: USERS[1].username, display_name: USERS[1].display_name }, level: 'read', created_at: '2025-03-01T00:00:00Z' }];
+
+export const SYSTEM_MAIL = {
+	configured: true,
+	host: 'smtp.sistema.example.com',
+	port: 587,
+	tls: 'starttls',
+	username: 'sistema@example.com',
+	from_email: 'no-responder@example.com',
+	from_name: 'Facturador',
+	enabled: true,
+	password_set: true,
+	updated_at: '2026-02-03T10:20:00Z',
+	updated_by: 1
+};
 
 /** A monthly template (day 31) of the first client, which has no billing email. */
 export const RECURRING = [

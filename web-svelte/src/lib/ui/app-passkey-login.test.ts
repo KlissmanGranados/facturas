@@ -4,7 +4,7 @@ import type { PasskeyAuthenticator } from '#lib/application/ports';
 import { defaultSettings, type User } from '#lib/domain';
 import { AppStore } from './app.svelte';
 
-const user: User = { id: 1, username: 'ana', displayName: 'Ana', role: 'user', createdAt: '', email: null, emailVerified: false, mfaEnabled: true, hasPasskeys: true };
+const user: User = { id: 1, username: 'ana', displayName: 'Ana', role: 'user', adminGranted: false, canAdmin: false, disabled: false, mustChangePassword: false, createdAt: '', email: null, emailVerified: false, mfaEnabled: true, hasPasskeys: true };
 
 function memoryStorage(initial: Record<string, string> = {}): Storage {
 	const data = new Map(Object.entries(initial));
