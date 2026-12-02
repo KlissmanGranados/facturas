@@ -179,12 +179,28 @@
 		flex-wrap: nowrap;
 	}
 
-	/* On a phone card the buttons wrap inside it instead of sticking out to the left. */
+	/* On a phone card the actions fill its width: «Automatización» on its own row, «Editar» stretched beside «⋯». */
 	@media (max-width: 899px) {
+		.push {
+			flex: 1 0 100%;
+			justify-content: center;
+		}
+
 		.actions {
 			flex-wrap: wrap;
-			justify-content: flex-end;
 			min-width: 0;
+			width: 100%;
+		}
+
+		.actions > .btn,
+		.pair {
+			flex: 1 0 100%;
+			justify-content: center;
+		}
+
+		.pair > .btn {
+			flex: 1 1 auto;
+			justify-content: center;
 		}
 	}
 

@@ -300,6 +300,12 @@
 			grid-column: 2 / 4;
 		}
 
+		/* Quantity and price share their label and input rows; the price's "=" note hangs below without lifting it. */
+		.qty,
+		.price-cell {
+			align-self: start;
+		}
+
 		.cell-label {
 			display: block;
 			font-size: 11.5px;

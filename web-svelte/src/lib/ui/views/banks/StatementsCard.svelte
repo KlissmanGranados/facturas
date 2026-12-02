@@ -73,6 +73,13 @@
 		margin-left: auto;
 	}
 
+	/* On a phone the primary action takes the full card width under the title instead of hanging to the right. */
+	@media (max-width: 899px) {
+		.btn-primary.push {
+			flex: 1 0 100%;
+		}
+	}
+
 	.nowrap {
 		white-space: nowrap;
 	}

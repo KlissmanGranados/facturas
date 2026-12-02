@@ -138,3 +138,17 @@ test('at 1600 a base-mode item line keeps description, quantity and price inputs
 	);
 	expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
 });
+
+test('at 360 a base-mode item line keeps the quantity and price inputs level', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await mockApi(page);
+	await page.goto('/editor');
+	await page.getByLabel('En una moneda base y convertir al generar').check();
+	await page.locator('#editor-rate').fill('40');
+	const line = page.locator('.lines .line:not(.head)').first();
+	await line.getByTestId('editor-base-price').fill('10000');
+	await expect(line.getByTestId('editor-converted-price')).toBeVisible();
+	const quantity = (await line.getByLabel('Cant.').boundingBox())!;
+	const price = (await line.getByTestId('editor-base-price').boundingBox())!;
+	expect(Math.abs(quantity.y - price.y)).toBeLessThanOrEqual(1);
+});
