@@ -3,6 +3,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import TextField from '../components/TextField.svelte';
+	import PasskeysBlock from './PasskeysBlock.svelte';
 	import { canDisableMfa, canEnableMfa, copyToClipboard, isCode, mfaPanel, normalizeCode } from './parts/security';
 
 	const store = app();
@@ -233,6 +234,8 @@
 	{#if mfaError}
 		<div class="alert" role="alert">{mfaError}</div>
 	{/if}
+
+	<PasskeysBlock />
 </section>
 
 <style>

@@ -8,7 +8,11 @@ export type AppErrorKind =
 	| { kind: 'no_session' }
 	/** An export was requested with no invoice selected; nothing is sent. */
 	| { kind: 'nothing_selected' }
-	| { kind: 'unexpected_response'; status: number };
+	| { kind: 'unexpected_response'; status: number }
+	/** The user dismissed the browser's passkey prompt (or it timed out): the UI stays silent. */
+	| { kind: 'cancelled' }
+	/** The browser could not complete a passkey operation; `reason` is the DOMException name when known. */
+	| { kind: 'passkey_failed'; reason: string };
 
 /** Server error codes of a note's amounts-in and email rules, and the message shown for each. */
 export const AMOUNTS_IN_CODE_KEYS: Readonly<Record<string, string>> = {
@@ -25,6 +29,11 @@ export class AppError extends Error {
 
 	get isUnauthorized(): boolean {
 		return this.detail.kind === 'unauthorized';
+	}
+
+	/** True when the user cancelled a browser prompt. */
+	get isCancelled(): boolean {
+		return this.detail.kind === 'cancelled';
 	}
 
 	/** True when the server answered with this error code. */
@@ -66,6 +75,10 @@ export class AppError extends Error {
 				return ['invoices.export_none_selected'];
 			case 'unexpected_response':
 				return ['err.unexpected_response', { status: detail.status }];
+			case 'cancelled':
+				return ['err.passkey_cancelled'];
+			case 'passkey_failed':
+				return [detail.reason === 'InvalidStateError' ? 'err.passkey_exists' : 'err.passkey_failed'];
 		}
 	}
 }

@@ -758,3 +758,47 @@ describe('HttpApi attachments', () => {
 		expect(updated.sendByEmail).toBe(true);
 	});
 });
+
+describe('HttpApi passkeys', () => {
+	const challenge = { challenge_id: 'c1', options: { publicKey: { challenge: 'abc' } } };
+	const passkey = { id: 'p1', name: 'Android', created_at: '2026-01-02T03:04:05Z', last_used_at: null };
+
+	it('maps has_passkeys on the user, false by default', async () => {
+		expect(await fakeServer(200, { id: 1, username: 'ana', has_passkeys: true }).api.me()).toMatchObject({ hasPasskeys: true });
+		expect(await fakeServer(200, { id: 1, username: 'ana' }).api.me()).toMatchObject({ hasPasskeys: false });
+	});
+
+	it('starts a registration with the password', async () => {
+		const { calls, api } = fakeServer(200, challenge);
+		expect(await api.passkeyRegisterStart('pw')).toEqual({ challengeId: 'c1', options: { publicKey: { challenge: 'abc' } } });
+		expect(calls[0].url).toBe('http://h:8080/api/v1/me/passkeys/register/start');
+		expect(calls[0].method).toBe('POST');
+		expect(calls[0].body).toEqual({ password: 'pw' });
+	});
+
+	it('finishes a registration and maps the passkey', async () => {
+		const { calls, api } = fakeServer(201, passkey);
+		expect(await api.passkeyRegisterFinish('c1', 'Android', { id: 'x' })).toEqual({ id: 'p1', name: 'Android', createdAt: '2026-01-02T03:04:05Z', lastUsedAt: null });
+		expect(calls[0].url).toBe('http://h:8080/api/v1/me/passkeys/register/finish');
+		expect(calls[0].body).toEqual({ challenge_id: 'c1', name: 'Android', credential: { id: 'x' } });
+	});
+
+	it('lists and deletes passkeys', async () => {
+		const listed = fakeServer(200, [{ ...passkey, last_used_at: '2026-02-01T00:00:00Z' }]);
+		expect(await listed.api.listPasskeys()).toEqual([{ id: 'p1', name: 'Android', createdAt: '2026-01-02T03:04:05Z', lastUsedAt: '2026-02-01T00:00:00Z' }]);
+		const removed = fakeServer(204, '');
+		await removed.api.deletePasskey('p/1');
+		expect(removed.calls[0].method).toBe('DELETE');
+		expect(removed.calls[0].url).toBe('http://h:8080/api/v1/me/passkeys/p%2F1');
+	});
+
+	it('signs in with a passkey', async () => {
+		const start = fakeServer(200, challenge);
+		expect((await start.api.passkeyLoginStart()).challengeId).toBe('c1');
+		expect(start.calls[0].url).toBe('http://h:8080/api/v1/auth/login/passkey/start');
+		const finish = fakeServer(200, { token: 't', expires_at: 'e', user: { id: 1, username: 'ana', has_passkeys: true } });
+		const login = await finish.api.passkeyLoginFinish('c1', { id: 'x' });
+		expect(login).toMatchObject({ token: 't', expiresAt: 'e', user: { username: 'ana', hasPasskeys: true } });
+		expect(finish.calls[0].body).toEqual({ challenge_id: 'c1', credential: { id: 'x' } });
+	});
+});

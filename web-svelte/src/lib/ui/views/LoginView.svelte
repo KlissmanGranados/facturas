@@ -4,6 +4,8 @@
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
 	import { localeName } from '../labels';
+	import { untrack } from 'svelte';
+	import Icon from '../components/Icon.svelte';
 	import TextField from '../components/TextField.svelte';
 	import { isCode, normalizeCode } from './parts/security';
 	import { focusFirstInvalid, type FieldErrors } from './parts/forms';
@@ -22,9 +24,45 @@
 	const recovering = $derived(flow.step === 'recovery');
 	const awaitingEmail = $derived(flow.step === 'recovery' && flow.hint === null);
 
+	/** The passkey prompt in flight (explicit or conditional); a new one, a step change or a password submit aborts it. */
+	let prompt: AbortController | null = null;
+
+	function startPasskey(mediation?: 'conditional'): Promise<boolean> {
+		// A session already exists (the view is only leaving): nothing to sign in to.
+		if (store.user) return Promise.resolve(true);
+		prompt?.abort();
+		const own = new AbortController();
+		prompt = own;
+		return store.signInWithPasskey(mediation, own.signal);
+	}
+
+	// Password step: the prefilled hint; passkey step: the prompt opens by itself once per page load.
+	$effect(() => {
+		if (flow.step === 'password' && flow.username && untrack(() => username) === '') username = flow.username;
+	});
+
+	$effect(() => {
+		const step = flow.step;
+		untrack(() => {
+			if (step === 'passkey' && !store.passkeyAutoStarted) {
+				store.passkeyAutoStarted = true;
+				// Without a user gesture the browser may refuse right away: that is a silent cancel, the tap still works.
+				void startPasskey();
+			} else if (step === 'password') {
+				const own = new AbortController();
+				prompt = own;
+				void store.passkeys.authenticator.conditionalAvailable().then((available) => {
+					if (available && !own.signal.aborted && !store.user) void startPasskey('conditional');
+				});
+			}
+		});
+		return () => prompt?.abort();
+	});
+
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (busy) return;
+		prompt?.abort();
 		errors = {};
 		if (username.trim() === '') errors.username = t('form.field_required');
 		if (password === '') errors.password = t('form.field_required');
@@ -77,7 +115,7 @@
 				<div class="alert warning" role="status">{t('login.mfa_expired')}</div>
 			{/if}
 			<!-- svelte-ignore a11y_autofocus -->
-			<TextField label={t('login.username')} bind:value={username} bind:error={errors.username} placeholder={t('login.username_hint')} autocomplete="username" required autofocus />
+			<TextField label={t('login.username')} bind:value={username} bind:error={errors.username} placeholder={t('login.username_hint')} autocomplete="username webauthn" required autofocus />
 			<TextField label={t('login.password')} bind:value={password} bind:error={errors.password} type={showPassword ? 'text' : 'password'} autocomplete="current-password" required>
 				{#snippet trailing()}
 					<button type="button" class="btn" aria-pressed={showPassword} aria-label={t(showPassword ? 'login.hide_password' : 'login.show_password')} onclick={() => (showPassword = !showPassword)}>{t(showPassword ? 'login.hide' : 'login.show')}</button>
@@ -101,6 +139,24 @@
 			{/if}
 			<button type="submit" class="btn btn-primary" disabled={busy}>{t('login.submit')}</button>
 		</form>
+	{:else if flow.step === 'passkey'}
+		<div class="card passkey" data-testid="passkey-step">
+			<div class="row">
+				<span class="brand">{icons.brand}</span>
+				<h1>{t('login.passkey_greeting', { name: flow.username })}</h1>
+			</div>
+			<p class="muted">{t('login.passkey_hint')}</p>
+			{#if store.loginError}
+				<div class="alert" role="alert">{store.loginError}</div>
+			{/if}
+			<button type="button" class="btn btn-primary passkey-button" data-testid="passkey-signin" onclick={() => startPasskey()}>
+				<Icon name="fingerprint" size="22px" />
+				{t('login.passkey_button')}
+			</button>
+			<div class="links">
+				<button type="button" class="btn-link is-underlined" data-testid="passkey-use-password" onclick={() => store.usePassword()}>{t('login.use_password')}</button>
+			</div>
+		</div>
 	{:else}
 		<form class="card" onsubmit={submitCode}>
 			<div class="row">
@@ -170,7 +226,8 @@
 		}
 	}
 
-	form {
+	form,
+	.passkey {
 		width: 100%;
 		max-width: 420px;
 		display: flex;
@@ -184,6 +241,22 @@
 
 	p {
 		margin: 0;
+	}
+
+	.passkey {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-md);
+		max-width: 420px;
+	}
+
+	.passkey-button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-sm, 8px);
+		min-height: 56px;
+		font-size: 17px;
 	}
 
 	.links {

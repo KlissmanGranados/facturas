@@ -97,15 +97,17 @@ function previewResponse(body: { subject: string; body: string }): { status: num
 	return { status: 200, body: rendered };
 }
 
-/** Serves every API call from the fixtures and installs a valid stored session. */
-export async function mockApi(page: Page): Promise<void> {
-	await page.addInitScript(
-		([tokenKey, expiresKey]) => {
-			localStorage.setItem(tokenKey, 'e2e-token');
-			localStorage.setItem(expiresKey, '2099-01-01T00:00:00Z');
-		},
-		[TOKEN_KEY, EXPIRES_KEY]
-	);
+/** Serves every API call from the fixtures; unless `signedIn` is false it also installs a valid stored session (otherwise the login page shows and `POST /auth/login` succeeds). */
+export async function mockApi(page: Page, { signedIn = true }: { signedIn?: boolean } = {}): Promise<void> {
+	if (signedIn) {
+		await page.addInitScript(
+			([tokenKey, expiresKey]) => {
+				localStorage.setItem(tokenKey, 'e2e-token');
+				localStorage.setItem(expiresKey, '2099-01-01T00:00:00Z');
+			},
+			[TOKEN_KEY, EXPIRES_KEY]
+		);
+	}
 	await page.route(API, (route) => {
 		const request = route.request();
 		const url = new URL(request.url());
@@ -124,6 +126,7 @@ export async function mockApi(page: Page): Promise<void> {
 		if (request.method() === 'POST' && url.pathname.endsWith('/mail-senders')) return json(route, data.NEW_MS_SENDER, 201);
 		if (request.method() === 'POST' && url.pathname.endsWith('/microsoft/connect')) return json(route, data.MS_CONNECT);
 		if (request.method() === 'POST' && url.pathname.endsWith('/microsoft/poll')) return json(route, { status: 'pending', sender: null, message: null });
+		if (request.method() === 'POST' && url.pathname.endsWith('/auth/login')) return json(route, { token: 'e2e-token', expires_at: '2099-01-01T00:00:00Z', user: data.USER });
 		if (url.pathname.endsWith('/auth/refresh')) return json(route, { token: 'e2e-token', expires_at: '2099-01-01T00:00:00Z', user: data.USER });
 		return json(route, {});
 	});
