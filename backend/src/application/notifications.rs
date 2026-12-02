@@ -1,4 +1,4 @@
-use crate::application::ports::EmailMessage;
+use crate::application::ports::{EmailMessage, Mailer, SettingsRepository};
 use crate::domain::mfa::CODE_TTL_MINUTES;
 use crate::domain::settings::Language;
 
@@ -9,6 +9,37 @@ pub enum Notice<'a> {
     MfaEnabled,
     MfaDisabled,
     MfaRecoveryLogin,
+    AccountDeactivated,
+    AccountReactivated,
+    PasswordResetByAdmin,
+    AdminGranted,
+    AdminRevoked,
+}
+
+/// Tells an account's owner about a change made by someone else, in the
+/// account language. A missing mailer or a failed delivery never fails the
+/// operation that caused the notice.
+pub async fn notify_account(
+    mailer: &dyn Mailer,
+    settings: &dyn SettingsRepository,
+    user_id: i64,
+    email: Option<&str>,
+    notice: Notice<'_>,
+) {
+    let Some(email) = email else { return };
+    if !mailer.available() {
+        return;
+    }
+    let language = settings
+        .find(user_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .locale;
+    if let Err(failure) = mailer.send(compose(email, language, &notice)).await {
+        tracing::warn!(code = %failure.code, "account notification was not delivered");
+    }
 }
 
 pub fn compose(to: &str, language: Language, notice: &Notice<'_>) -> EmailMessage {
@@ -58,6 +89,26 @@ fn english(notice: &Notice<'_>) -> (String, String) {
             "Facturador: sign-in with a recovery code".into(),
             "Someone signed in to your account using an email recovery code, which turned off two-step verification.\n\nSet it up again from your security settings. If this was not you, change your password now.\n".into(),
         ),
+        Notice::AccountDeactivated => (
+            "Facturador: your account was deactivated".into(),
+            "An administrator deactivated your account. Your sessions were closed and you cannot sign in.\n\nContact your administrator if you think this is a mistake.\n".into(),
+        ),
+        Notice::AccountReactivated => (
+            "Facturador: your account was reactivated".into(),
+            "An administrator reactivated your account. You can sign in again.\n".into(),
+        ),
+        Notice::PasswordResetByAdmin => (
+            "Facturador: an administrator changed your password".into(),
+            "An administrator set a new password for your account and closed your sessions. You must choose a new password the next time you sign in.\n\nIf you did not expect this, contact your administrator.\n".into(),
+        ),
+        Notice::AdminGranted => (
+            "Facturador: you are now an administrator".into(),
+            "An administrator granted you administration permissions. You can switch between your account and Administration.\n".into(),
+        ),
+        Notice::AdminRevoked => (
+            "Facturador: administration permissions removed".into(),
+            "An administrator removed your administration permissions.\n".into(),
+        ),
     }
 }
 
@@ -93,6 +144,26 @@ fn spanish(notice: &Notice<'_>) -> (String, String) {
             "Facturador: inicio de sesión con código de recuperación".into(),
             "Alguien inició sesión en tu cuenta con un código de recuperación por correo, lo que desactivó la verificación en dos pasos.\n\nVuelve a configurarla desde la seguridad de tu cuenta. Si no fuiste tú, cambia tu contraseña ahora.\n".into(),
         ),
+        Notice::AccountDeactivated => (
+            "Facturador: tu cuenta fue desactivada".into(),
+            "Un administrador desactivó tu cuenta. Se cerraron tus sesiones y no puedes iniciar sesión.\n\nContacta a tu administrador si crees que es un error.\n".into(),
+        ),
+        Notice::AccountReactivated => (
+            "Facturador: tu cuenta fue reactivada".into(),
+            "Un administrador reactivó tu cuenta. Ya puedes iniciar sesión de nuevo.\n".into(),
+        ),
+        Notice::PasswordResetByAdmin => (
+            "Facturador: un administrador cambió tu contraseña".into(),
+            "Un administrador estableció una nueva contraseña para tu cuenta y cerró tus sesiones. Deberás elegir una nueva contraseña la próxima vez que inicies sesión.\n\nSi no lo esperabas, contacta a tu administrador.\n".into(),
+        ),
+        Notice::AdminGranted => (
+            "Facturador: ahora eres administrador".into(),
+            "Un administrador te dio permisos de administración. Puedes alternar entre tu cuenta y Administración.\n".into(),
+        ),
+        Notice::AdminRevoked => (
+            "Facturador: permisos de administración retirados".into(),
+            "Un administrador retiró tus permisos de administración.\n".into(),
+        ),
     }
 }
 
@@ -121,6 +192,11 @@ mod tests {
             Notice::MfaEnabled,
             Notice::MfaDisabled,
             Notice::MfaRecoveryLogin,
+            Notice::AccountDeactivated,
+            Notice::AccountReactivated,
+            Notice::PasswordResetByAdmin,
+            Notice::AdminGranted,
+            Notice::AdminRevoked,
         ];
         for notice in &notices {
             for language in Language::ALL {

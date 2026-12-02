@@ -1,0 +1,39 @@
+meta {
+  name: Grant or revoke admin rights
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/users/{{readerId}}/admin
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "granted": true
+  }
+}
+
+docs {
+  Grants or revokes administration rights (`admin_granted`) on a normal user. Admin only.
+
+  - Body: `{ "granted": bool }`. `200 User` (`admin_granted`, `can_admin`).
+  - `422 users.admin_role_fixed`: the target is a pure admin (`role = admin`), who is always an administrator.
+  - `403 users.self_action_forbidden`: you cannot remove your own rights.
+  - `409 users.last_admin`: the change would leave no active administrator.
+  - A user with a verified email gets a localized notice.
+  - `403 access.admin_required` for non-admin callers; `403 auth.account_disabled` if the caller itself is deactivated; `403 auth.password_change_required` while the caller still has to replace an administrator-set password.
+  - `404 user.not_found` for an unknown id.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

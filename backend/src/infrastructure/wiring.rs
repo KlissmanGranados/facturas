@@ -8,6 +8,7 @@ use crate::application::ports::{
     BinanceAccountClient, ExportArchiver, ExportQueue, FileStorage, HostResolver, Mailer,
     MailerFactory, MicrosoftOAuth, PasskeyEngine, PdfTextExtractor, RateProvider,
 };
+use crate::application::system_mail::SystemMailer;
 use crate::application::{Ports, Services};
 
 use super::bank_sync::redis_queue::UnavailableBankSyncPublisher;
@@ -51,7 +52,9 @@ pub struct SecurityOptions {
     pub binance: Arc<dyn BinanceAccountClient>,
     /// Bank-sync queue adapters.
     pub bank_sync: BankSyncAdapters,
-    pub mailer: Arc<dyn Mailer>,
+    /// Replaces the server mailer (tests). `None`: the runtime mailer built
+    /// from the system mail settings.
+    pub mailer: Option<Arc<dyn Mailer>>,
     pub mfa_key: Option<[u8; KEY_BYTES]>,
     /// Builds the per-account mailers; the server one in production.
     pub mailer_factory: Arc<dyn MailerFactory>,
@@ -68,7 +71,7 @@ pub struct SecurityOptions {
 }
 
 impl SecurityOptions {
-    pub fn new(mailer: Arc<dyn Mailer>, mfa_key: Option<[u8; KEY_BYTES]>) -> Self {
+    pub fn new(mailer: Option<Arc<dyn Mailer>>, mfa_key: Option<[u8; KEY_BYTES]>) -> Self {
         Self {
             bank_sync: BankSyncAdapters::default(),
             binance: Arc::new(UnavailableBinanceClient),
@@ -113,6 +116,7 @@ pub fn postgres_services(
     session_max_days: i64,
     security: SecurityOptions,
 ) -> Result<Services, jsonwebtoken::errors::Error> {
+    let secrets = Arc::new(SecretCipher::new(security.mfa_key));
     let tokens = Arc::new(JwtTokenService::new(jwt_secret, jwt_ttl_minutes)?);
     let repositories = PostgresRepositories::new(pool);
     let backup_worker = (
@@ -121,6 +125,15 @@ pub fn postgres_services(
         backups.files.clone(),
     );
     let backup_timeout = backups.timeout;
+    let system_mailer = Arc::new(SystemMailer::new(
+        repositories.system_mail.clone(),
+        secrets.clone(),
+        security.mailer_factory.clone(),
+    ));
+    let mailer: Arc<dyn Mailer> = match security.mailer {
+        Some(mailer) => mailer,
+        None => system_mailer.clone(),
+    };
     let mut services = Services::new(Ports {
         users: repositories.users,
         grants: repositories.grants,
@@ -134,7 +147,7 @@ pub fn postgres_services(
         mail_templates: repositories.mail_templates,
         smtp_oauth: repositories.smtp_oauth,
         microsoft: security.microsoft,
-        secrets: Arc::new(SecretCipher::new(security.mfa_key)),
+        secrets,
         mailer_factory: security.mailer_factory,
         host_resolver: security.host_resolver,
         allow_private_smtp_hosts: security.allow_private_smtp_hosts,
@@ -174,7 +187,9 @@ pub fn postgres_services(
         passkeys: repositories.passkeys,
         webauthn_challenges: repositories.webauthn_challenges,
         passkey_engine: security.passkeys,
-        mailer: security.mailer,
+        mailer,
+        system_mail: repositories.system_mail,
+        system_mailer,
         totp: Arc::new(Aes256GcmTotp::new(security.mfa_key)),
         rate_limiter: Arc::new(InMemoryRateLimiter::default()),
         session_lifetime: chrono::Duration::days(session_max_days),

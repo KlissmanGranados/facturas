@@ -89,7 +89,7 @@ impl MicrosoftSmtp {
         account_id: i64,
         sender_id: i64,
     ) -> DomainResult<DeviceSession> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         self.require_sender(account_id, sender_id).await?;
         if !self.oauth.available() {
             return Err(ErrorCode::SmtpMicrosoftUnavailable.into());
@@ -140,7 +140,7 @@ impl MicrosoftSmtp {
         sender_id: i64,
         session_id: &str,
     ) -> DomainResult<PollOutcome> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         self.require_sender(account_id, sender_id).await?;
         let session = self
             .repository
@@ -208,7 +208,7 @@ impl MicrosoftSmtp {
         account_id: i64,
         sender_id: i64,
     ) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         self.require_sender(account_id, sender_id).await?;
         self.repository.disconnect(account_id, sender_id).await
     }

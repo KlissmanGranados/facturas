@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
-use crate::application::users::AdminBootstrap;
 use crate::domain::exchange_rate::CurrencyPair;
 use crate::domain::settings::Language;
 use crate::infrastructure::binance::DEFAULT_BINANCE_API_URL;
@@ -121,7 +120,8 @@ pub struct Config {
     pub rate_refresh_seconds: u64,
     pub max_upload_bytes: usize,
     pub default_locale: Language,
-    pub admin: Option<AdminBootstrap>,
+    /// The removed `ADMIN_*` bootstrap variables are still set; they are ignored.
+    pub ignored_admin_env: Vec<&'static str>,
     pub mfa_encryption_key: Option<[u8; KEY_BYTES]>,
     pub smtp: Option<SmtpConfig>,
     /// Accounts may point their own SMTP at private/loopback addresses.
@@ -172,7 +172,7 @@ impl std::fmt::Debug for Config {
             .field("rate_refresh_seconds", &self.rate_refresh_seconds)
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("default_locale", &self.default_locale)
-            .field("admin", &self.admin)
+            .field("ignored_admin_env", &self.ignored_admin_env)
             .field(
                 "mfa_encryption_key",
                 &self.mfa_encryption_key.map(|_| REDACTED),
@@ -310,14 +310,14 @@ impl Config {
             .filter(|origin| !origin.is_empty())
             .map(str::to_string)
             .collect();
-        let admin = match (get(ENV_ADMIN_USERNAME), vars.get(ENV_ADMIN_PASSWORD)) {
-            (Some(username), Some(password)) if !password.is_empty() => Some(AdminBootstrap {
-                username: username.to_string(),
-                password: password.clone(),
-                display_name: get(ENV_ADMIN_DISPLAY_NAME).map(str::to_string),
-            }),
-            _ => None,
-        };
+        let ignored_admin_env = [
+            ENV_ADMIN_USERNAME,
+            ENV_ADMIN_PASSWORD,
+            ENV_ADMIN_DISPLAY_NAME,
+        ]
+        .into_iter()
+        .filter(|name| get(name).is_some())
+        .collect();
         let mfa_encryption_key = match get(ENV_MFA_ENCRYPTION_KEY) {
             Some(value) => Some(
                 STANDARD
@@ -405,7 +405,7 @@ impl Config {
             rate_refresh_seconds,
             max_upload_bytes,
             default_locale,
-            admin,
+            ignored_admin_env,
             mfa_encryption_key,
             smtp,
             smtp_allow_private_hosts,
@@ -474,7 +474,7 @@ mod tests {
         assert_eq!(pairs, ["USD/VES", "EUR/VES", "USD/EUR", "USDT/VES"]);
         assert_eq!(config.max_upload_bytes, 10_485_760);
         assert_eq!(config.default_locale, Language::Es);
-        assert!(config.admin.is_none());
+        assert!(config.ignored_admin_env.is_empty());
         assert!(config.mfa_encryption_key.is_none());
         assert!(config.smtp.is_none());
     }
@@ -687,7 +687,7 @@ mod tests {
     }
 
     #[test]
-    fn origins_and_admin_are_parsed() {
+    fn origins_are_parsed_and_removed_admin_variables_are_reported() {
         let config = Config::from_map(&vars(&[
             (ENV_DATABASE_URL, "x"),
             (ENV_JWT_SECRET, SECRET),
@@ -699,9 +699,10 @@ mod tests {
         .unwrap();
         assert_eq!(config.cors_allowed_origins, vec!["http://a", "http://b"]);
         assert_eq!(config.default_locale, Language::En);
-        let admin = config.admin.unwrap();
-        assert_eq!(admin.username, "root");
-        assert_eq!(admin.display_name, None);
+        assert_eq!(
+            config.ignored_admin_env,
+            vec![ENV_ADMIN_USERNAME, ENV_ADMIN_PASSWORD]
+        );
     }
 
     #[test]

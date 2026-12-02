@@ -3,8 +3,11 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use facturas_backend::application::Services;
-use facturas_backend::application::ports::{Mailer, MicrosoftOAuth, PasskeyEngine};
+use facturas_backend::application::ports::{MicrosoftOAuth, PasskeyEngine};
+use facturas_backend::application::system_mail::SeedOutcome;
 use facturas_backend::domain::exchange_rate::CurrencyPair;
+use facturas_backend::domain::smtp::AccountSmtpInput;
+use facturas_backend::domain::system_mail::split_from;
 use facturas_backend::infrastructure::backup::files::LocalBackupFiles;
 use facturas_backend::infrastructure::backup::pg_dump::PgDumpArchiver;
 use facturas_backend::infrastructure::backup::queue::{
@@ -26,7 +29,7 @@ use facturas_backend::infrastructure::export::queue::{
 use facturas_backend::infrastructure::http::router::router;
 use facturas_backend::infrastructure::http::state::AppState;
 use facturas_backend::infrastructure::i18n::Catalog;
-use facturas_backend::infrastructure::mail::{SmtpMailer, UnavailableMailer};
+use facturas_backend::infrastructure::mail::SmtpConfig;
 use facturas_backend::infrastructure::microsoft::{HttpMicrosoftOAuth, UnavailableMicrosoft};
 use facturas_backend::infrastructure::postgres::{self, DEFAULT_MAX_CONNECTIONS};
 use facturas_backend::infrastructure::recurring::worker::{
@@ -92,15 +95,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
         &config.binance_api_url,
         std::time::Duration::from_secs(DEFAULT_BINANCE_TIMEOUT_SECONDS),
     )?);
-    let mailer: Arc<dyn Mailer> = match &config.smtp {
-        Some(smtp) => Arc::new(SmtpMailer::new(smtp)?),
-        None => {
-            tracing::warn!(
-                "SMTP_HOST is not set: email verification and 2FA recovery are disabled"
-            );
-            Arc::new(UnavailableMailer)
-        }
-    };
     if config.mfa_encryption_key.is_none() {
         tracing::warn!("MFA_ENCRYPTION_KEY is not set: two-step verification is disabled");
     }
@@ -148,16 +142,17 @@ async fn run() -> Result<(), Box<dyn Error>> {
             bank_sync: bank_sync_adapters,
             binance,
             passkeys,
-            ..SecurityOptions::new(mailer, config.mfa_encryption_key)
+            ..SecurityOptions::new(None, config.mfa_encryption_key)
         },
     )?);
-    if let Some(admin) = &config.admin {
-        match services.users.bootstrap_admin(admin).await {
-            Ok(Some(user)) => tracing::info!(username = %user.username, "bootstrap admin created"),
-            Ok(None) => tracing::info!("an admin already exists, bootstrap skipped"),
-            Err(failure) => tracing::warn!(code = %failure.code, "bootstrap admin not created"),
-        }
+    if !config.ignored_admin_env.is_empty() {
+        tracing::warn!(
+            variables = %config.ignored_admin_env.join(", "),
+            "ADMIN_* variables are no longer used and are ignored; create the first admin at /setup"
+        );
     }
+    load_system_mail(&services, config.smtp.as_ref()).await;
+    announce_setup(&services).await;
     bootstrap_rates(&services, &config.rate_pairs).await;
     spawn_rate_refresh_worker(
         job_pool,
@@ -235,5 +230,58 @@ async fn shutdown_signal() {
     tokio::select! {
         () = interrupt => {},
         () = terminate => {},
+    }
+}
+
+/// While no admin exists, creates the one-time setup token and logs it.
+async fn announce_setup(services: &Services) {
+    match services.setup.issue_token().await {
+        Ok(Some(token)) => tracing::warn!(
+            "First-run setup: no administrator exists. Open /setup in the web app and use \
+             this token to create it: {token}"
+        ),
+        Ok(None) => {}
+        Err(failure) => {
+            tracing::error!(code = %failure.code, "could not prepare the first-run setup")
+        }
+    }
+}
+
+/// Seeds the system mail settings from `SMTP_*` once (while none exist) and
+/// loads the runtime mailer. It never aborts startup.
+async fn load_system_mail(services: &Services, env: Option<&SmtpConfig>) {
+    let input = env.map(|smtp| {
+        let (from_name, from_email) = split_from(&smtp.from);
+        AccountSmtpInput {
+            host: smtp.host.clone(),
+            port: i64::from(smtp.port),
+            tls: smtp.tls.as_str().to_string(),
+            username: smtp.username.clone().unwrap_or_default(),
+            password: smtp.password.clone(),
+            from_email,
+            from_name,
+            enabled: true,
+        }
+    });
+    match services.system_mail.seed_and_load(input.as_ref()).await {
+        Ok(SeedOutcome::Seeded) => tracing::info!(
+            "system mail settings were seeded from the SMTP_* environment variables; \
+             manage them in Administration"
+        ),
+        Ok(SeedOutcome::RowExists) => {
+            tracing::warn!("SMTP_* env vars are ignored; configure system mail in Administration")
+        }
+        Ok(SeedOutcome::KeyMissing) => tracing::error!(
+            "SMTP_* is set but MFA_ENCRYPTION_KEY is not: system mail was not seeded"
+        ),
+        Ok(SeedOutcome::NotConfigured) => {}
+        Err(failure) => {
+            tracing::error!(code = %failure.code, "system mail settings could not be loaded")
+        }
+    }
+    if !services.system_mail.available() {
+        tracing::warn!(
+            "system mail is not configured: email verification and 2FA recovery are disabled"
+        );
     }
 }

@@ -19,9 +19,9 @@ auth:bearer {
 }
 
 docs {
-  Accounts the caller can open: the caller's own account first (`permission: owner`), then the accounts shared with the caller ordered by username (`permission: read`).
+  Accounts the caller can open: the caller's own account first (`permission: owner`), then the accounts shared with the caller ordered by username (`permission: full` or `read`, depending on the grant level).
 
-  - `200 [{ "owner": UserSummary, "permission" }]`.
+  - `200 [{ "owner": UserSummary, "permission": "owner" | "full" | "read" }]`.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

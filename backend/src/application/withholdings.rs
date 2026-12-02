@@ -51,7 +51,7 @@ impl WithholdingService {
         account_id: i64,
         input: &WithholdingInput,
     ) -> DomainResult<Withholding> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let draft = input.prepare()?;
         self.require_base_tax(account_id, &draft).await?;
         if self
@@ -71,7 +71,7 @@ impl WithholdingService {
         id: i64,
         input: &WithholdingInput,
     ) -> DomainResult<Withholding> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         if !self.withholdings.exists(account_id, id).await? {
             return Err(ErrorCode::WithholdingNotFound.into());
         }
@@ -91,7 +91,7 @@ impl WithholdingService {
     }
 
     pub async fn delete(&self, actor: &User, account_id: i64, id: i64) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         if self.withholdings.delete(account_id, id).await? {
             Ok(())
         } else {

@@ -97,7 +97,7 @@ impl RecurringGenerator {
         account_id: i64,
         id: i64,
     ) -> DomainResult<GeneratedRun> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let template = self
             .recurring
             .find(account_id, id)

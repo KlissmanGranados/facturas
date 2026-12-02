@@ -46,6 +46,12 @@ Clients show `error.message` as-is. On 401 clients drop the session and go back 
 | GET | `/me` | | `200 User` |
 | GET | `/users` | | `200 [User]` ordered by username. Admin only (403 otherwise) |
 | POST | `/users` | `{ "username", "display_name", "password", "role" }` | `201 User`. Admin only |
+| PUT | `/users/{id}/status` | `{ "disabled" }` | `200 User`. Admin only. Deactivating revokes all the user's sessions |
+| PUT | `/users/{id}/password` | `{ "password" }` | `200 User`. Admin only. Revokes sessions, sets `must_change_password` |
+| PUT | `/users/{id}/admin` | `{ "granted" }` | `200 User`. Admin only. `422 users.admin_role_fixed` for a pure admin |
+| PUT | `/me/password` | `{ "current_password", "new_password" }` | `200 User`. Clears `must_change_password`, ends other sessions |
+
+`User` also carries `admin_granted`, `can_admin`, `disabled` and `must_change_password`. Guards: `403 users.self_action_forbidden` (no self-deactivation, self admin removal or self reset through the admin endpoints), `409 users.last_admin` (at least one active admin always remains, enforced under a lock), `404 user.not_found`. A deactivated account answers `403 auth.account_disabled` on sign-in (after the password is verified); its sessions are revoked, so old tokens answer `401 auth.token_invalid`. While `must_change_password` is true every authenticated endpoint except `GET /me`, `PUT /me/password`, `POST /auth/refresh` and `POST /auth/logout` answers `403 auth.password_change_required`. Users with a verified email get a localized notice for each of these changes.
 
 Rules:
 
@@ -54,24 +60,30 @@ Rules:
 - Password: at least 8 characters. Stored only as an Argon2id hash.
 - `role` must be `admin` or `user`.
 - Login with an unknown user or wrong password returns the same 401 message (no user enumeration).
-- On startup, when no admin exists and `ADMIN_USERNAME` / `ADMIN_PASSWORD` are set, the backend creates that admin.
+- First run: when no active admin exists the backend logs a one-time token; `GET /setup/status` returns `{ "needs_setup" }` and `POST /setup/admin { token, username, display_name, password }` creates the first pure admin (`403 setup.token_invalid`, `409 setup.already_done`, `429 auth.rate_limited`). The old `ADMIN_*` environment variables are gone.
 
-## Accounts and read access
+## Accounts and shared access
 
 Every user owns exactly one account whose id is the user id. All business data (clients, taxes, invoices, attachments, settings) belongs to one account.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/accounts` | | `200 [{ "owner": UserSummary, "permission": "owner" \| "read" }]`: the caller's own account first, then the accounts shared with the caller ordered by username |
-| GET | `/me/grants` | | `200 [{ "reader": UserSummary, "created_at" }]`: users who can read the caller's account |
-| POST | `/me/grants` | `{ "username" }` | `201 { "reader": UserSummary, "created_at" }` |
-| DELETE | `/me/grants/{reader_id}` | | `204` |
+| GET | `/accounts` | | `200 [{ "owner": UserSummary, "permission": "owner" \| "full" \| "read" }]`: the caller's own account first, then the accounts shared with the caller ordered by username |
+| GET | `/accounts/{account_id}/grants` | | `200 [{ "reader": UserSummary, "level": "read" \| "full", "created_at" }]`. Owner or full grantee |
+| POST | `/accounts/{account_id}/grants` | `{ "username", "level"? }` | `201 { "reader", "level", "created_at" }`; `level` defaults to `read` |
+| PUT | `/accounts/{account_id}/grants/{reader_id}` | `{ "level" }` | `200 { "reader", "level", "created_at" }` |
+| DELETE | `/accounts/{account_id}/grants/{reader_id}` | | `204` |
+| GET, POST | `/me/grants` | same as above | The caller's own account (`account_id` = caller) |
+| PUT, DELETE | `/me/grants/{reader_id}` | same as above | The caller's own account |
+
+Levels: `read` (read-only) or `full` (everything the owner can do with the account, including managing its grants, mail senders, bank and Binance credentials and settings). `permission` in `/accounts` is `owner`, `full` or `read`; the web treats `full` like `owner`.
 
 Rules:
 
-- Granting to yourself: 422. Unknown username: 404. Already granted: 409.
-- Revoking a reader who has no grant: 404. Revoking takes effect on the reader's next request.
-- A reader can call every `GET` below on the shared account. Any `POST`, `PUT` or `DELETE` on an account other than the caller's own: 403. No access at all: 403.
+- Granting the account to its owner or to yourself: 422 `grant.self`. Unknown username: 404. Already granted: 409. Unknown level (not `read`/`full`): 422 `grant.level_invalid`.
+- Revoking or changing a user who has no grant: 404 `grant.not_found` (this includes the owner, who is not a grant). Changes take effect on the grantee's next request.
+- Managing grants needs write access: a `read` grantee gets 403 `access.read_only`, except that any grantee may remove their own grant (leave the account) with `DELETE`.
+- A `read` grantee can call every `GET` below on the shared account. Any `POST`, `PUT` or `DELETE` on an account where the caller has only `read`: 403 `access.read_only`. No access at all: 403 `access.denied`. A pure admin: 403 `access.business_forbidden`.
 
 ## Account resources
 
@@ -190,7 +202,7 @@ Request body (`InvoiceInput`): `direction` (optional), `invoice_number`, `date`,
 | GET | `/invoices/{id}/pdf` | `200 application/pdf` download (`Content-Disposition: attachment; filename="factura-000001.pdf"`, `invoice-…` in English). Readers allowed. Titled "Recibo de pago" ("Payment receipt" in English); a received invoice is titled "Factura recibida" ("Received invoice"), shows the supplier (client row) in the header block labelled "PROVEEDOR" ("SUPPLIER") and the account settings in the second block labelled "FACTURADO A" ("BILLED TO") instead of "FACTURAR A" ("BILL TO") and downloads as `factura-recibida-<number>.pdf` (`received-invoice-<number>.pdf`). Layout: issuer header, bill-to and currency blocks, items table that continues on new pages, totals with the rate-currency equivalent, notes and page footers. Labels and number formats follow the account `locale` |
 | POST | `/invoices` | `201 Invoice` |
 | PUT | `/invoices/{id}` | `200 Invoice` (items and taxes are replaced) |
-| PUT | `/invoices/{id}/status` | Body `{ "status": "PAGADA" }`. `200 Invoice`. Owner only (`403 access.read_only` for readers); a value other than the three exact strings: `422 invoice.status_invalid` |
+| PUT | `/invoices/{id}/status` | Body `{ "status": "PAGADA" }`. `200 Invoice`. Owner or full grantee (`403 access.read_only` for readers); a value other than the three exact strings: `422 invoice.status_invalid` |
 | POST | `/invoices/export` | Body `{ "invoice_ids": [1, 2], "direction": "issued", "local_timestamp": "2026-11-20T15:30:00" }` (`direction` optional, default `issued`: every id must be an invoice of that direction, otherwise `404 invoice.not_found`; `local_timestamp` optional: the client's wall clock, names the files; absent = server UTC). Queues an export and returns `202 Export` at once (see Exports). Readers allowed. Duplicate ids count once; empty list: `422 invoice.export_empty`; more than 500 ids: `422 invoice.export_too_many` (param `max`); any id outside the account: `404 invoice.not_found`; bad `local_timestamp`: `422 export.timestamp_invalid`. While an export of the same ids and direction by the same user is still `processing`, the same export is returned instead of queueing another |
 | DELETE | `/invoices/{id}` | `204` (deletes items, taxes, attachments and their stored files) |
 
@@ -282,6 +294,20 @@ A Binance account is a pseudo bank: bank code `9901` ("Binance", not a SUDEBAN c
 - Runs are read in-process (no worker, no Redis job) but go through the same dispatcher, so the automation still needs `REDIS_URL` and `BANK_SYNC_PAYLOAD_KEY`. Each attempt re-checks the key is read-only; a rejected or no longer read-only key fails the run as `LOGIN_REJECTED` and turns the sync off. API outages are `BANK_UNAVAILABLE` (retried), unreadable responses `PARSE_FAILED`.
 - Imported statements have format `BINANCE_API` (not an upload format) with no balance column.
 
+## System mail (administration)
+
+The server's own outgoing mail (email verification and 2FA codes, account notices, and the invoice fallback when an account has no enabled sender) is configured by an administrator (`AdminUser`: pure admin or `admin_granted`), not by `SMTP_*` variables.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/admin/mail/settings` | | `200 { configured, host, port, tls, username, from_email, from_name, enabled, password_set, updated_at, updated_by }`. `configured: false` (defaults, `enabled: false`) until settings exist. The password is never returned. |
+| PUT | `/admin/mail/settings` | `{ host, port, tls: starttls\|tls\|none, username, password?, clear_password?, from_email, from_name, enabled }` | `200` same shape as GET. An empty or absent `password` keeps the stored one; `clear_password: true` removes it; a new `host` or `username` without a new `password` is `422 smtp.password_required`. Takes effect at once (no restart). |
+| POST | `/admin/mail/test` | `{ to, settings? }` | `204`. `settings` (same shape as the PUT body, not saved) are tried; without them the saved ones are used (enabled or not; none saved: `422 smtp.not_configured`). `503 smtp.test_failed` carries the password-free reason. `429 auth.rate_limited` (5 per 10 minutes per admin). |
+
+Errors reuse the sender ones: `422 smtp.host_required`, `smtp.port_invalid`, `smtp.tls_invalid`, `smtp.from_invalid`, `smtp.host_not_allowed` (internal hosts unless `SMTP_ALLOW_PRIVATE_HOSTS`), `smtp.secret_key_missing` (no `MFA_ENCRYPTION_KEY` to seal a password), `403 access.admin_required`. While the settings are missing or disabled, mail-dependent endpoints answer `503 mfa.email_unavailable` and invoice sending without an account sender `smtp.not_configured`.
+
+Startup: when `system_mail_settings` is empty and `SMTP_HOST` is set, the `SMTP_*` values are stored once (password sealed; skipped with an error log without `MFA_ENCRYPTION_KEY`). Afterwards `SMTP_*` are ignored with a warning at every startup. `SMTP_ALLOW_PRIVATE_HOSTS` stays an environment variable.
+
 ## Backend configuration
 
 | Variable | Default | Meaning |
@@ -294,5 +320,6 @@ A Binance account is a pseudo bank: bank code `9901` ("Binance", not a SUDEBAN c
 | `ATTACHMENTS_DIR` | `./storage/attachments` | Where uploaded files are stored |
 | `MAX_UPLOAD_BYTES` | `10485760` | Per-file upload limit |
 | `DEFAULT_LOCALE` | `es` | Fallback language |
-| `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME` | unset | Bootstrap admin, created only when no admin exists |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TLS` | deprecated | Seed the system mail settings once while the table is empty; see System mail |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME` | removed | Ignored with a warning; the first admin is created through `/setup` |
 | `BINANCE_API_URL` | `https://api.binance.com` | Base URL of the Binance REST API used by Binance account sync |

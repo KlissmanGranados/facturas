@@ -67,7 +67,8 @@ impl SessionRepository for PgSessionRepository {
         now: DateTime<Utc>,
     ) -> DomainResult<Option<User>> {
         let row = sqlx::query(
-            "SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.email, \
+            "SELECT u.id, u.username, u.display_name, u.role, u.admin_granted, u.disabled_at, \
+             u.must_change_password, u.created_at, u.email, \
              (u.email_verified_at IS NOT NULL) AS email_verified, \
              (u.mfa_enabled_at IS NOT NULL) AS mfa_enabled, \
              EXISTS (SELECT 1 FROM user_passkeys p WHERE p.user_id = u.id) AS has_passkeys \

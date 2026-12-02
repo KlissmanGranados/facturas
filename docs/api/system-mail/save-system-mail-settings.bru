@@ -1,0 +1,43 @@
+meta {
+  name: Save system mail settings
+  type: http
+  seq: 2
+}
+
+put {
+  url: {{baseUrl}}/admin/mail/settings
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "host": "smtp.example.com",
+    "port": 587,
+    "tls": "starttls",
+    "username": "mailer@example.com",
+    "password": "app-password",
+    "from_email": "no-reply@example.com",
+    "from_name": "Facturador",
+    "enabled": true
+  }
+}
+
+docs {
+  Replaces the server's mail settings and reloads the mailer at once (no restart). Admin only.
+
+  - Body: `{ host, port, tls, username, password?, clear_password?, from_email, from_name, enabled }`. An empty or absent `password` keeps the stored one; `clear_password: true` removes it. Changing `host` or `username` without a new `password` is `422 smtp.password_required`.
+  - `200`: the same shape as Get system mail settings.
+  - `422 smtp.host_required`, `smtp.port_invalid`, `smtp.tls_invalid`, `smtp.from_invalid`, `smtp.host_not_allowed` (internal host unless `SMTP_ALLOW_PRIVATE_HOSTS`), `smtp.secret_key_missing` (no `MFA_ENCRYPTION_KEY` to seal the password).
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

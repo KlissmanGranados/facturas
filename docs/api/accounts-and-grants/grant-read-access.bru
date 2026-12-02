@@ -20,16 +20,17 @@ auth:bearer {
 
 body:json {
   {
-    "username": "{{readerUsername}}"
+    "username": "{{readerUsername}}",
+    "level": "read"
   }
 }
 
 docs {
-  Gives another user read access to the caller's account.
+  Shares the caller's own account (see the `/accounts/{accountId}/grants` requests for any account you can write to).
 
-  - Body: `{ "username" }`.
-  - `201 { "reader": UserSummary, "created_at" }`.
-  - `422 grant.self` when granting to yourself; `404 user.not_found` for an unknown username; `409 grant.duplicated` when already granted.
+  - Body: `{ "username", "level"? }`; `level` is `read` (default) or `full`.
+  - `201 { "reader": UserSummary, "level": "read" | "full", "created_at" }`.
+  - `422 grant.self` when granting to yourself; `422 grant.level_invalid`; `404 user.not_found` for an unknown username; `409 grant.duplicated` when already granted.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

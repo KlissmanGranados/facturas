@@ -27,14 +27,6 @@ use super::ports::{
     SecretSealer,
 };
 
-fn require_admin(actor: &User) -> DomainResult<()> {
-    if actor.is_admin() {
-        Ok(())
-    } else {
-        Err(ErrorCode::AccessAdminRequired.into())
-    }
-}
-
 /// Admin side: settings, manual trigger and cycle history.
 pub struct BankSyncAdminService {
     settings: Arc<dyn BankSyncSettingsRepository>,
@@ -67,7 +59,7 @@ impl BankSyncAdminService {
     }
 
     pub async fn get_settings(&self, actor: &User) -> DomainResult<BankSyncSettings> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         self.settings.settings().await
     }
 
@@ -79,7 +71,7 @@ impl BankSyncAdminService {
         input: &BankSyncSettingsInput,
         now: DateTime<Utc>,
     ) -> DomainResult<BankSyncSettings> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         let schedule = input.prepare()?;
         self.settings
             .update_settings(&schedule, actor.id, now)
@@ -94,7 +86,7 @@ impl BankSyncAdminService {
         actor: &User,
         now: DateTime<Utc>,
     ) -> DomainResult<BankSyncCycle> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         if !self.publisher.available() {
             return Err(ErrorCode::BankSyncUnavailable.into());
         }
@@ -108,7 +100,7 @@ impl BankSyncAdminService {
 
     /// The queued or running cycle, if any.
     pub async fn active_cycle(&self, actor: &User) -> DomainResult<Option<BankSyncCycle>> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         self.cycles.active_cycle().await
     }
 
@@ -119,7 +111,7 @@ impl BankSyncAdminService {
         limit: i64,
         offset: i64,
     ) -> DomainResult<(Vec<BankSyncCycle>, i64)> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         self.cycles.list_cycles(limit, offset).await
     }
 
@@ -128,7 +120,7 @@ impl BankSyncAdminService {
         actor: &User,
         cycle_id: i64,
     ) -> DomainResult<(BankSyncCycle, Vec<CycleRunView>)> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         let cycle = self
             .cycles
             .find_cycle(cycle_id)
@@ -387,7 +379,7 @@ impl BankSyncService {
         bank_account_id: i64,
         input: ConfigInput,
     ) -> DomainResult<ConfigView> {
-        self.access.require_owner(actor, owner_id).await?;
+        self.access.require_write(actor, owner_id).await?;
         self.require_available()?;
         let account = self.bank_account(owner_id, bank_account_id).await?;
         let provider = provider_for_bank_code(&account.bank_code)
@@ -463,7 +455,7 @@ impl BankSyncService {
         bank_account_id: i64,
         enabled: bool,
     ) -> DomainResult<BankSyncConfig> {
-        self.access.require_owner(actor, owner_id).await?;
+        self.access.require_write(actor, owner_id).await?;
         self.require_available()?;
         self.bank_account(owner_id, bank_account_id).await?;
         self.configs

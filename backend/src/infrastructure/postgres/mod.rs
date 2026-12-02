@@ -19,6 +19,7 @@ pub mod sessions;
 pub mod settings;
 pub mod smtp_oauth;
 pub mod statements;
+pub mod system_mail;
 pub mod tax_units;
 pub mod taxes;
 pub mod users;
@@ -71,6 +72,7 @@ pub struct PostgresRepositories {
     pub reconciliation: Arc<reconciliation::PgReconciliationRepository>,
     pub recurring: Arc<recurring::PgRecurringInvoiceRepository>,
     pub bank_sync: Arc<bank_sync::PgBankSyncRepository>,
+    pub system_mail: Arc<system_mail::PgSystemMailRepository>,
 }
 
 impl PostgresRepositories {
@@ -102,6 +104,7 @@ impl PostgresRepositories {
             )),
             recurring: Arc::new(recurring::PgRecurringInvoiceRepository::new(pool.clone())),
             bank_sync: Arc::new(bank_sync::PgBankSyncRepository::new(pool.clone())),
+            system_mail: Arc::new(system_mail::PgSystemMailRepository::new(pool.clone())),
             statements: Arc::new(statements::PgStatementRepository::new(pool)),
         }
     }

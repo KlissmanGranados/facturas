@@ -78,7 +78,7 @@ impl RecurringInvoiceService {
         account_id: i64,
         input: RecurringInput,
     ) -> DomainResult<RecurringInvoice> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let draft = self.prepare(account_id, input).await?;
         let next_run_at = draft
             .schedule
@@ -93,7 +93,7 @@ impl RecurringInvoiceService {
         id: i64,
         input: RecurringInput,
     ) -> DomainResult<RecurringInvoice> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let current = self.find(account_id, id).await?;
         let draft = self.prepare(account_id, input).await?;
         let next_run_at =
@@ -107,7 +107,7 @@ impl RecurringInvoiceService {
     }
 
     pub async fn delete(&self, actor: &User, account_id: i64, id: i64) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         if self.recurring.delete(account_id, id).await? {
             Ok(())
         } else {
@@ -124,7 +124,7 @@ impl RecurringInvoiceService {
         id: i64,
         active: bool,
     ) -> DomainResult<RecurringInvoice> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let current = self.find(account_id, id).await?;
         let next_run_at =
             current
@@ -143,7 +143,7 @@ impl RecurringInvoiceService {
         id: i64,
         auto_send: bool,
     ) -> DomainResult<RecurringInvoice> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let current = self.find(account_id, id).await?;
         if auto_send {
             let client = self.client(account_id, current.client_id).await?;

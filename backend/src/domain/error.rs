@@ -33,11 +33,20 @@ pub enum ErrorCode {
     AuthTokenExpired,
     AuthRefreshInvalid,
     AuthRateLimited,
+    AuthAccountDisabled,
+    AuthPasswordChangeRequired,
     AccessAdminRequired,
     AccessReadOnly,
     AccessDenied,
+    AccessBusinessForbidden,
+    SetupTokenInvalid,
+    SetupAlreadyDone,
     RouteNotFound,
     UserNotFound,
+    UserSelfActionForbidden,
+    UserLastAdmin,
+    UserAdminRoleFixed,
+    UserCurrentPasswordInvalid,
     GrantNotFound,
     ClientNotFound,
     TaxNotFound,
@@ -57,6 +66,7 @@ pub enum ErrorCode {
     UserPasswordTooShort,
     UserRoleInvalid,
     GrantSelf,
+    GrantLevelInvalid,
     SettingsCurrencyRequired,
     SettingsThemeInvalid,
     SettingsLocaleInvalid,
@@ -260,11 +270,20 @@ impl ErrorCode {
             Self::AuthTokenExpired => "auth.token_expired",
             Self::AuthRefreshInvalid => "auth.refresh_invalid",
             Self::AuthRateLimited => "auth.rate_limited",
+            Self::AuthAccountDisabled => "auth.account_disabled",
+            Self::AuthPasswordChangeRequired => "auth.password_change_required",
             Self::AccessAdminRequired => "access.admin_required",
             Self::AccessReadOnly => "access.read_only",
             Self::AccessDenied => "access.denied",
+            Self::AccessBusinessForbidden => "access.business_forbidden",
+            Self::SetupTokenInvalid => "setup.token_invalid",
+            Self::SetupAlreadyDone => "setup.already_done",
             Self::RouteNotFound => "route.not_found",
             Self::UserNotFound => "user.not_found",
+            Self::UserSelfActionForbidden => "users.self_action_forbidden",
+            Self::UserLastAdmin => "users.last_admin",
+            Self::UserAdminRoleFixed => "users.admin_role_fixed",
+            Self::UserCurrentPasswordInvalid => "users.current_password_invalid",
             Self::GrantNotFound => "grant.not_found",
             Self::ClientNotFound => "client.not_found",
             Self::TaxNotFound => "tax.not_found",
@@ -284,6 +303,7 @@ impl ErrorCode {
             Self::UserPasswordTooShort => "user.password_too_short",
             Self::UserRoleInvalid => "user.role_invalid",
             Self::GrantSelf => "grant.self",
+            Self::GrantLevelInvalid => "grant.level_invalid",
             Self::SettingsCurrencyRequired => "settings.currency_required",
             Self::SettingsThemeInvalid => "settings.theme_invalid",
             Self::SettingsLocaleInvalid => "settings.locale_invalid",
@@ -491,9 +511,14 @@ impl ErrorCode {
             | Self::PasskeyUnknownCredential
             | Self::PasskeyAuthenticationFailed => ErrorCategory::Unauthorized,
             Self::AuthRateLimited => ErrorCategory::TooManyRequests,
-            Self::AccessAdminRequired | Self::AccessReadOnly | Self::AccessDenied => {
-                ErrorCategory::Forbidden
-            }
+            Self::AccessAdminRequired
+            | Self::AccessReadOnly
+            | Self::AccessDenied
+            | Self::AccessBusinessForbidden
+            | Self::AuthAccountDisabled
+            | Self::AuthPasswordChangeRequired
+            | Self::UserSelfActionForbidden
+            | Self::SetupTokenInvalid => ErrorCategory::Forbidden,
             Self::RouteNotFound
             | Self::UserNotFound
             | Self::GrantNotFound
@@ -538,6 +563,8 @@ impl ErrorCode {
             | Self::MfaNotEnabled
             | Self::MfaSetupRequired
             | Self::PasskeyAlreadyRegistered
+            | Self::SetupAlreadyDone
+            | Self::UserLastAdmin
             | Self::BankAccountInUse
             | Self::StatementAlreadyImported
             | Self::ReconciliationInvoiceAnnulled
@@ -575,7 +602,10 @@ impl ErrorCode {
             | Self::UserDisplayNameRequired
             | Self::UserPasswordTooShort
             | Self::UserRoleInvalid
+            | Self::UserAdminRoleFixed
+            | Self::UserCurrentPasswordInvalid
             | Self::GrantSelf
+            | Self::GrantLevelInvalid
             | Self::SettingsCurrencyRequired
             | Self::SettingsThemeInvalid
             | Self::SettingsLocaleInvalid

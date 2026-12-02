@@ -33,24 +33,16 @@ impl TaxUnitService {
     }
 
     pub async fn create(&self, actor: &User, input: &TaxUnitInput) -> DomainResult<TaxUnit> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         self.units.insert(&input.prepare()?).await
     }
 
     pub async fn delete(&self, actor: &User, id: i64) -> DomainResult<()> {
-        require_admin(actor)?;
+        actor.require_admin()?;
         if self.units.delete(id).await? {
             Ok(())
         } else {
             Err(ErrorCode::TaxUnitNotFound.into())
         }
-    }
-}
-
-fn require_admin(actor: &User) -> DomainResult<()> {
-    if actor.is_admin() {
-        Ok(())
-    } else {
-        Err(ErrorCode::AccessAdminRequired.into())
     }
 }

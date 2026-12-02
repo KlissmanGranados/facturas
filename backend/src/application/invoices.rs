@@ -148,7 +148,7 @@ impl InvoiceService {
         account_id: i64,
         input: InvoiceInput,
     ) -> DomainResult<InvoiceView> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let draft = self.prepare(account_id, input, None).await?;
         let id = self.invoices.create(account_id, &draft).await?;
         self.find(account_id, id).await
@@ -161,7 +161,7 @@ impl InvoiceService {
         id: i64,
         input: InvoiceInput,
     ) -> DomainResult<InvoiceView> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let stored = self.find(account_id, id).await?;
         let input = InvoiceInput {
             direction: stored.invoice.direction,
@@ -188,7 +188,7 @@ impl InvoiceService {
         id: i64,
         status: &str,
     ) -> DomainResult<InvoiceView> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let status = InvoiceStatus::parse(status)?;
         if !self.invoices.set_status(account_id, id, status).await? {
             return Err(ErrorCode::InvoiceNotFound.into());
@@ -197,7 +197,7 @@ impl InvoiceService {
     }
 
     pub async fn delete(&self, actor: &User, account_id: i64, id: i64) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let stored = self
             .invoices
             .delete(account_id, id)

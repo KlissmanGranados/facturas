@@ -51,7 +51,7 @@ impl MailTemplateService {
         account_id: i64,
         input: &MailTemplateInput,
     ) -> DomainResult<MailTemplate> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let draft = input.prepare()?;
         self.repository.create(account_id, &draft).await
     }
@@ -63,7 +63,7 @@ impl MailTemplateService {
         id: i64,
         input: &MailTemplateInput,
     ) -> DomainResult<MailTemplate> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         let draft = input.prepare()?;
         self.repository
             .update(account_id, id, &draft)
@@ -74,7 +74,7 @@ impl MailTemplateService {
     /// Removes a template. Refused (`in_use`) while recurring templates use
     /// it; deleting the default promotes the oldest remaining one.
     pub async fn delete(&self, actor: &User, account_id: i64, id: i64) -> DomainResult<()> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         match self.repository.delete(account_id, id).await? {
             TemplateDeletion::Deleted => Ok(()),
             TemplateDeletion::NotFound => Err(ErrorCode::MailTemplateNotFound.into()),
@@ -89,7 +89,7 @@ impl MailTemplateService {
         account_id: i64,
         id: i64,
     ) -> DomainResult<MailTemplate> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         self.repository
             .set_default(account_id, id)
             .await?

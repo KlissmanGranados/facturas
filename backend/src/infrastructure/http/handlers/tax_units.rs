@@ -6,7 +6,7 @@ use chrono::NaiveDate;
 use crate::domain::error::{ErrorCode, Failure};
 use crate::infrastructure::http::dto::{TaxUnitDatePath, TaxUnitDto, TaxUnitPath, TaxUnitRequest};
 use crate::infrastructure::http::error::ApiError;
-use crate::infrastructure::http::extractors::{ApiJson, ApiPath, CurrentUser};
+use crate::infrastructure::http::extractors::{AdminUser, ApiJson, ApiPath, CurrentUser};
 use crate::infrastructure::http::state::AppState;
 
 /// Every value, newest `valid_from` first, for any signed-in user.
@@ -32,7 +32,7 @@ pub async fn on(
 
 pub async fn create(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
     ApiJson(request): ApiJson<TaxUnitRequest>,
 ) -> Result<(StatusCode, Json<TaxUnitDto>), ApiError> {
     let unit = state
@@ -45,7 +45,7 @@ pub async fn create(
 
 pub async fn delete(
     State(state): State<AppState>,
-    CurrentUser(actor): CurrentUser,
+    AdminUser(actor): AdminUser,
     ApiPath(path): ApiPath<TaxUnitPath>,
 ) -> Result<StatusCode, ApiError> {
     state.services.tax_units.delete(&actor, path.id).await?;

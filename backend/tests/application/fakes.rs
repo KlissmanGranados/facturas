@@ -15,15 +15,16 @@ use facturas_backend::application::ports::{
     OAuthSession, OAuthTokenLock, PasswordHasher, PdfTextExtractor, RateProvider,
     ReconciliationRepository, RecurringInvoiceRepository, SecretSealer, SecurityRecord,
     SecurityRepository, SessionRepository, SettingsRepository, SmtpOAuthRepository,
-    StatementRepository, StoredEmailCode, StoredSession, TaxRepository, TaxUnitRepository,
-    TokenClaims, TokenService, UploadSource, UserCredentials, UserRepository,
-    WithholdingRepository,
+    StatementRepository, StoredEmailCode, StoredSession, SystemMailSettingsRepository,
+    TaxRepository, TaxUnitRepository, TokenClaims, TokenService, UploadSource, UserCredentials,
+    UserRepository, WithholdingRepository,
 };
 use facturas_backend::application::ports::{
     MailTemplateRepository, SenderDeletion, TemplateDeletion,
 };
+use facturas_backend::application::system_mail::SystemMailer;
 use facturas_backend::application::{Ports, Services};
-use facturas_backend::domain::access::Grant;
+use facturas_backend::domain::access::{Grant, GrantLevel};
 use facturas_backend::domain::attachment::{
     Attachment, NewAttachment, StoredAttachment, UploadedFile,
 };
@@ -53,8 +54,10 @@ use facturas_backend::domain::smtp::{MailSender, StoredAccountSmtp, StoredMailSe
 use facturas_backend::domain::statement::{
     BankMovement, MovementFilter, NewImport, NewMovement, StatementImport,
 };
+use facturas_backend::domain::system_mail::StoredSystemMail;
 use facturas_backend::domain::tax::{Tax, TaxDraft};
 use facturas_backend::domain::tax_unit::{TaxUnit, TaxUnitDraft};
+use facturas_backend::domain::user::AdminChange;
 use facturas_backend::domain::user::{Role, User, UserSummary};
 use facturas_backend::domain::withholding::{Withholding, WithholdingDraft};
 use facturas_backend::infrastructure::bank_sync::redis_queue::UnavailableBankSyncPublisher;
@@ -663,7 +666,7 @@ struct State {
     template_recipients: HashMap<(i64, i64), (Vec<String>, Vec<String>)>,
     /// Invoice => when its email claim lapses.
     claims: HashMap<(i64, i64), DateTime<Utc>>,
-    grants: Vec<(i64, i64, DateTime<Utc>)>,
+    grants: Vec<(i64, i64, GrantLevel, DateTime<Utc>)>,
     clients: Vec<(i64, Client)>,
     taxes: Vec<(i64, Tax)>,
     withholdings: Vec<(i64, Withholding)>,
@@ -773,6 +776,12 @@ impl Memory {
         let shared = Arc::new(self.clone());
         let backups = FakeBackups::default();
         let sync = FakeBankSync::default();
+        let system_mail = Arc::new(FakeSystemMail::default());
+        let system_mailer = Arc::new(SystemMailer::new(
+            system_mail.clone(),
+            secrets.clone(),
+            mailer_factory.clone(),
+        ));
         Services::new(Ports {
             users: shared.clone(),
             grants: shared.clone(),
@@ -827,10 +836,37 @@ impl Memory {
             webauthn_challenges: Arc::new(crate::passkeys::FakeChallenges::default()),
             passkey_engine: Arc::new(crate::passkeys::FakeEngine),
             mailer: shared,
+            system_mail,
+            system_mailer,
             totp: Arc::new(Aes256GcmTotp::new(Some([5; 32]))),
             rate_limiter: Arc::new(InMemoryRateLimiter::default()),
             session_lifetime: chrono::Duration::days(30),
         })
+    }
+
+    /// A normal user that was also granted administration rights.
+    pub fn add_admin_granted_user(&self, username: &str) -> User {
+        let mut user = self.add_user(username, Role::User);
+        user.admin_granted = true;
+        let mut state = self.state.lock().unwrap();
+        if let Some((stored, _)) = state.users.iter_mut().find(|(u, _)| u.id == user.id) {
+            stored.admin_granted = true;
+        }
+        user
+    }
+
+    pub fn disable(&self, user_id: i64) {
+        let mut state = self.state.lock().unwrap();
+        if let Some((stored, _)) = state.users.iter_mut().find(|(u, _)| u.id == user_id) {
+            stored.disabled_at = Some(Utc::now());
+        }
+    }
+
+    pub fn enable(&self, user_id: i64) {
+        let mut state = self.state.lock().unwrap();
+        if let Some((stored, _)) = state.users.iter_mut().find(|(u, _)| u.id == user_id) {
+            stored.disabled_at = None;
+        }
     }
 
     pub fn add_user(&self, username: &str, role: Role) -> User {
@@ -840,6 +876,9 @@ impl Memory {
             username: username.to_string(),
             display_name: username.to_uppercase(),
             role,
+            admin_granted: false,
+            disabled_at: None,
+            must_change_password: false,
             created_at: Utc::now(),
             email: None,
             email_verified: false,
@@ -1305,6 +1344,9 @@ impl UserRepository for Memory {
             username: record.username,
             display_name: record.display_name,
             role: record.role,
+            admin_granted: false,
+            disabled_at: None,
+            must_change_password: false,
             created_at: Utc::now(),
             email: None,
             email_verified: false,
@@ -1317,7 +1359,93 @@ impl UserRepository for Memory {
 
     async fn admin_exists(&self) -> DomainResult<bool> {
         let state = self.state.lock().unwrap();
-        Ok(state.users.iter().any(|(u, _)| u.role == Role::Admin))
+        Ok(state
+            .users
+            .iter()
+            .any(|(u, _)| u.can_admin() && !u.is_disabled()))
+    }
+
+    async fn create_first_admin(&self, record: NewUserRecord) -> DomainResult<Option<User>> {
+        let mut state = self.state.lock().unwrap();
+        if state
+            .users
+            .iter()
+            .any(|(u, _)| u.can_admin() && !u.is_disabled())
+        {
+            return Ok(None);
+        }
+        let user = User {
+            id: state.id(),
+            username: record.username,
+            display_name: record.display_name,
+            role: record.role,
+            admin_granted: false,
+            disabled_at: None,
+            must_change_password: false,
+            created_at: Utc::now(),
+            email: None,
+            email_verified: false,
+            mfa_enabled: false,
+            has_passkeys: false,
+        };
+        state.users.push((user.clone(), record.password_hash));
+        Ok(Some(user))
+    }
+
+    async fn apply_admin_change(
+        &self,
+        actor_id: i64,
+        target_id: i64,
+        change: &AdminChange,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<User>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(target) = state
+            .users
+            .iter()
+            .find(|(u, _)| u.id == target_id)
+            .map(|(u, _)| u.clone())
+        else {
+            return Ok(None);
+        };
+        let others = state
+            .users
+            .iter()
+            .filter(|(u, _)| u.id != target_id && u.is_active_admin())
+            .count() as i64;
+        change.check(actor_id, &target, others)?;
+        let (stored, hash) = state
+            .users
+            .iter_mut()
+            .find(|(u, _)| u.id == target_id)
+            .unwrap();
+        match change {
+            AdminChange::SetDisabled(true) => stored.disabled_at = Some(now),
+            AdminChange::SetDisabled(false) => stored.disabled_at = None,
+            AdminChange::SetAdminGranted(granted) => stored.admin_granted = *granted,
+            AdminChange::ResetPassword { password_hash } => {
+                *hash = password_hash.clone();
+                stored.must_change_password = true;
+            }
+        }
+        let updated = stored.clone();
+        if change.revokes_sessions() {
+            for session in &mut state.sessions {
+                if session.user_id == target_id && session.revoked_at.is_none() {
+                    session.revoked_at = Some(now);
+                }
+            }
+        }
+        Ok(Some(updated))
+    }
+
+    async fn change_own_password(&self, user_id: i64, password_hash: &str) -> DomainResult<()> {
+        let mut state = self.state.lock().unwrap();
+        if let Some((user, hash)) = state.users.iter_mut().find(|(u, _)| u.id == user_id) {
+            *hash = password_hash.to_string();
+            user.must_change_password = false;
+        }
+        Ok(())
     }
 }
 
@@ -1328,61 +1456,99 @@ impl GrantRepository for Memory {
         Ok(state
             .grants
             .iter()
-            .filter(|(owner, _, _)| *owner == owner_id)
-            .filter_map(|(_, reader, created_at)| {
+            .filter(|(owner, _, _, _)| *owner == owner_id)
+            .filter_map(|(_, reader, level, created_at)| {
                 state
                     .users
                     .iter()
                     .find(|(u, _)| u.id == *reader)
                     .map(|(u, _)| Grant {
                         reader: u.summary(),
+                        level: *level,
                         created_at: *created_at,
                     })
             })
             .collect())
     }
 
-    async fn owners_shared_with(&self, reader_id: i64) -> DomainResult<Vec<UserSummary>> {
+    async fn owners_shared_with(
+        &self,
+        reader_id: i64,
+    ) -> DomainResult<Vec<(UserSummary, GrantLevel)>> {
         let state = self.state.lock().unwrap();
-        let mut owners: Vec<UserSummary> = state
+        let mut owners: Vec<(UserSummary, GrantLevel)> = state
             .grants
             .iter()
-            .filter(|(_, reader, _)| *reader == reader_id)
-            .filter_map(|(owner, _, _)| {
+            .filter(|(_, reader, _, _)| *reader == reader_id)
+            .filter_map(|(owner, _, level, _)| {
                 state
                     .users
                     .iter()
                     .find(|(u, _)| u.id == *owner)
-                    .map(|(u, _)| u.summary())
+                    .map(|(u, _)| (u.summary(), *level))
             })
             .collect();
-        owners.sort_by(|a, b| a.username.cmp(&b.username));
+        owners.sort_by(|a, b| a.0.username.cmp(&b.0.username));
         Ok(owners)
     }
 
-    async fn exists(&self, owner_id: i64, reader_id: i64) -> DomainResult<bool> {
+    async fn level_of(&self, owner_id: i64, reader_id: i64) -> DomainResult<Option<GrantLevel>> {
         let state = self.state.lock().unwrap();
         Ok(state
             .grants
             .iter()
-            .any(|(owner, reader, _)| *owner == owner_id && *reader == reader_id))
+            .find(|(owner, reader, _, _)| *owner == owner_id && *reader == reader_id)
+            .map(|(_, _, level, _)| *level))
     }
 
-    async fn create(&self, owner_id: i64, reader: &UserSummary) -> DomainResult<Grant> {
+    async fn create(
+        &self,
+        owner_id: i64,
+        reader: &UserSummary,
+        level: GrantLevel,
+    ) -> DomainResult<Grant> {
         let mut state = self.state.lock().unwrap();
         if state
             .grants
             .iter()
-            .any(|(owner, r, _)| *owner == owner_id && *r == reader.id)
+            .any(|(owner, r, _, _)| *owner == owner_id && *r == reader.id)
         {
             return Err(ErrorCode::GrantDuplicated.into());
         }
         let created_at = Utc::now();
-        state.grants.push((owner_id, reader.id, created_at));
+        state.grants.push((owner_id, reader.id, level, created_at));
         Ok(Grant {
             reader: reader.clone(),
+            level,
             created_at,
         })
+    }
+
+    async fn set_level(
+        &self,
+        owner_id: i64,
+        reader_id: i64,
+        level: GrantLevel,
+    ) -> DomainResult<Option<Grant>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(entry) = state
+            .grants
+            .iter_mut()
+            .find(|(owner, reader, _, _)| *owner == owner_id && *reader == reader_id)
+        else {
+            return Ok(None);
+        };
+        entry.2 = level;
+        let created_at = entry.3;
+        Ok(state
+            .users
+            .iter()
+            .find(|(u, _)| u.id == reader_id)
+            .map(|(u, _)| Grant {
+                reader: u.summary(),
+                level,
+                created_at,
+            }))
     }
 
     async fn delete(&self, owner_id: i64, reader_id: i64) -> DomainResult<bool> {
@@ -1390,7 +1556,7 @@ impl GrantRepository for Memory {
         let before = state.grants.len();
         state
             .grants
-            .retain(|(owner, reader, _)| !(*owner == owner_id && *reader == reader_id));
+            .retain(|(owner, reader, _, _)| !(*owner == owner_id && *reader == reader_id));
         Ok(state.grants.len() < before)
     }
 }
@@ -3691,5 +3857,45 @@ impl BankSyncRunRepository for FakeBankSync {
             .collect();
         attempts.sort_by_key(|attempt| attempt.attempt);
         Ok(attempts)
+    }
+}
+
+/// The server's mail settings; empty (nothing configured) by default.
+#[derive(Default)]
+pub struct FakeSystemMail {
+    row: Mutex<Option<StoredSystemMail>>,
+}
+
+#[async_trait]
+impl SystemMailSettingsRepository for FakeSystemMail {
+    async fn get(&self) -> DomainResult<Option<StoredSystemMail>> {
+        Ok(self.row.lock().unwrap().clone())
+    }
+
+    async fn save(
+        &self,
+        stored: &StoredAccountSmtp,
+        updated_by: Option<i64>,
+    ) -> DomainResult<StoredSystemMail> {
+        let row = StoredSystemMail {
+            stored: stored.clone(),
+            updated_at: Utc::now(),
+            updated_by,
+        };
+        *self.row.lock().unwrap() = Some(row.clone());
+        Ok(row)
+    }
+
+    async fn seed(&self, stored: &StoredAccountSmtp) -> DomainResult<bool> {
+        let mut row = self.row.lock().unwrap();
+        if row.is_some() {
+            return Ok(false);
+        }
+        *row = Some(StoredSystemMail {
+            stored: stored.clone(),
+            updated_at: Utc::now(),
+            updated_by: None,
+        });
+        Ok(true)
     }
 }

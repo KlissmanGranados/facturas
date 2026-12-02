@@ -38,6 +38,11 @@ pub struct User {
     pub username: String,
     pub display_name: String,
     pub role: Role,
+    /// A normal user that was also given administration rights.
+    pub admin_granted: bool,
+    /// Set while the account is deactivated.
+    pub disabled_at: Option<DateTime<Utc>>,
+    pub must_change_password: bool,
     pub created_at: DateTime<Utc>,
     pub email: Option<String>,
     pub email_verified: bool,
@@ -46,8 +51,36 @@ pub struct User {
 }
 
 impl User {
+    /// A pure admin: manages the system and owns no business data.
     pub fn is_admin(&self) -> bool {
         self.role == Role::Admin
+    }
+
+    /// May use the system administration endpoints: a pure admin or a user
+    /// that was granted administration rights.
+    pub fn can_admin(&self) -> bool {
+        self.is_admin() || self.admin_granted
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        self.disabled_at.is_some()
+    }
+
+    /// The single authorization rule behind every administration operation.
+    pub fn require_admin(&self) -> DomainResult<()> {
+        if self.is_disabled() {
+            Err(ErrorCode::AuthAccountDisabled.into())
+        } else if self.can_admin() {
+            Ok(())
+        } else {
+            Err(ErrorCode::AccessAdminRequired.into())
+        }
+    }
+
+    /// Counts as an administrator right now: not deactivated and a pure
+    /// admin or granted administration rights.
+    pub fn is_active_admin(&self) -> bool {
+        self.can_admin() && !self.is_disabled()
     }
 
     pub fn summary(&self) -> UserSummary {
@@ -56,6 +89,60 @@ impl User {
             username: self.username.clone(),
             display_name: self.display_name.clone(),
         }
+    }
+}
+
+/// What an administrator may change on another account.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AdminChange {
+    SetDisabled(bool),
+    SetAdminGranted(bool),
+    /// Stores the new password hash and forces a change at the next sign-in.
+    ResetPassword {
+        password_hash: String,
+    },
+}
+
+impl AdminChange {
+    /// Sessions end whenever the account is deactivated or its password reset.
+    pub fn revokes_sessions(&self) -> bool {
+        matches!(self, Self::SetDisabled(true) | Self::ResetPassword { .. })
+    }
+
+    /// The rules every administrator change obeys. `other_active_admins`
+    /// counts the active administrators besides `target`; callers evaluate
+    /// it under the same lock that applies the change.
+    pub fn check(
+        &self,
+        actor_id: i64,
+        target: &User,
+        other_active_admins: i64,
+    ) -> DomainResult<()> {
+        let own_account = actor_id == target.id;
+        let removes_admin = matches!(self, Self::SetDisabled(true) | Self::SetAdminGranted(false));
+        match self {
+            Self::SetAdminGranted(_) if target.is_admin() => {
+                return Err(ErrorCode::UserAdminRoleFixed.into());
+            }
+            Self::SetDisabled(true) | Self::SetAdminGranted(false) | Self::ResetPassword { .. }
+                if own_account =>
+            {
+                return Err(ErrorCode::UserSelfActionForbidden.into());
+            }
+            _ => {}
+        }
+        if removes_admin && target.is_active_admin() && other_active_admins == 0 {
+            return Err(ErrorCode::UserLastAdmin.into());
+        }
+        Ok(())
+    }
+}
+
+pub fn validate_password(password: &str) -> DomainResult<()> {
+    if password.chars().count() < PASSWORD_MIN_LEN {
+        Err(ErrorCode::UserPasswordTooShort.into())
+    } else {
+        Ok(())
     }
 }
 
@@ -104,9 +191,7 @@ impl UserInput {
         if display_name.is_empty() {
             return Err(ErrorCode::UserDisplayNameRequired.into());
         }
-        if self.password.chars().count() < PASSWORD_MIN_LEN {
-            return Err(ErrorCode::UserPasswordTooShort.into());
-        }
+        validate_password(&self.password)?;
         let role = Role::parse(self.role.trim()).ok_or(ErrorCode::UserRoleInvalid)?;
         Ok(NewUser {
             username,

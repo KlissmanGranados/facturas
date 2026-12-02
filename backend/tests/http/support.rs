@@ -212,6 +212,10 @@ pub struct AppOptions {
     pub allow_private_smtp_hosts: bool,
     /// A bank-sync queue that accepts jobs (the default is unavailable).
     pub bank_sync_queue: bool,
+    /// Use the runtime system mailer (built from the system mail settings)
+    /// instead of the `FakeMailer` standing in for it; the tests that use it
+    /// hold `SYSTEM_MAIL`.
+    pub system_mailer: bool,
 }
 
 /// A queue that accepts and drops every job.
@@ -228,6 +232,10 @@ impl BankSyncJobPublisher for AcceptingBankSyncQueue {
     }
 }
 
+/// Tests that touch the single system mail settings row hold this lock for
+/// their whole run (and restore the row they found).
+pub static SYSTEM_MAIL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Tests that touch bank-sync cycles share one table and one settings row;
 /// each holds this lock for its whole run.
 pub static BANK_SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -240,6 +248,7 @@ impl Default for AppOptions {
             mfa_key: true,
             allow_private_smtp_hosts: false,
             bank_sync_queue: false,
+            system_mailer: false,
         }
     }
 }
@@ -334,6 +343,10 @@ pub struct Reply {
 }
 
 impl Reply {
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.bytes).into_owned()
+    }
+
     pub fn json(&self) -> Value {
         if self.bytes.is_empty() {
             Value::Null
@@ -448,7 +461,7 @@ pub async fn app_on_pool(
                 binance: Arc::new(
                     facturas_backend::infrastructure::binance::UnavailableBinanceClient,
                 ),
-                mailer: mailer.clone(),
+                mailer: (!options.system_mailer).then(|| mailer.clone() as Arc<dyn Mailer>),
                 mfa_key: options.mfa_key.then_some(MFA_KEY),
                 mailer_factory: factory.clone(),
                 host_resolver: resolver.clone(),
@@ -469,6 +482,13 @@ pub async fn app_on_pool(
         )
         .expect("services"),
     );
+    if options.system_mailer {
+        services
+            .system_mail
+            .seed_and_load(None)
+            .await
+            .expect("system mail");
+    }
     let state = AppState {
         services: services.clone(),
         catalog: Arc::new(Catalog::load(Language::Es).expect("catalog")),
@@ -512,6 +532,28 @@ impl TestApp {
             })
             .await
             .unwrap();
+        let token = self.login(&username).await;
+        (user, token)
+    }
+
+    /// A normal user that was also granted administration rights.
+    pub async fn admin_granted_user(&self, name: &str) -> (User, String) {
+        let username = self.username(name);
+        let mut user = PgUserRepository::new(self.pool.clone())
+            .create(NewUserRecord {
+                username: username.clone(),
+                display_name: name.into(),
+                password_hash: Argon2Hasher::new().hash(PASSWORD).unwrap(),
+                role: Role::User,
+            })
+            .await
+            .unwrap();
+        sqlx::query("UPDATE users SET admin_granted = true WHERE id = $1")
+            .bind(user.id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        user.admin_granted = true;
         let token = self.login(&username).await;
         (user, token)
     }
@@ -681,4 +723,38 @@ pub fn multipart(parts: &[(&str, &str, &[u8])]) -> Vec<u8> {
     }
     body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
     body
+}
+
+/// A database of its own, so a test can start with no users at all.
+pub struct ScratchDatabase {
+    admin: PgPool,
+    name: String,
+}
+
+impl ScratchDatabase {
+    pub async fn create() -> Option<(Self, PgPool)> {
+        let url = std::env::var(TEST_DATABASE_URL).ok()?;
+        let admin = connect(&url, 2).await.expect("test database");
+        let name = format!("scratch_{}", Uuid::new_v4().simple());
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+            .execute(&admin)
+            .await
+            .expect("create database");
+        let (base, _) = url.rsplit_once('/').expect("database url");
+        let pool = connect(&format!("{base}/{name}"), POOL_SIZE)
+            .await
+            .expect("scratch database");
+        Some((Self { admin, name }, pool))
+    }
+
+    pub async fn drop(self, pool: PgPool) {
+        pool.close().await;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE {} WITH (FORCE)",
+            self.name
+        )))
+        .execute(&self.admin)
+        .await
+        .expect("drop database");
+    }
 }

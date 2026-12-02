@@ -46,7 +46,7 @@ El inicio muestra el resumen de cada sentido y el balance neto (Cobrar − Pagar
 
 ## Usuarios y permisos
 
-- Un usuario **admin** crea los demás usuarios (rol `admin` o `user`).
+- Un usuario **admin** administra el sistema (crea usuarios, respaldos, sincronización bancaria, UVT) y no tiene datos de negocio; un usuario normal puede recibir permisos de administración. El primer admin se crea en el primer arranque (ver abajo).
 - Cada usuario tiene su propia cuenta con clientes, impuestos, facturas, adjuntos y configuración.
 - El propietario de una cuenta puede otorgar **acceso de lectura** a otro usuario (por ejemplo, a su contador) y retirarlo en cualquier momento.
 - Un lector ve los datos de la cuenta compartida pero no puede crear, editar ni eliminar nada.
@@ -89,14 +89,11 @@ TRUST_PROXY_HEADERS=true
 CORS_ALLOWED_ORIGINS=http://localhost:8081
 MAX_UPLOAD_BYTES=10485760
 DEFAULT_LOCALE=es
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=una-clave-segura
-ADMIN_DISPLAY_NAME=Administrador
 # Opcionales: 2FA y correo
 # MFA_ENCRYPTION_KEY=<salida de: openssl rand -base64 32>
 # WEBAUTHN_RP_ID=facturas.example.com
 # WEBAUTHN_RP_ORIGIN=https://facturas.example.com
-# SMTP_HOST=smtp.example.com
+# SMTP_HOST=smtp.example.com   (obsoleto: solo siembra la configuración la primera vez)
 # SMTP_FROM=Facturador <no-reply@example.com>
 ```
 
@@ -114,12 +111,12 @@ Verificación en dos pasos y correo (todas opcionales; el backend arranca sin el
 | Variable | Defecto | Descripción |
 | --- | --- | --- |
 | `MFA_ENCRYPTION_KEY` | sin definir | Clave AES-256-GCM en base64 (32 bytes) con la que se cifran los secretos TOTP en la base de datos. Genérala con `openssl rand -base64 32`. Sin ella, los endpoints de 2FA responden `503 mfa.unavailable` y el login no cambia. Un valor que no sea base64 de 32 bytes impide arrancar. No la pierdas ni la cambies: los secretos ya guardados dejarían de descifrarse. |
-| `SMTP_HOST` | sin definir | Servidor SMTP. Sin él, registrar/verificar el correo, activar 2FA y la recuperación por correo responden `503 mfa.email_unavailable`. |
+| `SMTP_HOST` | sin definir | **Obsoleto (`SMTP_*`, salvo `SMTP_ALLOW_PRIVATE_HOSTS`):** el correo saliente del sistema se configura en Administración (`GET`/`PUT /admin/mail/settings`) y vive en la base de datos, con la contraseña cifrada con `MFA_ENCRYPTION_KEY`. Si al arrancar la tabla `system_mail_settings` está vacía y `SMTP_HOST` está definido, `SMTP_*` se copia una sola vez (necesita `MFA_ENCRYPTION_KEY`; sin ella se registra un error y no se siembra); después se ignoran (aviso en el log en cada arranque). Servidor SMTP. Sin configuración, registrar/verificar el correo, activar 2FA y la recuperación por correo responden `503 mfa.email_unavailable`. |
 | `SMTP_PORT` | `587` (`starttls`), `465` (`tls`), `25` (`none`) | Puerto SMTP. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | sin definir | Credenciales SMTP (opcionales; nunca se registran en logs). |
 | `SMTP_FROM` | obligatoria si hay `SMTP_HOST` | Remitente, p. ej. `Facturador <no-reply@example.com>`. |
 | `SMTP_TLS` | `starttls` | `starttls`, `tls` (TLS implícito) o `none`. |
-| `SMTP_ALLOW_PRIVATE_HOSTS` | `false` | Solo afecta a los remitentes (SMTP) que cada cuenta configura por su cuenta (no al `SMTP_HOST` del servidor). Por defecto se rechaza (`422 smtp.host_not_allowed`) un servidor que sea o resuelva a una dirección de loopback, privada (RFC 1918, `100.64.0.0/10`, `fc00::/7`), link-local, no especificada o multicast, al guardar y antes de cada conexión (el DNS puede cambiar). Actívalo (`true`) solo si el SMTP de las cuentas es interno, p. ej. un relay en tu red. |
+| `SMTP_ALLOW_PRIVATE_HOSTS` | `false` | Sigue siendo variable de entorno. Afecta a los remitentes (SMTP) de cada cuenta y al correo del sistema configurado en Administración (al guardar y al probar). Por defecto se rechaza (`422 smtp.host_not_allowed`) un servidor que sea o resuelva a una dirección de loopback, privada (RFC 1918, `100.64.0.0/10`, `fc00::/7`), link-local, no especificada o multicast, al guardar y antes de cada conexión (el DNS puede cambiar). Actívalo (`true`) solo si el SMTP de las cuentas es interno, p. ej. un relay en tu red. |
 | `MS_OAUTH_CLIENT_ID` | sin definir | Id (público, sin secreto ni URL de redirección) de una app de Microsoft Entra registrada para cuentas personales, con el permiso delegado `SMTP.Send` de Office 365 Exchange Online (`https://outlook.office.com/SMTP.Send`) y "Allow public client flows" activado. Habilita **Outlook personal (Outlook.com / Hotmail)** en Configuración: Microsoft desactivó la autenticación básica (incluidas las contraseñas de aplicación) en el SMTP de las cuentas personales (`535 5.7.139 ... basic authentication is disabled`), así que esas cuentas se conectan con OAuth2 por código de dispositivo: el usuario abre `https://microsoft.com/devicelogin`, escribe el código que muestra la aplicación y acepta. Sin esta variable `microsoft_available` es `false` y `POST /accounts/{id}/mail-senders/{sid}/microsoft/connect` responde `503 smtp.microsoft_unavailable`; Gmail, Outlook empresarial (Microsoft 365, que conserva la contraseña) y los SMTP propios no cambian. Requiere `MFA_ENCRYPTION_KEY`: los tokens de acceso y refresco y el código de dispositivo se guardan cifrados con ella (AES-256-GCM), nunca se devuelven por la API ni se registran en logs. Si Microsoft revoca el permiso, la cuenta queda en `oauth_status: reconnect_required`, el envío falla con `422 smtp.microsoft_reconnect_required` (la factura se conserva) y hay que volver a conectar. |
 | `MS_OAUTH_AUTHORITY` | `https://login.microsoftonline.com/consumers/oauth2/v2.0` | Base de los endpoints `/devicecode` y `/token` de Microsoft. Solo se cambia para apuntar a un servidor de pruebas. |
 | `WEBAUTHN_RP_ID` | `localhost` | Relying party id de las llaves de acceso (passkeys, WebAuthn): el dominio (sin esquema ni puerto) al que quedan ligadas. Debe ser el dominio desde el que se sirve la web o un sufijo registrable suyo; cambiarlo invalida las llaves ya registradas. En producción pon el dominio real, p. ej. `facturas.example.com`. |
@@ -151,7 +148,7 @@ Los correos (código de verificación, código de recuperación y avisos de 2FA 
 
 Con `docker compose`, el tráfico llega al backend a través de nginx, por eso el ejemplo de `.env` activa `TRUST_PROXY_HEADERS`. Sin él, todos los clientes compartirían la IP del proxy en el límite de intentos de login (5 fallos por IP y usuario cada 15 min).
 
-Las variables `POSTGRES_*` son opcionales (por defecto `facturas`/`facturas`/`facturas`). El compose las usa para armar `DATABASE_URL` del backend, por lo que un `DATABASE_URL` en `.env` se ignora dentro de Docker. El usuario admin se crea solo si no existe ninguno.
+Las variables `POSTGRES_*` son opcionales (por defecto `facturas`/`facturas`/`facturas`). El compose las usa para armar `DATABASE_URL` del backend, por lo que un `DATABASE_URL` en `.env` se ignora dentro de Docker. Las variables `ADMIN_USERNAME`, `ADMIN_PASSWORD` y `ADMIN_DISPLAY_NAME` ya no existen (se ignoran con una advertencia en el log). Si no existe ningún admin, el backend imprime en su log (nivel WARN) un token de un solo uso; abre `/setup` en el cliente web y úsalo para crear el primer admin.
 
 ### 2. Arrancar
 
@@ -161,7 +158,7 @@ docker compose up -d --build
 
 ### 3. Acceder
 
-Abre `http://localhost:8081` e inicia sesión con las credenciales del admin.
+Abre `http://localhost:8081`; si es el primer arranque, completa `/setup` con el token del log del backend (`docker compose logs backend | grep "First-run setup"`) y luego inicia sesión.
 
 Para empezar con la base vacía: `docker compose down -v` (borra volúmenes incluidos los adjuntos) y vuelve a levantar.
 
@@ -179,8 +176,6 @@ docker compose up -d db
 cd backend
 DATABASE_URL=postgres://facturas:facturas@localhost:55432/facturas \
 JWT_SECRET=un-secreto-aleatorio-de-al-menos-32-bytes \
-ADMIN_USERNAME=admin \
-ADMIN_PASSWORD=una-clave-segura \
 cargo run
 
 # Cliente web (en otra terminal)

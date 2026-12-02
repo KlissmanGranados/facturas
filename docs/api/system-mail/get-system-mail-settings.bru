@@ -1,0 +1,28 @@
+meta {
+  name: Get system mail settings
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/admin/mail/settings
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  The server's own outgoing mail (verification and 2FA codes, notices, invoice fallback). Admin only (pure admin or admin_granted).
+
+  - `200`: `{ configured, host, port, tls: starttls | tls | none, username, from_email, from_name, enabled, password_set, updated_at, updated_by }`. `configured` is `false` (with defaults) until settings exist. The password is never returned, only `password_set`.
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

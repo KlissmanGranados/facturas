@@ -1,0 +1,46 @@
+meta {
+  name: Send a system mail test
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/admin/mail/test
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "to": "admin@example.com",
+    "settings": {
+      "host": "smtp.example.com",
+      "port": 587,
+      "tls": "starttls",
+      "username": "mailer@example.com",
+      "from_email": "no-reply@example.com",
+      "from_name": "Facturador",
+      "enabled": true
+    }
+  }
+}
+
+docs {
+  Sends a test email. Admin only. `settings` (optional, same shape as the save body, not saved) are tried as submitted; an omitted password uses the stored one. Without `settings` the saved ones are used, enabled or not.
+
+  - `204`.
+  - `422 smtp.not_configured` when nothing is saved and no `settings` are sent; the validation errors of Save system mail settings; `422 email.invalid` for a bad `to`.
+  - `429 auth.rate_limited`: 5 attempts per 10 minutes per admin.
+  - `503 smtp.test_failed` with the (password-free) reason when the server refuses.
+  - `403 access.admin_required`.
+
+  Every error uses `{ "error": { "code", "message", "params"? } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

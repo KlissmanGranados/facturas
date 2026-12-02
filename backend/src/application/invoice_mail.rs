@@ -96,7 +96,7 @@ impl InvoiceMailService {
         choice: impl Into<SendChoice>,
     ) -> DomainResult<InvoiceView> {
         let choice = choice.into();
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         if let Some(sender_id) = choice.sender_id {
             self.smtp.ensure_sender(account_id, sender_id).await?;
         }

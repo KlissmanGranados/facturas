@@ -119,7 +119,7 @@ impl StatementImportService {
         format: Option<StatementFormat>,
         dry_run: bool,
     ) -> DomainResult<ImportOutcome> {
-        self.access.require_owner(actor, account_id).await?;
+        self.access.require_write(actor, account_id).await?;
         self.require_bank_account(account_id, bank_account_id)
             .await?;
         let file_sha256 = sha256_hex(&file.bytes);

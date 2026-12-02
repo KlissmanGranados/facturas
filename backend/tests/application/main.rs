@@ -2,6 +2,7 @@ mod backups;
 mod bank_sync;
 mod bank_sync_service;
 mod fakes;
+mod grant_levels;
 mod invoice_mail;
 mod passkeys;
 mod recurring;
@@ -9,12 +10,12 @@ mod recurring_generator;
 mod smtp;
 mod smtp_microsoft;
 mod tax_units;
+mod user_admin;
 
 use facturas_backend::application::Services;
 use facturas_backend::application::auth::{AuthService, ClientContext, LoginOutcome, Session};
 use facturas_backend::application::exports::MAX_EXPORT_INVOICES;
 use facturas_backend::application::ports::{ExportArchiver, ExportRepository};
-use facturas_backend::application::users::AdminBootstrap;
 use facturas_backend::domain::access::Permission;
 use facturas_backend::domain::attachment::UploadedFile;
 use facturas_backend::domain::client::ClientInput;
@@ -82,7 +83,7 @@ async fn shared_world() -> World {
     world
         .services
         .grants
-        .grant(&world.owner, "reader")
+        .grant(&world.owner, world.owner.id, "reader", None)
         .await
         .unwrap();
     world
@@ -148,7 +149,16 @@ async fn owner_has_owner_permission_and_others_need_a_grant() {
     );
     assert_eq!(
         code(access.permission(&w.admin, w.owner.id).await),
-        ErrorCode::AccessDenied
+        ErrorCode::AccessBusinessForbidden
+    );
+    assert_eq!(
+        code(access.permission(&w.admin, w.admin.id).await),
+        ErrorCode::AccessBusinessForbidden
+    );
+    let granted = w.memory.add_admin_granted_user("granted");
+    assert_eq!(
+        access.permission(&granted, granted.id).await.unwrap(),
+        Permission::Owner
     );
     assert_eq!(
         code(access.permission(&w.owner, 9999).await),
@@ -258,32 +268,145 @@ async fn user_creation_validates_before_storing() {
     );
 }
 
+fn setup_input(username: &str) -> UserInput {
+    UserInput {
+        username: username.into(),
+        display_name: "Root".into(),
+        password: "root-password".into(),
+        role: "user".into(),
+    }
+}
+
 #[tokio::test]
-async fn bootstrap_creates_the_admin_only_when_none_exists() {
+async fn setup_creates_a_pure_admin_only_with_the_token_and_only_once() {
     let memory = Memory::default();
     let services = memory.services();
-    let bootstrap = AdminBootstrap {
-        username: "Root".into(),
-        password: "root-password".into(),
-        display_name: None,
-    };
-    let created = services
-        .users
-        .bootstrap_admin(&bootstrap)
+    let setup = &services.setup;
+    assert!(setup.needs_setup().await.unwrap());
+    let token = setup.issue_token().await.unwrap().unwrap();
+    assert!(token.len() >= 43, "256 bits as base64url");
+    assert_eq!(
+        code(
+            setup
+                .create_admin(Some("1.1.1.1"), "wrong", &setup_input("root"))
+                .await
+        ),
+        ErrorCode::SetupTokenInvalid
+    );
+    assert!(setup.needs_setup().await.unwrap());
+    assert_eq!(
+        code(
+            setup
+                .create_admin(Some("1.1.1.1"), &token, &setup_input("x"))
+                .await
+        ),
+        ErrorCode::UserUsernameInvalid
+    );
+    let created = setup
+        .create_admin(Some("1.1.1.1"), &token, &setup_input(" Root "))
         .await
-        .unwrap()
         .unwrap();
     assert_eq!(created.username, "root");
-    assert_eq!(created.display_name, "root");
-    assert_eq!(created.role, Role::Admin);
+    assert_eq!(created.role, Role::Admin, "the requested role is ignored");
+    assert!(!created.admin_granted);
+    assert!(!setup.needs_setup().await.unwrap());
+    assert_eq!(
+        code(
+            setup
+                .create_admin(Some("1.1.1.1"), &token, &setup_input("other"))
+                .await
+        ),
+        ErrorCode::SetupAlreadyDone
+    );
+    assert_eq!(setup.issue_token().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn setup_token_attempts_are_rate_limited_per_address() {
+    let memory = Memory::default();
+    let services = memory.services();
+    let setup = &services.setup;
+    let token = setup.issue_token().await.unwrap().unwrap();
+    for _ in 0..5 {
+        assert_eq!(
+            code(
+                setup
+                    .create_admin(Some("2.2.2.2"), "wrong", &setup_input("root"))
+                    .await
+            ),
+            ErrorCode::SetupTokenInvalid
+        );
+    }
+    assert_eq!(
+        code(
+            setup
+                .create_admin(Some("2.2.2.2"), &token, &setup_input("root"))
+                .await
+        ),
+        ErrorCode::AuthRateLimited
+    );
+    assert!(
+        setup
+            .create_admin(Some("3.3.3.3"), &token, &setup_input("root"))
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn a_disabled_admin_does_not_count_as_an_existing_admin() {
+    let memory = Memory::default();
+    let services = memory.services();
+    let admin = memory.add_user("admin", Role::Admin);
+    assert!(!services.setup.needs_setup().await.unwrap());
+    memory.disable(admin.id);
+    assert!(services.setup.needs_setup().await.unwrap());
+}
+
+#[tokio::test]
+async fn admin_operations_accept_pure_admins_and_granted_users_only() {
+    let memory = Memory::default();
+    let services = memory.services();
+    let granted = memory.add_admin_granted_user("granted");
+    let plain = memory.add_user("plain", Role::User);
+    assert!(services.users.list(&granted).await.is_ok());
     assert!(
         services
             .users
-            .bootstrap_admin(&bootstrap)
+            .list(&memory.add_user("pure", Role::Admin))
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        code(services.users.list(&plain).await),
+        ErrorCode::AccessAdminRequired
+    );
+}
+
+#[tokio::test]
+async fn a_pure_admin_has_no_accounts_and_cannot_share() {
+    let w = world();
+    assert!(
+        w.services
+            .grants
+            .accounts(&w.admin)
             .await
             .unwrap()
-            .is_none()
+            .is_empty()
     );
+    assert_eq!(
+        code(
+            w.services
+                .grants
+                .grant(&w.admin, w.admin.id, "owner", None)
+                .await
+        ),
+        ErrorCode::AccessBusinessForbidden
+    );
+    let granted = w.memory.add_admin_granted_user("granted");
+    let accounts = w.services.grants.accounts(&granted).await.unwrap();
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].permission, Permission::Owner);
 }
 
 fn client(ip: &str) -> ClientContext {
@@ -447,21 +570,24 @@ async fn refresh_failures_are_limited_per_session() {
 async fn grant_rules() {
     let w = world();
     let grants = &w.services.grants;
-    let grant = grants.grant(&w.owner, " Reader ").await.unwrap();
+    let grant = grants
+        .grant(&w.owner, w.owner.id, " Reader ", None)
+        .await
+        .unwrap();
     assert_eq!(grant.reader.id, w.reader.id);
     assert_eq!(
-        code(grants.grant(&w.owner, "owner").await),
+        code(grants.grant(&w.owner, w.owner.id, "owner", None).await),
         ErrorCode::GrantSelf
     );
     assert_eq!(
-        code(grants.grant(&w.owner, "ghost").await),
+        code(grants.grant(&w.owner, w.owner.id, "ghost", None).await),
         ErrorCode::UserNotFound
     );
     assert_eq!(
-        code(grants.grant(&w.owner, "reader").await),
+        code(grants.grant(&w.owner, w.owner.id, "reader", None).await),
         ErrorCode::GrantDuplicated
     );
-    let readers = grants.readers(&w.owner).await.unwrap();
+    let readers = grants.readers(&w.owner, w.owner.id).await.unwrap();
     assert_eq!(readers.len(), 1);
     assert_eq!(readers[0].reader.username, "reader");
 }
@@ -476,7 +602,7 @@ async fn revoke_removes_access_on_the_next_request() {
         .unwrap();
     w.services
         .grants
-        .revoke(&w.owner, w.reader.id)
+        .revoke(&w.owner, w.owner.id, w.reader.id)
         .await
         .unwrap();
     assert_eq!(
@@ -484,7 +610,12 @@ async fn revoke_removes_access_on_the_next_request() {
         ErrorCode::AccessDenied
     );
     assert_eq!(
-        code(w.services.grants.revoke(&w.owner, w.reader.id).await),
+        code(
+            w.services
+                .grants
+                .revoke(&w.owner, w.owner.id, w.reader.id)
+                .await
+        ),
         ErrorCode::GrantNotFound
     );
 }
@@ -494,10 +625,14 @@ async fn accounts_list_own_account_first_then_shared_by_username() {
     let w = world();
     w.services
         .grants
-        .grant(&w.stranger, "reader")
+        .grant(&w.stranger, w.stranger.id, "reader", None)
         .await
         .unwrap();
-    w.services.grants.grant(&w.owner, "reader").await.unwrap();
+    w.services
+        .grants
+        .grant(&w.owner, w.owner.id, "reader", None)
+        .await
+        .unwrap();
     let accounts = w.services.grants.accounts(&w.reader).await.unwrap();
     let shape: Vec<(String, Permission)> = accounts
         .into_iter()

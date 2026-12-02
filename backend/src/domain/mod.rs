@@ -23,6 +23,7 @@ pub mod schedule;
 pub mod settings;
 pub mod smtp;
 pub mod statement;
+pub mod system_mail;
 pub mod tax;
 pub mod tax_unit;
 pub mod user;
