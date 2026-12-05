@@ -200,11 +200,14 @@ client-side, so the gateway reads the DOM.
    for users with a single answer across all questions) and `"Equipo de uso personal"`
    (`label.radio-image[for="personal"]`) → `/summary`.
 3. `/summary`: finds the `div.summary-section-card` ending with `accountSuffix`,
-   opens `"Más opciones"` → `"Ver detalle de cuenta"` → `/account/account-detail`.
+   clicks the account label on the card, which navigates directly to
+   `/account/account-detail`.
 4. `/account/account-detail`: selects each month in `melp-movement-select mat-select`
    overlapping `[from, to]` (newest first) and scrolls `table[aria-label="operation table"]`
    in 30-row batches until `"No posees más movimientos por cargar"`, `lastReference`
-   is reached, or dates pass `from`. Synthetic `Saldo Inicial` / `Saldo Final`
+   is reached, or dates pass `from`. A month whose table never hydrates fails with
+   `BANK_UNAVAILABLE`, and a month still loading full batches after 50 scrolls fails
+   with `EXPORT_FAILED` instead of returning partial rows. Synthetic `Saldo Inicial` / `Saldo Final`
    rows (`000000000000000`) are omitted; direction comes from
    `img.container-icon-currency[alt="deposit" | "withdrawal"]` (`CREDITO` / `DEBITO`).
    `rawText` is TSV (`MERCANTIL_ONLINE`) and `MercantilOnlineParser` returns

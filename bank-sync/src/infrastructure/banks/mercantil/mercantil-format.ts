@@ -49,14 +49,25 @@ export function toTsv(rows: MercantilRow[]): string {
 
 /**
  * Mercantil masks account numbers as `Cuenta Corriente •••• 3245` or `••••3245`.
- * Picks the single entry whose trailing digit run ends with `suffix`.
+ * Picks the single entry that matches `suffix`, comparing against the visible digits:
+ * - suffix no longer than the trailing digit run: the run must end with the suffix;
+ * - suffix longer than the run (the bank shows fewer digits than were saved): the run
+ *   must have at least 4 digits and the suffix must end with it.
+ * Empty entries never match. Returns undefined unless exactly one entry matches.
  */
 export function accountOptionIndex(accounts: string[], suffix: string): number | undefined {
-	const matches = accounts.flatMap((text, index) => {
+	const found = accounts.flatMap((text, index) => {
 		const trailing = /(\d+)\D*$/.exec(text.trim())?.[1] ?? '';
-		return trailing.endsWith(suffix) ? [index] : [];
+		if (trailing === '') {
+			return [];
+		}
+		const matches =
+			suffix.length <= trailing.length
+				? trailing.endsWith(suffix)
+				: trailing.length >= 4 && suffix.endsWith(trailing);
+		return matches ? [index] : [];
 	});
-	return matches.length === 1 ? matches[0] : undefined;
+	return found.length === 1 ? found[0] : undefined;
 }
 
 /** Parses `dd/mm/yyyy` (with optional `HH:MM`) into ISO `YYYY-MM-DD`. */

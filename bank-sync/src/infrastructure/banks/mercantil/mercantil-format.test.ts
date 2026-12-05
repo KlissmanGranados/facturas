@@ -21,6 +21,28 @@ test('picks the single account whose visible trailing digits end with the suffix
 	assert.equal(accountOptionIndex(['Cuenta Corriente •••• 3245', 'Otra ••••3245'], '3245'), undefined);
 });
 
+test('matches a suffix longer than the visible digits when it ends with them', () => {
+	assert.equal(accountOptionIndex(['Cuenta Corriente •••• 3245', 'Ahorro ••••1234'], '123245'), 0);
+});
+
+test('does not match a long suffix against a label with fewer than 4 visible digits', () => {
+	assert.equal(accountOptionIndex(['Cuenta 45'], '12345'), undefined);
+});
+
+test('keeps positions of empty entries when matching', () => {
+	assert.equal(accountOptionIndex(['', 'Corriente ••••3245', 'Ahorro ••••1234'], '1234'), 2);
+});
+
+test('returns undefined for an ambiguous long suffix', () => {
+	assert.equal(accountOptionIndex(['A •••• 3245', 'B ••••3245'], '123245'), undefined);
+});
+
+test('pins boundary cases of long and short suffix matching', () => {
+	assert.equal(accountOptionIndex(['X ••• 245'], '123245'), undefined);
+	assert.equal(accountOptionIndex(['X ••••3245'], '45'), 0);
+	assert.equal(accountOptionIndex(['A ••••32456'], '123245'), undefined);
+});
+
 test('parses dd/mm/yyyy dates and rejects impossible calendar dates', () => {
 	assert.equal(parseMercantilDate('04/12/2026'), '2026-12-04');
 	assert.equal(parseMercantilDate('31/02/2026'), undefined);

@@ -8,8 +8,8 @@
 //      - 2 security questions (#question-1, #question-2 -> ng.form1.responses.0/1)
 //      - "Equipo de uso personal" (label.radio-image[for="personal"]) -> /summary
 // Summary (/summary):
-//   - Account cards (div.summary-section-card) -> "Más opciones" -> "Ver detalle de cuenta"
-//     -> /account/account-detail
+//   - Account cards (div.summary-section-card); clicking the account label on the card
+//     navigates directly to /account/account-detail
 // Movements (/account/account-detail):
 //   - Month selector (melp-movement-select mat-select, rolling 12 months)
 //   - Lazy-loaded table (table[aria-label="operation table"], 30 rows per scroll
@@ -71,7 +71,10 @@ const LOGOUT_ITEM = 'div.li:has(img[alt="Cerrar sesión"])';
 const MENU_TOGGLE = 'img[alt="Menú Alternar"]';
 
 const BATCH_SIZE = 30;
+// Fuse against infinite scroll: reaching it while batches are still full fails the run.
 const MAX_SCROLL_BATCHES = 50;
+// A message box can flash before the SPA navigates; give the navigation this long before judging it.
+const MESSAGE_GRACE_MS = 5_000;
 
 export interface MercantilGatewayOptions {
 	profiles: BrowserProfiles;
@@ -120,6 +123,14 @@ async function waitForLoading(page: Page, timeoutMs: number): Promise<void> {
 	if (await isVisible(active)) {
 		await active.waitFor({ state: 'hidden', timeout: timeoutMs }).catch(() => undefined);
 	}
+}
+
+/** True when the page reaches one of the URLs within the grace period. */
+async function navigatedWithinGrace(page: Page, urls: RegExp[]): Promise<boolean> {
+	return page
+		.waitForURL((url) => urls.some((pattern) => pattern.test(url.toString())), { timeout: MESSAGE_GRACE_MS })
+		.then(() => true)
+		.catch(() => false);
 }
 
 async function answerSecureAccess(page: Page, request: ExportRequest, options: MercantilGatewayOptions): Promise<void> {
@@ -175,6 +186,9 @@ async function answerSecureAccess(page: Page, request: ExportRequest, options: M
 		page.locator(MESSAGES).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: stepTimeoutMs }).then(() => 'message' as const)
 	]).catch(() => 'timeout' as const);
 
+	if (outcome === 'message') {
+		await navigatedWithinGrace(page, [SUMMARY_URL]);
+	}
 	if (outcome === 'summary' || SUMMARY_URL.test(page.url())) {
 		return;
 	}
@@ -201,6 +215,8 @@ async function login(page: Page, request: ExportRequest, options: MercantilGatew
 			response.status() === 200,
 		{ timeout: stepTimeoutMs }
 	);
+	// Marked handled so a goto failure cannot leave keysReady as an unhandled rejection.
+	keysReady.catch(() => undefined);
 	await page.goto(LOGIN_URL);
 	await Promise.all([
 		keysReady,
@@ -237,6 +253,9 @@ async function login(page: Page, request: ExportRequest, options: MercantilGatew
 		page.locator(MESSAGES).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: stepTimeoutMs }).then(() => 'message' as const)
 	]).catch(() => 'timeout' as const);
 
+	if (next === 'message') {
+		await navigatedWithinGrace(page, [SUMMARY_URL, SECURE_ACCESS_URL]);
+	}
 	if (next === 'secure-access' || SECURE_ACCESS_URL.test(page.url())) {
 		await answerSecureAccess(page, request, options);
 	} else if (next !== 'summary' && !SUMMARY_URL.test(page.url())) {
@@ -256,8 +275,11 @@ async function openAccountDetail(page: Page, request: ExportRequest, options: Me
 	const cards = page.locator(ACCOUNT_CARDS);
 	await cards.first().waitFor({ state: 'visible', timeout: stepTimeoutMs });
 
-	const accounts = await cards.locator(ACCOUNT_LABEL).evaluateAll((nodes) =>
-		nodes.map((node) => (node.textContent ?? '').replace(/\s+/g, ' ').trim())
+	// One entry per card ('' when a card has no label) so the index matches cards.nth(index).
+	const accounts = await cards.evaluateAll(
+		(nodes, selector) =>
+			nodes.map((card) => (card.querySelector(selector)?.textContent ?? '').replace(/\s+/g, ' ').trim()),
+		ACCOUNT_LABEL
 	);
 	const index = accountOptionIndex(accounts, request.accountSuffix);
 	if (index === undefined) {
@@ -306,9 +328,9 @@ async function readVisibleRows(page: Page): Promise<MercantilRow[]> {
 	);
 }
 
-async function waitForRowsHydrated(page: Page, expectedMonthSuffix: string, minRows: number, timeoutMs: number): Promise<void> {
+async function waitForRowsHydrated(page: Page, expectedMonthSuffix: string, minRows: number, timeoutMs: number): Promise<boolean> {
 	await waitForLoading(page, timeoutMs);
-	await page
+	return page
 		.waitForFunction(
 			({ rowSelector, suffix, minimum, emptyPattern }) => {
 				const rows = [...document.querySelectorAll(rowSelector)];
@@ -351,7 +373,8 @@ async function waitForRowsHydrated(page: Page, expectedMonthSuffix: string, minR
 			},
 			{ timeout: timeoutMs }
 		)
-		.catch(() => undefined);
+		.then(() => true)
+		.catch(() => false);
 }
 
 async function collectCurrentMonth(
@@ -362,10 +385,17 @@ async function collectCurrentMonth(
 ): Promise<{ rows: MercantilRow[]; hitLastReference: boolean }> {
 	const { stepTimeoutMs } = options;
 	const expectedSuffix = `/${String(monthOption.month).padStart(2, '0')}/${monthOption.year}`;
-	await waitForRowsHydrated(page, expectedSuffix, 1, stepTimeoutMs);
+	const hydrated = await waitForRowsHydrated(page, expectedSuffix, 1, stepTimeoutMs);
+	if (!hydrated) {
+		throw new SyncError(
+			'BANK_UNAVAILABLE',
+			'The movements table did not load for the requested month',
+			`month=${expectedSuffix.slice(1)}`
+		);
+	}
 
 	let previousCount = 0;
-	for (let batch = 0; batch < MAX_SCROLL_BATCHES; batch++) {
+	for (let batch = 0; ; batch++) {
 		const rawRows = await readVisibleRows(page);
 		const realRows = rawRows.filter((row) => !isSyntheticSummaryRow(row.reference, row.description));
 		const hitLastReference =
@@ -386,6 +416,13 @@ async function collectCurrentMonth(
 				return bookedOn === undefined || (bookedOn >= request.from && bookedOn <= request.to);
 			});
 			return { rows: filtered, hitLastReference };
+		}
+		if (batch === MAX_SCROLL_BATCHES) {
+			throw new SyncError(
+				'EXPORT_FAILED',
+				'The movements table kept loading full batches past the scroll limit',
+				`month=${expectedSuffix.slice(1)} loadedRows=${rawRows.length}`
+			);
 		}
 
 		previousCount = rawRows.length;
@@ -413,18 +450,6 @@ async function collectCurrentMonth(
 		await nextBatchResponse;
 		await waitForRowsHydrated(page, expectedSuffix, previousCount + 1, 4_000);
 	}
-
-	const finalRaw = await readVisibleRows(page);
-	const finalReal = finalRaw.filter((row) => !isSyntheticSummaryRow(row.reference, row.description));
-	const hitLastReference =
-		request.lastReference !== undefined &&
-		request.lastReference !== '' &&
-		finalReal.some((row) => row.reference.trim() === request.lastReference);
-	const filtered = finalReal.filter((row) => {
-		const bookedOn = parseMercantilDate(row.date);
-		return bookedOn === undefined || (bookedOn >= request.from && bookedOn <= request.to);
-	});
-	return { rows: filtered, hitLastReference };
 }
 
 function currentCaracasYear(): number {
