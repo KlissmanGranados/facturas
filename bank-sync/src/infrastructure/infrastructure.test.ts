@@ -117,7 +117,7 @@ test('loadConfig applies defaults and requires Redis and a 32-byte payload key',
 	assert.equal(loadConfig({ REDIS_URL: REDIS, BANK_SYNC_PAYLOAD_KEY: KEY, HEADLESS: 'false', PORT: '9000' }).port, 9000);
 });
 
-test('the composition root registers Banesco and BDV', () => {
+test('the composition root registers Banesco, BDV and Mercantil', () => {
 	const exporter = buildExporter({
 		profilesDir: tmpdir(),
 		maxBrowsers: 1,
@@ -126,5 +126,5 @@ test('the composition root registers Banesco and BDV', () => {
 		headless: true,
 		log: () => undefined
 	});
-	assert.deepEqual(exporter.banks(), ['banesco', 'bdv']);
+	assert.deepEqual(exporter.banks(), ['banesco', 'bdv', 'mercantil']);
 });

@@ -85,3 +85,38 @@ test('findAnswer picks the shown question out of the whole stored set', () => {
 	assert.equal(findAnswer('¿Segundo nombre de su madre?', set), 'D');
 	assert.equal(findAnswer('¿Nombre de su madre?', set), 'C');
 });
+
+test('findAnswer supports a single wildcard answer for all questions while keeping specific overrides', () => {
+	const single = [{ question: '*', answer: 'RespuestaUnica' }];
+	assert.equal(findAnswer('¿En qué ciudad conoció a su esposo(a)?', single), 'RespuestaUnica');
+	assert.equal(findAnswer('¿Cuál es el nombre de su padrino de matrimonio?', single), 'RespuestaUnica');
+	assert.equal(findAnswer('   ', single), undefined);
+
+	const withOverride = [
+		{ question: '*', answer: 'RespuestaUnica' },
+		{ question: 'nombre de tu primera mascota', answer: 'Firulais' }
+	];
+	assert.equal(findAnswer('¿Nombre de tu primera mascota?', withOverride), 'Firulais');
+	assert.equal(findAnswer('¿Color favorito?', withOverride), 'RespuestaUnica');
+});
+
+test('parseExportRequest accepts securityAnswer as a single answer for all questions', () => {
+	const { securityAnswers: _omit, ...rest } = body;
+	const parsed = parseExportRequest('mercantil', { ...rest, securityAnswer: 'Unica123' });
+	assert.deepEqual(parsed.credentials.securityAnswers, [{ question: '*', answer: 'Unica123' }]);
+	assert.equal(findAnswer('¿Cualquier pregunta del banco?', parsed.credentials.securityAnswers), 'Unica123');
+
+	const fromJob = parseJobRequest({
+		bank: 'mercantil',
+		credentials: { username: 'user01', password: 'secret123', securityAnswer: 'Unica123' },
+		accountSuffix: '3245',
+		from: '2026-06-01',
+		to: '2026-06-30'
+	});
+	assert.deepEqual(fromJob.credentials.securityAnswers, [{ question: '*', answer: 'Unica123' }]);
+
+	assert.throws(
+		() => parseExportRequest('mercantil', { ...rest, securityAnswer: '   ' }),
+		(error: unknown) => error instanceof SyncError && error.code === 'INVALID_INPUT' && /"securityAnswer"/.test(error.message)
+	);
+});

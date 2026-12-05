@@ -1,4 +1,5 @@
 import { SyncError } from './errors.ts';
+import { WILDCARD_QUESTION } from './security-questions.ts';
 
 export interface SecurityAnswer {
 	question: string;
@@ -87,6 +88,12 @@ export function parseExportRequest(bank: string, body: unknown): ExportRequest {
 			answer: requireString(item, 'answer', `${path}.answer`)
 		};
 	});
+	if (raw.securityAnswer !== undefined && raw.securityAnswer !== null) {
+		securityAnswers.push({
+			question: WILDCARD_QUESTION,
+			answer: requireString(raw, 'securityAnswer')
+		});
+	}
 	const accountSuffix = requireString(raw, 'accountSuffix');
 	if (!ACCOUNT_SUFFIX.test(accountSuffix)) {
 		throw invalid('"accountSuffix" must be at least 4 digits');

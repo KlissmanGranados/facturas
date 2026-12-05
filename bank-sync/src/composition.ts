@@ -7,6 +7,8 @@ import { BanescoGateway } from './infrastructure/banks/banesco/banesco-gateway.t
 import { BanescoTxtParser } from './infrastructure/banks/banesco/banesco-parser.ts';
 import { BdvGateway } from './infrastructure/banks/bdv/bdv-gateway.ts';
 import { BdvOnlineParser } from './infrastructure/banks/bdv/bdv-parser.ts';
+import { MercantilGateway } from './infrastructure/banks/mercantil/mercantil-gateway.ts';
+import { MercantilOnlineParser } from './infrastructure/banks/mercantil/mercantil-parser.ts';
 import { BrowserProfiles } from './infrastructure/browser/browser-profiles.ts';
 import { InMemoryKeyedLock, InMemorySlotPool } from './infrastructure/locking/in-memory.ts';
 
@@ -35,9 +37,15 @@ export function buildExporter(options: CompositionOptions): ExportMovements {
 			headless: options.headless,
 			stepTimeoutMs: options.stepTimeoutMs,
 			log: (message) => options.log(`[bdv] ${message}`)
+		}),
+		new MercantilGateway({
+			profiles,
+			headless: options.headless,
+			stepTimeoutMs: options.stepTimeoutMs,
+			log: (message) => options.log(`[mercantil] ${message}`)
 		})
 	];
-	const parsers = [new BanescoTxtParser(), new BdvOnlineParser()];
+	const parsers = [new BanescoTxtParser(), new BdvOnlineParser(), new MercantilOnlineParser()];
 	return new ExportMovements(
 		gateways,
 		parsers,

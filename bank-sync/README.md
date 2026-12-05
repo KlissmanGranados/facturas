@@ -55,7 +55,7 @@ Summary:
 
 ### `GET /health`
 
-No auth. `200 {"status":"ok","banks":["banesco","bdv"]}` when Redis answers and the
+No auth. `200 {"status":"ok","banks":["banesco","bdv","mercantil"]}` when Redis answers and the
 consumer loop is alive, `503 {"status":"unavailable",...}` otherwise. It is
 the only HTTP route; Docker's `HEALTHCHECK` uses it.
 
@@ -107,6 +107,7 @@ src/
   infrastructure/
     banks/banesco/   BanescoGateway (Playwright), BanescoTxtParser, pure format helpers
     banks/bdv/       BdvGateway (Playwright), BdvOnlineParser, pure format helpers
+    banks/mercantil/ MercantilGateway (Playwright), MercantilOnlineParser, pure format helpers
     banks/shared/    parseVesAmount (port of the backend's parse_ves_amount)
     browser/         persistent profile per bank user (hashed, no usernames on disk)
     crypto/          AES-256-GCM payload cipher
@@ -185,6 +186,32 @@ unrelated `netlify.app` host, a pattern typical of credential skimmers. The
 gateway blocks every request outside `*.banvenez.com` / `*.banvenez.com.ve`,
 that asset explicitly, and service workers (whose requests routes cannot see).
 
+### Mercantil map (job `bank: "mercantil"`)
+
+Mercantil en Línea Personas (`https://www30.mercantilbanco.com`) is an Angular
+Material SPA whose API responses on `apimbu.mercantilbanco.com` are encrypted
+client-side, so the gateway reads the DOM.
+
+1. `/login`: `input#username` + `input#password` + "Iniciar"
+   (`button.button-wrapper__btn-primary`), submitted at most once.
+2. `/secure-access` (unrecognized connection/device only): two random security
+   questions (`#question-1`, `#question-2` → `input[name="ng.form1.responses.0/1"]`,
+   matched via `findAnswer` — supports `{question:"*", answer}` or `securityAnswer`
+   for users with a single answer across all questions) and `"Equipo de uso personal"`
+   (`label.radio-image[for="personal"]`) → `/summary`.
+3. `/summary`: finds the `div.summary-section-card` ending with `accountSuffix`,
+   opens `"Más opciones"` → `"Ver detalle de cuenta"` → `/account/account-detail`.
+4. `/account/account-detail`: selects each month in `melp-movement-select mat-select`
+   overlapping `[from, to]` (newest first) and scrolls `table[aria-label="operation table"]`
+   in 30-row batches until `"No posees más movimientos por cargar"`, `lastReference`
+   is reached, or dates pass `from`. Synthetic `Saldo Inicial` / `Saldo Final`
+   rows (`000000000000000`) are omitted; direction comes from
+   `img.container-icon-currency[alt="deposit" | "withdrawal"]` (`CREDITO` / `DEBITO`).
+   `rawText` is TSV (`MERCANTIL_ONLINE`) and `MercantilOnlineParser` returns
+   movements oldest first with `balanceCents: null`.
+5. Logout clicks `div.li:has(img[alt="Cerrar sesión"])` → `/login`. Requests
+   outside `*.mercantilbanco.com` and service workers are blocked.
+
 ## Development
 
 ```bash
@@ -215,4 +242,5 @@ secrets, prints the parsed `succeeded` / `failed` JSON into the file):
 ```bash
 scripts/try-banesco.sh 4508 2026-11-01 2026-11-27 /path/outside/repo/out.json
 scripts/try-bdv.sh 8348 /path/outside/repo/out.json [last-reference]
+scripts/try-mercantil.sh 3245 2026-06-01 2026-06-30 /path/outside/repo/out.json [last-reference]
 ```

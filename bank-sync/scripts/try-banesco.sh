@@ -18,12 +18,13 @@ read -rsp "Clave: " pass; echo
 
 # Questions and answers as alternating lines, read by the node snippet below.
 qa=""
-echo "Security questions: type each one (empty line to finish)."
+echo "Security questions ('*' as question for one answer to all; empty line to finish):"
 while true; do
 	read -rp "Question: " question
 	[[ -z $question ]] && break
 	read -rsp "Answer: " answer; echo
 	qa+="$question"$'\n'"$answer"$'\n'
+	[[ $question == "*" ]] && break
 done
 
 # Passed through the environment so no secret appears in argv.
