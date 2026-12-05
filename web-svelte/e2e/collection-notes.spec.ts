@@ -1,8 +1,41 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mockApi } from './fixtures/session';
 
 test.beforeEach(async ({ page }) => {
 	await mockApi(page);
+});
+
+async function assertDeleteNoteRequiresExactNumber(page: Page, path: string, invoiceNumber: string): Promise<void> {
+	let deleteRequests = 0;
+	await page.route('**/api/v1/accounts/*/invoices/*', (route) => {
+		if (route.request().method() === 'DELETE') deleteRequests++;
+		return route.fallback();
+	});
+	await page.goto(path);
+	await page.getByText(invoiceNumber).first().click();
+	await page.getByRole('button', { name: 'Eliminar nota' }).click();
+
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog).toContainText('Esta acción no se puede deshacer');
+	const confirmButton = dialog.getByRole('button', { name: 'Eliminar nota' });
+	await expect(confirmButton).toBeDisabled();
+	const numberField = page.getByTestId('confirm-required-text');
+	await numberField.fill(`${invoiceNumber}-wrong`);
+	await expect(confirmButton).toBeDisabled();
+	await expect.poll(() => deleteRequests).toBe(0);
+
+	await numberField.fill(invoiceNumber);
+	await expect(confirmButton).toBeEnabled();
+	await confirmButton.click();
+	await expect.poll(() => deleteRequests).toBe(1);
+}
+
+test('deleting a collection note requires entering its exact number', async ({ page }) => {
+	await assertDeleteNoteRequiresExactNumber(page, '/invoices', 'F-000001');
+});
+
+test('deleting a payment note requires entering its exact number', async ({ page }) => {
+	await assertDeleteNoteRequiresExactNumber(page, '/payables', '000001');
 });
 
 test('a collection note gets its number from the server: read-only, per-sequence preview, server number after saving', async ({ page }) => {

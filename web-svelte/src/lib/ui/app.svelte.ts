@@ -122,12 +122,21 @@ export interface ConfirmRequest {
 	confirmLabel: string;
 	/** Label of the dismiss button; «Cancelar» when omitted. */
 	cancelLabel?: string;
+	/** Text that must match exactly before the confirmation can be accepted. */
+	textEntry?: ConfirmTextEntry;
 	/** An optional choice shown in the dialog; its value reaches `onConfirm`. */
 	select?: ConfirmSelect;
 	/** A second choice shown below the first; its value reaches `onConfirm` as `extra`. */
 	extraSelect?: ConfirmSelect;
 	/** Runs when the user confirms; the dialog is already closed. */
 	onConfirm: (choice?: number, extra?: number) => void | Promise<void>;
+}
+
+export interface ConfirmTextEntry {
+	label: string;
+	expectedValue: string;
+	value: string;
+	testId?: string;
 }
 
 export interface ConfirmSelect {
@@ -1062,6 +1071,7 @@ export class AppStore {
 
 	async resolveConfirm(accepted: boolean): Promise<void> {
 		const request = this.confirmRequest;
+		if (accepted && request?.textEntry && request.textEntry.value !== request.textEntry.expectedValue) return;
 		this.confirmRequest = null;
 		if (accepted && request) await request.onConfirm(request.select?.value, request.extraSelect?.value);
 	}
@@ -1101,6 +1111,12 @@ export class AppStore {
 			title: t('confirm.delete_invoice_title'),
 			message: t('confirm.delete_invoice_message', { number: invoiceNumber }),
 			confirmLabel: t('confirm.delete_invoice_title'),
+			textEntry: {
+				label: t('confirm.delete_invoice_number', { number: invoiceNumber }),
+				expectedValue: invoiceNumber,
+				value: '',
+				testId: 'confirm-required-text'
+			},
 			onConfirm: () => this.deleteInvoice(id)
 		});
 	}

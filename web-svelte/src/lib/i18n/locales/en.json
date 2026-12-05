@@ -63,6 +63,7 @@
   "confirm.delete_client_message": "\"{name}\" will be deleted. This cannot be undone.",
   "confirm.delete_client_title": "Delete client",
   "confirm.delete_invoice_message": "Note {number} will be deleted with its lines and attachments. This cannot be undone.",
+  "confirm.delete_invoice_number": "Type the note number to confirm: {number}",
   "confirm.delete_invoice_title": "Delete note",
   "confirm.delete_tax_message": "“{name}” will be removed from the catalog.",
   "confirm.delete_tax_used": "It is applied on {count} note(s); those notes keep their copy of the tax. If you only want to stop using it, deactivate it.",

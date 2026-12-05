@@ -12,6 +12,19 @@
 	<Modal title={request.title} width={420} role="alertdialog" describedby="confirm-message" zIndex={60} closeButton={false} onclose={() => store.resolveConfirm(false)}>
 		{#snippet icon()}<span class="icon"><Icon name="error" /></span>{/snippet}
 		<p id="confirm-message" class="muted message">{request.message}</p>
+		{#if request.textEntry}
+			<div class="field choice">
+				<label class="field-label" for="confirm-required-text">{request.textEntry.label}</label>
+				<input
+					id="confirm-required-text"
+					class="input"
+					type="text"
+					autocomplete="off"
+					data-testid={request.textEntry.testId ?? 'confirm-required-text'}
+					bind:value={request.textEntry.value}
+				/>
+			</div>
+		{/if}
 		{#each [request.select, request.extraSelect] as select, index (index)}
 			{#if select}
 				<div class="field choice">
@@ -29,7 +42,15 @@
 		{/each}
 		{#snippet footer()}
 			<button type="button" class="btn" onclick={() => store.resolveConfirm(false)}>{request.cancelLabel ?? t('action.cancel')}</button>
-			<button type="button" class="btn btn-danger" data-autofocus onclick={() => store.resolveConfirm(true)}>{request.confirmLabel}</button>
+			<button
+				type="button"
+				class="btn btn-danger"
+				data-autofocus
+				disabled={request.textEntry !== undefined && request.textEntry.value !== request.textEntry.expectedValue}
+				onclick={() => store.resolveConfirm(true)}
+			>
+				{request.confirmLabel}
+			</button>
 		{/snippet}
 	</Modal>
 {/if}

@@ -63,6 +63,7 @@
   "confirm.delete_client_message": "Se eliminará a \"{name}\". Esta acción no se puede deshacer.",
   "confirm.delete_client_title": "Eliminar cliente",
   "confirm.delete_invoice_message": "Se eliminará la nota {number} con sus conceptos y adjuntos. Esta acción no se puede deshacer.",
+  "confirm.delete_invoice_number": "Escriba el número de la nota para confirmar: {number}",
   "confirm.delete_invoice_title": "Eliminar nota",
   "confirm.delete_tax_message": "Se eliminará «{name}» del catálogo.",
   "confirm.delete_tax_used": "Está aplicado en {count} nota(s); esas notas conservan su copia del impuesto. Si solo quieres dejar de usarlo, desactívalo.",
