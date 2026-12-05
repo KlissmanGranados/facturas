@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyFilter, emptyMailSenderDraft as emptyDraft, newClient, newInvoice, type Withholding } from '#lib/domain';
+import { emptyFilter, emptyMailSenderDraft as emptyDraft, emptyMovementFilter, newClient, newInvoice, type Withholding } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
 import { HttpApi, mapError } from './api';
 import { baseUrl } from './routes';
@@ -83,6 +83,49 @@ describe('HttpApi', () => {
 			body: { invoice_ids: [5, 7], local_timestamp: '2026-11-21T15:30:00' }
 		});
 		expect(created).toMatchObject({ id: 4, status: 'processing', fileName: '', sizeBytes: null });
+	});
+
+	it('posts invoice CSV and PDF export kinds with their requested file names', async () => {
+		const { calls, api } = fakeServer(202, { id: 4, status: 'processing' });
+		await api.requestExport(2, [5, 7], '2026-11-21T15:30:00', 'received', { kind: 'invoice_csv', fileName: 'payables_2026-11-21.csv' });
+		await api.requestExport(2, [8], '2026-11-21T15:30:00', 'issued', { kind: 'invoice_pdf', fileName: 'factura-F-8.pdf' });
+		await api.requestExport(2, [11], '2026-11-21T15:30:00', 'issued', { kind: 'invoice_csv', fileName: 'receivables_2026-11-21.csv' });
+		expect(calls[0]).toMatchObject({
+			url: 'http://h:8080/api/v1/accounts/2/invoices/export',
+			method: 'POST',
+			body: { invoice_ids: [5, 7], local_timestamp: '2026-11-21T15:30:00', direction: 'received', kind: 'invoice_csv', file_name: 'payables_2026-11-21.csv' }
+		});
+		expect(calls[1].body).toEqual({ invoice_ids: [8], local_timestamp: '2026-11-21T15:30:00', kind: 'invoice_pdf', file_name: 'factura-F-8.pdf' });
+		expect(calls[2].body).toEqual({ invoice_ids: [11], local_timestamp: '2026-11-21T15:30:00', direction: 'issued', kind: 'invoice_csv', file_name: 'receivables_2026-11-21.csv' });
+	});
+
+	it('posts exactly one movement selection as IDs or a validated filter', async () => {
+		const { calls, api } = fakeServer(202, { id: 5, status: 'processing' });
+		const filter = {
+			...emptyMovementFilter(),
+			status: 'MATCHED' as const,
+			direction: 'credit' as const,
+			q: ' ACME ',
+			amount: ' 12.50 ',
+			dateFrom: '2026-11-01',
+			dateTo: '2026-11-30',
+			bankAccountId: 7,
+			limit: 25,
+			offset: 50
+		};
+		await api.requestMovementExport(2, { movementIds: [9, 3] }, 'Movimientos_2026-11-21.csv');
+		await api.requestMovementExport(2, { filter }, 'Movimientos_2026-11-21.csv');
+		expect(calls[0]).toMatchObject({
+			url: 'http://h:8080/api/v1/accounts/2/movements/export',
+			method: 'POST',
+			body: { movement_ids: [9, 3], file_name: 'Movimientos_2026-11-21.csv' }
+		});
+		expect(calls[0].body).not.toHaveProperty('filter');
+		expect(calls[1].body).toEqual({
+			filter: { status: 'MATCHED', direction: 'credit', q: 'ACME', amount: '12.50', from: '2026-11-01', to: '2026-11-30', bank_account_id: 7 },
+			file_name: 'Movimientos_2026-11-21.csv'
+		});
+		expect(calls[1].body).not.toHaveProperty('movement_ids');
 	});
 
 	it('maps invoices, defaulting a missing status to pending', async () => {

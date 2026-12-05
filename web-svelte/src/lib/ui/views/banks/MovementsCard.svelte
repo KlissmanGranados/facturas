@@ -65,7 +65,7 @@
 		if (exporting) return;
 		exporting = true;
 		try {
-			await store.exportAllMovements($state.snapshot(filter), accounts);
+			await store.exportAllMovements($state.snapshot(filter));
 		} finally {
 			exporting = false;
 		}
@@ -216,7 +216,7 @@
 		{#if store.movementSelection.count > 0}
 			<div class="bulk-bar" role="region" aria-label={t('list.selected', { count: store.movementSelection.count })}>
 				<strong>{t('list.selected', { count: store.movementSelection.count })}</strong>
-				<button type="button" class="btn btn-primary" onclick={() => store.exportSelectedMovements(list, accounts)}>
+				<button type="button" class="btn btn-primary" onclick={() => store.exportSelectedMovements(list)}>
 					<Icon name="download" /> {t('banks.export_selected')} ({store.movementSelection.count})
 				</button>
 			</div>
@@ -227,7 +227,7 @@
 	{:else}
 		<DataList rows={list} key={(item) => item.id} {columns} selection={store.movementSelection}>
 			{#snippet bulkActions()}
-				<button type="button" class="btn btn-primary" onclick={() => store.exportSelectedMovements(list, accounts)}>
+				<button type="button" class="btn btn-primary" onclick={() => store.exportSelectedMovements(list)}>
 					<Icon name="download" /> {t('banks.export_selected')} ({store.movementSelection.count})
 				</button>
 			{/snippet}

@@ -5,6 +5,7 @@ import {
 	ReloadOutage,
 	isDownloadable,
 	nextReloadIn,
+	parseExportKind,
 	parseExportStatus,
 	shouldPoll,
 	type Export,
@@ -13,10 +14,12 @@ import {
 
 const exp = (id: number, status: ExportStatus): Export => ({
 	id,
+	kind: 'invoice_zip',
 	direction: 'issued',
 	status,
 	fileName: '',
 	invoiceCount: 0,
+	recordCount: 0,
 	sizeBytes: null,
 	createdAt: '',
 	finishedAt: null,
@@ -25,6 +28,14 @@ const exp = (id: number, status: ExportStatus): Export => ({
 });
 
 describe('export', () => {
+	it('parses export kinds and defaults unknown values to invoice ZIP', () => {
+		expect(parseExportKind('invoice_zip')).toBe('invoice_zip');
+		expect(parseExportKind('invoice_csv')).toBe('invoice_csv');
+		expect(parseExportKind('invoice_pdf')).toBe('invoice_pdf');
+		expect(parseExportKind('movement_csv')).toBe('movement_csv');
+		expect(parseExportKind('unknown')).toBe('invoice_zip');
+	});
+
 	it('round-trips statuses and reads unknown values as failed', () => {
 		for (const status of EXPORT_STATUSES) expect(parseExportStatus(status)).toBe(status);
 		expect(EXPORT_STATUSES).toEqual(['processing', 'finished', 'failed', 'expired']);

@@ -5,6 +5,7 @@ import {
 	parseBackupFrequency,
 	parseBackupKind,
 	parseBackupStatus,
+	parseExportKind,
 	parseExportStatus,
 	parseWeekday,
 	parseInvoiceDirection,
@@ -274,10 +275,12 @@ export interface InvoiceDto {
 
 export interface ExportDto {
 	id: number;
+	kind?: string | null;
 	direction?: string | null;
 	status?: string | null;
 	file_name?: string | null;
 	invoice_count?: number | null;
+	record_count?: number | null;
 	size_bytes?: number | null;
 	created_at?: string | null;
 	finished_at?: string | null;
@@ -638,10 +641,12 @@ export const fromInvoice = (invoice: Invoice) => ({
 
 export const toExport = (dto: ExportDto): Export => ({
 	id: dto.id,
+	kind: parseExportKind(dto.kind ?? ''),
 	direction: parseInvoiceDirection(dto.direction ?? ''),
 	status: parseExportStatus(dto.status ?? ''),
 	fileName: dto.file_name ?? '',
 	invoiceCount: dto.invoice_count ?? 0,
+	recordCount: dto.record_count ?? dto.invoice_count ?? 0,
 	sizeBytes: dto.size_bytes ?? null,
 	createdAt: dto.created_at ?? '',
 	finishedAt: dto.finished_at ?? null,

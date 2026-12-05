@@ -36,6 +36,12 @@ describe('movementsCsv', () => {
 		);
 	});
 
+	it('keeps long numeric references and leading zeroes as spreadsheet text', () => {
+		const reference = '00123456789012345678';
+		const csv = movementsCsv([{ ...movement, reference }], [account], translate);
+		expect(csv).toContain(`,"=""${reference}""",`);
+	});
+
 	it('leaves account and invoice empty when unknown or unlinked', () => {
 		const csv = movementsCsv([{ ...movement, bankAccountId: 99, linkedInvoiceId: null, direction: 'credit', reconciliationStatus: 'UNMATCHED' }], [account], translate);
 		expect(csv).toContain(`,,2026-11-21,`.slice(1));

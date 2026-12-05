@@ -247,14 +247,24 @@ export interface ExchangeRatePort {
 	suggestExchangeRate(rateCurrencyCode: string, currencyCode: string): Promise<RateSuggestion>;
 }
 
-/** Queued ZIP exports; each one belongs to the user who asked for it. */
+export type InvoiceExportKind = 'invoice_zip' | 'invoice_csv' | 'invoice_pdf';
+
+export type InvoiceExportOptions =
+	| { kind?: 'invoice_zip'; fileName?: never }
+	| { kind: 'invoice_csv' | 'invoice_pdf'; fileName?: string };
+
+export type MovementExportSelection = { movementIds: number[]; filter?: never } | { filter: MovementFilter; movementIds?: never };
+
+/** Queued exports; each one belongs to the user who asked for it. */
 export interface ExportPort {
 	requestExport(
 		accountId: number,
 		invoiceIds: number[],
 		localTimestamp: string,
-		direction?: InvoiceDirection
+		direction?: InvoiceDirection,
+		options?: InvoiceExportOptions
 	): Promise<Export>;
+	requestMovementExport(accountId: number, selection: MovementExportSelection, fileName: string): Promise<Export>;
 	listExports(accountId: number): Promise<Export[]>;
 	getExport(accountId: number, exportId: number): Promise<Export>;
 	downloadExport(accountId: number, exportId: number): Promise<Blob>;

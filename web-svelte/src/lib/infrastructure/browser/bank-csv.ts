@@ -18,6 +18,8 @@ const STATUS_KEYS: Record<MovementStatus, string> = {
 	MATCHED: 'banks.movement_matched'
 };
 
+const spreadsheetText = (value: string) => (/^\d+$/.test(value) ? `="${value}"` : value);
+
 /**
  * One row per bank movement with translated headers, direction and status, and
  * a UTF-8 BOM. The movement only carries the id of its linked invoice, so that
@@ -32,7 +34,7 @@ export function movementsCsv(movements: BankMovement[], accounts: BankAccount[],
 			account ? `${account.alias} (${account.bankName ?? account.bankCode})` : '',
 			movement.bookedOn,
 			movement.description,
-			movement.reference,
+			spreadsheetText(movement.reference),
 			movement.amount.toFixed(2),
 			account?.currencyCode ?? '',
 			t(movement.direction === 'debit' ? 'banks.debit' : 'banks.credit'),

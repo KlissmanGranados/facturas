@@ -208,3 +208,12 @@ export function movementQuery(filter: MovementFilter): Record<string, string> {
 	for (const [name, value] of pairs) if (value) query[name] = value;
 	return query;
 }
+
+/** The export endpoint accepts the same validated filters as the movement list, without pagination. */
+export function movementExportFilter(filter: MovementFilter): Record<string, string | number> {
+	const query: Record<string, string | number> = movementQuery(filter);
+	delete query.limit;
+	delete query.offset;
+	if (query.bank_account_id !== undefined) query.bank_account_id = Number(query.bank_account_id);
+	return query;
+}

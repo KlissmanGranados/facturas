@@ -61,6 +61,7 @@ export const attachment = (accountId: number, invoiceId: number, attachmentId: n
 	`${attachments(accountId, invoiceId)}/${attachmentId}`;
 export const invoicePdf = (accountId: number, invoiceId: number) =>
 	`${accountItem(accountId, INVOICES, invoiceId)}/pdf`;
+export const movementExport = (accountId: number) => account(accountId, '/movements/export');
 export const invoiceEmail = (accountId: number, invoiceId: number) =>
 	`${accountItem(accountId, INVOICES, invoiceId)}/email`;
 export const mailSender = (accountId: number, senderId: number) => accountItem(accountId, MAIL_SENDERS, senderId);

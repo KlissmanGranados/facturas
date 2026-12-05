@@ -56,7 +56,7 @@ import type {
 } from '#lib/domain';
 import { DEFAULT_INVOICE_DIRECTION, DEFAULT_LOCALE, RATE_UNAVAILABLE, smtpTestBody, systemMailBody, type RateSuggestion } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
-import type { Api, LoginResult, MfaChallenge, MfaEmailSent, MfaLoginResult, MfaSetup, PasskeyChallenge, PasskeyCredentialJson, SessionGrant } from '#lib/application/ports';
+import type { Api, InvoiceExportOptions, LoginResult, MfaChallenge, MfaEmailSent, MfaLoginResult, MfaSetup, MovementExportSelection, PasskeyChallenge, PasskeyCredentialJson, SessionGrant } from '#lib/application/ports';
 import * as bank from './bank-dto';
 import * as bankSync from './bank-sync-dto';
 import * as dto from './dto';
@@ -460,11 +460,23 @@ export class HttpApi implements Api {
 		accountId: number,
 		invoiceIds: number[],
 		localTimestamp: string,
-		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
+		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION,
+		options: InvoiceExportOptions = {}
 	): Promise<Export> {
 		const path = routes.invoiceAction(accountId, '/export');
-		const body = { invoice_ids: invoiceIds, local_timestamp: localTimestamp, ...directionQuery(direction) };
+		const body = {
+			invoice_ids: invoiceIds,
+			local_timestamp: localTimestamp,
+			...(options.kind === 'invoice_csv' ? { direction } : directionQuery(direction)),
+			...(options.kind === undefined ? {} : { kind: options.kind }),
+			...(options.fileName === undefined ? {} : { file_name: options.fileName })
+		};
 		return dto.toExport(await this.write<dto.ExportDto>('POST', path, body));
+	}
+
+	async requestMovementExport(accountId: number, selection: MovementExportSelection, fileName: string): Promise<Export> {
+		const choice = 'movementIds' in selection ? { movement_ids: selection.movementIds } : { filter: bank.movementExportFilter(selection.filter) };
+		return dto.toExport(await this.write<dto.ExportDto>('POST', routes.movementExport(accountId), { ...choice, file_name: fileName }));
 	}
 
 	async listExports(accountId: number): Promise<Export[]> {

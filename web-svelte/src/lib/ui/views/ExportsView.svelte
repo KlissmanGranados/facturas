@@ -19,7 +19,7 @@
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import PageHeader from '../components/PageHeader.svelte';
-	import { availableUntil, exportStatusTone, reloadExports, sizeText } from './parts/exports';
+	import { availableUntil, exportRecordCount, exportStatusTone, exportTypeLabel, reloadExports, sizeText } from './parts/exports';
 
 	const store = app();
 
@@ -72,9 +72,9 @@
 	/** Checks the export is still finished, then downloads it. */
 	const columns: Column<Export>[] = $derived([
 		{ id: 'file', label: t('exports.col_file'), cell: file, primary: true },
-		{ id: 'direction', label: t('exports.col_direction'), cell: direction, hideOnMobile: true },
+		{ id: 'type', label: t('exports.col_direction'), cell: type, hideOnMobile: true },
 		{ id: 'requested', label: t('exports.col_requested'), cell: requested },
-		{ id: 'invoices', label: t('exports.col_invoices'), cell: invoices, align: 'end', hideOnMobile: true },
+		{ id: 'records', label: t('exports.col_records'), cell: records, align: 'end', hideOnMobile: true },
 		{ id: 'size', label: t('exports.col_size'), cell: size, align: 'end', hideOnMobile: true },
 		{ id: 'until', label: t('exports.col_available_until'), cell: until, hideOnMobile: true },
 		{ id: 'status', label: t('col.status'), cell: status }
@@ -121,12 +121,19 @@
 		if (item.status === 'expired') return t('exports.expired_tip');
 		return undefined;
 	}
+
+	function typeLabel(item: Export): string {
+		return exportTypeLabel(item, {
+			bankMovements: t('exports.type_bank_movements'),
+			direction: directionLabel
+		});
+	}
 </script>
 
 {#snippet file(item: Export)}<span class="strong">{item.fileName}</span>{/snippet}
-{#snippet direction(item: Export)}<span class="badge {item.direction === 'received' ? 'warning' : 'accent'}">{directionLabel(item.direction)}</span>{/snippet}
+{#snippet type(item: Export)}<span class="badge {item.kind === 'movement_csv' || item.direction === 'issued' ? 'accent' : 'warning'}">{typeLabel(item)}</span>{/snippet}
 {#snippet requested(item: Export)}<span class="muted nowrap">{displayLocalTimestamp(item.createdAt)}</span>{/snippet}
-{#snippet invoices(item: Export)}{item.invoiceCount}{/snippet}
+{#snippet records(item: Export)}{exportRecordCount(item)}{/snippet}
 {#snippet size(item: Export)}<span class="muted">{sizeText(item, store.locale)}</span>{/snippet}
 {#snippet until(item: Export)}<span class="muted nowrap">{availableUntil(item)}</span>{/snippet}
 {#snippet status(item: Export)}
@@ -196,7 +203,7 @@
 		gap: 4px;
 	}
 
-	/* Indeterminate bar (no value): the browser animates it while the ZIP is prepared. */
+	/* Indeterminate bar (no value): the browser animates it while an export is prepared. */
 	.preparing {
 		width: 96px;
 		height: 6px;

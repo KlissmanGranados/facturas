@@ -85,8 +85,6 @@ import { LOGIN_START, afterError, afterPasskeyError, backToCode, challenged, ema
 import { ExpiryWatcher } from '#lib/application/expiry';
 import { SessionSync, TokenStore, type SessionMessage } from '#lib/application/session-sync';
 import type { DocumentPort } from '#lib/application/ports';
-import { movementsCsv } from '#lib/infrastructure/browser/bank-csv';
-import { invoicesCsv } from '#lib/infrastructure/browser/csv';
 import { BrowserFiles, pdfFileName } from '#lib/infrastructure/browser/files';
 import { HttpApi } from '#lib/infrastructure/http/api';
 import { locale as activeLocale, setLocale, t } from '#lib/i18n/index.svelte';
@@ -1412,14 +1410,14 @@ export class AppStore {
 		if (account) await this.take(this.invoiceService.openAttachment(account, attachment));
 	}
 
-	/** Downloads the server-rendered PDF of the invoice. */
+	/** Queues the server-rendered PDF of the invoice. */
 	async downloadInvoicePdf(invoice: Invoice): Promise<void> {
 		const account = this.account;
 		if (invoice.id === null || !account) return;
 		const prefix = invoice.direction === 'received' ? t('file.pdf_prefix_received') : t('file.pdf_prefix');
 		const fileName = pdfFileName(prefix, invoice.invoiceNumber);
-		const done = await this.take(this.invoiceService.savePdf(account, invoice.id, fileName).then(() => true));
-		if (done) this.toastOk(t('toast.pdf_saved', { number: invoice.invoiceNumber, path: fileName }));
+		const created = await this.take(this.exportService.request(account, [invoice.id], new Date(), invoice.direction, { kind: 'invoice_pdf', fileName }));
+		if (created) this.reportExportRequested();
 	}
 
 	/** Changes the payment status and updates every loaded copy of the invoice. */
@@ -1556,43 +1554,46 @@ export class AppStore {
 		const created = await this.take(
 			this.exportService.request(account, this.invoiceSelection.ids(), new Date(), this.listDirection)
 		);
-		if (created) {
-			this.toastOk(t('toast.export_requested'), { href: paths.exports, label: t('invoices.view_exports') });
-			this.exports.loadedAt = null;
-		}
+		if (created) this.reportExportRequested();
 	}
 
-	/** Downloads the invoices as CSV, named `<base>_<date>.csv`. */
-	exportCsv(invoices: Invoice[], baseName: string, direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): void {
+	private reportExportRequested(): void {
+		this.toastOk(t('toast.export_requested'), { href: paths.exports, label: t('invoices.view_exports') });
+		this.exports.loadedAt = null;
+	}
+
+	/** Queues the selected invoices as CSV, named `<base>_<date>.csv`. */
+	async exportCsv(invoices: Invoice[], baseName: string, direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): Promise<void> {
+		const account = this.account;
+		if (!account) return;
 		const fileName = `${baseName}_${isoDate(new Date())}.csv`;
-		const csv = invoicesCsv(invoices, this.clients, this.settings.currencyCode, (key, params) => t(key, params), direction);
-		this.documents.saveFile(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-		this.toastOk(t('toast.exported', { count: invoices.length, path: fileName }));
+		const invoiceIds = invoices.flatMap((invoice) => (invoice.id === null ? [] : [invoice.id]));
+		const created = await this.take(this.exportService.request(account, invoiceIds, new Date(), direction, { kind: 'invoice_csv', fileName }));
+		if (created) this.reportExportRequested();
 	}
 
-	/** Downloads the checked movements (of the `shown` list) as CSV; with nothing checked only warns. */
-	exportSelectedMovements(shown: BankMovement[], accounts: BankAccount[]): void {
-		const ids = new Set(this.movementSelection.ids());
-		if (ids.size === 0) {
+	/** Queues the checked movements as CSV; with nothing checked only warns. */
+	async exportSelectedMovements(shown: BankMovement[]): Promise<void> {
+		const account = this.account;
+		if (!account) return;
+		const selected = new Set(this.movementSelection.ids());
+		const movementIds = shown.filter((movement) => selected.has(movement.id)).map((movement) => movement.id);
+		if (movementIds.length === 0) {
 			this.toastError(t('banks.export_none_selected'));
 			return;
 		}
-		this.downloadMovements(shown.filter((movement) => ids.has(movement.id)), accounts);
+		const fileName = `${t('banks.export_file')}_${isoDate(new Date())}.csv`;
+		const created = await this.take(this.exportService.requestMovements(account, { movementIds }, fileName));
+		if (created) this.reportExportRequested();
 	}
 
-	/** Downloads every movement matching the filter, fetching all pages, as CSV. */
-	async exportAllMovements(filter: MovementFilter, accounts: BankAccount[]): Promise<void> {
+	/** Queues every movement matching the filter as CSV. */
+	async exportAllMovements(filter: MovementFilter): Promise<void> {
 		const account = this.account;
 		if (!account) return;
-		const all = await this.take(this.bankService.allMovements(account, filter));
-		if (all) this.downloadMovements(all, accounts);
-	}
-
-	private downloadMovements(movements: BankMovement[], accounts: BankAccount[]): void {
 		const fileName = `${t('banks.export_file')}_${isoDate(new Date())}.csv`;
-		const csv = movementsCsv(movements, accounts, (key, params) => t(key, params));
-		this.documents.saveFile(fileName, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-		this.toastOk(t('toast.movements_exported', { count: movements.length, path: fileName }));
+		const created = await this.take(this.exportService.requestMovements(account, { filter }, fileName));
+		if (created) this.reportExportRequested();
 	}
 
 	/* Settings, sharing, users */

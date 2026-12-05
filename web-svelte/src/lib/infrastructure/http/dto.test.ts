@@ -1,7 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { fromInvoice, fromMailTemplate, fromMailSender, toAttachment, toInvoice, toMailSender, toMailSenderList, toMailTemplate, toMailTemplateList, toMailTemplatePreview, toMailTemplateVariables, toMicrosoftPoll, toRateSuggestion } from './dto';
+import { fromInvoice, fromMailTemplate, fromMailSender, toAttachment, toExport, toInvoice, toMailSender, toMailSenderList, toMailTemplate, toMailTemplateList, toMailTemplatePreview, toMailTemplateVariables, toMicrosoftPoll, toRateSuggestion } from './dto';
 
 const base = { available: true, rate: 36.5, source: 'BCV', source_url: 'https://bcv.org.ve', fetched_at: '2026-01-01T00:00:00Z' };
+
+describe('toExport', () => {
+	it('maps movement kind and generic count without changing the invoice count', () => {
+		expect(toExport({ id: 1, kind: 'movement_csv', record_count: 7, invoice_count: 0 })).toMatchObject({
+			kind: 'movement_csv',
+			recordCount: 7,
+			invoiceCount: 0
+		});
+	});
+
+	it('defaults a legacy invoice response to ZIP and its invoice count', () => {
+		expect(toExport({ id: 2, direction: 'received', invoice_count: 3 })).toMatchObject({
+			kind: 'invoice_zip',
+			recordCount: 3,
+			invoiceCount: 3,
+			direction: 'received'
+		});
+	});
+});
 
 describe('toRateSuggestion', () => {
 	it('maps age_seconds and stale', () => {

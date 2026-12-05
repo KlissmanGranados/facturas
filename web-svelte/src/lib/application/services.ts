@@ -40,6 +40,8 @@ import type {
 	DocumentPort,
 	ExchangeRatePort,
 	ExportPort,
+	InvoiceExportOptions,
+	MovementExportSelection,
 	InvoicePort,
 	SettingsPort,
 	SetupPort,
@@ -319,10 +321,6 @@ export class InvoiceService {
 	}
 }
 
-/**
- * Queued invoice ZIP exports. Every user with access to the account can
- * request, list, download and delete their own exports, readers included.
- */
 /** Looks up an automatic rate; it never throws, so the editor flow cannot break. */
 export class ExchangeRateService {
 	constructor(private readonly port: ExchangeRatePort) {}
@@ -336,21 +334,29 @@ export class ExchangeRateService {
 	}
 }
 
+/** Queued invoice and movement exports; each user manages their own jobs. */
 export class ExportService {
 	constructor(
 		private readonly exports: ExportPort,
 		private readonly documents: DocumentPort
 	) {}
 
-	/** Queues a ZIP of the selected invoices named after the local time `at`. */
+	/** Queues the selected invoices, named after the local time `at` when the export is a ZIP. */
 	request(
 		account: AccountAccess,
 		invoiceIds: number[],
 		at: Date,
-		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
+		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION,
+		options?: InvoiceExportOptions
 	): Promise<Export> {
 		if (invoiceIds.length === 0) return Promise.reject(new AppError({ kind: 'nothing_selected' }));
-		return this.exports.requestExport(accountId(account), invoiceIds, localTimestamp(at), direction);
+		return options === undefined
+			? this.exports.requestExport(accountId(account), invoiceIds, localTimestamp(at), direction)
+			: this.exports.requestExport(accountId(account), invoiceIds, localTimestamp(at), direction, options);
+	}
+
+	requestMovements(account: AccountAccess, selection: MovementExportSelection, fileName: string): Promise<Export> {
+		return this.exports.requestMovementExport(accountId(account), selection, fileName);
 	}
 
 	all(account: AccountAccess): Promise<Export[]> {
@@ -361,7 +367,7 @@ export class ExportService {
 		return this.exports.getExport(accountId(account), exportId);
 	}
 
-	/** Downloads the ZIP of a finished export; nothing is saved when it fails. */
+	/** Downloads a finished export; nothing is saved when it fails. */
 	async save(account: AccountAccess, item: Export): Promise<void> {
 		const zip = await this.exports.downloadExport(accountId(account), item.id);
 		this.documents.saveFile(item.fileName, zip);

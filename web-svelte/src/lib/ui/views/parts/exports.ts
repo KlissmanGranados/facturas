@@ -4,10 +4,24 @@ import {
 	fileSize,
 	type Export,
 	type ExportStatus,
+	type InvoiceDirection,
 	type Locale,
 	type ReloadOutage
 } from '#lib/domain';
 import { icons } from '../../icons';
+
+export interface ExportTypeLabels {
+	bankMovements: string;
+	direction: (direction: InvoiceDirection) => string;
+}
+
+export function exportTypeLabel(item: Export, labels: ExportTypeLabels): string {
+	return item.kind === 'movement_csv' ? labels.bankMovements : labels.direction(item.direction);
+}
+
+export function exportRecordCount(item: Export): number {
+	return item.recordCount;
+}
 
 /** The "available until" cell at a UTC offset (minutes east), or a dash. */
 export function availableUntilIn(item: Export, offsetMinutes: number): string {
