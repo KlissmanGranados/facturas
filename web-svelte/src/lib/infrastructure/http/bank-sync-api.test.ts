@@ -68,9 +68,9 @@ describe('HttpApi bank sync (client)', () => {
 		expect(await configs.api.listBankSyncConfigs(2)).toMatchObject([{ bankAccountId: 4, enabled: false, disabledReason: 'login_rejected', lastRun: { status: 'failed' } }]);
 		expect(configs.calls[0].url).toBe(`${BASE}/bank-sync/configs`);
 
-		const offer = fakeServer(200, { providers: [{ id: 'banesco', bank_code: '0134', name: 'Banesco', fields: [{ key: 'username', kind: 'text', required: true, min: null }, { key: 'accountSuffix', kind: 'digits', required: true, min: 4 }] }], default_account_suffix: '4508' });
+		const offer = fakeServer(200, { providers: [{ id: 'mercantil', bank_code: '0105', name: 'Mercantil', fields: [{ key: 'username', kind: 'text', required: true, min: null }, { key: 'password', kind: 'secret', required: true, min: null }, { key: 'securityAnswers', kind: 'question_answer_list', required: true, min: 1 }, { key: 'accountSuffix', kind: 'digits', required: true, min: 4 }] }], default_account_suffix: '4508' });
 		expect(await offer.api.getBankSyncOffer(2, 4)).toEqual({
-			providers: [{ id: 'banesco', bankCode: '0134', name: 'Banesco', fields: [{ key: 'username', kind: 'text', required: true, min: null }, { key: 'accountSuffix', kind: 'digits', required: true, min: 4 }] }],
+			providers: [{ id: 'mercantil', bankCode: '0105', name: 'Mercantil', fields: [{ key: 'username', kind: 'text', required: true, min: null }, { key: 'password', kind: 'secret', required: true, min: null }, { key: 'securityAnswers', kind: 'question_answer_list', required: true, min: 1 }, { key: 'accountSuffix', kind: 'digits', required: true, min: 4 }] }],
 			defaultAccountSuffix: '4508'
 		});
 		expect(offer.calls[0].url).toBe(`${BASE}/bank-accounts/4/sync/providers`);

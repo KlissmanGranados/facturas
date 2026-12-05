@@ -10,6 +10,7 @@ use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 
 pub const PROVIDER_BANESCO: &str = "banesco";
 pub const PROVIDER_BDV: &str = "bdv";
+pub const PROVIDER_MERCANTIL: &str = "mercantil";
 pub const PROVIDER_BINANCE: &str = "binance";
 pub const MIN_ACCOUNT_SUFFIX_DIGITS: usize = 4;
 const MAX_ACCOUNT_SUFFIX_DIGITS: usize = 20;
@@ -128,6 +129,40 @@ const BDV: Provider = Provider {
     ],
 };
 
+/// Mercantil may request security answers when the login comes from an
+/// unrecognized device, so the configuration always collects them.
+const MERCANTIL: Provider = Provider {
+    id: PROVIDER_MERCANTIL,
+    bank_code: "0105",
+    name: "Mercantil",
+    fields: &[
+        FieldDescriptor {
+            key: FIELD_USERNAME,
+            kind: FieldKind::Text,
+            required: true,
+            min: None,
+        },
+        FieldDescriptor {
+            key: FIELD_PASSWORD,
+            kind: FieldKind::Secret,
+            required: true,
+            min: None,
+        },
+        FieldDescriptor {
+            key: FIELD_SECURITY_ANSWERS,
+            kind: FieldKind::QuestionAnswerList,
+            required: true,
+            min: Some(1),
+        },
+        FieldDescriptor {
+            key: FIELD_ACCOUNT_SUFFIX,
+            kind: FieldKind::Digits,
+            required: true,
+            min: Some(MIN_ACCOUNT_SUFFIX_DIGITS),
+        },
+    ],
+};
+
 /// Binance is read through its API, in-process (no worker): the key and the
 /// secret are both write-only. The sealed credentials hold the key as
 /// `username` and the secret as `password`.
@@ -151,7 +186,7 @@ const BINANCE: Provider = Provider {
     ],
 };
 
-const CATALOG: &[Provider] = &[BANESCO, BDV, BINANCE];
+const CATALOG: &[Provider] = &[BANESCO, BDV, MERCANTIL, BINANCE];
 
 pub fn providers() -> &'static [Provider] {
     CATALOG
@@ -390,6 +425,10 @@ mod tests {
         provider_for_bank_code("0102").unwrap()
     }
 
+    fn mercantil() -> &'static Provider {
+        provider_for_bank_code("0105").unwrap()
+    }
+
     fn without_answers() -> SyncCredentials {
         SyncCredentials {
             security_answers: Vec::new(),
@@ -398,9 +437,9 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_offers_banesco_bdv_and_binance_by_bank_code_or_id() {
+    fn the_catalog_offers_banesco_bdv_mercantil_and_binance_by_bank_code_or_id() {
         let ids: Vec<&str> = providers().iter().map(|p| p.id).collect();
-        assert_eq!(ids, vec!["banesco", "bdv", "binance"]);
+        assert_eq!(ids, vec!["banesco", "bdv", "mercantil", "binance"]);
         assert_eq!(provider_for_bank_code("9901").unwrap().id, PROVIDER_BINANCE);
         let provider = provider_for_bank_code("0134").unwrap();
         assert_eq!(provider.id, "banesco");
@@ -409,8 +448,10 @@ mod tests {
         assert_eq!(provider.id, PROVIDER_BDV);
         assert_eq!(provider.name, "Banco de Venezuela");
         assert_eq!(provider_by_id("bdv"), Some(provider));
-        assert!(provider_for_bank_code("0105").is_none());
-        assert!(provider_by_id("mercantil").is_none());
+        let provider = provider_for_bank_code("0105").unwrap();
+        assert_eq!(provider.id, PROVIDER_MERCANTIL);
+        assert_eq!(provider.name, "Mercantil");
+        assert_eq!(provider_by_id("mercantil"), Some(provider));
     }
 
     #[test]
@@ -486,6 +527,44 @@ mod tests {
         assert_eq!(
             field_of(&bdv().validate(&without_answers(), "834").unwrap_err()),
             (ErrorCode::BankSyncFieldInvalid, "accountSuffix".into())
+        );
+    }
+
+    #[test]
+    fn mercantil_declares_required_security_answers_and_validates_credentials() {
+        let fields: Vec<(&str, FieldKind, bool, Option<usize>)> = mercantil()
+            .fields
+            .iter()
+            .map(|field| (field.key, field.kind, field.required, field.min))
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                ("username", FieldKind::Text, true, None),
+                ("password", FieldKind::Secret, true, None),
+                (
+                    "securityAnswers",
+                    FieldKind::QuestionAnswerList,
+                    true,
+                    Some(1)
+                ),
+                ("accountSuffix", FieldKind::Digits, true, Some(4)),
+            ]
+        );
+
+        let validated = mercantil().validate(&credentials(), " 4508 ").unwrap();
+        assert_eq!(validated.provider, PROVIDER_MERCANTIL);
+        assert_eq!(validated.account_suffix, "4508");
+        assert_eq!(validated.credentials.username, "user1");
+        assert_eq!(validated.credentials.password, " p@ss word ");
+        assert_eq!(validated.credentials.security_answers[0].answer, "azul");
+        assert_eq!(
+            field_of(
+                &mercantil()
+                    .validate(&without_answers(), "4508")
+                    .unwrap_err()
+            ),
+            (ErrorCode::BankSyncFieldRequired, "securityAnswers".into())
         );
     }
 

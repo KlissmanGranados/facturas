@@ -504,13 +504,14 @@ async fn cycle_detail_lists_its_runs_without_secrets() {
 }
 
 #[tokio::test]
-async fn providers_are_offered_for_banesco_and_bdv_only() {
+async fn providers_are_offered_for_banesco_bdv_and_mercantil_only() {
     let _lock = BANK_SYNC.lock().await;
     let Some(app) = queue_app().await else { return };
     let owner = owner(&app, "prov").await;
     let banesco = bank_account(&app, &owner, "0134", "Banesco").await;
     let bdv = bank_account(&app, &owner, "0102", "Venezuela").await;
-    let other = bank_account(&app, &owner, "0105", "Mercantil").await;
+    let mercantil = bank_account(&app, &owner, "0105", "Mercantil").await;
+    let other = bank_account(&app, &owner, "0108", "Provincial").await;
 
     let offer = send(
         &app,
@@ -557,6 +558,35 @@ async fn providers_are_offered_for_banesco_and_bdv_only() {
             "fields": [
                 { "key": "username", "kind": "text", "required": true, "min": null },
                 { "key": "password", "kind": "secret", "required": true, "min": null },
+                { "key": "accountSuffix", "kind": "digits", "required": true, "min": 4 }
+            ]
+        }])
+    );
+
+    let mercantil_offer = send(
+        &app,
+        Method::GET,
+        &sync_path(&owner, mercantil, "/providers"),
+        &owner.token,
+        None,
+    )
+    .await;
+    assert_eq!(
+        mercantil_offer.status,
+        StatusCode::OK,
+        "{:?}",
+        mercantil_offer.json()
+    );
+    assert_eq!(
+        mercantil_offer.json()["providers"],
+        json!([{
+            "id": "mercantil",
+            "bank_code": "0105",
+            "name": "Mercantil",
+            "fields": [
+                { "key": "username", "kind": "text", "required": true, "min": null },
+                { "key": "password", "kind": "secret", "required": true, "min": null },
+                { "key": "securityAnswers", "kind": "question_answer_list", "required": true, "min": 1 },
                 { "key": "accountSuffix", "kind": "digits", "required": true, "min": 4 }
             ]
         }])
@@ -691,6 +721,50 @@ async fn config_never_returns_secrets_and_keeps_omitted_ones() {
             { "question": "Color odiado", "answer_set": true }
         ])
     );
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn mercantil_config_is_write_only_and_keeps_omitted_secrets() {
+    let _lock = BANK_SYNC.lock().await;
+    let Some(app) = queue_app().await else { return };
+    let owner = owner(&app, "mercantilcfg").await;
+    let account = bank_account(&app, &owner, "0105", "Mercantil").await;
+    let path = sync_path(&owner, account, "");
+
+    let saved = send(&app, Method::PUT, &path, &owner.token, Some(config_body())).await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+    assert_no_secrets(&saved);
+    assert_eq!(saved.json()["provider"], "mercantil");
+    assert_eq!(saved.json()["password_set"], true);
+    assert_eq!(saved.json()["security_questions"][0]["answer_set"], true);
+
+    let kept = send(
+        &app,
+        Method::PUT,
+        &path,
+        &owner.token,
+        Some(json!({
+            "username": "cliente02",
+            "security_answers": [{ "question": "Color favorito" }],
+            "account_suffix": "9999",
+            "enabled": true
+        })),
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{:?}", kept.json());
+    assert_no_secrets(&kept);
+    assert_eq!(kept.json()["password_set"], true);
+    assert_eq!(kept.json()["security_questions"][0]["answer_set"], true);
+    let sealed: Vec<u8> = sqlx::query_scalar(
+        "SELECT credentials_sealed FROM bank_sync_configs WHERE bank_account_id = $1",
+    )
+    .bind(account)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let raw = String::from_utf8_lossy(&sealed);
+    assert!(!raw.contains(PASSWORD_SECRET) && !raw.contains(ANSWER_SECRET));
     app.cleanup().await;
 }
 

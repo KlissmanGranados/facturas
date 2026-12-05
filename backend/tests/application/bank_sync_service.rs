@@ -241,6 +241,7 @@ const OTHER_BANK_ACCOUNT: i64 = 8;
 const BDV_ACCOUNT: i64 = 9;
 const USDT_ACCOUNT: i64 = 10;
 const VES_BINANCE_ACCOUNT: i64 = 11;
+const UNSUPPORTED_BANK_ACCOUNT: i64 = 12;
 
 /// The config repository with one switch: the next `find_stored_config_by_id`
 /// fails (a transient database error); every other call passes through.
@@ -395,6 +396,7 @@ async fn sync_with(
         account(BDV_ACCOUNT, "0102"),
         account(USDT_ACCOUNT, "9901"),
         account(VES_BINANCE_ACCOUNT, "9901"),
+        account(UNSUPPORTED_BANK_ACCOUNT, "0108"),
     ]));
     let binance = ScriptedBinance::new();
     let flaky = Arc::new(FlakyConfigs {
@@ -555,6 +557,11 @@ fn failure_body(code: &str, detail: Option<&str>) -> Value {
 
 const RAW: &str = "HEADER\nL1 -10,00\nL2 +20,00\n";
 
+const MERCANTIL_RAW: &str = "Fecha\tReferencia\tDescripción\tTipo\tMonto\n\
+01/06/2026\t000025515746036\tPAGO A TERCEROS VIA INTERNET\tDEBITO\t1.000,00\n\
+04/06/2026\t000047900077235\tTRANSF ENTRE CTAS BM PERS JURIDICA\tCREDITO\t7.780,00\n\
+15/06/2026\t000084739383224\tPAGO MOVIL INTERBANCARIO\tDEBITO\t470,00\n";
+
 fn success_body(raw_text: &str, movements: Vec<Value>) -> Value {
     json!({"status":"succeeded","format":"BANESCO_TXT","fileName":"V0.txt",
         "period":{"from":"2026-12-07","to":"2026-12-10"},"movements":movements,"rawText":raw_text})
@@ -565,6 +572,20 @@ fn movements() -> Vec<Value> {
         json!({"bookedOn":"2026-12-09","reference":"111","description":"COMPRA","amountCents":-1000,"balanceCents":5000,"rawLine":"L1 -10,00"}),
         json!({"bookedOn":"2026-12-10","reference":"222","description":"ABONO","amountCents":2000,"balanceCents":7000,"rawLine":"L2 +20,00"}),
     ]
+}
+
+fn mercantil_success_body() -> Value {
+    json!({
+        "status": "succeeded",
+        "format": "MERCANTIL_ONLINE",
+        "fileName": "mercantil-movimientos-4508-20261210.tsv",
+        "rawText": MERCANTIL_RAW,
+        "movements": [
+            {"bookedOn":"2026-06-01","reference":"000025515746036","description":"PAGO A TERCEROS VIA INTERNET","amountCents":-100000,"balanceCents":null,"rawLine":"01/06/2026\t000025515746036\tPAGO A TERCEROS VIA INTERNET\tDEBITO\t1.000,00"},
+            {"bookedOn":"2026-06-04","reference":"000047900077235","description":"TRANSF ENTRE CTAS BM PERS JURIDICA","amountCents":778000,"balanceCents":null,"rawLine":"04/06/2026\t000047900077235\tTRANSF ENTRE CTAS BM PERS JURIDICA\tCREDITO\t7.780,00"},
+            {"bookedOn":"2026-06-15","reference":"000084739383224","description":"PAGO MOVIL INTERBANCARIO","amountCents":-47000,"balanceCents":null,"rawLine":"15/06/2026\t000084739383224\tPAGO MOVIL INTERBANCARIO\tDEBITO\t470,00"}
+        ]
+    })
 }
 
 #[tokio::test]
@@ -639,7 +660,7 @@ async fn the_dispatcher_publishes_one_job_per_enabled_config_with_the_period() {
         .save_config(
             &s.w.owner,
             s.w.owner.id,
-            OTHER_BANK_ACCOUNT,
+            UNSUPPORTED_BANK_ACCOUNT,
             config_input(Some("x"), Some("y")),
         )
         .await
@@ -1010,7 +1031,8 @@ async fn saving_a_config_keeps_the_omitted_secrets_and_never_returns_them() {
     let debug = format!("{view:?}");
     assert!(!debug.contains("p4ssw0rd") && !debug.contains("azul"));
     s.trigger_and_dispatch(t0()).await;
-    let job = &s.publisher.jobs()[0].2;
+    let jobs = s.publisher.jobs();
+    let job = &jobs[0].2;
     assert_eq!(job["credentials"]["username"], "user2");
     assert_eq!(job["credentials"]["password"], "p4ssw0rd");
     assert_eq!(job["credentials"]["securityAnswers"][0]["answer"], "azul");
@@ -1048,7 +1070,7 @@ async fn saving_a_config_keeps_the_omitted_secrets_and_never_returns_them() {
 }
 
 #[tokio::test]
-async fn only_banesco_accounts_offer_the_feature_and_the_sealer_is_required() {
+async fn banesco_and_mercantil_accounts_offer_the_feature_and_the_sealer_is_required() {
     let s = sync().await;
     let offer = s
         .client
@@ -1058,9 +1080,36 @@ async fn only_banesco_accounts_offer_the_feature_and_the_sealer_is_required() {
     assert_eq!(offer.providers.len(), 1);
     assert_eq!(offer.providers[0].id, "banesco");
     assert_eq!(offer.default_account_suffix.as_deref(), Some("4508"));
-    let none = s
+    let mercantil_offer = s
         .client
         .providers(&s.w.owner, s.w.owner.id, OTHER_BANK_ACCOUNT)
+        .await
+        .unwrap();
+    assert_eq!(mercantil_offer.providers.len(), 1);
+    assert_eq!(mercantil_offer.providers[0].id, "mercantil");
+    assert_eq!(
+        mercantil_offer.default_account_suffix.as_deref(),
+        Some("4508")
+    );
+    let mercantil = s
+        .client
+        .save_config(
+            &s.w.owner,
+            s.w.owner.id,
+            OTHER_BANK_ACCOUNT,
+            config_input(Some("mercantil-secret"), Some("respuesta")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mercantil.config.provider, "mercantil");
+    assert!(mercantil.password_set);
+    assert!(mercantil.security_questions[0].answer_set);
+    let debug = format!("{mercantil:?}");
+    assert!(!debug.contains("mercantil-secret") && !debug.contains("respuesta"));
+
+    let none = s
+        .client
+        .providers(&s.w.owner, s.w.owner.id, UNSUPPORTED_BANK_ACCOUNT)
         .await
         .unwrap();
     assert!(none.providers.is_empty());
@@ -1070,7 +1119,7 @@ async fn only_banesco_accounts_offer_the_feature_and_the_sealer_is_required() {
                 .save_config(
                     &s.w.owner,
                     s.w.owner.id,
-                    OTHER_BANK_ACCOUNT,
+                    UNSUPPORTED_BANK_ACCOUNT,
                     config_input(Some("x"), Some("y"))
                 )
                 .await
@@ -1092,6 +1141,94 @@ async fn only_banesco_accounts_offer_the_feature_and_the_sealer_is_required() {
         ),
         ErrorCode::BankSyncSecretKeyMissing
     );
+}
+
+#[tokio::test]
+async fn a_mercantil_online_result_uses_the_shared_import_and_deduplication_flow() {
+    let s = sync().await;
+    s.client
+        .save_config(
+            &s.w.owner,
+            s.w.owner.id,
+            OTHER_BANK_ACCOUNT,
+            config_input(Some("p4ssw0rd"), Some("azul")),
+        )
+        .await
+        .unwrap();
+
+    s.trigger_and_dispatch(t0()).await;
+    let jobs = s.publisher.jobs();
+    let job = &jobs[0].2;
+    assert_eq!(job["bank"], "mercantil");
+    assert_eq!(job["credentials"]["username"], "user1");
+    assert_eq!(job["credentials"]["password"], "p4ssw0rd");
+    assert_eq!(job["credentials"]["securityAnswers"][0]["answer"], "azul");
+    assert_eq!(job["accountSuffix"], "4508");
+    let first = s.run().await;
+    let body = mercantil_success_body();
+    assert_eq!(
+        s.result(&first, &body, t0() + Duration::minutes(2)).await,
+        ResultDisposition::Applied
+    );
+    let first = s.run().await;
+    assert_eq!(first.status, RunStatus::Succeeded);
+    assert_eq!(
+        (first.rows_total, first.rows_inserted, first.rows_duplicated),
+        (3, 3, 0)
+    );
+    let imports = s.statements.imports();
+    assert_eq!(imports.len(), 1);
+    assert_eq!(imports[0].bank_account_id, OTHER_BANK_ACCOUNT);
+    assert_eq!(imports[0].format, Some(StatementFormat::MercantilOnline));
+    assert_eq!(
+        imports[0].file_name,
+        "mercantil-movimientos-4508-20261210.tsv"
+    );
+    assert_eq!(first.statement_import_id, Some(imports[0].id));
+
+    let next = t0() + Duration::hours(1);
+    s.trigger_and_dispatch(next).await;
+    let repeated = s.run().await;
+    assert_eq!(
+        s.result(&repeated, &body, next + Duration::minutes(2))
+            .await,
+        ResultDisposition::Applied
+    );
+    let repeated = s.run().await;
+    assert_eq!(repeated.status, RunStatus::Succeeded);
+    assert_eq!(
+        (
+            repeated.rows_total,
+            repeated.rows_inserted,
+            repeated.rows_duplicated
+        ),
+        (3, 0, 3)
+    );
+    assert_eq!(repeated.statement_import_id, Some(imports[0].id));
+    assert_eq!(s.statements.imports().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unknown_worker_format_fails_import_without_creating_a_statement() {
+    let s = sync().await;
+    s.client
+        .save_config(
+            &s.w.owner,
+            s.w.owner.id,
+            OTHER_BANK_ACCOUNT,
+            config_input(Some("p4ssw0rd"), Some("azul")),
+        )
+        .await
+        .unwrap();
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.run().await;
+    let mut body = mercantil_success_body();
+    body["format"] = json!("MERCANTIL_UNKNOWN");
+    s.result(&run, &body, t0() + Duration::minutes(2)).await;
+    let run = s.run().await;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(run.error_code.as_deref(), Some("IMPORT_INVALID"));
+    assert!(s.statements.imports().is_empty());
 }
 
 #[tokio::test]

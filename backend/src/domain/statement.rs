@@ -27,14 +27,17 @@ pub enum StatementFormat {
     BdvOnline,
     /// Binance account movements (USDT) read through its API. Sync only.
     BinanceApi,
+    /// Mercantil Online movements read by bank-sync. Sync only.
+    MercantilOnline,
 }
 
 impl StatementFormat {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::BanescoTxt,
         Self::BdvPdf,
         Self::BdvOnline,
         Self::BinanceApi,
+        Self::MercantilOnline,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -43,6 +46,7 @@ impl StatementFormat {
             Self::BdvPdf => "BDV_PDF",
             Self::BdvOnline => "BDV_ONLINE",
             Self::BinanceApi => "BINANCE_API",
+            Self::MercantilOnline => "MERCANTIL_ONLINE",
         }
     }
 
@@ -554,6 +558,7 @@ mod tests {
             (StatementFormat::BdvPdf, "BDV_PDF"),
             (StatementFormat::BdvOnline, "BDV_ONLINE"),
             (StatementFormat::BinanceApi, "BINANCE_API"),
+            (StatementFormat::MercantilOnline, "MERCANTIL_ONLINE"),
         ] {
             assert_eq!(format.as_str(), code);
             assert_eq!(StatementFormat::from_code(code), Some(format));

@@ -145,6 +145,28 @@ describe('bank sync form', () => {
 		expect(buildBankSyncPayload({ ...draft, password: 'nueva' }).password).toBe('nueva');
 	});
 
+	it('configures Mercantil from its dynamic fields and keeps saved secrets when editing', () => {
+		const mercantilFields: ProviderField[] = [
+			{ key: 'username', kind: 'text', required: true, min: null },
+			{ key: 'password', kind: 'secret', required: true, min: null },
+			{ key: 'securityAnswers', kind: 'question_answer_list', required: true, min: 1 },
+			{ key: 'accountSuffix', kind: 'digits', required: true, min: 4 }
+		];
+		const mercantilConfig = { ...config, provider: 'mercantil' };
+		const saved = draftFromConfig(mercantilConfig);
+		expect(validateBankSyncDraft(saved, mercantilFields, { passwordSet: true })).toBeNull();
+		expect(buildBankSyncPayload(saved)).toEqual({
+			username: 'ana',
+			securityAnswers: [{ question: 'Mascota' }],
+			accountSuffix: '4508',
+			enabled: false
+		});
+		expect(validateBankSyncDraft(emptyBankSyncDraft('4508'), mercantilFields, { passwordSet: false })).toEqual({
+			field: 'username',
+			key: 'bank_sync.err_username_required'
+		});
+	});
+
 	it('validates and saves a provider without security questions with no answers', () => {
 		const bdvFields = FIELDS.filter((field) => field.kind !== 'question_answer_list');
 		const draft = { ...emptyBankSyncDraft('8348'), username: ' ana ', password: 'secreta' };

@@ -899,6 +899,35 @@ async fn bank_sync_imports_are_stored_and_listed_as_bdv_online() {
 }
 
 #[tokio::test]
+async fn mercantil_online_passes_database_constraints_but_is_not_a_manual_upload_format() {
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "mercantilonline").await;
+    let account = bank_account(&app, &owner, "0105", "Mercantil").await;
+    sqlx::query(
+        "INSERT INTO statement_imports (owner_id, bank_account_id, file_name, file_sha256, \
+         format, status) VALUES ($1, $2, 'movimientos.tsv', 'mercantil', 'MERCANTIL_ONLINE', 'COMPLETED')",
+    )
+    .bind(owner.id)
+    .bind(account)
+    .execute(&app.pool)
+    .await
+    .expect("MERCANTIL_ONLINE passes statement_imports_format_check");
+
+    let sync_only = upload(
+        &app,
+        &owner,
+        account,
+        "?format=MERCANTIL_ONLINE",
+        "mov.txt",
+        BANESCO,
+    )
+    .await;
+    assert_eq!(sync_only.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(sync_only.code(), "statement.unsupported_format");
+    app.cleanup().await;
+}
+
+#[tokio::test]
 async fn a_binance_account_is_a_usdt_pseudo_bank_synced_as_binance_api() {
     let Some(app) = app().await else { return };
     let owner = owner(&app, "binance").await;

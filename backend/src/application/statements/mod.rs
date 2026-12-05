@@ -125,6 +125,11 @@ mod tests {
         assert!(registry.for_format(StatementFormat::BanescoTxt).is_some());
         assert!(registry.for_format(StatementFormat::BdvPdf).is_some());
         assert!(registry.for_format(StatementFormat::BdvOnline).is_none());
+        assert!(
+            registry
+                .for_format(StatementFormat::MercantilOnline)
+                .is_none()
+        );
         let input = StatementInput {
             file_name: "mov.tsv".into(),
             text: "Fecha\tReferencia\n".into(),
@@ -133,6 +138,13 @@ mod tests {
         assert_eq!(
             registry
                 .select(&input, Some(StatementFormat::BdvOnline))
+                .err()
+                .map(|failure| failure.code),
+            Some(ErrorCode::StatementUnsupportedFormat)
+        );
+        assert_eq!(
+            registry
+                .select(&input, Some(StatementFormat::MercantilOnline))
                 .err()
                 .map(|failure| failure.code),
             Some(ErrorCode::StatementUnsupportedFormat)
