@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
@@ -362,7 +363,8 @@ pub struct NewMovement {
     pub fingerprint: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ReconciliationStatus {
     Unmatched,
     Matched,
@@ -385,7 +387,8 @@ impl ReconciliationStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MovementDirection {
     Credit,
     Debit,
@@ -429,13 +432,14 @@ pub struct BankMovement {
 /// The search amount: exact signed cents when the text carried a sign,
 /// otherwise the absolute value (a person looking for 100 wants the credit
 /// and the debit alike).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AmountMatch {
     Signed(i64),
     Absolute(i64),
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct MovementFilter {
     pub status: Option<ReconciliationStatus>,
     pub direction: Option<MovementDirection>,

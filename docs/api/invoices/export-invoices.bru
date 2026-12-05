@@ -1,5 +1,5 @@
 meta {
-  name: Request invoice export (ZIP)
+  name: Request invoice export
   type: http
   seq: 10
 }
@@ -27,11 +27,13 @@ body:json {
 }
 
 docs {
-  Queues the selected invoices for a ZIP export and answers at once. Readers allowed. Follow it in the `exports` folder (get, download, delete).
+  Queues the selected invoices for a background export and answers at once. Readers allowed. Follow it in the `exports` folder (get, download, delete).
 
   - `direction` (optional, `issued` default or `received`): every id must be an invoice of that direction, otherwise `404 invoice.not_found`. The returned `Export` carries the same `direction`, and the in-flight deduplication includes it.
+  - `kind` (optional): `invoice_zip` (default), `invoice_csv`, or `invoice_pdf`. The existing ZIP response and schema are unchanged. Invoice CSV follows the web CSV's current columns, mapping and row semantics; PDF uses the existing invoice document mapping.
+  - `file_name` (optional for non-ZIP output): the requested CSV/PDF download name; without it the backend generates a name with the selected format's extension. ZIP names remain generated from `local_timestamp` and account locale.
   - `202 Export` with `status: "processing"`. While an export of the same ids by the same user is still processing, that export is returned again (same `id`).
-  - `local_timestamp` (optional, `YYYY-MM-DDTHH:MM:SS`, client wall clock) names `facturador-<timestamp>.zip` and the matrix inside; absent = server UTC.
+  - `local_timestamp` (optional, `YYYY-MM-DDTHH:MM:SS`, client wall clock) names the ZIP and its matrix; absent = server UTC.
   - The archive (names in the account language): root `facturador-<timestamp>.xlsx`; one folder per invoice `<number>_<date>_<client>` with `<folder>_recibo.pdf` / `_receipt.pdf` and `<folder>_adjunto-<n>_<name>.<ext>` / `_attachment-<n>_…`.
   - `422 invoice.export_empty`, `422 invoice.export_too_many` (more than 500 ids), `422 export.timestamp_invalid`, `404 invoice.not_found`.
 

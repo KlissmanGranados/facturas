@@ -1,0 +1,40 @@
+meta {
+  name: Request bank movement export
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/movements/export
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "movement_ids": [{{movementId}}],
+    "file_name": "movements.csv"
+  }
+}
+
+docs {
+  Queues a bank movement CSV export for background generation. Owner or reader. Follow its status and download in the `exports` folder.
+
+  - Supply exactly one of `movement_ids` or `filter`; filters use the same fields and validation as `GET /accounts/{account_id}/bank-movements`.
+  - A filter is normalized and saved with the queued job; the worker reads matching rows in bounded pages and streams them to its attempt-specific temporary file instead of storing all matching IDs.
+  - `file_name` is the requested CSV download name.
+  - `202 Export` with `status: "processing"`; the response uses the existing export lifecycle.
+  - Export metadata includes `kind: "movement_csv"` and the generic `record_count`; `invoice_count` remains zero and `direction` is null for movement exports.
+  - CSV columns preserve the web schema: account display, booked date, description, exact reference, amount, currency, direction, reconciliation status, linked invoice ID. Long numeric references and leading zeroes remain exact spreadsheet text.
+  - Downloads are streamed from the completed disk file with `text/csv; charset=utf-8`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

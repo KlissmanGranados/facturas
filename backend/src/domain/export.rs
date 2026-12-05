@@ -6,6 +6,7 @@ use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use super::error::{DomainResult, ErrorCode, Failure};
 use super::invoice::InvoiceDirection;
 use super::settings::Language;
+use super::statement::MovementFilter;
 
 /// Attempts before a job that keeps failing (or keeps losing its lease) is
 /// marked failed for good.
@@ -19,6 +20,58 @@ pub const EXPORT_STAMP_FORMAT: &str = "%Y%m%dT%H%M%S";
 const LOCAL_TIMESTAMP_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 const KEY_SEPARATOR: &str = ",";
 const DIRECTION_SEPARATOR: &str = ":";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportKind {
+    InvoiceZip,
+    InvoiceCsv,
+    InvoicePdf,
+    MovementCsv,
+}
+
+impl Default for ExportKind {
+    fn default() -> Self {
+        Self::InvoiceZip
+    }
+}
+
+impl ExportKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InvoiceZip => "invoice_zip",
+            Self::InvoiceCsv => "invoice_csv",
+            Self::InvoicePdf => "invoice_pdf",
+            Self::MovementCsv => "movement_csv",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [
+            Self::InvoiceZip,
+            Self::InvoiceCsv,
+            Self::InvoicePdf,
+            Self::MovementCsv,
+        ]
+        .into_iter()
+        .find(|kind| kind.as_str() == value)
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::InvoiceZip => "zip",
+            Self::InvoiceCsv | Self::MovementCsv => "csv",
+            Self::InvoicePdf => "pdf",
+        }
+    }
+
+    pub fn content_type(self) -> &'static str {
+        match self {
+            Self::InvoiceZip => "application/zip",
+            Self::InvoiceCsv | Self::MovementCsv => "text/csv; charset=utf-8",
+            Self::InvoicePdf => "application/pdf",
+        }
+    }
+}
 
 /// Internal queue state, as stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,10 +146,17 @@ pub struct Export {
     pub id: i64,
     pub owner_id: i64,
     pub requested_by: i64,
+    pub kind: ExportKind,
     pub direction: InvoiceDirection,
     pub state: ExportState,
     /// Invoices in request order, without duplicates.
     pub invoice_ids: Vec<i64>,
+    /// Bank movements in request or filter order, without duplicates.
+    pub movement_ids: Vec<i64>,
+    /// Validated filter for a worker-paged movement export.
+    pub movement_filter: Option<MovementFilter>,
+    /// Number of records written to the completed export.
+    pub record_count: i64,
     pub file_name: String,
     /// Wall-clock time that names the archive and its workbook.
     pub stamp: NaiveDateTime,
@@ -110,6 +170,10 @@ pub struct Export {
 impl Export {
     pub fn status(&self) -> ExportStatus {
         self.state.status()
+    }
+
+    pub fn record_count(&self) -> i64 {
+        self.record_count
     }
 
     /// End of the download window, for exports that produced a file.
@@ -128,8 +192,12 @@ impl Export {
 pub struct NewExport {
     pub owner_id: i64,
     pub requested_by: i64,
+    pub kind: ExportKind,
     pub direction: InvoiceDirection,
     pub invoice_ids: Vec<i64>,
+    pub movement_ids: Vec<i64>,
+    /// Validated filter for a worker-paged movement export.
+    pub movement_filter: Option<MovementFilter>,
     /// Same direction and selection, whatever the order or duplicates => same key.
     pub dedupe_key: String,
     pub file_name: String,
@@ -149,10 +217,96 @@ impl NewExport {
         Self {
             owner_id,
             requested_by,
+            kind: ExportKind::InvoiceZip,
             direction,
             dedupe_key: dedupe_key(&invoice_ids, direction),
             invoice_ids,
+            movement_ids: Vec::new(),
+            movement_filter: None,
             file_name: file_name(stamp, direction, language),
+            stamp,
+        }
+    }
+
+    pub fn for_invoices(
+        owner_id: i64,
+        requested_by: i64,
+        kind: ExportKind,
+        direction: InvoiceDirection,
+        ids: &[i64],
+        language: Language,
+        stamp: NaiveDateTime,
+        requested_file_name: Option<&str>,
+    ) -> Self {
+        let invoice_ids = distinct(ids);
+        let file_name = if kind == ExportKind::InvoiceZip {
+            file_name(stamp, direction, language)
+        } else {
+            requested_file_name.map(str::to_string).unwrap_or_else(|| {
+                format!(
+                    "{}.{}",
+                    base_name(stamp, direction, language),
+                    kind.extension()
+                )
+            })
+        };
+        Self {
+            owner_id,
+            requested_by,
+            kind,
+            direction,
+            dedupe_key: dedupe_key_for(kind, &invoice_ids, direction),
+            invoice_ids,
+            movement_ids: Vec::new(),
+            movement_filter: None,
+            file_name,
+            stamp,
+        }
+    }
+
+    pub fn for_movements(
+        owner_id: i64,
+        requested_by: i64,
+        ids: &[i64],
+        file_name: &str,
+        stamp: NaiveDateTime,
+    ) -> Self {
+        let movement_ids = distinct(ids);
+        Self {
+            owner_id,
+            requested_by,
+            kind: ExportKind::MovementCsv,
+            direction: InvoiceDirection::Issued,
+            dedupe_key: dedupe_key_for(
+                ExportKind::MovementCsv,
+                &movement_ids,
+                InvoiceDirection::Issued,
+            ),
+            invoice_ids: Vec::new(),
+            movement_ids,
+            movement_filter: None,
+            file_name: file_name.to_string(),
+            stamp,
+        }
+    }
+
+    pub fn for_movement_filter(
+        owner_id: i64,
+        requested_by: i64,
+        movement_filter: MovementFilter,
+        file_name: &str,
+        stamp: NaiveDateTime,
+    ) -> Self {
+        Self {
+            owner_id,
+            requested_by,
+            kind: ExportKind::MovementCsv,
+            direction: InvoiceDirection::Issued,
+            dedupe_key: dedupe_key_for_movement_filter(&movement_filter),
+            invoice_ids: Vec::new(),
+            movement_ids: Vec::new(),
+            movement_filter: Some(movement_filter),
+            file_name: file_name.to_string(),
             stamp,
         }
     }
@@ -173,6 +327,20 @@ pub fn dedupe_key(ids: &[i64], direction: InvoiceDirection) -> String {
         .collect::<Vec<_>>()
         .join(KEY_SEPARATOR);
     format!("{}{DIRECTION_SEPARATOR}{ids}", direction.as_str())
+}
+
+pub fn dedupe_key_for(kind: ExportKind, ids: &[i64], direction: InvoiceDirection) -> String {
+    let key = dedupe_key(ids, direction);
+    if kind == ExportKind::InvoiceZip {
+        key
+    } else {
+        format!("{}{DIRECTION_SEPARATOR}{key}", kind.as_str())
+    }
+}
+
+pub fn dedupe_key_for_movement_filter(filter: &MovementFilter) -> String {
+    let normalized = serde_json::to_string(filter).expect("movement filters are serializable");
+    format!("movement_csv:filter:{normalized}")
 }
 
 /// `facturador-20261120T153000` for issued invoices; received ones use
@@ -233,9 +401,13 @@ mod tests {
             id: 1,
             owner_id: 1,
             requested_by: 1,
+            kind: ExportKind::InvoiceZip,
             direction: InvoiceDirection::Issued,
             state: ExportState::Finished,
             invoice_ids: vec![1],
+            movement_ids: Vec::new(),
+            movement_filter: None,
+            record_count: 1,
             file_name: file_name(at(), InvoiceDirection::Issued, Language::Es),
             stamp: at(),
             size_bytes: Some(10),
@@ -257,6 +429,43 @@ mod tests {
             export.state = state;
             assert_eq!(export.expires_at(), None, "{state:?}");
         }
+    }
+
+    #[test]
+    fn output_kinds_have_stable_codes_extensions_and_content_types() {
+        assert_eq!(ExportKind::default(), ExportKind::InvoiceZip);
+        for (kind, code, extension, content_type) in [
+            (
+                ExportKind::InvoiceZip,
+                "invoice_zip",
+                "zip",
+                "application/zip",
+            ),
+            (
+                ExportKind::InvoiceCsv,
+                "invoice_csv",
+                "csv",
+                "text/csv; charset=utf-8",
+            ),
+            (
+                ExportKind::InvoicePdf,
+                "invoice_pdf",
+                "pdf",
+                "application/pdf",
+            ),
+            (
+                ExportKind::MovementCsv,
+                "movement_csv",
+                "csv",
+                "text/csv; charset=utf-8",
+            ),
+        ] {
+            assert_eq!(kind.as_str(), code);
+            assert_eq!(ExportKind::parse(code), Some(kind));
+            assert_eq!(kind.extension(), extension);
+            assert_eq!(kind.content_type(), content_type);
+        }
+        assert_eq!(ExportKind::parse("csv"), None);
     }
 
     #[test]

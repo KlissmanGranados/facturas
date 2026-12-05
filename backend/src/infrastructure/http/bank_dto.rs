@@ -279,6 +279,13 @@ impl From<MovementQuery> for MovementFilterInput {
 }
 
 #[derive(Deserialize)]
+pub struct MovementExportRequest {
+    pub movement_ids: Option<Vec<i64>>,
+    pub filter: Option<MovementQuery>,
+    pub file_name: String,
+}
+
+#[derive(Deserialize)]
 pub struct BankLinkRequest {
     pub movement_id: i64,
     #[serde(default)]

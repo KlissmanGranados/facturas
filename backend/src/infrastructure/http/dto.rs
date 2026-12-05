@@ -15,7 +15,7 @@ use crate::domain::backup::{
 };
 use crate::domain::client::{Client, ClientInput};
 use crate::domain::exchange_rate::{CurrencyPair, RateError, RateQuote};
-use crate::domain::export::Export;
+use crate::domain::export::{Export, ExportKind};
 use crate::domain::invoice::{
     DATE_FORMAT, EmailMode, InvoiceDirection, InvoiceFilterInput, InvoiceInput, InvoiceItemInput,
     InvoiceTaxInput, InvoiceWithholdingInput,
@@ -847,18 +847,24 @@ pub struct InvoiceExportRequest {
     pub invoice_ids: Vec<i64>,
     /// Direction of every invoice in the selection; defaults to `issued`.
     pub direction: InvoiceDirection,
-    /// Client wall clock, `YYYY-MM-DDTHH:MM:SS`; names the archive.
+    /// Client wall clock, `YYYY-MM-DDTHH:MM:SS`; names the output.
     pub local_timestamp: Option<String>,
+    /// Omitted requests keep the legacy ZIP output.
+    pub kind: Option<String>,
+    /// Download name for non-ZIP output.
+    pub file_name: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct ExportDto {
     pub id: i64,
-    pub direction: InvoiceDirection,
+    pub kind: &'static str,
+    pub direction: Option<InvoiceDirection>,
     /// `processing`, `finished` or `failed`.
     pub status: &'static str,
     pub file_name: String,
     pub invoice_count: usize,
+    pub record_count: i64,
     pub size_bytes: Option<i64>,
     pub created_at: String,
     pub finished_at: Option<String>,
@@ -870,12 +876,17 @@ pub struct ExportDto {
 impl From<Export> for ExportDto {
     fn from(export: Export) -> Self {
         let expires_at = export.expires_at().map(timestamp);
+        let invoice_count = export.invoice_ids.len();
+        let record_count = export.record_count();
+        let kind = export.kind;
         Self {
             id: export.id,
-            direction: export.direction,
+            kind: kind.as_str(),
+            direction: (kind != ExportKind::MovementCsv).then_some(export.direction),
             status: export.status().as_str(),
             file_name: export.file_name,
-            invoice_count: export.invoice_ids.len(),
+            invoice_count,
+            record_count,
             size_bytes: export.size_bytes,
             created_at: timestamp(export.created_at),
             finished_at: export.finished_at.map(timestamp),
@@ -1639,6 +1650,77 @@ impl From<SystemMailRequest> for SystemMailInput {
                 enabled: dto.enabled,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    use crate::domain::export::{ExportKind, ExportState};
+    use crate::domain::invoice::InvoiceDirection;
+
+    #[test]
+    fn movement_export_metadata_does_not_count_movements_as_invoices() {
+        let export = Export {
+            id: 1,
+            owner_id: 2,
+            requested_by: 3,
+            kind: ExportKind::MovementCsv,
+            direction: InvoiceDirection::Issued,
+            state: ExportState::Finished,
+            invoice_ids: Vec::new(),
+            movement_ids: vec![10, 11],
+            movement_filter: None,
+            record_count: 2,
+            file_name: "movements.csv".into(),
+            stamp: NaiveDate::from_ymd_opt(2026, 12, 5)
+                .unwrap()
+                .and_hms_opt(4, 0, 0)
+                .unwrap(),
+            size_bytes: Some(200),
+            error_code: None,
+            attempts: 1,
+            created_at: Utc::now(),
+            finished_at: Some(Utc::now()),
+        };
+
+        let dto = serde_json::to_value(ExportDto::from(export)).unwrap();
+        assert_eq!(dto["kind"], "movement_csv");
+        assert_eq!(dto["record_count"], 2);
+        assert_eq!(dto["invoice_count"], 0);
+        assert!(dto["direction"].is_null());
+    }
+
+    #[test]
+    fn invoice_export_metadata_retains_invoice_count_and_direction() {
+        let export = Export {
+            id: 2,
+            owner_id: 2,
+            requested_by: 3,
+            kind: ExportKind::InvoiceZip,
+            direction: InvoiceDirection::Issued,
+            state: ExportState::Finished,
+            invoice_ids: vec![10, 11],
+            movement_ids: Vec::new(),
+            movement_filter: None,
+            record_count: 2,
+            file_name: "invoices.zip".into(),
+            stamp: NaiveDate::from_ymd_opt(2026, 12, 5)
+                .unwrap()
+                .and_hms_opt(4, 0, 0)
+                .unwrap(),
+            size_bytes: Some(200),
+            error_code: None,
+            attempts: 1,
+            created_at: Utc::now(),
+            finished_at: Some(Utc::now()),
+        };
+
+        let dto = serde_json::to_value(ExportDto::from(export)).unwrap();
+        assert_eq!(dto["kind"], "invoice_zip");
+        assert_eq!(dto["invoice_count"], 2);
+        assert_eq!(dto["record_count"], 2);
+        assert_eq!(dto["direction"], "issued");
     }
 }
 

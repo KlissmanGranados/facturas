@@ -18,15 +18,20 @@ use facturas_backend::application::exports::MAX_EXPORT_INVOICES;
 use facturas_backend::application::ports::{ExportArchiver, ExportRepository};
 use facturas_backend::domain::access::Permission;
 use facturas_backend::domain::attachment::UploadedFile;
+use facturas_backend::domain::bank::BankAccount;
 use facturas_backend::domain::client::ClientInput;
 use facturas_backend::domain::error::{ErrorCode, ErrorParam, Failure};
-use facturas_backend::domain::export::{ExportStatus, MAX_EXPORT_ATTEMPTS};
+use facturas_backend::domain::export::{ExportKind, ExportStatus, MAX_EXPORT_ATTEMPTS};
 use facturas_backend::domain::invoice::InvoiceDirection::{self, Issued, Received};
 use facturas_backend::domain::invoice::{
     InvoiceFilterInput, InvoiceInput, InvoiceItemInput, InvoiceStatus, InvoiceTaxInput,
     InvoiceWithholdingInput,
 };
 use facturas_backend::domain::settings::{Language, SettingsInput, Theme};
+use facturas_backend::domain::statement::{
+    BankMovement, MAX_MOVEMENT_LIMIT, MovementDirection, MovementFilter, MovementFilterInput,
+    ReconciliationStatus,
+};
 use facturas_backend::domain::tax::TaxInput;
 use facturas_backend::domain::user::{Role, User, UserInput};
 use facturas_backend::domain::withholding::{WithholdingBase, WithholdingInput};
@@ -1691,6 +1696,277 @@ async fn export_requests_are_validated_queued_and_idempotent() {
 }
 
 #[tokio::test]
+async fn invoice_csv_and_pdf_exports_keep_the_zip_default_and_queue_requested_formats() {
+    let (w, first, second) = export_world().await;
+    let exports = &w.services.exports;
+
+    let csv = exports
+        .request_with_kind(
+            &w.reader,
+            w.owner.id,
+            &[first, second],
+            Issued,
+            None,
+            ExportKind::InvoiceCsv,
+            Some("invoices.csv"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(csv.kind, ExportKind::InvoiceCsv);
+    assert_eq!(csv.file_name, "invoices.csv");
+    assert_eq!(csv.invoice_ids, [first, second]);
+
+    let pdf = exports
+        .request_with_kind(
+            &w.reader,
+            w.owner.id,
+            &[first],
+            Issued,
+            None,
+            ExportKind::InvoicePdf,
+            Some("invoice.pdf"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pdf.kind, ExportKind::InvoicePdf);
+    assert_eq!(pdf.file_name, "invoice.pdf");
+    assert!(w.services.export_worker.run_once().await.unwrap());
+    assert!(w.services.export_worker.run_once().await.unwrap());
+    assert_eq!(
+        w.memory.archive(csv.id).unwrap().kind,
+        ExportKind::InvoiceCsv
+    );
+    assert_eq!(
+        w.memory.archive(pdf.id).unwrap().kind,
+        ExportKind::InvoicePdf
+    );
+}
+
+#[tokio::test]
+async fn movement_exports_validate_and_queue_ids_or_filtered_movements() {
+    let w = shared_world().await;
+    let account = BankAccount {
+        id: 501,
+        bank_code: "0134".into(),
+        alias: "Main".into(),
+        account_mask: "0001".into(),
+        currency_code: "VES".into(),
+        movement_count: 1,
+        created_at: chrono::Utc::now(),
+    };
+    let movement = BankMovement {
+        id: 601,
+        bank_account_id: account.id,
+        import_id: 1,
+        booked_on: chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
+        reference: "00001234567890123456".into(),
+        description: "Invoice payment".into(),
+        amount_cents: 1250,
+        balance_cents: None,
+        bank_tx_code: None,
+        line_no: 1,
+        reconciliation_status: ReconciliationStatus::Unmatched,
+        linked_invoice_id: None,
+    };
+    w.memory.add_bank_account(w.owner.id, account.clone());
+    w.memory.add_bank_movement(w.owner.id, movement.clone());
+
+    let filter = MovementFilterInput {
+        status: " unmatched ".into(),
+        direction: " Credit ".into(),
+        q: "  payment  ".into(),
+        limit: Some(20),
+        offset: Some(40),
+        ..MovementFilterInput::default()
+    };
+    let queued = w
+        .services
+        .exports
+        .request_movements(&w.reader, w.owner.id, None, Some(&filter), "movements.csv")
+        .await
+        .unwrap();
+    assert!(w.memory.movement_page_queries().is_empty());
+    assert!(queued.movement_ids.is_empty());
+    assert_eq!(
+        queued.movement_filter,
+        Some(MovementFilter {
+            status: Some(ReconciliationStatus::Unmatched),
+            direction: Some(MovementDirection::Credit),
+            text: Some("payment".into()),
+            amount: None,
+            from: None,
+            to: None,
+            bank_account_id: None,
+            limit: MAX_MOVEMENT_LIMIT,
+            offset: 0,
+        })
+    );
+    let equivalent_filter = MovementFilterInput {
+        status: "UNMATCHED".into(),
+        direction: "credit".into(),
+        q: "payment".into(),
+        limit: Some(MAX_MOVEMENT_LIMIT),
+        offset: Some(0),
+        ..MovementFilterInput::default()
+    };
+    let equivalent = w
+        .services
+        .exports
+        .request_movements(
+            &w.reader,
+            w.owner.id,
+            None,
+            Some(&equivalent_filter),
+            "other-name.csv",
+        )
+        .await
+        .unwrap();
+    assert_eq!(equivalent.id, queued.id);
+
+    let explicit = w
+        .services
+        .exports
+        .request_movements(
+            &w.reader,
+            w.owner.id,
+            Some(&[movement.id, movement.id]),
+            None,
+            "selected.csv",
+        )
+        .await
+        .unwrap();
+    assert_eq!(explicit.movement_ids, [movement.id]);
+    assert_ne!(explicit.id, queued.id);
+    let explicit_duplicate = w
+        .services
+        .exports
+        .request_movements(
+            &w.reader,
+            w.owner.id,
+            Some(&[movement.id, movement.id]),
+            None,
+            "another-selected.csv",
+        )
+        .await
+        .unwrap();
+    assert_eq!(explicit_duplicate.id, explicit.id);
+
+    assert_eq!(
+        code(
+            w.services
+                .exports
+                .request_movements(&w.reader, w.owner.id, None, None, "invalid.csv")
+                .await
+        ),
+        ErrorCode::RequestMalformedJson
+    );
+    let invalid_filter = MovementFilterInput {
+        from: "not-a-date".into(),
+        ..MovementFilterInput::default()
+    };
+    assert_eq!(
+        code(
+            w.services
+                .exports
+                .request_movements(
+                    &w.reader,
+                    w.owner.id,
+                    None,
+                    Some(&invalid_filter),
+                    "invalid-date.csv",
+                )
+                .await
+        ),
+        ErrorCode::BankMovementDateInvalid
+    );
+    assert_eq!(
+        code(
+            w.services
+                .exports
+                .request_movements(&w.stranger, w.owner.id, None, Some(&filter), "denied.csv")
+                .await
+        ),
+        ErrorCode::AccessDenied
+    );
+
+    assert!(w.services.export_worker.run_once().await.unwrap());
+    assert!(w.services.export_worker.run_once().await.unwrap());
+    assert_eq!(w.memory.archive(explicit.id).unwrap().movements, [movement]);
+    assert_eq!(
+        w.memory.archive(explicit.id).unwrap().bank_accounts,
+        [account]
+    );
+}
+
+#[tokio::test]
+async fn movement_filter_worker_pages_and_writes_all_matches() {
+    let w = shared_world().await;
+    let account = BankAccount {
+        id: 501,
+        bank_code: "0134".into(),
+        alias: "Main".into(),
+        account_mask: "0001".into(),
+        currency_code: "VES".into(),
+        movement_count: 501,
+        created_at: chrono::Utc::now(),
+    };
+    w.memory.add_bank_account(w.owner.id, account);
+    for id in 1..=501 {
+        w.memory.add_bank_movement(
+            w.owner.id,
+            BankMovement {
+                id,
+                bank_account_id: 501,
+                import_id: 1,
+                booked_on: chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
+                reference: format!("REF-{id}"),
+                description: format!("Movement {id}"),
+                amount_cents: 1250,
+                balance_cents: None,
+                bank_tx_code: None,
+                line_no: i32::try_from(id).unwrap(),
+                reconciliation_status: ReconciliationStatus::Unmatched,
+                linked_invoice_id: None,
+            },
+        );
+    }
+    let queued = w
+        .services
+        .exports
+        .request_movements(
+            &w.reader,
+            w.owner.id,
+            None,
+            Some(&MovementFilterInput::default()),
+            "all-movements.csv",
+        )
+        .await
+        .unwrap();
+    assert!(w.memory.movement_page_queries().is_empty());
+
+    assert!(w.services.export_worker.run_once().await.unwrap());
+    let pages = w.memory.movement_page_queries();
+    assert_eq!(
+        pages,
+        [
+            (0, MAX_MOVEMENT_LIMIT),
+            (MAX_MOVEMENT_LIMIT, MAX_MOVEMENT_LIMIT)
+        ]
+    );
+    let finished = w
+        .services
+        .exports
+        .get(&w.reader, w.owner.id, queued.id)
+        .await
+        .unwrap();
+    assert_eq!(finished.record_count(), 501);
+    let archive = w.memory.archive(queued.id).unwrap();
+    assert_eq!(archive.movements.len(), 501);
+    assert_eq!(archive.movements.first().unwrap().id, 1);
+    assert_eq!(archive.movements.last().unwrap().id, 501);
+}
+
+#[tokio::test]
 async fn the_worker_archives_queued_exports_in_request_order() {
     let (w, first, second) = export_world().await;
     let exports = &w.services.exports;
@@ -1823,7 +2099,7 @@ async fn crashed_attempts_are_taken_over_until_attempts_run_out() {
     assert_eq!(done.status(), ExportStatus::Finished);
     assert_eq!(done.attempts, 2);
     assert!(
-        !ExportRepository::complete(&w.memory, job.id, 1, 1)
+        !ExportRepository::complete(&w.memory, job.id, 1, 1, 1)
             .await
             .unwrap(),
         "the crashed attempt can no longer complete it"
@@ -2001,7 +2277,7 @@ async fn a_late_attempt_never_replaces_the_winning_file() {
     // The crashed attempt resurfaces: it cannot complete, and removing its
     // own file leaves the winner's file in place.
     assert!(
-        !ExportRepository::complete(&w.memory, job.id, crashed.attempts, 1)
+        !ExportRepository::complete(&w.memory, job.id, crashed.attempts, 1, 1)
             .await
             .unwrap()
     );

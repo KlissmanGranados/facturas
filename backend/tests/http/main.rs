@@ -2487,6 +2487,18 @@ async fn exports_are_queued_processed_downloaded_and_deleted() {
     let request = format!("{invoices}/export");
     let exports = format!("/accounts/{owner_id}/exports");
 
+    let invalid_movement_export = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{owner_id}/movements/export"),
+            Some(&reader_token),
+            None,
+            Some(json!({ "file_name": "movements.csv" })),
+        )
+        .await;
+    assert_eq!(invalid_movement_export.status, StatusCode::BAD_REQUEST);
+    assert_eq!(invalid_movement_export.code(), "request.malformed_json");
+
     let queued = app
         .send(
             Method::POST,
@@ -2590,6 +2602,75 @@ async fn exports_are_queued_processed_downloaded_and_deleted() {
                 .to_string(),
         ]
     );
+
+    let csv = app
+        .send(
+            Method::POST,
+            &request,
+            Some(&reader_token),
+            None,
+            Some(json!({
+                "invoice_ids": [ids[0]],
+                "kind": "invoice_csv",
+                "file_name": "invoices.csv"
+            })),
+        )
+        .await;
+    assert_eq!(csv.status, StatusCode::ACCEPTED);
+    let csv_id = csv.json()["id"].as_i64().unwrap();
+    process_until_done(&app, &format!("{exports}/{csv_id}"), &reader_token).await;
+    let csv_download = app
+        .send(
+            Method::GET,
+            &format!("{exports}/{csv_id}/download"),
+            Some(&reader_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(csv_download.status, StatusCode::OK);
+    assert_eq!(
+        csv_download.headers[CONTENT_TYPE],
+        "text/csv; charset=utf-8"
+    );
+    assert_eq!(
+        csv_download.headers[CONTENT_DISPOSITION],
+        "attachment; filename=\"invoices.csv\""
+    );
+    assert!(String::from_utf8_lossy(&csv_download.bytes).contains("000001"));
+
+    let pdf = app
+        .send(
+            Method::POST,
+            &request,
+            Some(&reader_token),
+            None,
+            Some(json!({
+                "invoice_ids": [ids[0]],
+                "kind": "invoice_pdf",
+                "file_name": "invoice.pdf"
+            })),
+        )
+        .await;
+    assert_eq!(pdf.status, StatusCode::ACCEPTED);
+    let pdf_id = pdf.json()["id"].as_i64().unwrap();
+    process_until_done(&app, &format!("{exports}/{pdf_id}"), &reader_token).await;
+    let pdf_download = app
+        .send(
+            Method::GET,
+            &format!("{exports}/{pdf_id}/download"),
+            Some(&reader_token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(pdf_download.status, StatusCode::OK);
+    assert_eq!(pdf_download.headers[CONTENT_TYPE], "application/pdf");
+    assert_eq!(
+        pdf_download.headers[CONTENT_DISPOSITION],
+        "attachment; filename=\"invoice.pdf\""
+    );
+    assert!(pdf_download.bytes.starts_with(b"%PDF-1.4"));
 
     app.send(
         Method::PUT,

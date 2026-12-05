@@ -363,6 +363,7 @@ impl Services {
                 ports.invoices.clone(),
                 ports.exports.clone(),
                 ports.settings.clone(),
+                ports.statements.clone(),
                 ports.archiver.clone(),
                 ports.queue.clone(),
             ),
@@ -372,6 +373,8 @@ impl Services {
                 ports.clients.clone(),
                 ports.settings.clone(),
                 ports.attachments.clone(),
+                ports.bank_accounts.clone(),
+                ports.statements.clone(),
                 ports.archiver.clone(),
             )),
             backups: BackupService::new(

@@ -19,7 +19,7 @@ use crate::domain::binance::{BinanceError, BinanceKey, BinanceMovement, BinanceR
 use crate::domain::client::{Client, ClientDraft};
 use crate::domain::error::{DomainResult, ErrorCode};
 use crate::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
-use crate::domain::export::{Export, NewExport};
+use crate::domain::export::{Export, ExportKind, NewExport};
 use crate::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoicePayment,
     InvoiceStatus,
@@ -101,10 +101,13 @@ pub struct ExportBundle {
     pub export_id: i64,
     /// Attempt that writes it; each attempt writes its own file.
     pub attempt: i32,
+    pub kind: ExportKind,
     pub direction: InvoiceDirection,
     pub settings: Settings,
     pub stamp: NaiveDateTime,
     pub invoices: Vec<ExportedInvoice>,
+    pub movements: Vec<BankMovement>,
+    pub bank_accounts: Vec<BankAccount>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -333,7 +336,13 @@ pub trait ExportRepository: Send + Sync {
     /// marks it running for `lease_seconds` and counts the attempt. Jobs whose
     /// lease expired after the last allowed attempt are failed instead.
     async fn claim(&self, lease_seconds: i64) -> DomainResult<Option<Export>>;
-    async fn complete(&self, id: i64, attempt: i32, size_bytes: i64) -> DomainResult<bool>;
+    async fn complete(
+        &self,
+        id: i64,
+        attempt: i32,
+        size_bytes: i64,
+        record_count: i64,
+    ) -> DomainResult<bool>;
     /// Back to the queue when `retry` and attempts remain, otherwise failed.
     async fn fail(&self, id: i64, attempt: i32, code: ErrorCode, retry: bool)
     -> DomainResult<bool>;
@@ -349,12 +358,28 @@ pub trait ExportRepository: Send + Sync {
 pub trait ExportArchiver: Send + Sync {
     /// Writes the file of `bundle.attempt` atomically; returns its size.
     async fn write(&self, bundle: ExportBundle) -> DomainResult<i64>;
+    /// Starts a movement CSV so a worker can append bounded pages as it reads them.
+    async fn begin_movement_csv(
+        &self,
+        bundle: ExportBundle,
+    ) -> DomainResult<Box<dyn MovementExportWriter>>;
     /// Removes the file of one attempt.
     async fn remove_attempt(&self, export_id: i64, attempt: i32) -> DomainResult<()>;
     /// Removes every file of the export.
     async fn remove(&self, export_id: i64) -> DomainResult<()>;
     /// Removes unfinished files left by attempts that died; returns how many.
     async fn sweep_partials(&self) -> DomainResult<usize>;
+}
+
+#[async_trait]
+pub trait MovementExportWriter: Send {
+    async fn write_page(
+        &mut self,
+        movements: &[BankMovement],
+        bank_accounts: &[BankAccount],
+    ) -> DomainResult<()>;
+    async fn finish(self: Box<Self>) -> DomainResult<i64>;
+    async fn abort(self: Box<Self>) -> DomainResult<()>;
 }
 
 /// Wakes the export worker after a job was queued.

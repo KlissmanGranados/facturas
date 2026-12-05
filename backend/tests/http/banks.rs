@@ -562,6 +562,58 @@ async fn movements_filter_by_every_documented_criterion() {
 }
 
 #[tokio::test]
+async fn filtered_movement_exports_are_queued_and_downloaded_as_csv() {
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "movement-export").await;
+    let account = bank_account(&app, &owner, "0134", "Main").await;
+    upload(&app, &owner, account, "", "statement.txt", BANESCO).await;
+
+    let request = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{}/movements/export", owner.id),
+            Some(&owner.token),
+            None,
+            Some(json!({
+                "filter": { "q": "100000000004" },
+                "file_name": "movements.csv"
+            })),
+        )
+        .await;
+    assert_eq!(request.status, StatusCode::ACCEPTED, "{:?}", request.json());
+    let queued = request.json();
+    assert_eq!(queued["kind"], "movement_csv");
+    assert_eq!(queued["invoice_count"], 0);
+    assert_eq!(queued["record_count"], 0);
+
+    let id = queued["id"].as_i64().unwrap();
+    let path = format!("/accounts/{}/exports/{id}", owner.id);
+    let done = super::process_until_done(&app, &path, &owner.token).await;
+    assert_eq!(done["status"], "finished");
+    assert_eq!(done["invoice_count"], 0);
+    assert_eq!(done["record_count"], 1);
+
+    let download = app
+        .send(
+            Method::GET,
+            &format!("{path}/download"),
+            Some(&owner.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(download.status, StatusCode::OK);
+    assert_eq!(download.headers["content-type"], "text/csv; charset=utf-8");
+    assert_eq!(
+        download.headers["content-disposition"],
+        "attachment; filename=\"movements.csv\""
+    );
+    let csv = String::from_utf8_lossy(&download.bytes);
+    assert!(csv.contains("=\"\"100000000004\"\"\""), "{csv}");
+    app.cleanup().await;
+}
+
+#[tokio::test]
 async fn imports_cannot_be_deleted_and_movements_cannot_be_ignored() {
     let Some(app) = app().await else { return };
     let owner = owner(&app, "lifecycle").await;

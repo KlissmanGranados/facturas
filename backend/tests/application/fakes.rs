@@ -11,10 +11,10 @@ use facturas_backend::application::ports::{
     EmailCodeRepository, EmailMessage, ExchangeRateRepository, ExportArchiver, ExportBundle,
     ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRepository,
     InvoiceView, IssuedToken, LinkCheck, MailSenderRepository, Mailer, MailerFactory,
-    MfaTokenClaims, MicrosoftConnection, MicrosoftOAuth, NewEmailCode, NewSession, NewUserRecord,
-    OAuthSession, OAuthTokenLock, PasswordHasher, PdfTextExtractor, RateProvider,
-    ReconciliationRepository, RecurringInvoiceRepository, SecretSealer, SecurityRecord,
-    SecurityRepository, SessionRepository, SettingsRepository, SmtpOAuthRepository,
+    MfaTokenClaims, MicrosoftConnection, MicrosoftOAuth, MovementExportWriter, NewEmailCode,
+    NewSession, NewUserRecord, OAuthSession, OAuthTokenLock, PasswordHasher, PdfTextExtractor,
+    RateProvider, ReconciliationRepository, RecurringInvoiceRepository, SecretSealer,
+    SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository, SmtpOAuthRepository,
     StatementRepository, StoredEmailCode, StoredSession, SystemMailSettingsRepository,
     TaxRepository, TaxUnitRepository, TokenClaims, TokenService, UploadSource, UserCredentials,
     UserRepository, WithholdingRepository,
@@ -40,7 +40,10 @@ use facturas_backend::domain::bank_sync::{
 use facturas_backend::domain::client::{Client, ClientDraft};
 use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
 use facturas_backend::domain::exchange_rate::{CurrencyPair, RateError, RateQuote, RateSource};
-use facturas_backend::domain::export::{Export, ExportState, MAX_EXPORT_ATTEMPTS, NewExport};
+use facturas_backend::domain::export::{
+    Export, ExportKind, ExportState, MAX_EXPORT_ATTEMPTS, NewExport, dedupe_key_for,
+    dedupe_key_for_movement_filter,
+};
 use facturas_backend::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoicePayment,
     InvoiceStatus, format_invoice_number,
@@ -52,7 +55,8 @@ use facturas_backend::domain::recurring::{NewRun, RecurringDraft, RecurringInvoi
 use facturas_backend::domain::settings::Settings;
 use facturas_backend::domain::smtp::{MailSender, StoredAccountSmtp, StoredMailSender};
 use facturas_backend::domain::statement::{
-    BankMovement, MovementFilter, NewImport, NewMovement, StatementImport,
+    AmountMatch, BankMovement, MovementDirection, MovementFilter, NewImport, NewMovement,
+    StatementImport,
 };
 use facturas_backend::domain::system_mail::StoredSystemMail;
 use facturas_backend::domain::tax::{Tax, TaxDraft};
@@ -503,14 +507,43 @@ impl RecurringInvoiceRepository for NoRecurring {
 /// statement import runs against Postgres in the HTTP tests).
 pub struct NoBank;
 
+/// Minimal bank fixtures for application export tests.
+#[derive(Default)]
+struct MemoryBank {
+    memory: Memory,
+}
+
+impl MemoryBank {
+    fn with_memory(memory: Memory) -> Self {
+        Self { memory }
+    }
+}
+
 #[async_trait]
-impl BankAccountRepository for NoBank {
-    async fn list(&self, _owner_id: i64) -> DomainResult<Vec<BankAccount>> {
-        Ok(Vec::new())
+impl BankAccountRepository for MemoryBank {
+    async fn list(&self, owner_id: i64) -> DomainResult<Vec<BankAccount>> {
+        Ok(self
+            .memory
+            .state
+            .lock()
+            .unwrap()
+            .bank_accounts
+            .iter()
+            .filter(|(owner, _)| *owner == owner_id)
+            .map(|(_, account)| account.clone())
+            .collect())
     }
 
-    async fn find(&self, _owner_id: i64, _id: i64) -> DomainResult<Option<BankAccount>> {
-        Ok(None)
+    async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankAccount>> {
+        Ok(self
+            .memory
+            .state
+            .lock()
+            .unwrap()
+            .bank_accounts
+            .iter()
+            .find(|(owner, account)| *owner == owner_id && account.id == id)
+            .map(|(_, account)| account.clone()))
     }
 
     async fn create(&self, _owner_id: i64, _draft: &BankAccountDraft) -> DomainResult<BankAccount> {
@@ -532,7 +565,7 @@ impl BankAccountRepository for NoBank {
 }
 
 #[async_trait]
-impl StatementRepository for NoBank {
+impl StatementRepository for MemoryBank {
     async fn completed_import_exists(
         &self,
         _owner_id: i64,
@@ -582,14 +615,57 @@ impl StatementRepository for NoBank {
 
     async fn list_movements(
         &self,
-        _owner_id: i64,
-        _filter: &MovementFilter,
+        owner_id: i64,
+        filter: &MovementFilter,
     ) -> DomainResult<Vec<BankMovement>> {
-        Ok(Vec::new())
+        let mut state = self.memory.state.lock().unwrap();
+        state
+            .movement_page_queries
+            .push((filter.offset, filter.limit));
+        let mut movements = state
+            .movements
+            .iter()
+            .filter(|(owner, movement)| {
+                *owner == owner_id
+                    && filter
+                        .status
+                        .is_none_or(|status| movement.reconciliation_status == status)
+                    && filter.direction.is_none_or(|direction| {
+                        MovementDirection::of(movement.amount_cents) == direction
+                    })
+                    && filter.text.as_ref().is_none_or(|text| {
+                        movement.reference.contains(text) || movement.description.contains(text)
+                    })
+                    && filter.amount.is_none_or(|amount| match amount {
+                        AmountMatch::Signed(value) => movement.amount_cents == value,
+                        AmountMatch::Absolute(value) => {
+                            i128::from(movement.amount_cents).abs() == i128::from(value)
+                        }
+                    })
+                    && filter.from.is_none_or(|from| movement.booked_on >= from)
+                    && filter.to.is_none_or(|to| movement.booked_on <= to)
+                    && filter
+                        .bank_account_id
+                        .is_none_or(|id| movement.bank_account_id == id)
+            })
+            .map(|(_, movement)| movement.clone())
+            .collect::<Vec<_>>();
+        movements.sort_by_key(|movement| (movement.booked_on, movement.id));
+        let offset = usize::try_from(filter.offset.max(0)).unwrap_or(usize::MAX);
+        let limit = usize::try_from(filter.limit.max(0)).unwrap_or(usize::MAX);
+        Ok(movements.into_iter().skip(offset).take(limit).collect())
     }
 
-    async fn find_movement(&self, _owner_id: i64, _id: i64) -> DomainResult<Option<BankMovement>> {
-        Ok(None)
+    async fn find_movement(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankMovement>> {
+        Ok(self
+            .memory
+            .state
+            .lock()
+            .unwrap()
+            .movements
+            .iter()
+            .find(|(owner, movement)| *owner == owner_id && movement.id == id)
+            .map(|(_, movement)| movement.clone()))
     }
     async fn latest_movement_reference(
         &self,
@@ -671,6 +747,8 @@ struct State {
     taxes: Vec<(i64, Tax)>,
     withholdings: Vec<(i64, Withholding)>,
     invoices: Vec<(i64, Invoice)>,
+    bank_accounts: Vec<(i64, BankAccount)>,
+    movements: Vec<(i64, BankMovement)>,
     /// (owner, direction, fiscal) => last assigned note number.
     sequences: HashMap<(i64, InvoiceDirection, bool), i64>,
     attachments: Vec<(i64, StoredAttachment)>,
@@ -679,6 +757,7 @@ struct State {
     exports: Vec<(Export, String)>,
     /// Export id => bundle written by the archiver.
     archives: HashMap<i64, ExportBundle>,
+    movement_page_queries: Vec<(i64, i64)>,
     /// Pending failures for the next archiver writes.
     archive_failures: Vec<Failure>,
     wakes: usize,
@@ -774,6 +853,7 @@ impl Memory {
         microsoft: MicrosoftParts,
     ) -> Services {
         let shared = Arc::new(self.clone());
+        let bank = Arc::new(MemoryBank::with_memory(self.clone()));
         let backups = FakeBackups::default();
         let sync = FakeBankSync::default();
         let system_mail = Arc::new(FakeSystemMail::default());
@@ -810,8 +890,8 @@ impl Memory {
             backup_queue: backups.queue(),
             exchange_rates: Arc::new(NoRateHistory),
             tax_units: FakeTaxUnits::seeded().repository(),
-            bank_accounts: Arc::new(NoBank),
-            statements: Arc::new(NoBank),
+            bank_accounts: bank.clone(),
+            statements: bank,
             reconciliation: Arc::new(NoBank),
             recurring: Arc::new(NoRecurring),
             pdf_text: Arc::new(NoBank),
@@ -853,6 +933,22 @@ impl Memory {
             stored.admin_granted = true;
         }
         user
+    }
+
+    pub fn add_bank_account(&self, owner_id: i64, account: BankAccount) {
+        self.state
+            .lock()
+            .unwrap()
+            .bank_accounts
+            .push((owner_id, account));
+    }
+
+    pub fn add_bank_movement(&self, owner_id: i64, movement: BankMovement) {
+        self.state
+            .lock()
+            .unwrap()
+            .movements
+            .push((owner_id, movement));
     }
 
     pub fn disable(&self, user_id: i64) {
@@ -975,6 +1071,10 @@ impl Memory {
         self.state.lock().unwrap().archives.get(&export_id).cloned()
     }
 
+    pub fn movement_page_queries(&self) -> Vec<(i64, i64)> {
+        self.state.lock().unwrap().movement_page_queries.clone()
+    }
+
     pub fn fail_next_archives(&self, failures: Vec<Failure>) {
         self.state.lock().unwrap().archive_failures = failures;
     }
@@ -1018,10 +1118,24 @@ impl ExportRepository for Memory {
         let mut state = self.state.lock().unwrap();
         let key = request.dedupe_key.clone();
         if let Some((existing, _)) = state.exports.iter().find(|(e, _)| {
+            let existing_key = e.movement_filter.as_ref().map_or_else(
+                || {
+                    dedupe_key_for(
+                        e.kind,
+                        if e.kind == ExportKind::MovementCsv {
+                            &e.movement_ids
+                        } else {
+                            &e.invoice_ids
+                        },
+                        e.direction,
+                    )
+                },
+                dedupe_key_for_movement_filter,
+            );
             e.owner_id == request.owner_id
                 && e.requested_by == request.requested_by
                 && e.status() == facturas_backend::domain::export::ExportStatus::Processing
-                && facturas_backend::domain::export::dedupe_key(&e.invoice_ids, e.direction) == key
+                && existing_key == key
         }) {
             return Ok(existing.clone());
         }
@@ -1029,9 +1143,18 @@ impl ExportRepository for Memory {
             id: state.id(),
             owner_id: request.owner_id,
             requested_by: request.requested_by,
+            kind: request.kind,
             direction: request.direction,
             state: ExportState::Queued,
             invoice_ids: request.invoice_ids.clone(),
+            movement_ids: request.movement_ids.clone(),
+            movement_filter: request.movement_filter.clone(),
+            record_count: i64::try_from(if request.kind == ExportKind::MovementCsv {
+                request.movement_ids.len()
+            } else {
+                request.invoice_ids.len()
+            })
+            .unwrap(),
             file_name: request.file_name.clone(),
             stamp: request.stamp,
             size_bytes: None,
@@ -1102,7 +1225,13 @@ impl ExportRepository for Memory {
         }))
     }
 
-    async fn complete(&self, id: i64, attempt: i32, size_bytes: i64) -> DomainResult<bool> {
+    async fn complete(
+        &self,
+        id: i64,
+        attempt: i32,
+        size_bytes: i64,
+        record_count: i64,
+    ) -> DomainResult<bool> {
         let mut state = self.state.lock().unwrap();
         match state
             .exports
@@ -1112,6 +1241,7 @@ impl ExportRepository for Memory {
             Some((export, _)) => {
                 export.state = ExportState::Finished;
                 export.size_bytes = Some(size_bytes);
+                export.record_count = record_count;
                 export.error_code = None;
                 export.finished_at = Some(Utc::now());
                 Ok(true)
@@ -1169,9 +1299,23 @@ impl ExportArchiver for Memory {
         if !state.archive_failures.is_empty() {
             return Err(state.archive_failures.remove(0));
         }
-        let size = i64::try_from(bundle.invoices.len()).unwrap() * 100;
+        let size = i64::try_from(bundle.invoices.len() + bundle.movements.len()).unwrap() * 100;
         state.archives.insert(bundle.export_id, bundle);
         Ok(size)
+    }
+
+    async fn begin_movement_csv(
+        &self,
+        bundle: ExportBundle,
+    ) -> DomainResult<Box<dyn MovementExportWriter>> {
+        let mut state = self.state.lock().unwrap();
+        if !state.archive_failures.is_empty() {
+            return Err(state.archive_failures.remove(0));
+        }
+        Ok(Box::new(MemoryMovementWriter {
+            memory: self.clone(),
+            bundle: Some(bundle),
+        }))
     }
 
     async fn remove_attempt(&self, export_id: i64, attempt: i32) -> DomainResult<()> {
@@ -1193,6 +1337,49 @@ impl ExportArchiver for Memory {
 
     async fn sweep_partials(&self) -> DomainResult<usize> {
         Ok(0)
+    }
+}
+
+struct MemoryMovementWriter {
+    memory: Memory,
+    bundle: Option<ExportBundle>,
+}
+
+#[async_trait]
+impl MovementExportWriter for MemoryMovementWriter {
+    async fn write_page(
+        &mut self,
+        movements: &[BankMovement],
+        bank_accounts: &[BankAccount],
+    ) -> DomainResult<()> {
+        let bundle = self.bundle.as_mut().expect("movement writer is active");
+        bundle.movements.extend_from_slice(movements);
+        for account in bank_accounts {
+            if !bundle
+                .bank_accounts
+                .iter()
+                .any(|existing| existing.id == account.id)
+            {
+                bundle.bank_accounts.push(account.clone());
+            }
+        }
+        Ok(())
+    }
+
+    async fn finish(self: Box<Self>) -> DomainResult<i64> {
+        let bundle = self.bundle.expect("movement writer is active");
+        let size = i64::try_from(bundle.movements.len()).unwrap() * 100;
+        self.memory
+            .state
+            .lock()
+            .unwrap()
+            .archives
+            .insert(bundle.export_id, bundle);
+        Ok(size)
+    }
+
+    async fn abort(self: Box<Self>) -> DomainResult<()> {
+        Ok(())
     }
 }
 

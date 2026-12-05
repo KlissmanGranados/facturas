@@ -585,10 +585,13 @@ mod tests {
         ExportBundle {
             export_id: 1,
             attempt: 1,
+            kind: crate::domain::export::ExportKind::InvoiceZip,
             direction: InvoiceDirection::Issued,
             settings,
             stamp: at(),
             invoices,
+            movements: Vec::new(),
+            bank_accounts: Vec::new(),
         }
     }
 
