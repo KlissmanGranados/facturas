@@ -42,6 +42,12 @@ describe('dashboard', () => {
 		expect(
 			amountsCaptionKey([invoice('2026-11-02', 1, { currencyCode: 'EUR', rateCurrencyCode: 'EUR' })], 'USD')
 		).toBe('dashboard.amounts_partial');
+		expect(
+			amountsCaptionKey(
+				[invoice('2026-11-02', 1), invoice('2026-11-03', 10, { currencyCode: 'EUR', rateCurrencyCode: 'EUR', status: 'ANULADA' })],
+				'USD'
+			)
+		).toBe('dashboard.amounts_in');
 	});
 });
 
@@ -73,10 +79,25 @@ describe('dashboard per direction', () => {
 		expect(netBalance(payable.total, receivable.total)).toBe(-100);
 	});
 
+	it('leaves voided notes out of the billed month, the total and the net balance', () => {
+		const receivable = summarizeDirection([...issued, invoice('2026-11-06', 999, { status: 'ANULADA' })], '2026-11', 'USD');
+		const payable = summarizeDirection([...received, invoice('2026-11-07', 888, { direction: 'received', status: 'ANULADA' })], '2026-11', 'USD');
+		expect(receivable.monthCount).toBe(2);
+		expect(receivable.month.converted).toBe(100);
+		expect(receivable.total.converted).toBe(150);
+		expect(payable.total.converted).toBe(50);
+		expect(netBalance(receivable.total, payable.total)).toBe(100);
+	});
+
 	it('charts both series over the same months', () => {
 		const months = lastMonths(new Date(2026, 10, 21), 6);
 		expect(monthlyTotals(issued, months, 'USD')).toEqual([0, 0, 0, 0, 50, 100]);
 		expect(monthlyTotals(received, months, 'USD')).toEqual([0, 0, 0, 0, 0, 50]);
+	});
+
+	it('charts a voided note as nothing', () => {
+		const months = lastMonths(new Date(2026, 10, 21), 1);
+		expect(monthlyTotals([...issued, invoice('2026-11-06', 999, { status: 'ANULADA' })], months, 'USD')).toEqual([100]);
 	});
 
 	it('still counts an issued-only list as before', () => {

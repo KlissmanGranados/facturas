@@ -31,19 +31,26 @@ export function inMonth(invoices: Invoice[], prefix: string): Invoice[] {
 	return invoices.filter((invoice) => invoice.date.startsWith(prefix));
 }
 
-/** Total billed per month in `code`; invoices that cannot be converted are skipped. */
+/** What the dashboard still counts: a voided note is neither billed nor owed. */
+const countsOnDashboard = (invoice: Invoice): boolean => invoice.status !== 'ANULADA';
+
+/** Total billed per month in `code`; voided notes are left out and invoices that cannot be converted are skipped. */
 export function monthlyTotals(invoices: Invoice[], months: ChartMonth[], code: string): number[] {
 	return months.map((month) =>
-		inMonth(invoices, month.prefix).reduce((acc, invoice) => {
-			const value = amountDueIn(invoice, code);
-			return value === null ? acc : roundMoney(acc + value);
-		}, 0)
+		inMonth(invoices, month.prefix)
+			.filter(countsOnDashboard)
+			.reduce((acc, invoice) => {
+				const value = amountDueIn(invoice, code);
+				return value === null ? acc : roundMoney(acc + value);
+			}, 0)
 	);
 }
 
 /** Chart caption: every amount is in `code`, or only part of them. */
 export function amountsCaptionKey(invoices: Invoice[], code: string): string {
-	return invoices.every((invoice) => amountDueIn(invoice, code) !== null) ? 'dashboard.amounts_in' : 'dashboard.amounts_partial';
+	return invoices.filter(countsOnDashboard).every((invoice) => amountDueIn(invoice, code) !== null)
+		? 'dashboard.amounts_in'
+		: 'dashboard.amounts_partial';
 }
 
 export interface DirectionSummary {
@@ -56,13 +63,14 @@ export interface DirectionSummary {
 
 /** Amounts of one direction (the list of its invoices) shown in `code`, like the single-list dashboard. */
 export function summarizeDirection(invoices: Invoice[], monthPrefixOf: string, code: string): DirectionSummary {
-	const month = inMonth(invoices, monthPrefixOf);
+	const counted = invoices.filter(countsOnDashboard);
+	const month = inMonth(counted, monthPrefixOf);
 	return {
 		monthCount: month.length,
 		month: displayTotals(month, code),
-		total: displayTotals(invoices, code),
+		total: displayTotals(counted, code),
 		pending: displayTotals(
-			invoices.filter((invoice) => invoice.status === 'PENDIENTE'),
+			counted.filter((invoice) => invoice.status === 'PENDIENTE'),
 			code
 		)
 	};
