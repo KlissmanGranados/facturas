@@ -44,6 +44,13 @@ El inicio muestra el resumen de cada sentido y el balance neto (Cobrar − Pagar
 - Cada cuenta puede configurar **varios remitentes de correo** (Gmail, Outlook personal con Microsoft, Microsoft 365, SMTP propio) en `/accounts/{id}/mail-senders`: uno es el predeterminado (el primero que se crea; al borrarlo pasa al más antiguo). Una plantilla puede elegir su remitente y el envío manual puede elegir otro. Orden al enviar: remitente elegido > remitente de la plantilla > predeterminado > SMTP del servidor.
 - Con **envío automático** activado en la plantilla (desactivado por defecto), la factura generada se envía en PDF al correo de facturación del cliente usando el remitente de la plantilla (o el remitente predeterminado de la cuenta). Si el envío falla, la factura se conserva y el fallo queda en el historial. Sin envío automático, cada factura puede enviarse manualmente una sola vez.
 
+## Sincronización bancaria automática
+
+- El backend publica un trabajo cifrado por cuenta en el stream `bank-sync:jobs`; el servicio `bank-sync/` responde en `bank-sync:results`. Las cuentas Binance no pasan por la cola: el backend las lee con la API de Binance en una tarea propia (hasta 4 a la vez; las demás esperan al siguiente ciclo de 30 s), así una lectura lenta no detiene a las otras cuentas.
+- Un resultado que no se puede procesar no se reintenta para siempre: si está mal formado (versión desconocida, campos inválidos, no descifra) se aparta de inmediato; si falla al aplicarse (base de datos caída, error, más de 30 s) se reintenta como máximo 10 veces, con al menos 60 s entre entregas. Después se copia al stream de letra muerta **`bank-sync:results:dead`** (el equivalente de `bank-sync:jobs:dead` del servicio, con `originalId`, `deliveries` y `reason`; el payload sigue cifrado) y se confirma el original. En el log aparece el id de la ejecución y el motivo, nunca el payload.
+- La ejecución a la que pertenecía el resultado se marca como intento fallido sin respuesta del servicio (`WORKER_UNRESPONSIVE`) y sigue la política de reintentos habitual; si no se puede registrar, la recupera el vigilante tras `BANK_SYNC_RUN_TIMEOUT_MINUTES` (10 por defecto). Lo mismo ocurre con una lectura de Binance interrumpida por un apagado: queda en curso y el vigilante la falla pasado ese tiempo.
+- Para revisar el stream: `XRANGE bank-sync:results:dead - +`.
+
 ## Usuarios y permisos
 
 - Un usuario **admin** administra el sistema (crea usuarios, respaldos, sincronización bancaria, UVT) y no tiene datos de negocio; un usuario normal puede recibir permisos de administración. El primer admin se crea en el primer arranque (ver abajo).

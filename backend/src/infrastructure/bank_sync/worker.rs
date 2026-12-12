@@ -41,7 +41,7 @@ pub fn spawn_dispatcher(
         move || {
             let engine = engine.clone();
             async move {
-                if let Err(failure) = engine.dispatch_once(Utc::now()).await {
+                if let Err(failure) = engine.dispatch(Utc::now()).await {
                     tracing::warn!(code = %failure.code, detail = ?failure.detail, "bank sync dispatcher tick failed");
                 }
             }

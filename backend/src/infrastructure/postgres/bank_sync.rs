@@ -291,19 +291,29 @@ impl BankSyncCycleRepository for PgBankSyncRepository {
         &self,
         now: DateTime<Utc>,
     ) -> DomainResult<Option<BankSyncCycle>> {
+        // The due condition is in the locking statement itself: a row that is
+        // not due is filtered out before it is locked, so an idle poll (the
+        // common case, every 30 s) takes no row lock and writes nothing, and
+        // never waits for a settings save. A due row is locked with SKIP
+        // LOCKED: when another backend (or a save) holds it, this poll
+        // claims nothing and the next one tries again, instead of queueing
+        // behind that lock. The condition is re-evaluated on the locked
+        // (latest) version of the row, so a save that commits first wins.
         let mut tx = self.pool.begin().await.map_err(failure)?;
         let row = sqlx::query(concat!(
             "SELECT ",
             settings_columns!(),
-            " FROM bank_sync_settings FOR UPDATE"
+            " FROM bank_sync_settings WHERE enabled AND next_run_at <= $1 \
+             FOR UPDATE SKIP LOCKED"
         ))
-        .fetch_one(&mut *tx)
+        .bind(now)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(failure)?;
-        let settings = map_settings(&row)?;
-        if !settings.schedule.enabled() || settings.next_run_at.is_none_or(|at| at > now) {
+        let Some(row) = row else {
             return Ok(None);
-        }
+        };
+        let settings = map_settings(&row)?;
         // An active cycle makes the insert a no-op; the whole claim is then
         // rolled back and the run stays due.
         let inserted = sqlx::query(concat!(

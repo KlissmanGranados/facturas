@@ -33,6 +33,12 @@ const BINANCE_FIRST_SYNC_DAYS: i64 = 90;
 const BINANCE_RUN_LOOKUP: i64 = 20;
 /// Default time a run may stay running before the watchdog fails it.
 pub const DEFAULT_RUN_TIMEOUT_MINUTES: i64 = 10;
+/// Binance runs read in the background at the same time. Binance limits the
+/// request weight per IP address, and every key of every account leaves this
+/// backend through the same one, so the reads of one cycle must not all hit
+/// it at once; a handful of accounts is the expected size. A run over the
+/// bound is not claimed: it stays queued and the next tick (30 s) starts it.
+pub const MAX_CONCURRENT_BINANCE_RUNS: usize = 4;
 
 /// What applying a result did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +96,9 @@ pub struct BankSyncEngine {
     imports: Arc<StatementImportService>,
     binance: Option<Arc<dyn BinanceAccountClient>>,
     run_timeout: Duration,
+    /// One permit per Binance run in flight (held by its task).
+    binance_slots: Arc<tokio::sync::Semaphore>,
+    binance_limit: usize,
 }
 
 impl BankSyncEngine {
@@ -112,6 +121,8 @@ impl BankSyncEngine {
             imports,
             binance: None,
             run_timeout: Duration::minutes(DEFAULT_RUN_TIMEOUT_MINUTES),
+            binance_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_BINANCE_RUNS)),
+            binance_limit: MAX_CONCURRENT_BINANCE_RUNS,
         }
     }
 
@@ -129,12 +140,36 @@ impl BankSyncEngine {
         self
     }
 
+    /// How many Binance runs may be read at the same time (tests).
+    pub fn with_binance_concurrency(mut self, runs: usize) -> Self {
+        self.binance_limit = runs.max(1);
+        self.binance_slots = Arc::new(tokio::sync::Semaphore::new(self.binance_limit));
+        self
+    }
+
+    /// Waits until no Binance run is in flight. The dispatcher never calls
+    /// it (it goes on); a one-shot caller that needs the outcomes does.
+    pub async fn wait_for_binance_runs(&self) {
+        let permits = u32::try_from(self.binance_limit).unwrap_or(u32::MAX);
+        // Every slot free at once means nothing is in flight.
+        let _all = self.binance_slots.acquire_many(permits).await;
+    }
+
+    /// [`Self::dispatch`], then waits for the Binance runs it handed off.
+    pub async fn dispatch_once(self: &Arc<Self>, now: DateTime<Utc>) -> DomainResult<usize> {
+        let started = self.dispatch(now).await;
+        self.wait_for_binance_runs().await;
+        started
+    }
+
     /// One dispatcher tick: starts the retries that are due, turns a due
     /// schedule into a queued cycle, expands queued cycles into runs and
-    /// publishes one job per attempt started. Returns how many jobs were
-    /// published. A publish that fails leaves its run running for the
-    /// watchdog: the same (run, attempt) is never published twice.
-    pub async fn dispatch_once(&self, now: DateTime<Utc>) -> DomainResult<usize> {
+    /// publishes one job per attempt started (a Binance attempt is handed to
+    /// a background task of its own instead, so the tick never waits for
+    /// Binance). Returns how many attempts were started. A publish that
+    /// fails leaves its run running for the watchdog: the same (run,
+    /// attempt) is never published twice.
+    pub async fn dispatch(self: &Arc<Self>, now: DateTime<Utc>) -> DomainResult<usize> {
         let mut published = 0;
         for run in self.runs.list_due_retries(now, RETRY_BATCH).await? {
             published += self.start_logged(&run, now).await;
@@ -229,6 +264,32 @@ impl BankSyncEngine {
             }
             ResultPayload::Succeeded(success) => self.apply_succeeded(&run, success, now).await,
         }
+    }
+
+    /// Ends the attempt a result belonged to when that result could not be
+    /// processed (the consumer gave up on it): the run fails as an attempt
+    /// the worker never answered, which is what the watchdog does after the
+    /// run timeout, so the retry policy and what the user sees are the same.
+    /// Guarded like every outcome: a run that already moved is left alone.
+    pub async fn fail_unprocessed_result(
+        &self,
+        run_id: uuid::Uuid,
+        attempt: i32,
+        now: DateTime<Utc>,
+    ) -> DomainResult<ResultDisposition> {
+        let Some(run) = self.runs.find_run(run_id).await? else {
+            return Ok(ResultDisposition::Ignored);
+        };
+        if run.status != RunStatus::Running || run.attempt != attempt {
+            return Ok(ResultDisposition::Ignored);
+        }
+        self.fail_with(
+            &run,
+            SyncFailureCode::WorkerUnresponsive,
+            Some("the sync result could not be processed"),
+            now,
+        )
+        .await
     }
 
     async fn apply_succeeded(
@@ -361,7 +422,7 @@ impl BankSyncEngine {
         Ok(applied)
     }
 
-    async fn start_logged(&self, run: &BankSyncRun, now: DateTime<Utc>) -> usize {
+    async fn start_logged(self: &Arc<Self>, run: &BankSyncRun, now: DateTime<Utc>) -> usize {
         match self.start_attempt(run, now).await {
             Ok(true) => 1,
             Ok(false) => 0,
@@ -372,18 +433,41 @@ impl BankSyncEngine {
         }
     }
 
-    /// Marks the attempt running and publishes its job.
-    async fn start_attempt(&self, run: &BankSyncRun, now: DateTime<Utc>) -> DomainResult<bool> {
+    /// Marks the attempt running and publishes its job (or hands a Binance
+    /// attempt to its background task).
+    async fn start_attempt(
+        self: &Arc<Self>,
+        run: &BankSyncRun,
+        now: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        // One lookup decides the branch and feeds it. When it fails the
+        // provider is unknown, so nothing is published (a worker job carries
+        // the credentials) and the attempt fails through the retry policy.
+        let lookup = self.configs.find_stored_config_by_id(run.config_id).await;
+        // A Binance run needs a free slot before its attempt is claimed: with
+        // none, it stays queued (or scheduled for retry) untouched, no
+        // attempt is used and the next tick starts it.
+        let binance_run = matches!(&lookup, Ok(Some(stored))
+            if stored.config.enabled
+                && provider_by_id(&stored.config.provider).is_some_and(Provider::is_binance));
+        let slot = if binance_run {
+            match self.binance_slots.clone().try_acquire_owned() {
+                Ok(slot) => Some(slot),
+                Err(_) => {
+                    tracing::info!(run_id = %run.id, "bank sync binance run waits for a free slot");
+                    return Ok(false);
+                }
+            }
+        } else {
+            None
+        };
         let schedule = self.settings.settings().await?.schedule;
         let today = now.with_timezone(&schedule.timezone()).date_naive();
         let (from, to) = schedule.period_ending(today);
         let Some(run) = self.runs.begin_attempt(run.id, now, from, to).await? else {
             return Ok(false);
         };
-        // One lookup decides the branch and feeds it. When it fails the
-        // provider is unknown, so nothing is published (a worker job carries
-        // the credentials) and the attempt fails through the retry policy.
-        let stored = match self.configs.find_stored_config_by_id(run.config_id).await {
+        let stored = match lookup {
             Ok(stored) => stored,
             Err(failure) => {
                 tracing::warn!(run_id = %run.id, code = %failure.code, "bank sync configuration could not be read");
@@ -422,8 +506,18 @@ impl BankSyncEngine {
             }
         };
         if provider.is_binance() {
-            // Read in-process; nothing is published.
-            self.run_binance(&run, stored, now).await?;
+            // Read in-process, in a task of its own; nothing is published.
+            let Some(slot) = slot else {
+                self.fail_with(
+                    &run,
+                    SyncFailureCode::BankUnavailable,
+                    Some("no slot to read Binance"),
+                    now,
+                )
+                .await?;
+                return Ok(false);
+            };
+            self.spawn_binance_run(run, stored.clone(), now, slot);
             return Ok(true);
         }
         let job = match self.build_job(&run, stored, provider, from, to).await {
@@ -456,6 +550,75 @@ impl BankSyncEngine {
                 tracing::warn!(run_id = %run.id, attempt = run.attempt, code = %failure.code, "bank sync job could not be published");
                 Ok(false)
             }
+        }
+    }
+
+    /// Hands a claimed Binance attempt to a supervised task that holds its
+    /// slot until the attempt is recorded. The task is aborted with the
+    /// runtime at shutdown; the run is then left running and the watchdog
+    /// fails it once it is older than the run timeout.
+    fn spawn_binance_run(
+        self: &Arc<Self>,
+        run: BankSyncRun,
+        stored: StoredBankSyncConfig,
+        now: DateTime<Utc>,
+        slot: tokio::sync::OwnedSemaphorePermit,
+    ) {
+        let engine = self.clone();
+        tokio::spawn(async move {
+            let _slot = slot;
+            engine.supervise_binance_run(run, stored, now).await;
+        });
+    }
+
+    /// Runs the attempt isolated (a panic is logged, not propagated) and
+    /// bounded by the run timeout, so it can neither take the process down
+    /// nor outlive the point where the watchdog gives up on it. A crash or a
+    /// timeout is recorded as a failed attempt (the record is guarded, so it
+    /// does nothing when a result, or the watchdog, already ended it).
+    async fn supervise_binance_run(
+        self: Arc<Self>,
+        run: BankSyncRun,
+        stored: StoredBankSyncConfig,
+        now: DateTime<Utc>,
+    ) {
+        let limit = self.run_timeout.to_std().unwrap_or_default();
+        let read = {
+            let engine = self.clone();
+            let run = run.clone();
+            async move { tokio::time::timeout(limit, engine.run_binance(&run, &stored, now)).await }
+        };
+        // A JoinSet aborts its task when dropped (the slot task is aborted at
+        // shutdown) and reports a panic as a `JoinError` instead of raising it.
+        let mut isolated = tokio::task::JoinSet::new();
+        isolated.spawn(read);
+        let outcome = isolated.join_next().await;
+        let (code, detail) = match outcome {
+            Some(Ok(Ok(Ok(())))) => return,
+            Some(Ok(Ok(Err(failure)))) => {
+                // Not recorded: the run stays running for the watchdog.
+                tracing::warn!(run_id = %run.id, code = %failure.code, "bank sync binance run could not be recorded");
+                return;
+            }
+            Some(Ok(Err(_elapsed))) => (
+                SyncFailureCode::WorkerUnresponsive,
+                format!("no result after {} minutes", self.run_timeout.num_minutes()),
+            ),
+            Some(Err(crash)) => {
+                tracing::error!(error = %crash, "bank sync binance run crashed");
+                (
+                    SyncFailureCode::ExportFailed,
+                    "the Binance read crashed".to_string(),
+                )
+            }
+            None => return,
+        };
+        tracing::warn!(run_id = %run.id, attempt = run.attempt, code = code.as_str(), "binance sync attempt did not finish");
+        if let Err(failure) = self
+            .record_failure(&run, code, Some(&detail), Utc::now())
+            .await
+        {
+            tracing::warn!(run_id = %run.id, code = %failure.code, "bank sync binance failure could not be recorded");
         }
     }
 

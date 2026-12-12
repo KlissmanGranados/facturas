@@ -23,6 +23,11 @@ Summary:
 - C1: group `bank-sync` reads `bank-sync:jobs` (created with `MKSTREAM`);
   stale pending jobs are taken over with `XAUTOCLAIM` after
   `EXPORT_TIMEOUT_MS + 125 s`; streams are trimmed to about 10000 entries.
+- Dead letters: this service moves a job it could not complete after
+  `MAX_DELIVERIES` deliveries to `bank-sync:jobs:dead`. The backend keeps the
+  counterpart for results it cannot apply, `bank-sync:results:dead` (see
+  «Sincronización bancaria automática» in the root README). This service
+  neither reads nor writes that stream.
 - C2: messages carry `v=1`, `runId`, `attempt`, `payload` =
   base64(nonce12 || AES-256-GCM ciphertext || tag16), AAD `job:{runId}:{attempt}`
   or `result:{runId}:{attempt}`. Unknown version, bad base64, wrong key or AAD:

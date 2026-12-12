@@ -259,12 +259,24 @@ const BDV_ACCOUNT: i64 = 9;
 const USDT_ACCOUNT: i64 = 10;
 const VES_BINANCE_ACCOUNT: i64 = 11;
 const UNSUPPORTED_BANK_ACCOUNT: i64 = 12;
+const SECOND_USDT_ACCOUNT: i64 = 13;
 
 /// The config repository with one switch: the next `find_stored_config_by_id`
 /// fails (a transient database error); every other call passes through.
 struct FlakyConfigs {
     inner: Arc<dyn BankSyncConfigRepository>,
     fail_next_lookup: Mutex<bool>,
+    /// What every `find_stored_config_by_id` does (a database that is down,
+    /// a bug, a stuck query).
+    lookups: Mutex<Lookups>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Lookups {
+    Pass,
+    Fail,
+    Panic,
+    Hang,
 }
 
 #[async_trait]
@@ -296,6 +308,13 @@ impl BankSyncConfigRepository for FlakyConfigs {
     ) -> DomainResult<Option<StoredBankSyncConfig>> {
         if std::mem::take(&mut *self.fail_next_lookup.lock().unwrap()) {
             return Err(Failure::internal("database hiccup"));
+        }
+        let mode = *self.lookups.lock().unwrap();
+        match mode {
+            Lookups::Pass => {}
+            Lookups::Fail => return Err(Failure::internal("database is down")),
+            Lookups::Panic => panic!("a bug while applying a result"),
+            Lookups::Hang => std::future::pending::<()>().await,
         }
         self.inner.find_stored_config_by_id(config_id).await
     }
@@ -335,6 +354,26 @@ struct ScriptedBinance {
     movements: Mutex<Result<Vec<BinanceMovement>, BinanceError>>,
     windows: Mutex<Vec<(DateTime<Utc>, DateTime<Utc>)>>,
     keys: Mutex<Vec<BinanceKey>>,
+    /// When set, `usdt_movements` reports it was entered and then waits to be
+    /// released: a Binance API that does not answer.
+    gate: Mutex<Option<Arc<Gate>>>,
+    panic_on_read: Mutex<bool>,
+}
+
+/// A held call: `entered` receives one message per call that arrives, and
+/// the call goes on once `release` is notified.
+struct Gate {
+    entered: tokio::sync::mpsc::UnboundedSender<()>,
+    release: tokio::sync::Notify,
+}
+
+fn gate() -> (Arc<Gate>, tokio::sync::mpsc::UnboundedReceiver<()>) {
+    let (entered, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let gate = Arc::new(Gate {
+        entered,
+        release: tokio::sync::Notify::new(),
+    });
+    (gate, receiver)
 }
 
 impl ScriptedBinance {
@@ -344,6 +383,8 @@ impl ScriptedBinance {
             movements: Mutex::new(Ok(Vec::new())),
             windows: Mutex::new(Vec::new()),
             keys: Mutex::new(Vec::new()),
+            gate: Mutex::new(None),
+            panic_on_read: Mutex::new(false),
         })
     }
 }
@@ -364,6 +405,14 @@ impl BinanceAccountClient for ScriptedBinance {
         to: DateTime<Utc>,
     ) -> Result<Vec<BinanceMovement>, BinanceError> {
         self.windows.lock().unwrap().push((from, to));
+        if *self.panic_on_read.lock().unwrap() {
+            panic!("a bug in the Binance client");
+        }
+        let held = self.gate.lock().unwrap().clone();
+        if let Some(held) = held {
+            let _ = held.entered.send(());
+            held.release.notified().await;
+        }
         self.movements.lock().unwrap().clone()
     }
 }
@@ -387,7 +436,12 @@ fn account(id: i64, bank_code: &str) -> BankAccount {
         bank_code: bank_code.into(),
         alias: "Main".into(),
         account_mask: "0134****4508".into(),
-        currency_code: if id == USDT_ACCOUNT { "USDT" } else { "VES" }.into(),
+        currency_code: if id == USDT_ACCOUNT || id == SECOND_USDT_ACCOUNT {
+            "USDT"
+        } else {
+            "VES"
+        }
+        .into(),
         movement_count: 0,
         created_at: t0(),
     }
@@ -398,6 +452,16 @@ async fn sync_with(
     unavailable: bool,
     suspend_after: i32,
     max_retries: i32,
+) -> Sync {
+    sync_with_limit(secrets, unavailable, suspend_after, max_retries, None).await
+}
+
+async fn sync_with_limit(
+    secrets: Arc<dyn SecretSealer>,
+    unavailable: bool,
+    suspend_after: i32,
+    max_retries: i32,
+    binance_limit: Option<usize>,
 ) -> Sync {
     let w = shared_world().await;
     let fake = FakeBankSync::default();
@@ -414,11 +478,13 @@ async fn sync_with(
         account(USDT_ACCOUNT, "9901"),
         account(VES_BINANCE_ACCOUNT, "9901"),
         account(UNSUPPORTED_BANK_ACCOUNT, "0108"),
+        account(SECOND_USDT_ACCOUNT, "9901"),
     ]));
     let binance = ScriptedBinance::new();
     let flaky = Arc::new(FlakyConfigs {
         inner: fake.configs_repository(),
         fail_next_lookup: Mutex::new(false),
+        lookups: Mutex::new(Lookups::Pass),
     });
     let imports = Arc::new(StatementImportService::new(
         w.services.access.clone(),
@@ -446,18 +512,20 @@ async fn sync_with(
         Arc::new(FixedClock(t0())),
     )
     .with_binance(binance.clone());
-    let engine = Arc::new(
-        BankSyncEngine::new(
-            fake.settings_repository(),
-            fake.cycles_repository(),
-            flaky.clone(),
-            fake.runs_repository(),
-            publisher.clone(),
-            secrets,
-            imports,
-        )
-        .with_binance(binance.clone()),
-    );
+    let mut engine = BankSyncEngine::new(
+        fake.settings_repository(),
+        fake.cycles_repository(),
+        flaky.clone(),
+        fake.runs_repository(),
+        publisher.clone(),
+        secrets,
+        imports,
+    )
+    .with_binance(binance.clone());
+    if let Some(limit) = binance_limit {
+        engine = engine.with_binance_concurrency(limit);
+    }
+    let engine = Arc::new(engine);
     let sync = Sync {
         w,
         fake,
@@ -1994,4 +2062,703 @@ async fn a_failed_config_lookup_fails_the_attempt_and_never_publishes_a_job() {
     let run = s.latest_run().await;
     assert_eq!(run.status, RunStatus::Failed);
     assert_eq!(run.error_code.as_deref(), Some("BANK_UNAVAILABLE"));
+}
+
+// ---------------------------------------------------------------------------
+// Binance runs leave the dispatcher loop (S25, finding 1)
+// ---------------------------------------------------------------------------
+
+const GENEROUS: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl Sync {
+    /// Every run of the newest cycle, in creation order.
+    async fn cycle_runs(&self) -> Vec<facturas_backend::domain::bank_sync::BankSyncRun> {
+        let (cycles, _) = self
+            .fake
+            .cycles_repository()
+            .list_cycles(1, 0)
+            .await
+            .unwrap();
+        self.fake
+            .runs_repository()
+            .list_runs_for_cycle(cycles[0].id)
+            .await
+            .unwrap()
+    }
+
+    async fn second_binance(&self) {
+        self.client
+            .save_config(
+                &self.w.owner,
+                self.w.owner.id,
+                SECOND_USDT_ACCOUNT,
+                binance_input(Some("KEY-4321"), Some("SECRET-8765")),
+            )
+            .await
+            .unwrap();
+    }
+}
+
+/// Ticks the way the production loop does, with a bound that fails the test
+/// instead of hanging it when the tick waits for a held Binance call.
+async fn tick_in_time(s: &Sync, now: DateTime<Utc>, held: &Gate) -> Option<usize> {
+    let tick = tokio::time::timeout(GENEROUS, s.engine.dispatch(now)).await;
+    if tick.is_err() {
+        // Let the abandoned tick finish so the test can end.
+        held.release.notify_one();
+    }
+    tick.ok().map(|result| result.unwrap())
+}
+
+#[tokio::test]
+async fn a_held_binance_run_does_not_stop_the_dispatcher() {
+    let s = sync().await;
+    s.configure_binance().await;
+    s.configure().await;
+    let (held, mut entered) = gate();
+    *s.binance.gate.lock().unwrap() = Some(held.clone());
+    s.admin.trigger_manual(&s.w.admin, t0()).await.unwrap();
+
+    let started = tick_in_time(&s, t0(), &held).await;
+    assert!(
+        started.is_some(),
+        "the dispatcher waited for a Binance call that has not answered"
+    );
+    // Both runs of the cycle were started: the bank run was published while
+    // the Binance one is still being read.
+    assert_eq!(started, Some(2));
+    assert_eq!(s.publisher.jobs().len(), 1, "the bank run was published");
+    tokio::time::timeout(GENEROUS, entered.recv())
+        .await
+        .expect("the Binance read started")
+        .unwrap();
+    let runs = s.cycle_runs().await;
+    assert_eq!(runs[0].status, RunStatus::Running);
+
+    held.release.notify_one();
+    s.engine.wait_for_binance_runs().await;
+    let runs = s.cycle_runs().await;
+    assert_eq!(runs[0].status, RunStatus::Succeeded);
+    assert_eq!(s.binance.windows.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_binance_run_in_flight_is_never_started_twice() {
+    let s = sync().await;
+    s.configure_binance().await;
+    let (held, mut entered) = gate();
+    *s.binance.gate.lock().unwrap() = Some(held.clone());
+    *s.binance.movements.lock().unwrap() = Ok(vec![usdt("tx-a", 8, 10_000)]);
+    s.admin.trigger_manual(&s.w.admin, t0()).await.unwrap();
+
+    assert_eq!(tick_in_time(&s, t0(), &held).await, Some(1));
+    tokio::time::timeout(GENEROUS, entered.recv())
+        .await
+        .expect("the Binance read started")
+        .unwrap();
+    // More ticks while it is in flight (the dispatcher polls every 30 s).
+    for minutes in 1..=3 {
+        let again = tick_in_time(&s, t0() + Duration::minutes(minutes), &held).await;
+        assert_eq!(again, Some(0), "nothing is started again");
+    }
+    assert_eq!(s.binance.windows.lock().unwrap().len(), 1);
+    assert_eq!(s.cycle_runs().await[0].attempt, 1);
+
+    held.release.notify_one();
+    s.engine.wait_for_binance_runs().await;
+    assert_eq!(s.cycle_runs().await[0].status, RunStatus::Succeeded);
+    assert_eq!(s.statements.imports().len(), 1, "imported once");
+}
+
+#[tokio::test]
+async fn binance_runs_are_bounded_and_the_rest_wait_for_the_next_tick() {
+    let s = sync_with_limit(
+        Arc::new(SecretCipher::new(Some([9; 32]))),
+        false,
+        3,
+        2,
+        Some(1),
+    )
+    .await;
+    s.configure_binance().await;
+    s.second_binance().await;
+    let (held, mut entered) = gate();
+    *s.binance.gate.lock().unwrap() = Some(held.clone());
+    s.admin.trigger_manual(&s.w.admin, t0()).await.unwrap();
+
+    assert_eq!(tick_in_time(&s, t0(), &held).await, Some(1));
+    tokio::time::timeout(GENEROUS, entered.recv())
+        .await
+        .expect("the first read started")
+        .unwrap();
+    let runs = s.cycle_runs().await;
+    assert_eq!(runs[0].status, RunStatus::Running);
+    // Not claimed: it stays queued, its attempt not started, until a slot is free.
+    assert_eq!(runs[1].status, RunStatus::Queued);
+
+    held.release.notify_one();
+    s.engine.wait_for_binance_runs().await;
+    *s.binance.gate.lock().unwrap() = None;
+    assert_eq!(s.cycle_runs().await[0].status, RunStatus::Succeeded);
+    assert_eq!(
+        s.engine
+            .dispatch(t0() + Duration::seconds(30))
+            .await
+            .unwrap(),
+        1
+    );
+    s.engine.wait_for_binance_runs().await;
+    let runs = s.cycle_runs().await;
+    assert_eq!(runs[1].status, RunStatus::Succeeded);
+    assert_eq!(runs[1].attempt, 1, "waiting for a slot used no attempt");
+    let cycle = s.fake.cycles_repository().running_cycles().await.unwrap();
+    assert!(cycle.is_empty(), "the cycle completed with its last run");
+}
+
+#[tokio::test]
+async fn a_crashing_binance_read_fails_its_run_and_the_dispatcher_goes_on() {
+    let s = sync().await;
+    s.configure_binance().await;
+    s.configure().await;
+    *s.binance.panic_on_read.lock().unwrap() = true;
+    s.admin.trigger_manual(&s.w.admin, t0()).await.unwrap();
+
+    assert_eq!(s.engine.dispatch(t0()).await.unwrap(), 2);
+    s.engine.wait_for_binance_runs().await;
+    let runs = s.cycle_runs().await;
+    // A crash is a failed attempt the user sees (not retried by itself: it
+    // is a bug, not a bank that was busy).
+    assert_eq!(runs[0].status, RunStatus::Failed);
+    assert_eq!(runs[0].error_code.as_deref(), Some("EXPORT_FAILED"));
+    assert_eq!(s.publisher.jobs().len(), 1);
+    // The dispatcher survived: the next tick runs and the cycle completes
+    // once the bank run answers.
+    assert_eq!(
+        s.engine
+            .dispatch(t0() + Duration::minutes(1))
+            .await
+            .unwrap(),
+        0
+    );
+    let bank_run = s.cycle_runs().await.remove(1);
+    s.result(
+        &bank_run,
+        &success_body(RAW, movements()),
+        t0() + Duration::minutes(2),
+    )
+    .await;
+    assert!(
+        s.fake
+            .cycles_repository()
+            .running_cycles()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_binance_read_that_never_answers_is_failed_at_the_run_timeout() {
+    let s = sync().await;
+    s.configure_binance().await;
+    let (held, _entered) = gate();
+    *s.binance.gate.lock().unwrap() = Some(held);
+    s.admin.trigger_manual(&s.w.admin, t0()).await.unwrap();
+
+    assert_eq!(s.engine.dispatch(t0()).await.unwrap(), 1);
+    // Paused time advances by itself once everything is waiting: the task's
+    // own deadline (the watchdog's timeout) is reached.
+    s.engine.wait_for_binance_runs().await;
+    let run = s.cycle_runs().await.remove(0);
+    assert_eq!(run.status, RunStatus::RetryScheduled);
+    assert_eq!(run.error_code.as_deref(), Some("WORKER_UNRESPONSIVE"));
+}
+
+#[tokio::test]
+async fn a_binance_run_killed_by_a_shutdown_is_recovered_by_the_watchdog() {
+    let s = sync().await;
+    s.configure_binance().await;
+    let (held, entered) = gate();
+    *s.binance.gate.lock().unwrap() = Some(held);
+    s.admin.trigger_manual(&s.w.admin, t0()).await.unwrap();
+    // A process of its own: its runtime is dropped with the read in flight,
+    // which is what the end of the backend does to every background task.
+    let engine = s.engine.clone();
+    std::thread::spawn(move || {
+        let mut entered = entered;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            assert_eq!(engine.dispatch(t0()).await.unwrap(), 1);
+            entered.recv().await.expect("the Binance read started");
+        });
+        drop(runtime);
+    })
+    .join()
+    .unwrap();
+    let run = s.cycle_runs().await.remove(0);
+    assert_eq!(run.status, RunStatus::Running, "nobody recorded the end");
+
+    // Not yet stale: nothing to recover.
+    assert_eq!(
+        s.engine
+            .watchdog_once(t0() + Duration::minutes(9))
+            .await
+            .unwrap(),
+        0
+    );
+    // After the run timeout the watchdog fails it through the retry policy.
+    assert_eq!(
+        s.engine
+            .watchdog_once(t0() + Duration::minutes(11))
+            .await
+            .unwrap(),
+        1
+    );
+    let run = s.cycle_runs().await.remove(0);
+    assert_eq!(run.status, RunStatus::RetryScheduled);
+    assert_eq!(run.error_code.as_deref(), Some("WORKER_UNRESPONSIVE"));
+    // The slot was released with the dropped task: the retry runs.
+    *s.binance.gate.lock().unwrap() = None;
+    assert_eq!(
+        s.engine
+            .dispatch(t0() + Duration::minutes(30))
+            .await
+            .unwrap(),
+        1
+    );
+    s.engine.wait_for_binance_runs().await;
+    assert_eq!(s.cycle_runs().await[0].status, RunStatus::Succeeded);
+}
+
+// ---------------------------------------------------------------------------
+// The results consumer and a message that can never be processed (S25,
+// finding 3). Needs a throwaway Redis: `REDIS_TEST_URL=redis://127.0.0.1:56379`.
+// Streams and groups are unique to each test and deleted at its end.
+// ---------------------------------------------------------------------------
+
+mod poison {
+    use super::*;
+    use facturas_backend::infrastructure::bank_sync::crypto::{PayloadCipher, PayloadKind, aad};
+    use facturas_backend::infrastructure::bank_sync::redis_queue::{
+        MAX_RESULT_DELIVERIES, ResultConsumer,
+    };
+    use redis::AsyncCommands;
+    use redis::aio::ConnectionManager;
+    use redis::streams::{StreamPendingCountReply, StreamRangeReply};
+
+    struct Case {
+        conn: ConnectionManager,
+        client: redis::Client,
+        cipher: PayloadCipher,
+        results: String,
+        group: String,
+        dead: String,
+    }
+
+    async fn case() -> Option<Case> {
+        let Ok(url) = std::env::var("REDIS_TEST_URL") else {
+            eprintln!("REDIS_TEST_URL is not set: skipping the Redis queue test");
+            return None;
+        };
+        let unique = Uuid::new_v4().simple().to_string();
+        let (client, mut conn) =
+            facturas_backend::infrastructure::bank_sync::redis_queue::connect(&url)
+                .await
+                .unwrap();
+        let results = format!("bank-sync:test:{unique}:results");
+        let group = format!("test-{unique}");
+        let _: () = conn
+            .xgroup_create_mkstream(&results, &group, "0")
+            .await
+            .unwrap();
+        Some(Case {
+            conn,
+            client,
+            cipher: PayloadCipher::new(&[0x42; 32]),
+            dead: format!("bank-sync:test:{unique}:dead"),
+            results,
+            group,
+        })
+    }
+
+    impl Case {
+        fn consumer(&self, s: &Sync, name: &str, min_idle_ms: usize) -> ResultConsumer {
+            ResultConsumer::new(
+                self.client.clone(),
+                self.conn.clone(),
+                self.cipher.clone(),
+                s.engine.clone(),
+                name.into(),
+            )
+            .with_streams(&self.results, &self.group, &self.dead)
+            .with_timing(min_idle_ms, 50)
+        }
+
+        async fn send(
+            &self,
+            version: &str,
+            run_id: Uuid,
+            attempt: &str,
+            aad_attempt: i32,
+            body: &Value,
+        ) -> String {
+            let payload = self
+                .cipher
+                .encrypt(
+                    body.to_string().as_bytes(),
+                    &aad(PayloadKind::Result, run_id, aad_attempt),
+                )
+                .unwrap();
+            self.add(&[
+                ("v", version.to_string()),
+                ("runId", run_id.to_string()),
+                ("attempt", attempt.to_string()),
+                ("payload", payload),
+            ])
+            .await
+        }
+
+        async fn add(&self, fields: &[(&str, String)]) -> String {
+            let mut conn = self.conn.clone();
+            conn.xadd(&self.results, "*", fields).await.unwrap()
+        }
+
+        /// Entries pending in the group and how often the first was delivered.
+        async fn pending(&self) -> (usize, usize) {
+            let mut conn = self.conn.clone();
+            let reply: StreamPendingCountReply = conn
+                .xpending_count(&self.results, &self.group, "-", "+", 100)
+                .await
+                .unwrap();
+            (
+                reply.ids.len(),
+                reply.ids.first().map_or(0, |entry| entry.times_delivered),
+            )
+        }
+
+        async fn dead_entries(&self) -> Vec<redis::streams::StreamId> {
+            let mut conn = self.conn.clone();
+            let reply: StreamRangeReply = conn.xrange_all(&self.dead).await.unwrap();
+            reply.ids
+        }
+
+        async fn clean(&self) {
+            let mut conn = self.conn.clone();
+            let _: () = conn.del(&[&self.results, &self.dead]).await.unwrap();
+        }
+    }
+
+    async fn started(s: &Sync) -> facturas_backend::domain::bank_sync::BankSyncRun {
+        s.configure().await;
+        s.trigger_and_dispatch(t0()).await;
+        s.run().await
+    }
+
+    #[tokio::test]
+    async fn a_result_that_cannot_be_applied_is_attempted_a_bounded_number_of_times_then_dead_lettered()
+     {
+        let _serial = REDIS_LOCK.lock().await;
+        let Some(case) = case().await else { return };
+        let s = sync().await;
+        let run = started(&s).await;
+        *s.flaky.lookups.lock().unwrap() = Lookups::Fail;
+        let id = case
+            .send(
+                "1",
+                run.id,
+                "1",
+                1,
+                &failure_body("ACCOUNT_NOT_FOUND", Some("x")),
+            )
+            .await;
+        // Reclaim at once (idle time 0) so the deliveries come one after the other.
+        let consumer = case.consumer(&s, "c1", 0);
+        for delivery in 1..=MAX_RESULT_DELIVERIES {
+            assert_eq!(
+                consumer.poll_once().await.unwrap(),
+                1,
+                "delivery {delivery}"
+            );
+        }
+        assert_eq!(case.pending().await, (1, MAX_RESULT_DELIVERIES));
+        assert!(
+            case.dead_entries().await.is_empty(),
+            "attempts are not spent yet"
+        );
+
+        // The database is back by the time the cap is reached: the run the
+        // result belonged to is failed on the spot instead of waiting for the watchdog.
+        *s.flaky.lookups.lock().unwrap() = Lookups::Pass;
+        assert_eq!(consumer.poll_once().await.unwrap(), 1);
+        assert_eq!(case.pending().await.0, 0, "acknowledged");
+        let dead = case.dead_entries().await;
+        assert_eq!(dead.len(), 1, "moved to the dead-letter stream");
+        let entry = &dead[0];
+        assert_eq!(entry.get::<String>("runId"), Some(run.id.to_string()));
+        assert_eq!(entry.get::<String>("originalId"), Some(id));
+        assert_eq!(
+            entry.get::<String>("deliveries"),
+            Some((MAX_RESULT_DELIVERIES + 1).to_string())
+        );
+        assert!(entry.get::<String>("reason").is_some());
+        // The next poll has nothing left to deliver.
+        assert_eq!(consumer.poll_once().await.unwrap(), 0);
+
+        let run = s.run().await;
+        assert_eq!(run.status, RunStatus::RetryScheduled);
+        assert_eq!(run.error_code.as_deref(), Some("WORKER_UNRESPONSIVE"));
+        case.clean().await;
+    }
+
+    #[tokio::test]
+    async fn a_dead_lettered_result_leaves_its_run_to_the_watchdog_when_the_database_is_still_down()
+    {
+        let _serial = REDIS_LOCK.lock().await;
+        let Some(case) = case().await else { return };
+        let s = sync().await;
+        let run = started(&s).await;
+        *s.flaky.lookups.lock().unwrap() = Lookups::Fail;
+        case.send(
+            "1",
+            run.id,
+            "1",
+            1,
+            &failure_body("ACCOUNT_NOT_FOUND", None),
+        )
+        .await;
+        let consumer = case.consumer(&s, "c1", 0);
+        for _ in 0..=MAX_RESULT_DELIVERIES {
+            assert_eq!(consumer.poll_once().await.unwrap(), 1);
+        }
+        assert_eq!(case.pending().await.0, 0);
+        assert_eq!(case.dead_entries().await.len(), 1);
+        assert_eq!(s.run().await.status, RunStatus::Running);
+        // What recovers a run with no result: the watchdog, after the run timeout.
+        *s.flaky.lookups.lock().unwrap() = Lookups::Pass;
+        assert_eq!(
+            s.engine
+                .watchdog_once(t0() + Duration::minutes(11))
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            s.run().await.error_code.as_deref(),
+            Some("WORKER_UNRESPONSIVE")
+        );
+        case.clean().await;
+    }
+
+    #[tokio::test]
+    async fn a_malformed_result_is_not_retried_and_is_kept_in_the_dead_letter_stream() {
+        let _serial = REDIS_LOCK.lock().await;
+        let Some(case) = case().await else { return };
+        let s = sync().await;
+        let run = started(&s).await;
+        let body = success_body(RAW, movements());
+        case.send("2", run.id, "1", 1, &body).await;
+        case.send("1", run.id, "1", 9, &body).await;
+        case.add(&[("v", "1".into()), ("runId", "not-a-uuid".into())])
+            .await;
+        let consumer = case.consumer(&s, "c1", 0);
+        assert_eq!(consumer.poll_once().await.unwrap(), 3);
+        assert_eq!(
+            case.pending().await.0,
+            0,
+            "acknowledged at the first delivery"
+        );
+        let dead = case.dead_entries().await;
+        assert_eq!(dead.len(), 3);
+        for entry in &dead {
+            assert!(entry.get::<String>("reason").is_some());
+            assert!(entry.get::<String>("originalId").is_some());
+        }
+        assert_eq!(
+            consumer.poll_once().await.unwrap(),
+            0,
+            "nothing is delivered again"
+        );
+        assert_eq!(
+            s.run().await.status,
+            RunStatus::Running,
+            "the run is untouched"
+        );
+        case.clean().await;
+    }
+
+    #[tokio::test]
+    async fn a_result_that_panics_does_not_stop_the_results_behind_it() {
+        let _serial = REDIS_LOCK.lock().await;
+        let Some(case) = case().await else { return };
+        let s = sync().await;
+        s.client
+            .save_config(
+                &s.w.owner,
+                s.w.owner.id,
+                OTHER_BANK_ACCOUNT,
+                config_input(Some("p4ssw0rd"), Some("azul")),
+            )
+            .await
+            .unwrap();
+        let first = started(&s).await;
+        let runs = s.cycle_runs().await;
+        let (poisoned, good) = (
+            runs.iter()
+                .find(|run| run.bank_account_id == OTHER_BANK_ACCOUNT)
+                .unwrap(),
+            runs.iter()
+                .find(|run| run.bank_account_id == ACCOUNT)
+                .unwrap(),
+        );
+        let _ = first;
+        *s.flaky.lookups.lock().unwrap() = Lookups::Panic;
+        case.send(
+            "1",
+            poisoned.id,
+            "1",
+            1,
+            &failure_body("ACCOUNT_NOT_FOUND", None),
+        )
+        .await;
+        case.send("1", good.id, "1", 1, &success_body(RAW, movements()))
+            .await;
+        let consumer = std::sync::Arc::new(case.consumer(&s, "c1", 60_000));
+        let poll = tokio::spawn({
+            let consumer = consumer.clone();
+            async move { consumer.poll_once().await }
+        })
+        .await;
+        let handled = poll.expect("a panic while applying one result crashed the whole poll");
+        assert_eq!(handled.unwrap(), 2);
+        let runs = s.cycle_runs().await;
+        let status_of = |account: i64| {
+            runs.iter()
+                .find(|run| run.bank_account_id == account)
+                .unwrap()
+                .status
+        };
+        assert_eq!(
+            status_of(ACCOUNT),
+            RunStatus::Succeeded,
+            "the next result was applied"
+        );
+        assert_eq!(status_of(OTHER_BANK_ACCOUNT), RunStatus::Running);
+        assert_eq!(
+            case.pending().await,
+            (1, 1),
+            "only the poisoned one stays pending"
+        );
+        case.clean().await;
+    }
+
+    #[tokio::test]
+    async fn a_result_that_never_finishes_is_given_up_without_stalling_the_stream() {
+        let _serial = REDIS_LOCK.lock().await;
+        let Some(case) = case().await else { return };
+        let s = sync().await;
+        s.client
+            .save_config(
+                &s.w.owner,
+                s.w.owner.id,
+                OTHER_BANK_ACCOUNT,
+                config_input(Some("p4ssw0rd"), Some("azul")),
+            )
+            .await
+            .unwrap();
+        started(&s).await;
+        let runs = s.cycle_runs().await;
+        let stuck = runs
+            .iter()
+            .find(|run| run.bank_account_id == OTHER_BANK_ACCOUNT)
+            .unwrap();
+        let good = runs
+            .iter()
+            .find(|run| run.bank_account_id == ACCOUNT)
+            .unwrap();
+        *s.flaky.lookups.lock().unwrap() = Lookups::Hang;
+        case.send(
+            "1",
+            stuck.id,
+            "1",
+            1,
+            &failure_body("ACCOUNT_NOT_FOUND", None),
+        )
+        .await;
+        case.send("1", good.id, "1", 1, &success_body(RAW, movements()))
+            .await;
+        let consumer = case
+            .consumer(&s, "c1", 60_000)
+            .with_handling_timeout(std::time::Duration::from_millis(300));
+        let poll = tokio::time::timeout(GENEROUS, consumer.poll_once()).await;
+        assert!(
+            poll.is_ok(),
+            "one result that never finishes stalled the consumer"
+        );
+        assert_eq!(poll.unwrap().unwrap(), 2);
+        let runs = s.cycle_runs().await;
+        assert_eq!(
+            runs.iter()
+                .find(|run| run.bank_account_id == ACCOUNT)
+                .unwrap()
+                .status,
+            RunStatus::Succeeded
+        );
+        assert_eq!(case.pending().await, (1, 1));
+        case.clean().await;
+    }
+
+    #[tokio::test]
+    async fn a_failing_result_is_not_delivered_again_before_the_idle_time() {
+        let _serial = REDIS_LOCK.lock().await;
+        let Some(case) = case().await else { return };
+        let s = sync().await;
+        let run = started(&s).await;
+        *s.flaky.lookups.lock().unwrap() = Lookups::Fail;
+        case.send(
+            "1",
+            run.id,
+            "1",
+            1,
+            &failure_body("ACCOUNT_NOT_FOUND", None),
+        )
+        .await;
+        let consumer = case.consumer(&s, "c1", 60_000);
+        assert_eq!(consumer.poll_once().await.unwrap(), 1);
+        // A database that stays down does not spin through the attempts: the
+        // entry waits for the reclaim idle time between deliveries.
+        for _ in 0..5 {
+            assert_eq!(consumer.poll_once().await.unwrap(), 0);
+        }
+        assert_eq!(case.pending().await, (1, 1));
+        case.clean().await;
+    }
+}
+
+#[tokio::test]
+async fn a_result_for_a_run_the_watchdog_already_failed_is_ignored() {
+    let s = sync().await;
+    s.configure().await;
+    s.trigger_and_dispatch(t0()).await;
+    let run = s.run().await;
+    assert_eq!(
+        s.engine
+            .watchdog_once(t0() + Duration::minutes(11))
+            .await
+            .unwrap(),
+        1
+    );
+    let late = success_body(RAW, movements());
+    assert_eq!(
+        s.engine
+            .handle_result(
+                run.id,
+                run.attempt,
+                late.to_string().as_bytes(),
+                t0() + Duration::minutes(12)
+            )
+            .await
+            .unwrap(),
+        ResultDisposition::Ignored
+    );
+    assert!(s.statements.imports().is_empty());
 }

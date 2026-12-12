@@ -1284,3 +1284,212 @@ async fn saving_is_unavailable_without_a_queue() {
     assert_eq!(read.json(), Value::Null);
     app.cleanup().await;
 }
+
+// ---------------------------------------------------------------------------
+// The settings claim of the dispatcher (S25, finding 2)
+// ---------------------------------------------------------------------------
+
+mod settings_claim {
+    use std::time::Duration;
+
+    use chrono::{DateTime, TimeZone, Utc};
+    use facturas_backend::application::ports::BankSyncCycleRepository;
+    use facturas_backend::infrastructure::postgres::bank_sync::PgBankSyncRepository;
+    use facturas_backend::infrastructure::postgres::migrate;
+    use sqlx::PgPool;
+
+    use crate::support::ScratchDatabase;
+
+    const GENEROUS: Duration = Duration::from_secs(10);
+
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 11, 10, 1, 0).unwrap()
+    }
+
+    /// A database of its own: a claim is global and would take the rows of
+    /// any other test.
+    async fn scratch(due: Option<DateTime<Utc>>) -> Option<(ScratchDatabase, PgPool)> {
+        let (scratch, pool) = ScratchDatabase::create().await?;
+        migrate(&pool).await.expect("migrations");
+        sqlx::query("UPDATE bank_sync_settings SET enabled = TRUE, next_run_at = $1")
+            .bind(due)
+            .execute(&pool)
+            .await
+            .unwrap();
+        Some((scratch, pool))
+    }
+
+    /// The transaction that locks the settings row: a user saving settings
+    /// that has not committed yet, or the other backend's poll.
+    async fn lock_row(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+        let mut holder = pool.begin().await.unwrap();
+        sqlx::query("SELECT id FROM bank_sync_settings FOR UPDATE")
+            .fetch_one(&mut *holder)
+            .await
+            .unwrap();
+        holder
+    }
+
+    /// Backends of this database waiting for a lock, by `pg_locks`.
+    async fn waiters(pool: &PgPool) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
+             WHERE NOT l.granted AND a.datname = current_database()",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn xmax(pool: &PgPool) -> String {
+        sqlx::query_scalar("SELECT xmax::text FROM bank_sync_settings")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn cycles(pool: &PgPool) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM bank_sync_cycles")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_idle_poll_locks_and_writes_nothing() {
+        let tomorrow = now() + chrono::Duration::days(1);
+        let Some((scratch, pool)) = scratch(Some(tomorrow)).await else {
+            return;
+        };
+        let repo = PgBankSyncRepository::new(pool.clone());
+        let before = xmax(&pool).await;
+        for _ in 0..3 {
+            assert!(repo.claim_scheduled_cycle(now()).await.unwrap().is_none());
+        }
+        assert_eq!(
+            xmax(&pool).await,
+            before,
+            "an idle poll left a row lock mark on the settings row"
+        );
+        scratch.drop(pool).await;
+    }
+
+    #[tokio::test]
+    async fn an_idle_poll_does_not_wait_for_a_row_lock() {
+        let tomorrow = now() + chrono::Duration::days(1);
+        let Some((scratch, pool)) = scratch(Some(tomorrow)).await else {
+            return;
+        };
+        let repo = PgBankSyncRepository::new(pool.clone());
+        let holder = lock_row(&pool).await;
+        let poll = tokio::time::timeout(GENEROUS, repo.claim_scheduled_cycle(now())).await;
+        let waiting = waiters(&pool).await;
+        holder.rollback().await.unwrap();
+        assert!(
+            poll.is_ok(),
+            "an idle poll waited for a row lock ({waiting} backend(s) waiting)"
+        );
+        assert!(poll.unwrap().unwrap().is_none());
+        scratch.drop(pool).await;
+    }
+
+    #[tokio::test]
+    async fn a_due_poll_skips_a_locked_row_and_claims_once_it_is_free() {
+        let Some((scratch, pool)) = scratch(Some(now() - chrono::Duration::minutes(1))).await
+        else {
+            return;
+        };
+        let repo = PgBankSyncRepository::new(pool.clone());
+        let holder = lock_row(&pool).await;
+        let poll = tokio::time::timeout(GENEROUS, repo.claim_scheduled_cycle(now())).await;
+        let waiting = waiters(&pool).await;
+        holder.rollback().await.unwrap();
+        assert!(
+            poll.is_ok(),
+            "a poll waited for the other claimer's row lock ({waiting} backend(s) waiting)"
+        );
+        assert!(
+            poll.unwrap().unwrap().is_none(),
+            "the locked row is skipped"
+        );
+        assert_eq!(cycles(&pool).await, 0);
+
+        let claimed = repo.claim_scheduled_cycle(now()).await.unwrap();
+        assert!(claimed.is_some(), "the next poll claims it");
+        assert_eq!(cycles(&pool).await, 1);
+        scratch.drop(pool).await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_pollers_claim_a_due_setting_exactly_once() {
+        let Some((scratch, pool)) = scratch(Some(now() - chrono::Duration::minutes(1))).await
+        else {
+            return;
+        };
+        let polls = (0..6).map(|_| {
+            let repo = PgBankSyncRepository::new(pool.clone());
+            tokio::spawn(async move { repo.claim_scheduled_cycle(now()).await.unwrap() })
+        });
+        let mut claimed = 0;
+        for poll in polls {
+            claimed += usize::from(poll.await.unwrap().is_some());
+        }
+        assert_eq!(claimed, 1);
+        assert_eq!(cycles(&pool).await, 1);
+        let next: Option<DateTime<Utc>> =
+            sqlx::query_scalar("SELECT next_run_at FROM bank_sync_settings")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(next.unwrap() > now(), "the next run moved forward once");
+        scratch.drop(pool).await;
+    }
+
+    #[tokio::test]
+    async fn a_settings_save_racing_a_poll_wins_and_nothing_is_claimed() {
+        let Some((scratch, pool)) = scratch(Some(now() - chrono::Duration::minutes(1))).await
+        else {
+            return;
+        };
+        let repo = PgBankSyncRepository::new(pool.clone());
+        // The save moved the next run to tomorrow and has not committed.
+        let mut save = pool.begin().await.unwrap();
+        sqlx::query("UPDATE bank_sync_settings SET next_run_at = $1")
+            .bind(now() + chrono::Duration::days(1))
+            .execute(&mut *save)
+            .await
+            .unwrap();
+        let during = tokio::time::timeout(GENEROUS, repo.claim_scheduled_cycle(now())).await;
+        assert!(during.is_ok(), "the poll waited for the settings save");
+        assert!(during.unwrap().unwrap().is_none());
+        save.commit().await.unwrap();
+        assert!(repo.claim_scheduled_cycle(now()).await.unwrap().is_none());
+        assert_eq!(cycles(&pool).await, 0, "the saved schedule was honored");
+        scratch.drop(pool).await;
+    }
+
+    #[tokio::test]
+    async fn a_due_setting_with_an_active_cycle_stays_due_and_creates_nothing() {
+        let Some((scratch, pool)) = scratch(Some(now() - chrono::Duration::minutes(1))).await
+        else {
+            return;
+        };
+        let repo = PgBankSyncRepository::new(pool.clone());
+        assert!(repo.claim_scheduled_cycle(now()).await.unwrap().is_some());
+        // The claimed cycle is active; make the setting due again.
+        sqlx::query("UPDATE bank_sync_settings SET next_run_at = $1")
+            .bind(now() - chrono::Duration::minutes(1))
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(repo.claim_scheduled_cycle(now()).await.unwrap().is_none());
+        assert_eq!(cycles(&pool).await, 1);
+        let next: Option<DateTime<Utc>> =
+            sqlx::query_scalar("SELECT next_run_at FROM bank_sync_settings")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(next, Some(now() - chrono::Duration::minutes(1)));
+        scratch.drop(pool).await;
+    }
+}
