@@ -59,8 +59,9 @@ import {
 } from '#lib/domain';
 import { AMOUNTS_IN_CODE_KEYS, AppError, toAppError } from '#lib/application/errors';
 import { PasskeyService, shouldOfferPasskey } from '#lib/application/passkeys';
-import type { PasskeyAuthenticator, PasskeyMediation } from '#lib/application/ports';
+import type { PasskeyAuthenticator, PasskeyChallenge, PasskeyMediation } from '#lib/application/ports';
 import { PasskeyHintStore } from '#lib/infrastructure/browser/passkey-hint';
+import { PasskeyLogin, type PasskeyOutcome } from './passkey-login.svelte';
 import { BrowserPasskeys } from '#lib/infrastructure/browser/webauthn';
 import {
 	AccountService,
@@ -278,8 +279,8 @@ export class AppStore {
 	loginError = $state<string | null>(null);
 	/** Step of the sign-in form (password, 2FA code, email recovery). */
 	loginState = $state<LoginState>(LOGIN_START);
-	/** The passkey prompt opens by itself once per page load; later visits to the passkey step wait for the tap. */
-	passkeyAutoStarted = false;
+	/** When the login view may use the authenticator: only a tap opens the modal prompt. */
+	readonly passkeyLogin: PasskeyLogin;
 	/** Set after an email recovery switched 2FA off: Settings > Security asks to set it up again. */
 	mfaResetNotice = $state(false);
 	private landing: string | null = null;
@@ -367,7 +368,16 @@ export class AppStore {
 	) {
 		this.api = api;
 		this.passkeys = new PasskeyService(api, authenticator);
-		this.passkeyHint = new PasskeyHintStore(storage());
+		// The hint lives on the device (localStorage); a refused passkey only for the tab (sessionStorage).
+		this.passkeyHint = new PasskeyHintStore(storage(), legacyStorage());
+		this.passkeyLogin = new PasskeyLogin({
+			authenticator,
+			hint: this.passkeyHint,
+			fetchChallenge: () => this.passkeys.startSignIn(),
+			attempt: (request) => this.attemptPasskey(request.mediation, request.signal, request.challenge),
+			fail: (error) => void this.failPasskey(error, false),
+			hasSession: () => this.user !== null
+		});
 		this.loginState = this.entryState();
 		this.documents = documents;
 		this.auth = new AuthService(api, api, api, api);
@@ -591,34 +601,47 @@ export class AppStore {
 
 	/** The first login step: the passkey one when this device remembers a passkey and the browser can use it. */
 	private entryState(): LoginState {
-		return entryState(this.passkeyHint.get(), this.passkeys.authenticator.isSupported());
+		return entryState(this.passkeyHint.get(), this.passkeys.authenticator.isSupported(), this.passkeyHint.refused());
 	}
 
 	/**
-	 * Signs in with a passkey (usernameless, skips password and TOTP). Resolves false without a message when the user
-	 * dismissed the prompt; other failures show the password step (or the message, when already there).
+	 * Signs in with a passkey (usernameless, skips password and TOTP): fetches its own challenge, then asks the browser.
+	 * Resolves false without a message when the user dismissed the prompt; other failures show the password step.
 	 */
 	async signInWithPasskey(mediation?: PasskeyMediation, signal?: AbortSignal): Promise<boolean> {
+		return (await this.attemptPasskey(mediation, signal)) === 'signed_in';
+	}
+
+	/** One ceremony; `challenge` is the one already fetched (the tap calls the browser without waiting for the network). */
+	private async attemptPasskey(mediation?: PasskeyMediation, signal?: AbortSignal, challenge?: PasskeyChallenge): Promise<PasskeyOutcome> {
 		const locale = this.loginLocale;
 		this.applyLocale(locale);
 		try {
-			const login = await this.passkeys.signIn(mediation, signal);
+			const login = await (challenge ? this.passkeys.finishSignIn(challenge, mediation, signal) : this.passkeys.signIn(mediation, signal));
 			const granted = await this.auth.open(login, locale);
 			this.passkeyHint.set(login.user.username);
 			this.finishLogin(granted);
-			return true;
+			return 'signed_in';
 		} catch (error) {
-			const appError = toAppError(error);
-			if (appError.isCancelled) return false;
-			if (appError.hasCode('passkey.unknown_credential')) this.passkeyHint.clear();
+			return this.failPasskey(error, mediation === 'conditional');
+		}
+	}
+
+	/** A conditional (background) failure stays out of the form; a tapped one shows the password step with its message. */
+	private failPasskey(error: unknown, background: boolean): PasskeyOutcome {
+		const appError = toAppError(error);
+		if (appError.hasCode('passkey.unknown_credential')) this.passkeyHint.clear();
+		if (appError.isCancelled) return 'cancelled';
+		if (!background) {
 			this.loginState = afterPasskeyError(this.loginState, appError);
 			this.loginError = errorText(appError);
-			return false;
 		}
+		return 'failed';
 	}
 
 	/** «Use password» on the passkey step. */
 	usePassword(): void {
+		this.passkeyHint.refuse();
 		this.loginError = null;
 		this.loginState = usePassword(this.loginState);
 	}
@@ -771,6 +794,8 @@ export class AppStore {
 	async signOut(): Promise<void> {
 		await this.auth.logout();
 		this.sync.broadcast({ type: 'logout' });
+		// Signing out on purpose: the next sign-in of this tab starts on the password step.
+		this.passkeyHint.refuse();
 		this.endSession();
 		void goto(paths.login);
 	}

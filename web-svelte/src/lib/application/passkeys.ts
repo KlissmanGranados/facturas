@@ -1,6 +1,6 @@
 import { PASSKEY_NAME_MAX, type Passkey } from '#lib/domain';
 import { AppError } from './errors';
-import type { LoginResult, PasskeyAuthenticator, PasskeyMediation, PasskeyPort } from './ports';
+import type { LoginResult, PasskeyAuthenticator, PasskeyChallenge, PasskeyMediation, PasskeyPort } from './ports';
 
 /** Whether to offer a passkey right after a password login: only when it can work and nobody declined it. */
 export function shouldOfferPasskey(input: { hasPasskeys: boolean; supported: boolean; platformAvailable: boolean; dismissed: boolean }): boolean {
@@ -61,16 +61,32 @@ export class PasskeyService {
 		return this.api.deletePasskey(id);
 	}
 
-	/** Usernameless sign-in: the answer is the same as a password login's. */
-	async signIn(mediation?: PasskeyMediation, signal?: AbortSignal): Promise<LoginResult> {
-		const { challengeId, options } = await this.api.passkeyLoginStart();
-		const credential = await this.authenticator.get(options, mediation, signal);
+	/** First half of a sign-in: asks the server for a single-use challenge (it lives a few minutes). */
+	startSignIn(): Promise<PasskeyChallenge> {
+		return this.api.passkeyLoginStart();
+	}
+
+	/**
+	 * Second half: asks the browser (synchronously, so a tap handler keeps its user gesture) and finishes with the server.
+	 * The answer is the same as a password login's.
+	 */
+	async finishSignIn(challenge: PasskeyChallenge, mediation?: PasskeyMediation, signal?: AbortSignal): Promise<LoginResult> {
+		const credential = await this.authenticator.get(challenge.options, mediation, signal);
 		try {
-			return await this.api.passkeyLoginFinish(challengeId, credential);
+			return await this.api.passkeyLoginFinish(challenge.challengeId, credential);
 		} catch (error) {
 			// The server does not know this credential: tell the authenticator so it stops offering it.
-			if (error instanceof AppError && error.hasCode('passkey.unknown_credential')) await this.authenticator.signalUnknown(String(credential.id));
+			if (error instanceof AppError && error.hasCode('passkey.unknown_credential')) {
+				const rpId = challenge.options.publicKey.rpId;
+				if (typeof rpId === 'string') await this.authenticator.signalUnknown(String(credential.id), rpId);
+				else await this.authenticator.signalUnknown(String(credential.id));
+			}
 			throw error;
 		}
+	}
+
+	/** Usernameless sign-in: a challenge, then the browser and the finish. */
+	async signIn(mediation?: PasskeyMediation, signal?: AbortSignal): Promise<LoginResult> {
+		return this.finishSignIn(await this.startSignIn(), mediation, signal);
 	}
 }

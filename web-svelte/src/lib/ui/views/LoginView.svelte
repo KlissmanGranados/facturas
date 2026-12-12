@@ -4,7 +4,7 @@
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
 	import { localeName } from '../labels';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import Icon from '../components/Icon.svelte';
 	import TextField from '../components/TextField.svelte';
 	import { isCode, normalizeCode } from './parts/security';
@@ -24,45 +24,28 @@
 	const recovering = $derived(flow.step === 'recovery');
 	const awaitingEmail = $derived(flow.step === 'recovery' && flow.hint === null);
 
-	/** The passkey prompt in flight (explicit or conditional); a new one, a step change or a password submit aborts it. */
-	let prompt: AbortController | null = null;
+	// The passkey policy lives in the store's controller: the view reports the step it shows and forwards taps.
+	const passkey = store.passkeyLogin;
+	const step = $derived(flow.step);
+	const passkeyBusy = $derived(passkey.status !== 'idle');
 
-	function startPasskey(mediation?: 'conditional'): Promise<boolean> {
-		// A session already exists (the view is only leaving): nothing to sign in to.
-		if (store.user) return Promise.resolve(true);
-		prompt?.abort();
-		const own = new AbortController();
-		prompt = own;
-		return store.signInWithPasskey(mediation, own.signal);
-	}
-
-	// Password step: the prefilled hint; passkey step: the prompt opens by itself once per page load.
+	// Password step: the prefilled hint.
 	$effect(() => {
 		if (flow.step === 'password' && flow.username && untrack(() => username) === '') username = flow.username;
 	});
 
+	// Only a change of the primitive step matters: a new `loginState` object of the same step does nothing.
 	$effect(() => {
-		const step = flow.step;
-		untrack(() => {
-			if (step === 'passkey' && !store.passkeyAutoStarted) {
-				store.passkeyAutoStarted = true;
-				// Without a user gesture the browser may refuse right away: that is a silent cancel, the tap still works.
-				void startPasskey();
-			} else if (step === 'password') {
-				const own = new AbortController();
-				prompt = own;
-				void store.passkeys.authenticator.conditionalAvailable().then((available) => {
-					if (available && !own.signal.aborted && !store.user) void startPasskey('conditional');
-				});
-			}
-		});
-		return () => prompt?.abort();
+		const current = step;
+		untrack(() => passkey.enter(current));
 	});
+
+	onDestroy(() => passkey.unmount());
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (busy) return;
-		prompt?.abort();
+		passkey.abortConditional();
 		errors = {};
 		if (username.trim() === '') errors.username = t('form.field_required');
 		if (password === '') errors.password = t('form.field_required');
@@ -138,6 +121,15 @@
 				<div class="alert" role="alert">{store.loginError}</div>
 			{/if}
 			<button type="submit" class="btn btn-primary" disabled={busy}>{t('login.submit')}</button>
+			{#if passkey.notice}
+				<p class="muted" role="status" data-testid="passkey-notice">{t('login.passkey_dismissed')}</p>
+			{/if}
+			{#if passkey.offered}
+				<button type="button" class="btn" data-testid="passkey-signin-offer" disabled={passkeyBusy} aria-busy={passkeyBusy} onclick={() => passkey.tap()}>
+					<Icon name="fingerprint" size="22px" />
+					{t(passkeyBusy ? 'login.passkey_pending' : 'login.passkey_button')}
+				</button>
+			{/if}
 		</form>
 	{:else if flow.step === 'passkey'}
 		<div class="card passkey" data-testid="passkey-step">
@@ -149,9 +141,12 @@
 			{#if store.loginError}
 				<div class="alert" role="alert">{store.loginError}</div>
 			{/if}
-			<button type="button" class="btn btn-primary passkey-button" data-testid="passkey-signin" onclick={() => startPasskey()}>
+			{#if passkey.notice}
+				<p class="muted" role="status" data-testid="passkey-notice">{t('login.passkey_dismissed')}</p>
+			{/if}
+			<button type="button" class="btn btn-primary passkey-button" data-testid="passkey-signin" disabled={passkeyBusy} aria-busy={passkeyBusy} onclick={() => passkey.tap()}>
 				<Icon name="fingerprint" size="22px" />
-				{t('login.passkey_button')}
+				{t(passkeyBusy ? 'login.passkey_pending' : 'login.passkey_button')}
 			</button>
 			<div class="links">
 				<button type="button" class="btn-link is-underlined" data-testid="passkey-use-password" onclick={() => store.usePassword()}>{t('login.use_password')}</button>

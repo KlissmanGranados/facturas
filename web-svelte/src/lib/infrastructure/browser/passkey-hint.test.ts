@@ -64,4 +64,35 @@ describe('PasskeyHintStore', () => {
 			expect(store.offerDismissed('ana')).toBe(false);
 		}
 	});
+
+	it('remembers the refusal in the tab storage only, and clears it', () => {
+		const local = memory();
+		const tab = memory();
+		const store = new PasskeyHintStore(local, tab);
+		expect(store.refused()).toBe(false);
+		store.refuse();
+		expect(store.refused()).toBe(true);
+		expect(new PasskeyHintStore(local, tab).refused()).toBe(true);
+		expect(new PasskeyHintStore(local, memory()).refused()).toBe(false);
+		store.clearRefusal();
+		expect(store.refused()).toBe(false);
+	});
+
+	it('survives missing or throwing tab storage', () => {
+		for (const tab of [null, throwing()]) {
+			const store = new PasskeyHintStore(memory(), tab);
+			expect(() => store.refuse()).not.toThrow();
+			expect(store.refused()).toBe(false);
+			expect(() => store.clearRefusal()).not.toThrow();
+		}
+	});
+
+	it('forgets the hint only when it names the given user', () => {
+		const store = new PasskeyHintStore(memory());
+		store.set('ana');
+		store.clearFor('luis');
+		expect(store.get()).toEqual({ username: 'ana' });
+		store.clearFor('ana');
+		expect(store.get()).toBeNull();
+	});
 });

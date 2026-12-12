@@ -1,6 +1,8 @@
 /** What this device remembers about passkeys, in localStorage. Every access is guarded: storage may be missing or throw. */
 const HINT_KEY = 'facturador.passkey_hint';
 const DISMISSED_KEY = 'facturador.passkey_offer_dismissed';
+/** Lives in the tab storage (sessionStorage): a refused passkey is remembered for this tab only. */
+const REFUSED_KEY = 'facturador.passkey_refused';
 
 type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -9,7 +11,10 @@ export interface PasskeyHint {
 }
 
 export class PasskeyHintStore {
-	constructor(private readonly storage: StoragePort | null) {}
+	constructor(
+		private readonly storage: StoragePort | null,
+		private readonly tab: StoragePort | null = null
+	) {}
 
 	/** The account that last registered or used a passkey on this device. */
 	get(): PasskeyHint | null {
@@ -35,6 +40,36 @@ export class PasskeyHintStore {
 	clear(): void {
 		try {
 			this.storage?.removeItem(HINT_KEY);
+		} catch {
+			// Nothing to clear.
+		}
+	}
+
+	/** Forgets the hint when it names `username` (the last passkey of that user was deleted). */
+	clearFor(username: string): void {
+		if (this.get()?.username === username) this.clear();
+	}
+
+	/** True when the user chose the password over the passkey in this tab (or signed out explicitly). */
+	refused(): boolean {
+		try {
+			return this.tab?.getItem(REFUSED_KEY) === '1';
+		} catch {
+			return false;
+		}
+	}
+
+	refuse(): void {
+		try {
+			this.tab?.setItem(REFUSED_KEY, '1');
+		} catch {
+			// Tab storage unavailable: the refusal only lasts until the page reloads.
+		}
+	}
+
+	clearRefusal(): void {
+		try {
+			this.tab?.removeItem(REFUSED_KEY);
 		} catch {
 			// Nothing to clear.
 		}

@@ -32,9 +32,13 @@ export function afterError(state: LoginState, error: AppError): LoginState {
 	return state.step !== 'password' && error.hasCode('mfa.token_invalid') ? { step: 'password', expired: true } : state;
 }
 
-/** The first step: the passkey one when this device remembers a passkey and can use it, else the password form. */
-export function entryState(hint: { username: string } | null, supported: boolean): LoginState {
-	return hint && supported ? { step: 'passkey', username: hint.username } : LOGIN_START;
+/**
+ * The first step: the passkey one when this device remembers a passkey and can use it, else the password form.
+ * A passkey refused earlier in this tab («Use password», sign-out) opens the password form with the hinted username.
+ */
+export function entryState(hint: { username: string } | null, supported: boolean, refused = false): LoginState {
+	if (!hint || !supported) return LOGIN_START;
+	return refused ? { step: 'password', expired: false, username: hint.username } : { step: 'passkey', username: hint.username };
 }
 
 /** «Use password»: the password form with the hinted username. */

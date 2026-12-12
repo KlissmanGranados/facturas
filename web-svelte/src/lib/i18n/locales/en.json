@@ -1355,6 +1355,8 @@
   "login.passkey_button": "Sign in with passkey",
   "login.passkey_hint": "Confirm with your fingerprint, face or device lock.",
   "login.use_password": "Use password",
+  "login.passkey_dismissed": "Verification was not completed. You can try again or use your password.",
+  "login.passkey_pending": "Waiting for your device…",
   "account.administration": "Administration",
   "account.shared_item_full": "{name} (@{username}) · full access",
   "account.full_by": "Full access · account shared by {name}",

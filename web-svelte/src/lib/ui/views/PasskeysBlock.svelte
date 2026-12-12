@@ -100,6 +100,8 @@
 				}
 				passkeys = passkeys.filter((item) => item.id !== passkey.id);
 				syncHasPasskeys();
+				// Without passkeys the device must not keep offering one at sign-in.
+				if (passkeys.length === 0 && store.user) store.passkeyHint.clearFor(store.user.username);
 				store.toastOk(t('passkeys.deleted'));
 			}
 		});

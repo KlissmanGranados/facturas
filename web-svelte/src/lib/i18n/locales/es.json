@@ -1355,6 +1355,8 @@
   "login.passkey_button": "Entrar con llave de acceso",
   "login.passkey_hint": "Confirma con tu huella, rostro o bloqueo del dispositivo.",
   "login.use_password": "Usar contraseña",
+  "login.passkey_dismissed": "No se completó la verificación. Puedes intentarlo de nuevo o usar tu contraseña.",
+  "login.passkey_pending": "Esperando a tu dispositivo…",
   "account.administration": "Administración",
   "account.shared_item_full": "{name} (@{username}) · acceso total",
   "account.full_by": "Acceso total · cuenta compartida por {name}",

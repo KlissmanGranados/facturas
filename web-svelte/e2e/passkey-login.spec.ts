@@ -61,58 +61,88 @@ async function rememberPasskey(page: Page): Promise<void> {
 	await page.addInitScript(([key, username]) => localStorage.setItem(key, JSON.stringify({ username })), [HINT_KEY, 'admin']);
 }
 
-/** The first prompt is refused as without a user gesture; later ones go through (`all`: every prompt is refused). */
-async function refuseAutoStart(page: Page, mode: 'first' | 'all' = 'first'): Promise<void> {
-	await page.addInitScript((refuse) => {
+/** Counts the modal prompts (`window.__prompts`) and refuses the first `refuse` of them like a dismissed dialog. */
+async function watchPrompts(page: Page, refuse = 0): Promise<void> {
+	await page.addInitScript((refusals) => {
 		const original = navigator.credentials.get.bind(navigator.credentials);
-		let first = true;
+		const counter = window as unknown as { __prompts: number };
+		counter.__prompts = 0;
 		navigator.credentials.get = (options) => {
-			if (first || refuse === 'all') {
-				first = false;
-				return Promise.reject(new DOMException('no activation', 'NotAllowedError'));
+			if (options?.mediation !== 'conditional') {
+				counter.__prompts += 1;
+				if (counter.__prompts <= refusals) return Promise.reject(new DOMException('dismissed', 'NotAllowedError'));
 			}
 			return original(options);
 		};
-	}, mode);
+	}, refuse);
 }
 
+const prompts = (page: Page) => page.evaluate(() => (window as unknown as { __prompts: number }).__prompts);
+
 test.describe('Login with a passkey', () => {
-	test('hint present: the passkey step signs in with no password or code', async ({ page }) => {
+	test('hint present: nothing opens by itself; the tap signs in with no password or code', async ({ page }) => {
 		await mockApi(page, { signedIn: false });
-		await virtualAuthenticatorWithCredential(page);
-		const backend = await mockPasskeyLogin(page);
-		await rememberPasskey(page);
-		await page.goto('/login');
-
-		await expect(page).toHaveURL(/\/$/);
-		await expect(page.getByTestId('passkey-step')).toHaveCount(0);
-		expect(backend.finishes).toHaveLength(1);
-		expect(backend.finishes[0].credential.id).toBeTruthy();
-		expect(backend.finishes[0].credential.response.signature).toBeTruthy();
-		expect(backend.passwordLogins).toBe(0);
-	});
-
-	test('a refused auto-start waits silently for the tap, then signs in', async ({ page }) => {
-		await mockApi(page, { signedIn: false });
-		await refuseAutoStart(page);
+		await watchPrompts(page);
 		await virtualAuthenticatorWithCredential(page);
 		const backend = await mockPasskeyLogin(page);
 		await rememberPasskey(page);
 		await page.goto('/login');
 
 		await expect(page.getByTestId('passkey-step')).toBeVisible();
+		await expect.poll(() => backend.starts).toBe(1);
+		expect(await prompts(page)).toBe(0);
+		expect(backend.finishes).toHaveLength(0);
+		await page.getByTestId('passkey-signin').click();
+		await expect(page).toHaveURL(/\/$/);
+		expect(await prompts(page)).toBe(1);
+		expect(backend.finishes).toHaveLength(1);
+		expect(backend.finishes[0].credential.id).toBeTruthy();
+		expect(backend.finishes[0].credential.response.signature).toBeTruthy();
+		expect(backend.passwordLogins).toBe(0);
+	});
+
+	test('phone viewport: loading the passkey step opens no prompt until the button is tapped', async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 780 });
+		await mockApi(page, { signedIn: false });
+		await watchPrompts(page);
+		await virtualAuthenticatorWithCredential(page);
+		const backend = await mockPasskeyLogin(page);
+		await rememberPasskey(page);
+		await page.goto('/login');
+
+		await expect(page.getByTestId('passkey-signin')).toBeVisible();
+		await page.waitForTimeout(500);
+		expect(await prompts(page)).toBe(0);
+		expect(backend.finishes).toHaveLength(0);
+		await page.getByTestId('passkey-signin').click();
+		await expect(page).toHaveURL(/\/$/);
+		expect(await prompts(page)).toBe(1);
+		expect(backend.finishes).toHaveLength(1);
+	});
+
+	test('a dismissed prompt shows a neutral notice, not an alert, and the next tap signs in', async ({ page }) => {
+		await mockApi(page, { signedIn: false });
+		await watchPrompts(page, 1);
+		await virtualAuthenticatorWithCredential(page);
+		const backend = await mockPasskeyLogin(page);
+		await rememberPasskey(page);
+		await page.goto('/login');
+
 		await expect(page.getByRole('heading', { name: 'Hola de nuevo, admin' })).toBeVisible();
-		await expect(page.getByRole('alert')).toHaveCount(0);
 		await expect(page.getByLabel(/^Contraseña/)).toHaveCount(0);
+		await page.getByTestId('passkey-signin').click();
+		await expect(page.getByTestId('passkey-notice')).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: 'verificación' })).toBeVisible();
+		await expect(page.getByRole('alert')).toHaveCount(0);
 		await page.getByTestId('passkey-signin').click();
 		await expect(page).toHaveURL(/\/$/);
 		expect(backend.finishes).toHaveLength(1);
 		expect(backend.passwordLogins).toBe(0);
 	});
 
-	test('«Usar contraseña» shows the form with the username prefilled and signs in normally', async ({ page }) => {
+	test('«Usar contraseña» is remembered for the tab: the form with the username, and a passkey action', async ({ page }) => {
 		await mockApi(page, { signedIn: false });
-		await refuseAutoStart(page, 'all');
+		await watchPrompts(page);
 		await virtualAuthenticatorWithCredential(page);
 		const backend = await mockPasskeyLogin(page);
 		await rememberPasskey(page);
@@ -120,10 +150,31 @@ test.describe('Login with a passkey', () => {
 
 		await page.getByTestId('passkey-use-password').click();
 		await expect(page.getByLabel(/^Usuario/)).toHaveValue('admin');
+		await page.reload();
+		await expect(page.getByTestId('passkey-step')).toHaveCount(0);
+		await expect(page.getByLabel(/^Usuario/)).toHaveValue('admin');
+		expect(await prompts(page)).toBe(0);
 		await page.getByLabel(/^Contraseña/).fill('secreto');
 		await page.getByRole('button', { name: 'Iniciar sesión' }).click();
 		await expect(page).toHaveURL(/\/$/);
 		expect(backend.passwordLogins).toBe(1);
+	});
+
+	test('after a refusal the password step offers the passkey, started only from its tap', async ({ page }) => {
+		await mockApi(page, { signedIn: false });
+		await watchPrompts(page);
+		await virtualAuthenticatorWithCredential(page);
+		const backend = await mockPasskeyLogin(page);
+		await rememberPasskey(page);
+		await page.goto('/login');
+		await page.getByTestId('passkey-use-password').click();
+		await page.reload();
+
+		expect(await prompts(page)).toBe(0);
+		await page.getByTestId('passkey-signin-offer').click();
+		await expect(page).toHaveURL(/\/$/);
+		expect(await prompts(page)).toBe(1);
+		expect(backend.finishes).toHaveLength(1);
 	});
 
 	test('no hint: the classic form, with the passkey autofill hint on the username', async ({ page }) => {
@@ -152,6 +203,7 @@ test.describe('Login with a passkey', () => {
 		await rememberPasskey(page);
 		await page.goto('/login');
 
+		await page.getByTestId('passkey-signin').click();
 		await expect(page.getByLabel(/^Usuario/)).toHaveValue('admin');
 		await expect(page.getByRole('alert')).toContainText('Esta llave ya no existe');
 		expect(await page.evaluate((key) => localStorage.getItem(key), HINT_KEY)).toBeNull();
@@ -161,7 +213,6 @@ test.describe('Login with a passkey', () => {
 	test('fits a phone viewport', async ({ page }) => {
 		await page.setViewportSize({ width: 390, height: 780 });
 		await mockApi(page, { signedIn: false });
-		await refuseAutoStart(page);
 		await virtualAuthenticatorWithCredential(page);
 		await mockPasskeyLogin(page);
 		await rememberPasskey(page);

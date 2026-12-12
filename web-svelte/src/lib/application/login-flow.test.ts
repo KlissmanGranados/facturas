@@ -70,4 +70,10 @@ describe('login flow', () => {
 			expect(afterPasskeyError(LOGIN_START, new AppError({ kind: 'passkey_failed', reason: 'x' }))).toBe(LOGIN_START);
 		});
 	});
+
+	it('opens on the password step with the hinted username when the passkey was refused in this tab', () => {
+		expect(entryState({ username: 'ana' }, true, true)).toEqual({ step: 'password', expired: false, username: 'ana' });
+		expect(entryState({ username: 'ana' }, true, false)).toEqual({ step: 'passkey', username: 'ana' });
+		expect(entryState(null, true, true)).toEqual(LOGIN_START);
+	});
 });
