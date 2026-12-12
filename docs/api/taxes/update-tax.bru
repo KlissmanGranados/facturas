@@ -30,7 +30,7 @@ body:json {
 docs {
   Updates a catalog tax. Owner only. Same rules as create.
 
-  - `200 Tax`; `404 tax.not_found`.
+  - `200 Tax` (with its `invoice_count`); `404 tax.not_found`.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

@@ -44,6 +44,7 @@ use facturas_backend::domain::export::{
     Export, ExportKind, ExportState, MAX_EXPORT_ATTEMPTS, NewExport, dedupe_key_for,
     dedupe_key_for_movement_filter,
 };
+use facturas_backend::domain::invoice_page::InvoiceEntry;
 use facturas_backend::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoicePayment,
     InvoiceStatus, format_invoice_number,
@@ -2082,6 +2083,7 @@ impl TaxRepository for Memory {
             rate: draft.rate,
             is_default: draft.is_default,
             active: draft.active,
+            invoice_count: 0,
         };
         state.taxes.push((owner_id, tax.clone()));
         Ok(tax)
@@ -2102,6 +2104,7 @@ impl TaxRepository for Memory {
             rate: draft.rate,
             is_default: draft.is_default,
             active: draft.active,
+            invoice_count: 0,
         };
         state.taxes[position] = (owner_id, tax.clone());
         Ok(Some(tax))
@@ -2164,6 +2167,7 @@ impl WithholdingRepository for Memory {
             subtrahend_factor: draft.subtrahend_factor,
             is_default: draft.is_default,
             active: draft.active,
+            invoice_count: 0,
         };
         state.withholdings.push((owner_id, withholding.clone()));
         Ok(withholding)
@@ -2196,6 +2200,7 @@ impl WithholdingRepository for Memory {
             subtrahend_factor: draft.subtrahend_factor,
             is_default: draft.is_default,
             active: draft.active,
+            invoice_count: 0,
         };
         state.withholdings[position] = (owner_id, withholding.clone());
         Ok(Some(withholding))
@@ -2304,6 +2309,22 @@ impl InvoiceRepository for Memory {
             .collect();
         found.sort_by_key(|view| std::cmp::Reverse((view.invoice.date, view.invoice.id)));
         Ok(found)
+    }
+
+    async fn list_entries(
+        &self,
+        owner_id: i64,
+        filter: &InvoiceFilter,
+    ) -> DomainResult<Vec<InvoiceEntry>> {
+        self.record("invoices.list_entries");
+        Ok(InvoiceRepository::list(self, owner_id, filter)
+            .await?
+            .into_iter()
+            .map(|view| InvoiceEntry {
+                client_name: view.client_name,
+                invoice: view.invoice,
+            })
+            .collect())
     }
 
     async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<InvoiceView>> {

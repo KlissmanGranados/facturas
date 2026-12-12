@@ -1,0 +1,38 @@
+meta {
+  name: Invoices summary
+  type: http
+  seq: 14
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/summary?display_currency=USD&today=2026-12-12
+  body: none
+  auth: bearer
+}
+
+params:query {
+  display_currency: USD
+  today: 2026-12-12
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  The figures of the dashboard, computed on the server. Same guards as `GET /accounts/{id}/invoices` (readers allowed).
+
+  - `display_currency` (required): the currency every figure is converted to. `today` (required): `YYYY-MM-DD`, the caller's date, because an account has no time zone; it fixes the month and the window. A missing, empty or invalid value: `400 request.invalid_query`.
+  - Rules (the ones the browser applied): voided notes (`ANULADA`) are left out of the month, the total, the pending figure, the series, the net balance and the `partly_converted` flag, but not of `count` or `recent`. The amount of a note is its net due (after withholdings), converted only when its currency or its rate currency is the display currency, through that note's own rate; the rest is listed by currency in `others`. The month is the calendar month of `today`; `monthly` holds the six months ending with it, oldest first. `pending` counts only `PENDIENTE` notes.
+  - `200 { display_currency, today, partly_converted, net_balance, issued, received, recent }`:
+    - `partly_converted`: some counted note, of either direction, could not be converted.
+    - `net_balance`: `issued.total.converted` minus `received.total.converted`.
+    - `issued` and `received`: `{ count, month_count, month, total, pending, monthly, recent }` with `count` of every note of the direction, `month` / `total` / `pending` as `{ currency_code, converted, others: [{ code, symbol, amount }] }`, `monthly` as `[{ year, month, total }]` (net due of the notes that convert), and `recent` the six latest notes of that direction, newest first (ties by id).
+    - `recent`: the six latest notes of both directions, newest first. Each note has the shape of the full list.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

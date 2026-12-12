@@ -9,6 +9,11 @@ mod exports;
 mod grant_levels;
 mod indexes;
 mod invoice_email;
+mod invoice_fixture;
+mod invoice_list_golden;
+mod invoice_list_pinned;
+mod invoice_pages;
+mod invoice_summary;
 mod mail_senders;
 mod mail_templates;
 mod maintenance;
@@ -695,7 +700,7 @@ async fn taxes_follow_the_original_rules() {
     let tax_id = created.json()["id"].as_i64().unwrap();
     assert_eq!(
         created.json(),
-        json!({ "id": tax_id, "name": "IVA", "rate": 16.0, "is_default": true, "active": true })
+        json!({ "id": tax_id, "name": "IVA", "rate": 16.0, "is_default": true, "active": true, "invoice_count": 0 })
     );
     let duplicated = app
         .send(
@@ -912,7 +917,7 @@ async fn withholdings_follow_the_tax_rules_and_reduce_the_amount_due() {
     let withholding_id = created.json()["id"].as_i64().unwrap();
     assert_eq!(
         created.json(),
-        json!({ "id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "base_tax_id": null, "subtrahend": null, "subtrahend_currency_code": null, "subtrahend_currency_symbol": null, "subtrahend_kind": "none", "subtrahend_factor": null, "is_default": true, "active": true })
+        json!({ "id": withholding_id, "name": "Ret. IVA", "rate": 75.0, "base": "taxes", "base_tax_id": null, "subtrahend": null, "subtrahend_currency_code": null, "subtrahend_currency_symbol": null, "subtrahend_kind": "none", "subtrahend_factor": null, "is_default": true, "active": true, "invoice_count": 0 })
     );
     let defaulted = app
         .send(

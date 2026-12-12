@@ -21,7 +21,7 @@ auth:bearer {
 docs {
   Withholding catalog of the account ordered by name. Readers allowed.
 
-  - `200 [Withholding]`; each has `subtrahend` (number or `null`) with its `subtrahend_currency_code` and `subtrahend_currency_symbol` (strings, `null` when there is no subtrahend).
+  - `200 [Withholding]`; each has `subtrahend` (number or `null`) with its `subtrahend_currency_code` and `subtrahend_currency_symbol` (strings, `null` when there is no subtrahend), and `invoice_count`, the number of invoices that use it (voided ones included, as a client's `invoice_count` counts them).
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

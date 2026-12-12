@@ -18,6 +18,15 @@ impl PgTaxRepository {
     }
 }
 
+/// How many invoices use the tax (an invoice counts once, whatever its
+/// status), the way a client's `invoice_count` does.
+macro_rules! tax_count {
+    () => {
+        "(SELECT count(DISTINCT u.invoice_id) FROM invoice_taxes u \
+         WHERE u.owner_id = taxes.owner_id AND u.tax_id = taxes.id) AS invoice_count"
+    };
+}
+
 fn map_tax(row: &PgRow) -> DomainResult<Tax> {
     Ok(Tax {
         id: row.try_get("id").map_err(failure)?,
@@ -25,15 +34,18 @@ fn map_tax(row: &PgRow) -> DomainResult<Tax> {
         rate: row.try_get("rate").map_err(failure)?,
         is_default: row.try_get("is_default").map_err(failure)?,
         active: row.try_get("active").map_err(failure)?,
+        invoice_count: row.try_get("invoice_count").map_err(failure)?,
     })
 }
 
 #[async_trait]
 impl TaxRepository for PgTaxRepository {
     async fn list(&self, owner_id: i64) -> DomainResult<Vec<Tax>> {
-        let rows = sqlx::query(
-            "SELECT id, name, rate, is_default, active FROM taxes WHERE owner_id = $1 ORDER BY lower(name), id",
-        )
+        let rows = sqlx::query(concat!(
+            "SELECT id, name, rate, is_default, active, ",
+            tax_count!(),
+            " FROM taxes WHERE owner_id = $1 ORDER BY lower(name), id"
+        ))
         .bind(owner_id)
         .fetch_all(&self.pool)
         .await
@@ -73,7 +85,7 @@ impl TaxRepository for PgTaxRepository {
     async fn create(&self, owner_id: i64, draft: &TaxDraft) -> DomainResult<Tax> {
         let row = sqlx::query(
             "INSERT INTO taxes (owner_id, name, rate, is_default, active) VALUES ($1, $2, $3, $4, $5) \
-             RETURNING id, name, rate, is_default, active",
+             RETURNING id, name, rate, is_default, active, 0::BIGINT AS invoice_count",
         )
         .bind(owner_id)
         .bind(&draft.name)
@@ -87,10 +99,11 @@ impl TaxRepository for PgTaxRepository {
     }
 
     async fn update(&self, owner_id: i64, id: i64, draft: &TaxDraft) -> DomainResult<Option<Tax>> {
-        let row = sqlx::query(
+        let row = sqlx::query(concat!(
             "UPDATE taxes SET name = $3, rate = $4, is_default = $5, active = $6 \
-             WHERE owner_id = $1 AND id = $2 RETURNING id, name, rate, is_default, active",
-        )
+             WHERE owner_id = $1 AND id = $2 RETURNING id, name, rate, is_default, active, ",
+            tax_count!()
+        ))
         .bind(owner_id)
         .bind(id)
         .bind(&draft.name)

@@ -21,7 +21,7 @@ auth:bearer {
 docs {
   Tax catalog of the account ordered by name. Readers allowed.
 
-  - `200 [Tax]`.
+  - `200 [Tax]`; each carries `invoice_count`, the number of invoices that use it (voided ones included, as a client's `invoice_count` counts them).
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

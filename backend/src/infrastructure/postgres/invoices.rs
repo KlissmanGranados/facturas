@@ -12,6 +12,7 @@ use crate::domain::invoice::{
     EmailMode, Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceItem,
     InvoicePayment, InvoiceStatus, InvoiceTax, InvoiceWithholding, format_invoice_number,
 };
+use crate::domain::invoice_page::InvoiceEntry;
 use crate::domain::money::AmountsVersion;
 use crate::domain::withholding::{SubtrahendKind, WithholdingBase};
 
@@ -20,7 +21,7 @@ use super::errors::{failure, with_conflict_detail};
 /// `SELECT` of the invoice view columns followed by the given SQL tail
 /// (static strings only, so queries stay `'static`).
 macro_rules! view_query {
-    ($tail:literal) => {
+    ($tail:expr) => {
         concat!(
             "SELECT i.id, i.direction, i.invoice_number, i.supplier_reference, i.fiscal, i.date, i.client_id, i.notes, i.currency_code, \
              i.currency_symbol, i.exchange_rate, i.exchange_rate_source, i.rate_currency_code, i.rate_currency_symbol, \
@@ -50,6 +51,21 @@ macro_rules! view_query {
              ORDER BY m.booked_on DESC, m.id DESC LIMIT 1) p ON true ",
             $tail
         )
+    };
+}
+
+/// The `WHERE` of the invoice list: the account, the direction and the filters
+/// (`$1` account, `$2` number, `$3` client document, `$4` from, `$5` to, `$6`
+/// direction). Shared by the full list and the paged list, so both match the
+/// same notes.
+macro_rules! list_filter {
+    () => {
+        "WHERE i.owner_id = $1 AND i.direction = $6 \
+         AND ($2::TEXT IS NULL OR strpos(i.invoice_number, $2) > 0 \
+         OR strpos(COALESCE(i.supplier_reference, ''), $2) > 0) \
+         AND ($3::TEXT IS NULL OR strpos(upper(replace(replace(replace(c.document_number, '-', ''), ' ', ''), '.', '')), $3) > 0) \
+         AND ($4::DATE IS NULL OR i.date >= $4) \
+         AND ($5::DATE IS NULL OR i.date <= $5) "
     };
 }
 
@@ -105,12 +121,25 @@ impl PgInvoiceRepository {
         if ids.is_empty() {
             return Ok(());
         }
+        let mut lines = self.fetch_lines(owner_id, &ids).await?;
+        for view in views.iter_mut() {
+            lines.fill(&mut view.invoice);
+        }
+        Ok(())
+    }
+
+    /// The items, taxes and withholdings of the invoices `ids`: three
+    /// statements, whatever the number of invoices.
+    async fn fetch_lines(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Lines> {
+        if ids.is_empty() {
+            return Ok(Lines::default());
+        }
         let item_rows = sqlx::query(
             "SELECT id, invoice_id, description, quantity, unit_price, base_unit_price FROM invoice_items \
              WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY id",
         )
         .bind(owner_id)
-        .bind(&ids)
+        .bind(ids)
         .fetch_all(&self.pool)
         .await
         .map_err(failure)?;
@@ -119,7 +148,7 @@ impl PgInvoiceRepository {
              WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY id",
         )
         .bind(owner_id)
-        .bind(&ids)
+        .bind(ids)
         .fetch_all(&self.pool)
         .await
         .map_err(failure)?;
@@ -128,7 +157,7 @@ impl PgInvoiceRepository {
              WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY id",
         )
         .bind(owner_id)
-        .bind(&ids)
+        .bind(ids)
         .fetch_all(&self.pool)
         .await
         .map_err(failure)?;
@@ -183,46 +212,74 @@ impl PgInvoiceRepository {
                     tax_unit_value: row.try_get("tax_unit_value").map_err(failure)?,
                 });
         }
-        for view in views.iter_mut() {
-            view.invoice.items = items.remove(&view.invoice.id).unwrap_or_default();
-            view.invoice.taxes = taxes.remove(&view.invoice.id).unwrap_or_default();
-            view.invoice.withholdings = withholdings.remove(&view.invoice.id).unwrap_or_default();
-        }
-        Ok(())
+        Ok(Lines {
+            items,
+            taxes,
+            withholdings,
+        })
     }
+}
+
+/// The lines of a set of invoices, by invoice id.
+#[derive(Default)]
+struct Lines {
+    items: HashMap<i64, Vec<InvoiceItem>>,
+    taxes: HashMap<i64, Vec<InvoiceTax>>,
+    withholdings: HashMap<i64, Vec<InvoiceWithholding>>,
+}
+
+impl Lines {
+    fn fill(&mut self, invoice: &mut Invoice) {
+        invoice.items = self.items.remove(&invoice.id).unwrap_or_default();
+        invoice.taxes = self.taxes.remove(&invoice.id).unwrap_or_default();
+        invoice.withholdings = self.withholdings.remove(&invoice.id).unwrap_or_default();
+    }
+}
+
+/// A note of the filtered set: its own columns and its client's name.
+fn map_entry(row: &PgRow) -> DomainResult<InvoiceEntry> {
+    Ok(InvoiceEntry {
+        invoice: map_invoice(row)?,
+        client_name: row.try_get("client_name").map_err(failure)?,
+    })
+}
+
+/// The columns of the `invoices` table; the lines are filled in afterwards.
+fn map_invoice(row: &PgRow) -> DomainResult<Invoice> {
+    Ok(Invoice {
+        id: row.try_get("id").map_err(failure)?,
+        direction: InvoiceDirection::parse(row.try_get("direction").map_err(failure)?)
+            .ok_or_else(|| Failure::internal("unknown invoice direction in storage"))?,
+        invoice_number: row.try_get("invoice_number").map_err(failure)?,
+        supplier_reference: row.try_get("supplier_reference").map_err(failure)?,
+        fiscal: row.try_get("fiscal").map_err(failure)?,
+        date: row.try_get("date").map_err(failure)?,
+        client_id: row.try_get("client_id").map_err(failure)?,
+        notes: row.try_get("notes").map_err(failure)?,
+        currency_code: row.try_get("currency_code").map_err(failure)?,
+        currency_symbol: row.try_get("currency_symbol").map_err(failure)?,
+        exchange_rate: row.try_get("exchange_rate").map_err(failure)?,
+        exchange_rate_source: row.try_get("exchange_rate_source").map_err(failure)?,
+        rate_currency_code: row.try_get("rate_currency_code").map_err(failure)?,
+        rate_currency_symbol: row.try_get("rate_currency_symbol").map_err(failure)?,
+        amounts_in: AmountsIn::parse(row.try_get("amounts_in").map_err(failure)?)
+            .ok_or_else(|| Failure::internal("unknown invoice amounts_in in storage"))?,
+        attach_pdf: row.try_get("attach_pdf").map_err(failure)?,
+        amounts_version: AmountsVersion::from_number(
+            row.try_get("amounts_version").map_err(failure)?,
+        )
+        .ok_or_else(|| Failure::internal("unknown invoice amounts_version in storage"))?,
+        status: InvoiceStatus::parse(row.try_get("status").map_err(failure)?)
+            .map_err(|_| Failure::internal("unknown invoice status in storage"))?,
+        items: Vec::new(),
+        taxes: Vec::new(),
+        withholdings: Vec::new(),
+    })
 }
 
 fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
     Ok(InvoiceView {
-        invoice: Invoice {
-            id: row.try_get("id").map_err(failure)?,
-            direction: InvoiceDirection::parse(row.try_get("direction").map_err(failure)?)
-                .ok_or_else(|| Failure::internal("unknown invoice direction in storage"))?,
-            invoice_number: row.try_get("invoice_number").map_err(failure)?,
-            supplier_reference: row.try_get("supplier_reference").map_err(failure)?,
-            fiscal: row.try_get("fiscal").map_err(failure)?,
-            date: row.try_get("date").map_err(failure)?,
-            client_id: row.try_get("client_id").map_err(failure)?,
-            notes: row.try_get("notes").map_err(failure)?,
-            currency_code: row.try_get("currency_code").map_err(failure)?,
-            currency_symbol: row.try_get("currency_symbol").map_err(failure)?,
-            exchange_rate: row.try_get("exchange_rate").map_err(failure)?,
-            exchange_rate_source: row.try_get("exchange_rate_source").map_err(failure)?,
-            rate_currency_code: row.try_get("rate_currency_code").map_err(failure)?,
-            rate_currency_symbol: row.try_get("rate_currency_symbol").map_err(failure)?,
-            amounts_in: AmountsIn::parse(row.try_get("amounts_in").map_err(failure)?)
-                .ok_or_else(|| Failure::internal("unknown invoice amounts_in in storage"))?,
-            attach_pdf: row.try_get("attach_pdf").map_err(failure)?,
-            amounts_version: AmountsVersion::from_number(
-                row.try_get("amounts_version").map_err(failure)?,
-            )
-            .ok_or_else(|| Failure::internal("unknown invoice amounts_version in storage"))?,
-            status: InvoiceStatus::parse(row.try_get("status").map_err(failure)?)
-                .map_err(|_| Failure::internal("unknown invoice status in storage"))?,
-            items: Vec::new(),
-            taxes: Vec::new(),
-            withholdings: Vec::new(),
-        },
+        invoice: map_invoice(row)?,
         client_name: row.try_get("client_name").map_err(failure)?,
         client_document_type: row.try_get("client_document_type").map_err(failure)?,
         client_document_number: row.try_get("client_document_number").map_err(failure)?,
@@ -492,17 +549,10 @@ impl InvoiceRepository for PgInvoiceRepository {
     }
 
     async fn list(&self, owner_id: i64, filter: &InvoiceFilter) -> DomainResult<Vec<InvoiceView>> {
-        let rows = sqlx::query(
-            view_query!(
-                "WHERE i.owner_id = $1 AND i.direction = $6 \
-             AND ($2::TEXT IS NULL OR strpos(i.invoice_number, $2) > 0 \
-             OR strpos(COALESCE(i.supplier_reference, ''), $2) > 0) \
-             AND ($3::TEXT IS NULL OR strpos(upper(replace(replace(replace(c.document_number, '-', ''), ' ', ''), '.', '')), $3) > 0) \
-             AND ($4::DATE IS NULL OR i.date >= $4) \
-             AND ($5::DATE IS NULL OR i.date <= $5) \
-             ORDER BY i.date DESC, i.id DESC"
-            ),
-        )
+        let rows = sqlx::query(view_query!(concat!(
+            list_filter!(),
+            "ORDER BY i.date DESC, i.id DESC"
+        )))
         .bind(owner_id)
         .bind(filter.number.as_deref())
         .bind(filter.client_document.as_deref())
@@ -518,6 +568,42 @@ impl InvoiceRepository for PgInvoiceRepository {
             .collect::<DomainResult<Vec<_>>>()?;
         self.load_lines(owner_id, &mut views).await?;
         Ok(views)
+    }
+
+    async fn list_entries(
+        &self,
+        owner_id: i64,
+        filter: &InvoiceFilter,
+    ) -> DomainResult<Vec<InvoiceEntry>> {
+        // The note's own columns and its client's name only: none of the
+        // per-row subqueries of the view, which the page runs for its rows.
+        let rows = sqlx::query(concat!(
+            "SELECT i.id, i.direction, i.invoice_number, i.supplier_reference, i.fiscal, i.date, i.client_id, i.notes, \
+             i.currency_code, i.currency_symbol, i.exchange_rate, i.exchange_rate_source, i.rate_currency_code, \
+             i.rate_currency_symbol, i.status, i.amounts_in, i.attach_pdf, i.amounts_version, c.name AS client_name \
+             FROM invoices i JOIN clients c ON c.id = i.client_id AND c.owner_id = i.owner_id ",
+            list_filter!(),
+            "ORDER BY i.date DESC, i.id DESC"
+        ))
+        .bind(owner_id)
+        .bind(filter.number.as_deref())
+        .bind(filter.client_document.as_deref())
+        .bind(filter.date_from)
+        .bind(filter.date_to)
+        .bind(filter.direction.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
+        let mut entries = rows
+            .iter()
+            .map(map_entry)
+            .collect::<DomainResult<Vec<_>>>()?;
+        let ids: Vec<i64> = entries.iter().map(|entry| entry.invoice.id).collect();
+        let mut lines = self.fetch_lines(owner_id, &ids).await?;
+        for entry in &mut entries {
+            lines.fill(&mut entry.invoice);
+        }
+        Ok(entries)
     }
 
     async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<InvoiceView>> {

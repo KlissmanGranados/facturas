@@ -10,8 +10,9 @@ use axum::response::{IntoResponse, Response};
 use crate::application::invoice_mail::SendChoice;
 use crate::domain::error::{ErrorCode, Failure};
 use crate::infrastructure::http::dto::{
-    AccountPath, InvoiceDto, InvoiceEmailRequest, InvoiceQuery, InvoiceRequest,
-    InvoiceStatusRequest, LastRateDto, LastRateQuery, NextNumberDto, NextNumberQuery, ResourcePath,
+    AccountPath, InvoiceDto, InvoiceEmailRequest, InvoicePageDto, InvoicePageQuery, InvoiceQuery,
+    InvoiceRequest, InvoiceStatusRequest, InvoiceSummaryDto, InvoiceSummaryQuery, LastRateDto,
+    LastRateQuery, NextNumberDto, NextNumberQuery, ResourcePath,
 };
 use crate::infrastructure::http::error::ApiError;
 use crate::infrastructure::http::extractors::{ApiJson, ApiPath, ApiQuery, CurrentUser};
@@ -33,6 +34,42 @@ pub async fn list(
         .list(&actor, path.account_id, &query.into())
         .await?;
     Ok(Json(invoices.into_iter().map(InvoiceDto::from).collect()))
+}
+
+/// One page of the list, with the count, totals and ids of the whole
+/// filtered set.
+pub async fn page(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<AccountPath>,
+    ApiQuery(query): ApiQuery<InvoicePageQuery>,
+) -> Result<Json<InvoicePageDto>, ApiError> {
+    let page = state
+        .services
+        .invoices
+        .page(&actor, path.account_id, &query.into())
+        .await?;
+    Ok(Json(page.into()))
+}
+
+/// The dashboard figures of the account for the caller's `today`.
+pub async fn summary(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<AccountPath>,
+    ApiQuery(query): ApiQuery<InvoiceSummaryQuery>,
+) -> Result<Json<InvoiceSummaryDto>, ApiError> {
+    let summary = state
+        .services
+        .invoices
+        .summary(
+            &actor,
+            path.account_id,
+            &query.display_currency,
+            &query.today,
+        )
+        .await?;
+    Ok(Json(summary.into()))
 }
 
 pub async fn next_number(

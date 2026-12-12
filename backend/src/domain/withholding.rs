@@ -161,6 +161,8 @@ pub struct Withholding {
     pub subtrahend_factor: Option<f64>,
     pub is_default: bool,
     pub active: bool,
+    /// How many invoices use the withholding (any status), as a client's count.
+    pub invoice_count: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -346,6 +348,7 @@ mod tests {
             subtrahend_factor: None,
             is_default: false,
             active: true,
+            invoice_count: 0,
         };
         assert!(withholding(WithholdingBase::Tax, Some(2)).is_applicable());
         assert!(withholding(WithholdingBase::Taxes, None).is_applicable());

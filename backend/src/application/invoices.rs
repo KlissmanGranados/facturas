@@ -1,12 +1,14 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::domain::client::Client;
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
+use crate::domain::invoice::{DisplayTotals, Invoice};
 use crate::domain::invoice::{
     InvoiceDirection, InvoiceDraft, InvoiceFilterInput, InvoiceInput, InvoiceStatus,
     format_invoice_number, parse_date,
 };
+use crate::domain::invoice_page::{DashboardSummary, InvoicePageInput, arrange, summarize};
 use crate::domain::settings::Settings;
 use crate::domain::user::User;
 use crate::domain::withholding::SubtrahendKind;
@@ -25,6 +27,34 @@ pub struct InvoiceDocument {
     pub view: InvoiceView,
     pub client: Option<Client>,
     pub settings: Settings,
+}
+
+/// One page of the filtered list, with what describes the whole filtered set.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvoicePage {
+    /// The notes of the page, in the requested order, in the shape of the
+    /// full list.
+    pub invoices: Vec<InvoiceView>,
+    pub page: u32,
+    pub page_size: u32,
+    /// How many notes the filter matches.
+    pub count: usize,
+    /// The currency of `totals.converted`: the account's.
+    pub display_currency: String,
+    pub totals: DisplayTotals,
+    /// Ids of the whole filtered set in the requested order, at most the cap.
+    pub ids: Vec<i64>,
+    pub ids_truncated: bool,
+}
+
+/// The dashboard figures with the notes its «recent» lists show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvoiceSummary {
+    pub summary: DashboardSummary,
+    /// Latest notes of both directions together, newest first.
+    pub recent: Vec<InvoiceView>,
+    pub issued_recent: Vec<InvoiceView>,
+    pub received_recent: Vec<InvoiceView>,
 }
 
 pub struct InvoiceService {
@@ -74,6 +104,116 @@ impl InvoiceService {
         self.access.require_read(actor, account_id).await?;
         let filter = filter.prepare()?;
         self.invoices.list(account_id, &filter).await
+    }
+
+    /// One page of the list the filters select, with the count, the display
+    /// totals and the ids of the whole filtered set. The notes of the page are
+    /// read with the full view; the rest is computed from the lines of the
+    /// filtered set, in a fixed number of statements.
+    pub async fn page(
+        &self,
+        actor: &User,
+        account_id: i64,
+        input: &InvoicePageInput,
+    ) -> DomainResult<InvoicePage> {
+        self.access.require_read(actor, account_id).await?;
+        let (filter, request) = input.prepare()?;
+        let display_currency = self
+            .settings
+            .find(account_id)
+            .await?
+            .unwrap_or_default()
+            .currency_code;
+        let entries = self.invoices.list_entries(account_id, &filter).await?;
+        let slice = arrange(&entries, &request, &display_currency);
+        let invoices = self.views_in_order(account_id, &slice.page_ids).await?;
+        Ok(InvoicePage {
+            invoices,
+            page: request.page,
+            page_size: request.page_size,
+            count: slice.count,
+            display_currency,
+            totals: slice.totals,
+            ids: slice.ids,
+            ids_truncated: slice.ids_truncated,
+        })
+    }
+
+    /// The figures of the dashboard for `today` (the caller's date: an
+    /// account has no time zone) in `display_currency`.
+    pub async fn summary(
+        &self,
+        actor: &User,
+        account_id: i64,
+        display_currency: &str,
+        today: &str,
+    ) -> DomainResult<InvoiceSummary> {
+        self.access.require_read(actor, account_id).await?;
+        let code = display_currency.trim().to_uppercase();
+        let today = parse_date(today).ok_or(ErrorCode::RequestInvalidQuery)?;
+        if code.is_empty() {
+            return Err(ErrorCode::RequestInvalidQuery.into());
+        }
+        let mut lists = Vec::new();
+        for direction in InvoiceDirection::ALL {
+            let filter = InvoiceFilterInput {
+                direction,
+                ..InvoiceFilterInput::default()
+            }
+            .prepare()?;
+            let entries = self.invoices.list_entries(account_id, &filter).await?;
+            lists.push(
+                entries
+                    .into_iter()
+                    .map(|entry| entry.invoice)
+                    .collect::<Vec<Invoice>>(),
+            );
+        }
+        let summary = summarize(&lists[0], &lists[1], &code, today);
+        let wanted: Vec<i64> = summary
+            .recent_ids
+            .iter()
+            .chain(&summary.issued.recent_ids)
+            .chain(&summary.received.recent_ids)
+            .copied()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let views: HashMap<i64, InvoiceView> = self
+            .invoices
+            .find_many(account_id, &wanted)
+            .await?
+            .into_iter()
+            .map(|view| (view.invoice.id, view))
+            .collect();
+        let pick = |ids: &[i64]| -> Vec<InvoiceView> {
+            ids.iter().filter_map(|id| views.get(id).cloned()).collect()
+        };
+        let recent = pick(&summary.recent_ids);
+        let issued_recent = pick(&summary.issued.recent_ids);
+        let received_recent = pick(&summary.received.recent_ids);
+        Ok(InvoiceSummary {
+            summary,
+            recent,
+            issued_recent,
+            received_recent,
+        })
+    }
+
+    /// The views of `ids`, in that order (one statement group, none when
+    /// there are no ids).
+    async fn views_in_order(&self, account_id: i64, ids: &[i64]) -> DomainResult<Vec<InvoiceView>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut found: HashMap<i64, InvoiceView> = self
+            .invoices
+            .find_many(account_id, ids)
+            .await?
+            .into_iter()
+            .map(|view| (view.invoice.id, view))
+            .collect();
+        Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
     }
 
     /// The number the next note of the given direction and kind would get; a

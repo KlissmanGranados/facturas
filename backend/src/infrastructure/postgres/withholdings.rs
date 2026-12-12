@@ -18,6 +18,15 @@ impl PgWithholdingRepository {
     }
 }
 
+/// How many invoices use the withholding (an invoice counts once, whatever
+/// its status), the way a client's `invoice_count` does.
+macro_rules! withholding_count {
+    () => {
+        "(SELECT count(DISTINCT u.invoice_id) FROM invoice_withholdings u \
+         WHERE u.owner_id = withholdings.owner_id AND u.withholding_id = withholdings.id) AS invoice_count"
+    };
+}
+
 fn map_withholding(row: &PgRow) -> DomainResult<Withholding> {
     Ok(Withholding {
         id: row.try_get("id").map_err(failure)?,
@@ -34,15 +43,18 @@ fn map_withholding(row: &PgRow) -> DomainResult<Withholding> {
         subtrahend_factor: row.try_get("subtrahend_factor").map_err(failure)?,
         is_default: row.try_get("is_default").map_err(failure)?,
         active: row.try_get("active").map_err(failure)?,
+        invoice_count: row.try_get("invoice_count").map_err(failure)?,
     })
 }
 
 #[async_trait]
 impl WithholdingRepository for PgWithholdingRepository {
     async fn list(&self, owner_id: i64) -> DomainResult<Vec<Withholding>> {
-        let rows = sqlx::query(
-            "SELECT id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, is_default, active FROM withholdings WHERE owner_id = $1 ORDER BY lower(name), id",
-        )
+        let rows = sqlx::query(concat!(
+            "SELECT id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, is_default, active, ",
+            withholding_count!(),
+            " FROM withholdings WHERE owner_id = $1 ORDER BY lower(name), id"
+        ))
         .bind(owner_id)
         .fetch_all(&self.pool)
         .await
@@ -83,7 +95,7 @@ impl WithholdingRepository for PgWithholdingRepository {
         let row = sqlx::query(
             "INSERT INTO withholdings (owner_id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, is_default, active) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
-             RETURNING id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, is_default, active",
+             RETURNING id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, is_default, active, 0::BIGINT AS invoice_count",
         )
         .bind(owner_id)
         .bind(&draft.name)
@@ -109,11 +121,12 @@ impl WithholdingRepository for PgWithholdingRepository {
         id: i64,
         draft: &WithholdingDraft,
     ) -> DomainResult<Option<Withholding>> {
-        let row = sqlx::query(
+        let row = sqlx::query(concat!(
             "UPDATE withholdings SET name = $3, rate = $4, base = $5, base_tax_id = $6, subtrahend = $7, subtrahend_currency_code = $8, subtrahend_currency_symbol = $9, subtrahend_kind = $10, subtrahend_factor = $11, is_default = $12, active = $13 \
              WHERE owner_id = $1 AND id = $2 \
-             RETURNING id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, is_default, active",
-        )
+             RETURNING id, name, rate, base, base_tax_id, subtrahend, subtrahend_currency_code, subtrahend_currency_symbol, subtrahend_kind, subtrahend_factor, is_default, active, ",
+            withholding_count!()
+        ))
         .bind(owner_id)
         .bind(id)
         .bind(&draft.name)

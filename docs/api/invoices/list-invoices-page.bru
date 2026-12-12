@@ -1,0 +1,47 @@
+meta {
+  name: List invoices (paged)
+  type: http
+  seq: 13
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/invoices/page?direction=issued&number=&client_document=&date_from=&date_to=&page=1&page_size=25&sort=date_desc
+  body: none
+  auth: bearer
+}
+
+params:query {
+  direction: issued
+  number: 
+  client_document: 
+  date_from: 
+  date_to: 
+  page: 1
+  page_size: 25
+  sort: date_desc
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  One page of the invoice list, with the count, the display totals and the ids of the whole filtered set. Same guards as `GET /accounts/{id}/invoices` (readers allowed); that endpoint is unchanged.
+
+  - Filters: the same as the full list (`direction`, `number`, `client_document`, `date_from`, `date_to`, with the same errors).
+  - `page`: starts at 1 (default 1). A page past the end answers an empty `invoices`. `0`, a negative or a non-numeric value: `400 request.invalid_query`.
+  - `page_size`: default 25, at most 100 (a larger value is cut to 100). `0` or a non-numeric value: `400 request.invalid_query`.
+  - `sort`: `date_desc` (default: date, then id, newest first, the order of the full list), `date_asc`, `number_asc`, `number_desc`, `client_asc`, `client_desc`, `total_asc`, `total_desc`. Ties break by id in the same direction, so a page boundary never moves. `number` and `client` compare without case or accents and digit runs by value; `total` is the total before withholdings in the note's own currency. Any other value: `400 request.invalid_query`.
+  - `200 { invoices, page, page_size, count, totals, ids, ids_limit, ids_truncated }`:
+    - `invoices`: the notes of this page only, each exactly as the full list answers it (`amounts_version`, `payment`, `email_unconfirmed`...).
+    - `count`: how many notes the filters match, whatever the page.
+    - `totals`: `{ currency_code, converted, others: [{ code, symbol, amount }] }` over every matching note, voided ones included: the net due converted to the account's currency through each note's own rate, and what could not be converted by currency.
+    - `ids`: ids of every matching note in the requested order, at most `ids_limit` (500, the most notes one export takes); `ids_truncated` is `true` when the cap cut the list.
+  - Cost: the set is read in a fixed number of statements, whatever its size; the full view of a note (attachments, payment, mail) is read for the notes of the page only.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

@@ -8,6 +8,8 @@ pub struct Tax {
     pub rate: f64,
     pub is_default: bool,
     pub active: bool,
+    /// How many invoices use the tax (any status), as a client's count.
+    pub invoice_count: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

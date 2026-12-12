@@ -24,6 +24,7 @@ use crate::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoicePayment,
     InvoiceStatus,
 };
+use crate::domain::invoice_page::InvoiceEntry;
 use crate::domain::mail_template::{MailTemplate, MailTemplateDraft};
 use crate::domain::mfa::EmailPurpose;
 use crate::domain::passkey::ChallengeKind;
@@ -230,6 +231,15 @@ pub trait WithholdingRepository: Send + Sync {
 #[async_trait]
 pub trait InvoiceRepository: Send + Sync {
     async fn list(&self, owner_id: i64, filter: &InvoiceFilter) -> DomainResult<Vec<InvoiceView>>;
+    /// Every note the filter matches, in the order of `list`, with its lines
+    /// and its client's name but none of the view's per-row subqueries: what
+    /// a page, a count and a total are computed from. A fixed number of
+    /// statements whatever the number of notes.
+    async fn list_entries(
+        &self,
+        owner_id: i64,
+        filter: &InvoiceFilter,
+    ) -> DomainResult<Vec<InvoiceEntry>>;
     async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<InvoiceView>>;
     /// Invoices of the account among `ids`, in no particular order; unknown
     /// or foreign ids are simply absent.

@@ -12,6 +12,7 @@ pub mod exchange_rate;
 pub mod export;
 pub mod format;
 pub mod invoice;
+pub mod invoice_page;
 pub mod mail_template;
 pub mod mfa;
 pub mod money;

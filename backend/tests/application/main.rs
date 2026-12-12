@@ -5,6 +5,7 @@ mod blocking;
 mod fakes;
 mod grant_levels;
 mod invoice_mail;
+mod invoice_page;
 mod maintenance;
 mod notifications;
 mod passkeys;

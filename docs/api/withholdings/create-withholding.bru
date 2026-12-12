@@ -45,7 +45,7 @@ docs {
   - Trimmed name required (`422 withholding.name_required`); rate finite within 0..=100 (`422 withholding.rate_invalid`).
   - An inactive withholding is stored with `is_default = false`.
   - `409 withholding.name_duplicated` (case-insensitive, per account).
-  - `201 Withholding`.
+  - `201 Withholding` (`invoice_count` is `0`).
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

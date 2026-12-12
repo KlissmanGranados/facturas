@@ -2,6 +2,7 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::application::auth::{MfaChallenge, Session};
+use crate::application::invoices::{InvoicePage, InvoiceSummary};
 use crate::application::mfa::{MfaSetup, RecoveryNotice};
 use crate::application::passkeys::{PasskeyLoginOffer, PasskeyRegistrationOffer};
 use crate::application::ports::InvoiceView;
@@ -17,9 +18,10 @@ use crate::domain::client::{Client, ClientInput};
 use crate::domain::exchange_rate::{CurrencyPair, RateError, RateQuote};
 use crate::domain::export::{Export, ExportKind};
 use crate::domain::invoice::{
-    DATE_FORMAT, EmailMode, InvoiceDirection, InvoiceFilterInput, InvoiceInput, InvoiceItemInput,
-    InvoiceTaxInput, InvoiceWithholdingInput,
+    DATE_FORMAT, DisplayTotals, EmailMode, InvoiceDirection, InvoiceFilterInput, InvoiceInput,
+    InvoiceItemInput, InvoiceTaxInput, InvoiceWithholdingInput,
 };
+use crate::domain::invoice_page::{DirectionSummary, InvoicePageInput, InvoiceSort, MAX_PAGE_IDS};
 use crate::domain::mail_template::{MailTemplate, MailTemplateInput};
 use crate::domain::passkey::Passkey;
 use crate::domain::settings::{Settings, SettingsInput};
@@ -587,6 +589,9 @@ pub struct TaxDto {
     pub rate: f64,
     pub is_default: bool,
     pub active: bool,
+    /// How many invoices use this tax (voided ones included, as a client's
+    /// `invoice_count` counts them).
+    pub invoice_count: i64,
 }
 
 impl From<Tax> for TaxDto {
@@ -597,6 +602,7 @@ impl From<Tax> for TaxDto {
             rate: tax.rate,
             is_default: tax.is_default,
             active: tax.active,
+            invoice_count: tax.invoice_count,
         }
     }
 }
@@ -642,6 +648,8 @@ pub struct WithholdingDto {
     pub subtrahend_factor: Option<f64>,
     pub is_default: bool,
     pub active: bool,
+    /// How many invoices use this withholding (voided ones included).
+    pub invoice_count: i64,
 }
 
 impl From<Withholding> for WithholdingDto {
@@ -659,6 +667,7 @@ impl From<Withholding> for WithholdingDto {
             subtrahend_factor: withholding.subtrahend_factor,
             is_default: withholding.is_default,
             active: withholding.active,
+            invoice_count: withholding.invoice_count,
         }
     }
 }
@@ -1164,6 +1173,200 @@ impl From<InvoiceQuery> for InvoiceFilterInput {
             client_document: query.client_document,
             date_from: query.date_from,
             date_to: query.date_to,
+        }
+    }
+}
+
+/// Query of `GET .../invoices/page`: the filters of the full list plus the
+/// page, its size and the order.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct InvoicePageQuery {
+    pub direction: InvoiceDirection,
+    pub number: String,
+    pub client_document: String,
+    pub date_from: String,
+    pub date_to: String,
+    /// Starts at 1; default 1.
+    pub page: Option<u32>,
+    /// Default 25, at most 100 (a larger value is cut to it).
+    pub page_size: Option<u32>,
+    /// `date_desc` (default), `date_asc`, `number_asc`, `number_desc`,
+    /// `client_asc`, `client_desc`, `total_asc` or `total_desc`.
+    pub sort: InvoiceSort,
+}
+
+impl From<InvoicePageQuery> for InvoicePageInput {
+    fn from(query: InvoicePageQuery) -> Self {
+        Self {
+            filter: InvoiceFilterInput {
+                direction: query.direction,
+                number: query.number,
+                client_document: query.client_document,
+                date_from: query.date_from,
+                date_to: query.date_to,
+            },
+            page: query.page,
+            page_size: query.page_size,
+            sort: query.sort,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct CurrencyAmountDto {
+    pub code: String,
+    pub symbol: String,
+    pub amount: f64,
+}
+
+/// A sum in the display currency plus what could not be converted, by
+/// currency.
+#[derive(Serialize)]
+pub struct DisplayTotalsDto {
+    /// The currency `converted` is in.
+    pub currency_code: String,
+    pub converted: f64,
+    pub others: Vec<CurrencyAmountDto>,
+}
+
+impl DisplayTotalsDto {
+    fn new(currency_code: &str, totals: DisplayTotals) -> Self {
+        Self {
+            currency_code: currency_code.to_string(),
+            converted: totals.converted,
+            others: totals
+                .others
+                .into_iter()
+                .map(|other| CurrencyAmountDto {
+                    code: other.code,
+                    symbol: other.symbol,
+                    amount: other.amount,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Answer of `GET .../invoices/page`.
+#[derive(Serialize)]
+pub struct InvoicePageDto {
+    /// The notes of this page, each as the full list answers it.
+    pub invoices: Vec<InvoiceDto>,
+    pub page: u32,
+    pub page_size: u32,
+    /// How many notes the filters match, whatever the page.
+    pub count: usize,
+    /// Display totals of every matching note (voided ones included).
+    pub totals: DisplayTotalsDto,
+    /// Ids of every matching note in the requested order, at most
+    /// `ids_limit`.
+    pub ids: Vec<i64>,
+    pub ids_limit: usize,
+    /// True when `ids` was cut at `ids_limit`.
+    pub ids_truncated: bool,
+}
+
+impl From<InvoicePage> for InvoicePageDto {
+    fn from(page: InvoicePage) -> Self {
+        Self {
+            invoices: page.invoices.into_iter().map(InvoiceDto::from).collect(),
+            page: page.page,
+            page_size: page.page_size,
+            count: page.count,
+            totals: DisplayTotalsDto::new(&page.display_currency, page.totals),
+            ids: page.ids,
+            ids_limit: MAX_PAGE_IDS,
+            ids_truncated: page.ids_truncated,
+        }
+    }
+}
+
+/// Query of `GET .../invoices/summary`.
+#[derive(Deserialize)]
+pub struct InvoiceSummaryQuery {
+    /// The currency the figures are converted to (the account's, in the web).
+    pub display_currency: String,
+    /// The caller's date, `YYYY-MM-DD`: the month and the window.
+    pub today: String,
+}
+
+#[derive(Serialize)]
+pub struct MonthTotalDto {
+    pub year: i32,
+    /// 1 to 12.
+    pub month: u32,
+    /// Net due of the month's notes that convert to the display currency.
+    pub total: f64,
+}
+
+#[derive(Serialize)]
+pub struct DirectionSummaryDto {
+    /// Every note of the direction, voided ones included.
+    pub count: usize,
+    /// Notes of the month of `today` that are not voided.
+    pub month_count: usize,
+    pub month: DisplayTotalsDto,
+    /// Not voided.
+    pub total: DisplayTotalsDto,
+    /// Only pending notes.
+    pub pending: DisplayTotalsDto,
+    /// The last six months, oldest first, the month of `today` last.
+    pub monthly: Vec<MonthTotalDto>,
+    /// The six latest notes of the direction, newest first.
+    pub recent: Vec<InvoiceDto>,
+}
+
+/// Answer of `GET .../invoices/summary`.
+#[derive(Serialize)]
+pub struct InvoiceSummaryDto {
+    pub display_currency: String,
+    pub today: String,
+    /// True when some note that counts could not be converted to the display
+    /// currency.
+    pub partly_converted: bool,
+    /// Receivable minus payable, in the display currency.
+    pub net_balance: f64,
+    pub issued: DirectionSummaryDto,
+    pub received: DirectionSummaryDto,
+    /// The six latest notes of both directions, newest first.
+    pub recent: Vec<InvoiceDto>,
+}
+
+impl From<InvoiceSummary> for InvoiceSummaryDto {
+    fn from(answer: InvoiceSummary) -> Self {
+        let InvoiceSummary {
+            summary,
+            recent,
+            issued_recent,
+            received_recent,
+        } = answer;
+        let code = summary.display_currency.clone();
+        let direction = |figures: DirectionSummary, recent: Vec<InvoiceView>| DirectionSummaryDto {
+            count: figures.count,
+            month_count: figures.month_count,
+            month: DisplayTotalsDto::new(&code, figures.month),
+            total: DisplayTotalsDto::new(&code, figures.total),
+            pending: DisplayTotalsDto::new(&code, figures.pending),
+            monthly: figures
+                .monthly
+                .into_iter()
+                .map(|month| MonthTotalDto {
+                    year: month.year,
+                    month: month.month,
+                    total: month.total,
+                })
+                .collect(),
+            recent: recent.into_iter().map(InvoiceDto::from).collect(),
+        };
+        Self {
+            today: summary.today.format(DATE_FORMAT).to_string(),
+            partly_converted: summary.partly_converted,
+            net_balance: summary.net_balance,
+            issued: direction(summary.issued, issued_recent),
+            received: direction(summary.received, received_recent),
+            recent: recent.into_iter().map(InvoiceDto::from).collect(),
+            display_currency: summary.display_currency,
         }
     }
 }

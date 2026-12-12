@@ -62,6 +62,8 @@ pub const RECURRING_INVOICE_RUNS: &str = "/accounts/{account_id}/recurring-invoi
 pub const RECURRING_INVOICE_GENERATE: &str =
     "/accounts/{account_id}/recurring-invoices/{id}/generate";
 pub const INVOICES: &str = "/accounts/{account_id}/invoices";
+pub const INVOICES_PAGE: &str = "/accounts/{account_id}/invoices/page";
+pub const INVOICES_SUMMARY: &str = "/accounts/{account_id}/invoices/summary";
 pub const INVOICE_NEXT_NUMBER: &str = "/accounts/{account_id}/invoices/next-number";
 pub const INVOICE_LAST_RATE: &str = "/accounts/{account_id}/invoices/last-rate";
 pub const INVOICE: &str = "/accounts/{account_id}/invoices/{id}";

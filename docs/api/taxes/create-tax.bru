@@ -39,7 +39,7 @@ docs {
   - Trimmed name required (`422 tax.name_required`); rate finite within 0..=100 (`422 tax.rate_invalid`).
   - An inactive tax is stored with `is_default = false`.
   - `409 tax.name_duplicated` (case-insensitive, per account).
-  - `201 Tax`.
+  - `201 Tax` (`invoice_count` is `0`).
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }
