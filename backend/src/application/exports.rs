@@ -2,18 +2,20 @@
 //! worker that turns queued jobs into archives on disk.
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use chrono::Utc;
 
 use crate::domain::export::retention;
 
+use crate::domain::bank::BankAccount;
 use crate::domain::client::Client;
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::export::{Export, ExportKind, ExportStatus, NewExport, distinct, export_stamp};
 use crate::domain::invoice::InvoiceDirection;
-use crate::domain::statement::{BankMovement, MAX_MOVEMENT_LIMIT, MovementFilterInput};
+use crate::domain::statement::{
+    BankMovement, MAX_MOVEMENT_LIMIT, MovementCursor, MovementFilter, MovementFilterInput,
+};
 use crate::domain::user::User;
 
 use super::access::AccessService;
@@ -21,7 +23,7 @@ use super::invoices::InvoiceDocument;
 use super::ports::{
     AttachmentRepository, BankAccountRepository, ClientRepository, ExportArchiver, ExportBundle,
     ExportQueue, ExportRepository, ExportedInvoice, InvoiceRepository, InvoiceView,
-    SettingsRepository, StatementRepository,
+    MovementExportWriter, SettingsRepository, StatementRepository,
 };
 
 /// Upper bound of invoices in one export.
@@ -109,9 +111,9 @@ impl ExportService {
             return Err(ErrorCode::RequestMalformedJson.into());
         }
         let stamp = export_stamp(local_timestamp, Utc::now().naive_utc())?;
-        let found = self.invoices.find_many(account_id, &ids).await?;
-        if found.len() != ids.len() || found.iter().any(|view| view.invoice.direction != direction)
-        {
+        // Only the direction is needed here: not the full views.
+        let directions = self.invoices.directions_of(account_id, &ids).await?;
+        if directions.len() != ids.len() || directions.values().any(|found| *found != direction) {
             return Err(ErrorCode::InvoiceNotFound.into());
         }
         let language = self
@@ -227,6 +229,8 @@ pub struct ExportWorker {
     bank_accounts: Arc<dyn BankAccountRepository>,
     statements: Arc<dyn StatementRepository>,
     archiver: Arc<dyn ExportArchiver>,
+    /// Movements read per page by a filtered movement export.
+    page_size: i64,
 }
 
 impl ExportWorker {
@@ -249,7 +253,15 @@ impl ExportWorker {
             bank_accounts,
             statements,
             archiver,
+            page_size: MAX_MOVEMENT_LIMIT,
         }
+    }
+
+    /// Reads `page_size` movements per page instead of the maximum (at least
+    /// one); lets tests walk several pages with little data.
+    pub fn with_page_size(mut self, page_size: i64) -> Self {
+        self.page_size = page_size.clamp(1, MAX_MOVEMENT_LIMIT);
+        self
     }
 
     /// Processes at most one job; `false` when the queue was empty. Running
@@ -330,92 +342,103 @@ impl ExportWorker {
             movements: Vec::new(),
             bank_accounts: Vec::new(),
         };
-        let mut filter = job
+        // The stored filter's own limit and offset (set when the job was
+        // queued) are not used: pages are keyset pages of `page_size`.
+        let filter = job
             .movement_filter
             .clone()
             .ok_or_else(|| Failure::internal("filtered movement export has no filter"))?;
-        filter.limit = MAX_MOVEMENT_LIMIT;
-        filter.offset = 0;
-        let page_size = usize::try_from(filter.limit).map_err(Failure::internal)?;
         let mut writer = self.archiver.begin_movement_csv(bundle).await?;
+        let outcome = self
+            .write_movement_pages(job, &filter, writer.as_mut())
+            .await;
+        match outcome {
+            Ok(record_count) if record_count > 0 => {
+                writer.finish().await.map(|size| (size, record_count))
+            }
+            other => {
+                if let Err(cleanup) = writer.abort().await {
+                    tracing::warn!(export_id = job.id, code = %cleanup.code, "failed to discard movement export part");
+                }
+                match other {
+                    Ok(_) => Err(ErrorCode::BankMovementNotFound.into()),
+                    Err(failure) => Err(failure),
+                }
+            }
+        }
+    }
+
+    /// Appends every movement the filter matches, page by page, and returns
+    /// how many were written. Pages are keyset pages on the full list order,
+    /// so rows inserted meanwhile (an import, a bank sync) never make a page
+    /// skip or repeat a row that matched when the export started.
+    async fn write_movement_pages(
+        &self,
+        job: &Export,
+        filter: &MovementFilter,
+        writer: &mut dyn MovementExportWriter,
+    ) -> DomainResult<i64> {
+        let page_size = usize::try_from(self.page_size).map_err(Failure::internal)?;
+        let mut accounts = HashMap::<i64, BankAccount>::new();
+        let mut cursor: Option<MovementCursor> = None;
         let mut record_count = 0i64;
-
         loop {
-            let movements = match self.statements.list_movements(job.owner_id, &filter).await {
-                Ok(movements) => movements,
-                Err(failure) => {
-                    if let Err(cleanup) = writer.abort().await {
-                        tracing::warn!(export_id = job.id, code = %cleanup.code, "failed to discard movement export part");
-                    }
-                    return Err(failure);
-                }
-            };
-            if movements.is_empty() {
+            let movements = self
+                .statements
+                .list_movements_after(job.owner_id, filter, cursor.as_ref(), self.page_size)
+                .await?;
+            let Some(last) = movements.last() else {
                 break;
-            }
-
-            let mut accounts = HashMap::with_capacity(movements.len());
-            for movement in &movements {
-                if let Entry::Vacant(slot) = accounts.entry(movement.bank_account_id) {
-                    match self
-                        .bank_accounts
-                        .find(job.owner_id, movement.bank_account_id)
-                        .await
-                    {
-                        Ok(Some(account)) => {
-                            slot.insert(account);
-                        }
-                        Ok(None) => {
-                            if let Err(cleanup) = writer.abort().await {
-                                tracing::warn!(export_id = job.id, code = %cleanup.code, "failed to discard movement export part");
-                            }
-                            return Err(ErrorCode::BankAccountNotFound.into());
-                        }
-                        Err(failure) => {
-                            if let Err(cleanup) = writer.abort().await {
-                                tracing::warn!(export_id = job.id, code = %cleanup.code, "failed to discard movement export part");
-                            }
-                            return Err(failure);
-                        }
-                    }
-                }
-            }
-            let accounts = accounts.into_values().collect::<Vec<_>>();
-            let page_count = match i64::try_from(movements.len()) {
-                Ok(page_count) => page_count,
-                Err(error) => {
-                    if let Err(cleanup) = writer.abort().await {
-                        tracing::warn!(export_id = job.id, code = %cleanup.code, "failed to discard movement export part");
-                    }
-                    return Err(Failure::internal(error));
-                }
             };
-            let Some(next_record_count) = record_count.checked_add(page_count) else {
-                if let Err(cleanup) = writer.abort().await {
-                    tracing::warn!(export_id = job.id, code = %cleanup.code, "failed to discard movement export part");
-                }
-                return Err(Failure::internal("movement export record count overflow"));
-            };
-            if let Err(failure) = writer.write_page(&movements, &accounts).await {
-                if let Err(cleanup) = writer.abort().await {
-                    tracing::warn!(export_id = job.id, code = %cleanup.code, "failed to discard movement export part");
-                }
-                return Err(failure);
-            }
-            record_count = next_record_count;
+            cursor = Some(MovementCursor::from(last));
+            let page_accounts = self
+                .page_accounts(job.owner_id, &mut accounts, &movements)
+                .await?;
+            let page_count = i64::try_from(movements.len()).map_err(Failure::internal)?;
+            record_count = record_count
+                .checked_add(page_count)
+                .ok_or_else(|| Failure::internal("movement export record count overflow"))?;
+            writer.write_page(&movements, &page_accounts).await?;
             if movements.len() < page_size {
                 break;
             }
-            filter.offset = filter.offset.saturating_add(filter.limit);
         }
+        Ok(record_count)
+    }
 
-        if record_count == 0 {
-            if let Err(cleanup) = writer.abort().await {
-                tracing::warn!(export_id = job.id, code = %cleanup.code, "failed to discard empty movement export part");
+    /// The bank accounts of `movements`, one query for the ones `known` does
+    /// not hold yet (later pages usually reuse the first page's accounts).
+    async fn page_accounts(
+        &self,
+        owner: i64,
+        known: &mut HashMap<i64, BankAccount>,
+        movements: &[BankMovement],
+    ) -> DomainResult<Vec<BankAccount>> {
+        let mut wanted = movements
+            .iter()
+            .map(|movement| movement.bank_account_id)
+            .collect::<Vec<_>>();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let missing = wanted
+            .iter()
+            .copied()
+            .filter(|id| !known.contains_key(id))
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            for account in self.bank_accounts.find_many(owner, &missing).await? {
+                known.insert(account.id, account);
             }
-            return Err(ErrorCode::BankMovementNotFound.into());
         }
-        writer.finish().await.map(|size| (size, record_count))
+        wanted
+            .iter()
+            .map(|id| {
+                known
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| ErrorCode::BankAccountNotFound.into())
+            })
+            .collect()
     }
 
     /// The invoices that still exist, in request order; `None` if none do.
@@ -433,17 +456,9 @@ impl ExportWorker {
             if movements.is_empty() {
                 return Ok(None);
             }
-            let mut accounts = HashMap::with_capacity(movements.len());
-            for movement in &movements {
-                if let Entry::Vacant(slot) = accounts.entry(movement.bank_account_id) {
-                    let account = self
-                        .bank_accounts
-                        .find(owner, movement.bank_account_id)
-                        .await?
-                        .ok_or(ErrorCode::BankAccountNotFound)?;
-                    slot.insert(account);
-                }
-            }
+            let accounts = self
+                .page_accounts(owner, &mut HashMap::new(), &movements)
+                .await?;
             return Ok(Some(ExportBundle {
                 export_id: job.id,
                 attempt: job.attempts,
@@ -453,7 +468,7 @@ impl ExportWorker {
                 stamp: job.stamp,
                 invoices: Vec::new(),
                 movements,
-                bank_accounts: accounts.into_values().collect(),
+                bank_accounts: accounts,
             }));
         }
         let mut views: HashMap<i64, InvoiceView> = self
@@ -463,25 +478,39 @@ impl ExportWorker {
             .into_iter()
             .map(|view| (view.invoice.id, view))
             .collect();
-        let mut clients: HashMap<i64, Option<Client>> = HashMap::new();
+        // One query for the clients and one for the attachments of all the
+        // invoices, whatever their number.
+        let mut client_ids = views
+            .values()
+            .map(|view| view.invoice.client_id)
+            .collect::<Vec<_>>();
+        client_ids.sort_unstable();
+        client_ids.dedup();
+        let clients: HashMap<i64, Client> = self
+            .clients
+            .find_many(owner, &client_ids)
+            .await?
+            .into_iter()
+            .map(|client| (client.id, client))
+            .collect();
+        let mut attachments = if job.kind == ExportKind::InvoiceZip && !views.is_empty() {
+            let present = views.keys().copied().collect::<Vec<_>>();
+            self.attachments.list_stored_many(owner, &present).await?
+        } else {
+            HashMap::new()
+        };
         let mut invoices = Vec::new();
         for id in &job.invoice_ids {
             let Some(view) = views.remove(id) else {
                 continue;
             };
-            let client_id = view.invoice.client_id;
-            if let Entry::Vacant(slot) = clients.entry(client_id) {
-                slot.insert(self.clients.find(owner, client_id).await?);
-            }
+            let client = clients.get(&view.invoice.client_id).cloned();
             invoices.push(ExportedInvoice {
-                attachments: if job.kind == ExportKind::InvoiceZip {
-                    self.attachments.list_stored(owner, *id).await?
-                } else {
-                    Vec::new()
-                },
+                // `remove`: a repeated id does not occur (the ids are distinct).
+                attachments: attachments.remove(id).unwrap_or_default(),
                 document: InvoiceDocument {
                     view,
-                    client: clients.get(&client_id).cloned().flatten(),
+                    client,
                     settings: settings.clone(),
                 },
             });

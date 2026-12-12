@@ -67,6 +67,23 @@ impl BankAccountRepository for PgBankAccountRepository {
         row.as_ref().map(map_account).transpose()
     }
 
+    async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<BankAccount>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            account_columns!(),
+            " FROM bank_accounts a WHERE a.owner_id = $1 AND a.id = ANY($2)"
+        ))
+        .bind(owner_id)
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
+        rows.iter().map(map_account).collect()
+    }
+
     async fn create(&self, owner_id: i64, draft: &BankAccountDraft) -> DomainResult<BankAccount> {
         let row = sqlx::query(
             "INSERT INTO bank_accounts (owner_id, bank_code, alias, account_mask, currency_code) \

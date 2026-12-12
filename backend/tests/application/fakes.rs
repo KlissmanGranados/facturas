@@ -55,8 +55,8 @@ use facturas_backend::domain::recurring::{NewRun, RecurringDraft, RecurringInvoi
 use facturas_backend::domain::settings::Settings;
 use facturas_backend::domain::smtp::{MailSender, StoredAccountSmtp, StoredMailSender};
 use facturas_backend::domain::statement::{
-    AmountMatch, BankMovement, MovementDirection, MovementFilter, NewImport, NewMovement,
-    StatementImport,
+    AmountMatch, BankMovement, MovementCursor, MovementDirection, MovementFilter, NewImport,
+    NewMovement, StatementImport,
 };
 use facturas_backend::domain::system_mail::StoredSystemMail;
 use facturas_backend::domain::tax::{Tax, TaxDraft};
@@ -521,9 +521,54 @@ struct MemoryBank {
     memory: Memory,
 }
 
+/// The list ordering key; the list is sorted by it, descending.
+fn movement_key(movement: &BankMovement) -> (NaiveDate, i64, i32, i64) {
+    (
+        movement.booked_on,
+        movement.import_id,
+        movement.line_no,
+        movement.id,
+    )
+}
+
 impl MemoryBank {
     fn with_memory(memory: Memory) -> Self {
         Self { memory }
+    }
+
+    /// The movements the filter matches, in the production list order.
+    fn matching_movements(&self, owner_id: i64, filter: &MovementFilter) -> Vec<BankMovement> {
+        let state = self.memory.state.lock().unwrap();
+        let mut movements = state
+            .movements
+            .iter()
+            .filter(|(owner, movement)| {
+                *owner == owner_id
+                    && filter
+                        .status
+                        .is_none_or(|status| movement.reconciliation_status == status)
+                    && filter.direction.is_none_or(|direction| {
+                        MovementDirection::of(movement.amount_cents) == direction
+                    })
+                    && filter.text.as_ref().is_none_or(|text| {
+                        movement.reference.contains(text) || movement.description.contains(text)
+                    })
+                    && filter.amount.is_none_or(|amount| match amount {
+                        AmountMatch::Signed(value) => movement.amount_cents == value,
+                        AmountMatch::Absolute(value) => {
+                            i128::from(movement.amount_cents).abs() == i128::from(value)
+                        }
+                    })
+                    && filter.from.is_none_or(|from| movement.booked_on >= from)
+                    && filter.to.is_none_or(|to| movement.booked_on <= to)
+                    && filter
+                        .bank_account_id
+                        .is_none_or(|id| movement.bank_account_id == id)
+            })
+            .map(|(_, movement)| movement.clone())
+            .collect::<Vec<_>>();
+        movements.sort_by_key(|movement| std::cmp::Reverse(movement_key(movement)));
+        movements
     }
 }
 
@@ -542,7 +587,22 @@ impl BankAccountRepository for MemoryBank {
             .collect())
     }
 
+    async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<BankAccount>> {
+        self.memory.record("bank_accounts.find_many");
+        Ok(self
+            .memory
+            .state
+            .lock()
+            .unwrap()
+            .bank_accounts
+            .iter()
+            .filter(|(owner, account)| *owner == owner_id && ids.contains(&account.id))
+            .map(|(_, account)| account.clone())
+            .collect())
+    }
+
     async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankAccount>> {
+        self.memory.record("bank_accounts.find");
         Ok(self
             .memory
             .state
@@ -626,42 +686,50 @@ impl StatementRepository for MemoryBank {
         owner_id: i64,
         filter: &MovementFilter,
     ) -> DomainResult<Vec<BankMovement>> {
-        let mut state = self.memory.state.lock().unwrap();
-        state
+        self.memory.record("statements.list_movements");
+        self.memory
+            .state
+            .lock()
+            .unwrap()
             .movement_page_queries
             .push((filter.offset, filter.limit));
-        let mut movements = state
-            .movements
-            .iter()
-            .filter(|(owner, movement)| {
-                *owner == owner_id
-                    && filter
-                        .status
-                        .is_none_or(|status| movement.reconciliation_status == status)
-                    && filter.direction.is_none_or(|direction| {
-                        MovementDirection::of(movement.amount_cents) == direction
-                    })
-                    && filter.text.as_ref().is_none_or(|text| {
-                        movement.reference.contains(text) || movement.description.contains(text)
-                    })
-                    && filter.amount.is_none_or(|amount| match amount {
-                        AmountMatch::Signed(value) => movement.amount_cents == value,
-                        AmountMatch::Absolute(value) => {
-                            i128::from(movement.amount_cents).abs() == i128::from(value)
-                        }
-                    })
-                    && filter.from.is_none_or(|from| movement.booked_on >= from)
-                    && filter.to.is_none_or(|to| movement.booked_on <= to)
-                    && filter
-                        .bank_account_id
-                        .is_none_or(|id| movement.bank_account_id == id)
-            })
-            .map(|(_, movement)| movement.clone())
-            .collect::<Vec<_>>();
-        movements.sort_by_key(|movement| (movement.booked_on, movement.id));
+        let movements = self.matching_movements(owner_id, filter);
         let offset = usize::try_from(filter.offset.max(0)).unwrap_or(usize::MAX);
         let limit = usize::try_from(filter.limit.max(0)).unwrap_or(usize::MAX);
         Ok(movements.into_iter().skip(offset).take(limit).collect())
+    }
+
+    async fn list_movements_after(
+        &self,
+        owner_id: i64,
+        filter: &MovementFilter,
+        after: Option<&MovementCursor>,
+        limit: i64,
+    ) -> DomainResult<Vec<BankMovement>> {
+        self.memory.record("statements.list_movements_after");
+        self.memory
+            .state
+            .lock()
+            .unwrap()
+            .movement_page_queries
+            .push((0, limit));
+        let limit = usize::try_from(limit.max(0)).unwrap_or(usize::MAX);
+        Ok(self
+            .matching_movements(owner_id, filter)
+            .into_iter()
+            .filter(|movement| {
+                after.is_none_or(|cursor| {
+                    movement_key(movement)
+                        < (
+                            cursor.booked_on,
+                            cursor.import_id,
+                            cursor.line_no,
+                            cursor.id,
+                        )
+                })
+            })
+            .take(limit)
+            .collect())
     }
 
     async fn find_movement(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankMovement>> {
@@ -768,6 +836,8 @@ struct State {
     /// Export id => bundle written by the archiver.
     archives: HashMap<i64, ExportBundle>,
     movement_page_queries: Vec<(i64, i64)>,
+    /// Repository calls by `repository.method`, to prove how many queries ran.
+    calls: HashMap<&'static str, usize>,
     /// Pending failures for the next archiver writes.
     archive_failures: Vec<Failure>,
     wakes: usize,
@@ -1132,6 +1202,25 @@ impl Memory {
 
     pub fn archive(&self, export_id: i64) -> Option<ExportBundle> {
         self.state.lock().unwrap().archives.get(&export_id).cloned()
+    }
+
+    /// How many times `repository.method` ran since the last reset.
+    pub fn calls(&self, name: &str) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .calls
+            .get(name)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn reset_calls(&self) {
+        self.state.lock().unwrap().calls.clear();
+    }
+
+    fn record(&self, name: &'static str) {
+        *self.state.lock().unwrap().calls.entry(name).or_default() += 1;
     }
 
     pub fn movement_page_queries(&self) -> Vec<(i64, i64)> {
@@ -1823,7 +1912,19 @@ impl ClientRepository for Memory {
             .collect())
     }
 
+    async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<Client>> {
+        self.record("clients.find_many");
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .clients
+            .iter()
+            .filter(|(o, c)| *o == owner_id && ids.contains(&c.id))
+            .map(|(_, c)| client_with_count(&state, owner_id, c))
+            .collect())
+    }
+
     async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<Client>> {
+        self.record("clients.find");
         let state = self.state.lock().unwrap();
         Ok(state
             .clients
@@ -2184,7 +2285,23 @@ impl InvoiceRepository for Memory {
             .map(|(_, invoice)| view(&state, owner_id, invoice)))
     }
 
+    async fn directions_of(
+        &self,
+        owner_id: i64,
+        ids: &[i64],
+    ) -> DomainResult<HashMap<i64, InvoiceDirection>> {
+        self.record("invoices.directions_of");
+        let state = self.state.lock().unwrap();
+        Ok(state
+            .invoices
+            .iter()
+            .filter(|(o, invoice)| *o == owner_id && ids.contains(&invoice.id))
+            .map(|(_, invoice)| (invoice.id, invoice.direction))
+            .collect())
+    }
+
     async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<InvoiceView>> {
+        self.record("invoices.find_many");
         let state = self.state.lock().unwrap();
         Ok(state
             .invoices
@@ -2335,11 +2452,33 @@ impl InvoiceRepository for Memory {
 
 #[async_trait]
 impl AttachmentRepository for Memory {
+    async fn list_stored_many(
+        &self,
+        owner_id: i64,
+        invoice_ids: &[i64],
+    ) -> DomainResult<HashMap<i64, Vec<StoredAttachment>>> {
+        self.record("attachments.list_stored_many");
+        let state = self.state.lock().unwrap();
+        let mut grouped: HashMap<i64, Vec<StoredAttachment>> = HashMap::new();
+        for (_, stored) in state
+            .attachments
+            .iter()
+            .filter(|(o, a)| *o == owner_id && invoice_ids.contains(&a.attachment.invoice_id))
+        {
+            grouped
+                .entry(stored.attachment.invoice_id)
+                .or_default()
+                .push(stored.clone());
+        }
+        Ok(grouped)
+    }
+
     async fn list_stored(
         &self,
         owner_id: i64,
         invoice_id: i64,
     ) -> DomainResult<Vec<StoredAttachment>> {
+        self.record("attachments.list_stored");
         let state = self.state.lock().unwrap();
         Ok(state
             .attachments
@@ -3401,11 +3540,17 @@ struct BankSyncState {
     configs: Vec<StoredBankSyncConfig>,
     runs: Vec<BankSyncRun>,
     attempts: Vec<BankSyncAttempt>,
+    /// Attempt reads issued (single or batched), to prove how many queries ran.
+    attempt_queries: usize,
     next_cycle_id: i64,
     next_config_id: i64,
 }
 
 impl FakeBankSync {
+    pub fn attempt_queries(&self) -> usize {
+        self.state.lock().unwrap().attempt_queries
+    }
+
     pub fn settings_repository(&self) -> Arc<dyn BankSyncSettingsRepository> {
         Arc::new(self.clone())
     }
@@ -4101,8 +4246,35 @@ impl BankSyncRunRepository for FakeBankSync {
         Ok(page(&attempts, limit, offset))
     }
 
+    async fn list_attempts_for_runs(
+        &self,
+        owner_id: i64,
+        run_ids: &[uuid::Uuid],
+    ) -> DomainResult<HashMap<uuid::Uuid, Vec<BankSyncAttempt>>> {
+        let mut state = self.state.lock().unwrap();
+        state.attempt_queries += 1;
+        let mut grouped: HashMap<uuid::Uuid, Vec<BankSyncAttempt>> = HashMap::new();
+        for attempt in state.attempts.iter().filter(|attempt| {
+            run_ids.contains(&attempt.run_id)
+                && state
+                    .runs
+                    .iter()
+                    .any(|run| run.id == attempt.run_id && run.owner_id == owner_id)
+        }) {
+            grouped
+                .entry(attempt.run_id)
+                .or_default()
+                .push(state.listed_attempt(attempt));
+        }
+        for attempts in grouped.values_mut() {
+            attempts.sort_by_key(|attempt| attempt.attempt);
+        }
+        Ok(grouped)
+    }
+
     async fn list_run_attempts(&self, run_id: uuid::Uuid) -> DomainResult<Vec<BankSyncAttempt>> {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        state.attempt_queries += 1;
         let mut attempts: Vec<BankSyncAttempt> = state
             .attempts
             .iter()

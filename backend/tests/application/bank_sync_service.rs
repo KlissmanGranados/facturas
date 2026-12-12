@@ -28,8 +28,8 @@ use facturas_backend::domain::binance::{
 };
 use facturas_backend::domain::error::{DomainResult, ErrorCode, Failure};
 use facturas_backend::domain::statement::{
-    BankMovement, ImportStatus, MovementFilter, NewImport, NewMovement, StatementFormat,
-    StatementImport,
+    BankMovement, ImportStatus, MovementCursor, MovementFilter, NewImport, NewMovement,
+    StatementFormat, StatementImport,
 };
 use facturas_backend::infrastructure::security::cipher::SecretCipher;
 use serde_json::{Value, json};
@@ -97,6 +97,14 @@ struct Accounts(Vec<BankAccount>);
 impl BankAccountRepository for Accounts {
     async fn list(&self, _: i64) -> DomainResult<Vec<BankAccount>> {
         Ok(self.0.clone())
+    }
+    async fn find_many(&self, _: i64, ids: &[i64]) -> DomainResult<Vec<BankAccount>> {
+        Ok(self
+            .0
+            .iter()
+            .filter(|account| ids.contains(&account.id))
+            .cloned()
+            .collect())
     }
     async fn find(&self, _: i64, id: i64) -> DomainResult<Option<BankAccount>> {
         Ok(self.0.iter().find(|account| account.id == id).cloned())
@@ -221,6 +229,15 @@ impl StatementRepository for Statements {
         Ok(None)
     }
     async fn list_movements(&self, _: i64, _: &MovementFilter) -> DomainResult<Vec<BankMovement>> {
+        Ok(Vec::new())
+    }
+    async fn list_movements_after(
+        &self,
+        _: i64,
+        _: &MovementFilter,
+        _: Option<&MovementCursor>,
+        _: i64,
+    ) -> DomainResult<Vec<BankMovement>> {
         Ok(Vec::new())
     }
     async fn find_movement(&self, _: i64, _: i64) -> DomainResult<Option<BankMovement>> {
@@ -901,6 +918,53 @@ async fn exhausted_retries_fail_the_run_and_count_it() {
         views[0].failure.as_ref().unwrap().code,
         ErrorCode::BankSyncTimeout
     );
+}
+
+#[tokio::test]
+async fn listing_runs_reads_every_runs_attempts_in_one_query() {
+    let s = sync_with(Arc::new(SecretCipher::new(Some([9; 32]))), false, 10, 2).await;
+    s.configure().await;
+    let mut now = t0();
+    // Three runs: the first retried twice (3 attempts), the others one attempt.
+    for _ in 0..3 {
+        s.trigger_and_dispatch(now).await;
+        let run = s.run().await;
+        s.result(&run, &failure_body("ACCOUNT_NOT_FOUND", Some("4508")), now)
+            .await;
+        now += Duration::hours(1);
+    }
+    s.trigger_and_dispatch(now).await;
+    for _ in 0..3 {
+        let run = s.run().await;
+        s.result(&run, &failure_body("TIMEOUT", Some("slow")), now)
+            .await;
+        now += Duration::minutes(15);
+        s.engine.dispatch_once(now).await.unwrap();
+    }
+
+    let before = s.fake.attempt_queries();
+    let (views, total) = s
+        .client
+        .list_runs(&s.w.owner, s.w.owner.id, ACCOUNT, 10, 0)
+        .await
+        .unwrap();
+    assert_eq!(total, 4);
+    assert_eq!(
+        s.fake.attempt_queries() - before,
+        1,
+        "one attempts query however many runs are listed"
+    );
+    let mut counts: Vec<usize> = views.iter().map(|view| view.attempts.len()).collect();
+    counts.sort();
+    assert_eq!(counts, [1, 1, 1, 3]);
+    for view in &views {
+        let numbers: Vec<i32> = view.attempts.iter().map(|a| a.attempt.attempt).collect();
+        let expected: Vec<i32> = (1..=i32::try_from(numbers.len()).unwrap()).collect();
+        assert_eq!(
+            numbers, expected,
+            "each run keeps its own attempts, oldest first"
+        );
+    }
 }
 
 #[tokio::test]

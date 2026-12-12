@@ -4,6 +4,7 @@ mod backups;
 mod bank_sync;
 mod banks;
 mod exchange_rates;
+mod exports;
 mod grant_levels;
 mod invoice_email;
 mod mail_senders;

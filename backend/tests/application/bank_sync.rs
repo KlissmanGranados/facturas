@@ -419,6 +419,40 @@ async fn contract(repos: &Repos, seed: &Seed) {
             (2, AttemptStatus::Failed, Some("LOGIN_REJECTED")),
         ]
     );
+    // The batched read returns each run its own attempts, in the same order,
+    // refuses another owner's runs, and takes an empty list without a query.
+    let batched = runs
+        .list_attempts_for_runs(seed.owner_id, &[run_a.id, run_b.id])
+        .await
+        .unwrap();
+    assert_eq!(batched.len(), 2);
+    assert_eq!(
+        batched[&run_b.id]
+            .iter()
+            .map(|entry| (entry.run_id, entry.attempt, entry.status))
+            .collect::<Vec<_>>(),
+        attempts
+            .iter()
+            .map(|entry| (entry.run_id, entry.attempt, entry.status))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        batched[&run_a.id],
+        runs.list_run_attempts(run_a.id).await.unwrap()
+    );
+    assert!(
+        runs.list_attempts_for_runs(seed.admin_id, &[run_a.id, run_b.id])
+            .await
+            .unwrap()
+            .is_empty(),
+        "another owner's runs are refused"
+    );
+    assert!(
+        runs.list_attempts_for_runs(seed.owner_id, &[])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(attempts[0].started_at, at(10, 10, 16));
     assert_eq!(attempts[0].finished_at, at(10, 10, 17));
     let (history, total) = runs

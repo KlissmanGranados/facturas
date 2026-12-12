@@ -526,6 +526,33 @@ impl InvoiceRepository for PgInvoiceRepository {
         Ok(views)
     }
 
+    async fn directions_of(
+        &self,
+        owner_id: i64,
+        ids: &[i64],
+    ) -> DomainResult<HashMap<i64, InvoiceDirection>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows =
+            sqlx::query("SELECT id, direction FROM invoices WHERE owner_id = $1 AND id = ANY($2)")
+                .bind(owner_id)
+                .bind(ids)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(failure)?;
+        rows.iter()
+            .map(|row| {
+                let direction: String = row.try_get("direction").map_err(failure)?;
+                Ok((
+                    row.try_get("id").map_err(failure)?,
+                    InvoiceDirection::parse(&direction)
+                        .ok_or_else(|| Failure::internal("unknown invoice direction in storage"))?,
+                ))
+            })
+            .collect()
+    }
+
     async fn exists(&self, owner_id: i64, id: i64) -> DomainResult<bool> {
         sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM invoices WHERE owner_id = $1 AND id = $2)",

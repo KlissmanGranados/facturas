@@ -7,8 +7,8 @@ use sqlx::{PgPool, Row};
 use crate::application::ports::StatementRepository;
 use crate::domain::error::{DomainResult, Failure};
 use crate::domain::statement::{
-    AmountMatch, BankMovement, ImportStatus, MovementDirection, MovementFilter, NewImport,
-    NewMovement, ReconciliationStatus, StatementFormat, StatementImport,
+    AmountMatch, BankMovement, ImportStatus, MovementCursor, MovementDirection, MovementFilter,
+    NewImport, NewMovement, ReconciliationStatus, StatementFormat, StatementImport,
 };
 
 use super::errors::failure;
@@ -39,6 +39,66 @@ pub struct PgStatementRepository {
 impl PgStatementRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// The filtered movements in list order. With a cursor the page starts
+    /// strictly after it (keyset: `ORDER BY` is the full key, served by an
+    /// index on `(owner_id, booked_on DESC, import_id DESC, line_no DESC,
+    /// id DESC)`), so concurrent inserts cannot shift it.
+    async fn movements_page(
+        &self,
+        owner_id: i64,
+        filter: &MovementFilter,
+        after: Option<&MovementCursor>,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<Vec<BankMovement>> {
+        let (signed, absolute) = match filter.amount {
+            Some(AmountMatch::Signed(cents)) => (Some(cents), None),
+            Some(AmountMatch::Absolute(cents)) => (None, Some(cents)),
+            None => (None, None),
+        };
+        let direction = filter.direction.map(|direction| match direction {
+            MovementDirection::Credit => "credit",
+            MovementDirection::Debit => "debit",
+        });
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            movement_columns!(),
+            " FROM bank_movements WHERE owner_id = $1 \
+             AND ($2::text IS NULL OR reconciliation_status = $2) \
+             AND ($3::text IS NULL OR (CASE WHEN $3 = 'credit' THEN amount_cents >= 0 ELSE amount_cents < 0 END)) \
+             AND ($4::text IS NULL OR reference LIKE $4 || '%' ESCAPE '\\' \
+                  OR reference LIKE '%' || $4 ESCAPE '\\' \
+                  OR description ILIKE '%' || $4 || '%' ESCAPE '\\') \
+             AND ($5::bigint IS NULL OR amount_cents = $5) \
+             AND ($6::bigint IS NULL OR abs(amount_cents) = $6) \
+             AND ($7::date IS NULL OR booked_on >= $7) \
+             AND ($8::date IS NULL OR booked_on <= $8) \
+             AND ($9::bigint IS NULL OR bank_account_id = $9) \
+             AND ($12::date IS NULL OR (booked_on, import_id, line_no, id) < ($12, $13::bigint, $14::int, $15::bigint)) \
+             ORDER BY booked_on DESC, import_id DESC, line_no DESC, id DESC \
+             LIMIT $10 OFFSET $11"
+        ))
+        .bind(owner_id)
+        .bind(filter.status.map(ReconciliationStatus::as_str))
+        .bind(direction)
+        .bind(filter.text.as_deref().map(like_escape))
+        .bind(signed)
+        .bind(absolute)
+        .bind(filter.from)
+        .bind(filter.to)
+        .bind(filter.bank_account_id)
+        .bind(limit)
+        .bind(offset)
+        .bind(after.map(|cursor| cursor.booked_on))
+        .bind(after.map(|cursor| cursor.import_id))
+        .bind(after.map(|cursor| cursor.line_no))
+        .bind(after.map(|cursor| cursor.id))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
+        rows.iter().map(map_movement).collect()
     }
 }
 
@@ -305,47 +365,18 @@ impl StatementRepository for PgStatementRepository {
         owner_id: i64,
         filter: &MovementFilter,
     ) -> DomainResult<Vec<BankMovement>> {
-        let (signed, absolute) = match filter.amount {
-            Some(AmountMatch::Signed(cents)) => (Some(cents), None),
-            Some(AmountMatch::Absolute(cents)) => (None, Some(cents)),
-            None => (None, None),
-        };
-        let direction = filter.direction.map(|direction| match direction {
-            MovementDirection::Credit => "credit",
-            MovementDirection::Debit => "debit",
-        });
-        let rows = sqlx::query(concat!(
-            "SELECT ",
-            movement_columns!(),
-            " FROM bank_movements WHERE owner_id = $1 \
-             AND ($2::text IS NULL OR reconciliation_status = $2) \
-             AND ($3::text IS NULL OR (CASE WHEN $3 = 'credit' THEN amount_cents >= 0 ELSE amount_cents < 0 END)) \
-             AND ($4::text IS NULL OR reference LIKE $4 || '%' ESCAPE '\\' \
-                  OR reference LIKE '%' || $4 ESCAPE '\\' \
-                  OR description ILIKE '%' || $4 || '%' ESCAPE '\\') \
-             AND ($5::bigint IS NULL OR amount_cents = $5) \
-             AND ($6::bigint IS NULL OR abs(amount_cents) = $6) \
-             AND ($7::date IS NULL OR booked_on >= $7) \
-             AND ($8::date IS NULL OR booked_on <= $8) \
-             AND ($9::bigint IS NULL OR bank_account_id = $9) \
-             ORDER BY booked_on DESC, import_id DESC, line_no DESC, id DESC \
-             LIMIT $10 OFFSET $11"
-        ))
-        .bind(owner_id)
-        .bind(filter.status.map(ReconciliationStatus::as_str))
-        .bind(direction)
-        .bind(filter.text.as_deref().map(like_escape))
-        .bind(signed)
-        .bind(absolute)
-        .bind(filter.from)
-        .bind(filter.to)
-        .bind(filter.bank_account_id)
-        .bind(filter.limit)
-        .bind(filter.offset)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(failure)?;
-        rows.iter().map(map_movement).collect()
+        self.movements_page(owner_id, filter, None, filter.limit, filter.offset)
+            .await
+    }
+
+    async fn list_movements_after(
+        &self,
+        owner_id: i64,
+        filter: &MovementFilter,
+        after: Option<&MovementCursor>,
+        limit: i64,
+    ) -> DomainResult<Vec<BankMovement>> {
+        self.movements_page(owner_id, filter, after, limit, 0).await
     }
 
     async fn find_movement(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankMovement>> {

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::postgres::PgRow;
@@ -968,5 +970,30 @@ impl BankSyncRunRepository for PgBankSyncRepository {
         .await
         .map_err(failure)?;
         rows.iter().map(map_attempt).collect()
+    }
+
+    async fn list_attempts_for_runs(
+        &self,
+        owner_id: i64,
+        run_ids: &[Uuid],
+    ) -> DomainResult<HashMap<Uuid, Vec<BankSyncAttempt>>> {
+        let mut grouped: HashMap<Uuid, Vec<BankSyncAttempt>> = HashMap::new();
+        if run_ids.is_empty() {
+            return Ok(grouped);
+        }
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{ATTEMPT_SELECT} WHERE r.owner_id = $1 AND a.run_id = ANY($2) \
+             ORDER BY a.run_id, a.attempt"
+        )))
+        .bind(owner_id)
+        .bind(run_ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
+        for row in &rows {
+            let attempt = map_attempt(row)?;
+            grouped.entry(attempt.run_id).or_default().push(attempt);
+        }
+        Ok(grouped)
     }
 }

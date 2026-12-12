@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
@@ -67,6 +69,37 @@ impl AttachmentRepository for PgAttachmentRepository {
                 })
             })
             .collect()
+    }
+
+    async fn list_stored_many(
+        &self,
+        owner_id: i64,
+        invoice_ids: &[i64],
+    ) -> DomainResult<HashMap<i64, Vec<StoredAttachment>>> {
+        let mut grouped: HashMap<i64, Vec<StoredAttachment>> = HashMap::new();
+        if invoice_ids.is_empty() {
+            return Ok(grouped);
+        }
+        let rows = sqlx::query(
+            "SELECT id, invoice_id, file_name, content_type, size_bytes, send_by_email, created_at, stored_name \
+             FROM invoice_attachments WHERE owner_id = $1 AND invoice_id = ANY($2) ORDER BY invoice_id, id",
+        )
+        .bind(owner_id)
+        .bind(invoice_ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
+        for row in &rows {
+            let attachment = map_attachment(row)?;
+            grouped
+                .entry(attachment.invoice_id)
+                .or_default()
+                .push(StoredAttachment {
+                    attachment,
+                    stored_name: row.try_get("stored_name").map_err(failure)?,
+                });
+        }
+        Ok(grouped)
     }
 
     async fn find(

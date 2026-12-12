@@ -1946,14 +1946,9 @@ async fn movement_filter_worker_pages_and_writes_all_matches() {
     assert!(w.memory.movement_page_queries().is_empty());
 
     assert!(w.services.export_worker.run_once().await.unwrap());
+    // Keyset pages: no offset, two pages of the maximum size.
     let pages = w.memory.movement_page_queries();
-    assert_eq!(
-        pages,
-        [
-            (0, MAX_MOVEMENT_LIMIT),
-            (MAX_MOVEMENT_LIMIT, MAX_MOVEMENT_LIMIT)
-        ]
-    );
+    assert_eq!(pages, [(0, MAX_MOVEMENT_LIMIT), (0, MAX_MOVEMENT_LIMIT)]);
     let finished = w
         .services
         .exports
@@ -1963,8 +1958,266 @@ async fn movement_filter_worker_pages_and_writes_all_matches() {
     assert_eq!(finished.record_count(), 501);
     let archive = w.memory.archive(queued.id).unwrap();
     assert_eq!(archive.movements.len(), 501);
-    assert_eq!(archive.movements.first().unwrap().id, 1);
-    assert_eq!(archive.movements.last().unwrap().id, 501);
+    // The list order: newest booking, then import, line and id, descending.
+    assert_eq!(archive.movements.first().unwrap().id, 501);
+    assert_eq!(archive.movements.last().unwrap().id, 1);
+}
+
+fn bank_account_fixture(id: i64) -> BankAccount {
+    BankAccount {
+        id,
+        bank_code: "0134".into(),
+        alias: format!("Account {id}"),
+        account_mask: "0001".into(),
+        currency_code: "VES".into(),
+        movement_count: 0,
+        created_at: chrono::Utc::now(),
+    }
+}
+
+fn movement_fixture(id: i64, bank_account_id: i64) -> BankMovement {
+    BankMovement {
+        id,
+        bank_account_id,
+        import_id: 1,
+        booked_on: chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
+        reference: format!("REF-{id}"),
+        description: format!("Movement {id}"),
+        amount_cents: 1250,
+        balance_cents: None,
+        bank_tx_code: None,
+        line_no: i32::try_from(id).unwrap(),
+        reconciliation_status: ReconciliationStatus::Unmatched,
+        linked_invoice_id: None,
+    }
+}
+
+#[tokio::test]
+async fn filtered_movement_export_uses_keyset_pages_and_batches_bank_accounts() {
+    let w = shared_world().await;
+    for account in [501, 502] {
+        w.memory
+            .add_bank_account(w.owner.id, bank_account_fixture(account));
+    }
+    for id in 1..=501 {
+        w.memory
+            .add_bank_movement(w.owner.id, movement_fixture(id, 501 + id % 2));
+    }
+    let queued = w
+        .services
+        .exports
+        .request_movements(
+            &w.reader,
+            w.owner.id,
+            None,
+            Some(&MovementFilterInput::default()),
+            "all.csv",
+        )
+        .await
+        .unwrap();
+    w.memory.reset_calls();
+    assert!(w.services.export_worker.run_once().await.unwrap());
+
+    assert_eq!(
+        w.memory.calls("statements.list_movements"),
+        0,
+        "no offset paging"
+    );
+    assert_eq!(w.memory.calls("statements.list_movements_after"), 2);
+    assert_eq!(w.memory.calls("bank_accounts.find"), 0);
+    assert_eq!(
+        w.memory.calls("bank_accounts.find_many"),
+        1,
+        "accounts are fetched once, together, and reused by later pages"
+    );
+    let archive = w.memory.archive(queued.id).unwrap();
+    let ids: Vec<i64> = archive.movements.iter().map(|m| m.id).collect();
+    assert_eq!(ids, (1..=501).rev().collect::<Vec<_>>());
+    let mut accounts: Vec<i64> = archive.bank_accounts.iter().map(|a| a.id).collect();
+    accounts.sort();
+    assert_eq!(accounts, [501, 502]);
+}
+
+#[tokio::test]
+async fn explicit_movement_export_batches_its_bank_accounts() {
+    let w = shared_world().await;
+    for account in [501, 502] {
+        w.memory
+            .add_bank_account(w.owner.id, bank_account_fixture(account));
+    }
+    for id in 1..=3 {
+        w.memory
+            .add_bank_movement(w.owner.id, movement_fixture(id, 501 + id % 2));
+    }
+    let queued = w
+        .services
+        .exports
+        .request_movements(&w.reader, w.owner.id, Some(&[3, 1, 2]), None, "some.csv")
+        .await
+        .unwrap();
+    w.memory.reset_calls();
+    assert!(w.services.export_worker.run_once().await.unwrap());
+    assert_eq!(w.memory.calls("bank_accounts.find"), 0);
+    assert_eq!(w.memory.calls("bank_accounts.find_many"), 1);
+    let archive = w.memory.archive(queued.id).unwrap();
+    let ids: Vec<i64> = archive.movements.iter().map(|m| m.id).collect();
+    assert_eq!(ids, [3, 1, 2], "request order is kept");
+    assert_eq!(archive.bank_accounts.len(), 2);
+}
+
+#[tokio::test]
+async fn export_validation_reads_directions_instead_of_loading_invoice_views() {
+    let (w, first, second) = export_world().await;
+    let exports = &w.services.exports;
+    let owner = w.owner.id;
+    w.memory.reset_calls();
+    exports
+        .request(&w.reader, owner, &[first, second], Issued, None)
+        .await
+        .unwrap();
+    assert_eq!(w.memory.calls("invoices.find_many"), 0);
+    assert_eq!(w.memory.calls("invoices.directions_of"), 1);
+
+    // The answers do not change: unknown id, wrong direction, empty, too many.
+    assert_eq!(
+        code(
+            exports
+                .request(&w.reader, owner, &[first, 9_999], Issued, None)
+                .await
+        ),
+        ErrorCode::InvoiceNotFound
+    );
+    assert_eq!(
+        code(
+            exports
+                .request(&w.reader, owner, &[first, second], Received, None)
+                .await
+        ),
+        ErrorCode::InvoiceNotFound
+    );
+    assert_eq!(
+        code(exports.request(&w.reader, owner, &[], Issued, None).await),
+        ErrorCode::InvoiceExportEmpty
+    );
+    let many: Vec<i64> = (1..=i64::try_from(MAX_EXPORT_INVOICES).unwrap() + 1).collect();
+    assert_eq!(
+        code(exports.request(&w.reader, owner, &many, Issued, None).await),
+        ErrorCode::InvoiceExportTooMany
+    );
+}
+
+#[tokio::test]
+async fn bundling_invoices_issues_a_fixed_number_of_queries() {
+    let w = shared_world().await;
+    let mut clients = Vec::new();
+    for (name, document) in [("Acme", "J-1"), ("Beta", "J-2"), ("Gamma", "J-3")] {
+        clients.push(
+            w.services
+                .clients
+                .create(&w.owner, w.owner.id, &client_input(name, document))
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    let mut ids = Vec::new();
+    for (number, client) in [
+        ("000001", clients[0]),
+        ("000002", clients[1]),
+        ("000003", clients[0]),
+        ("000004", clients[2]),
+    ] {
+        ids.push(
+            w.services
+                .invoices
+                .create(&w.owner, w.owner.id, invoice_input(number, client))
+                .await
+                .unwrap()
+                .invoice
+                .id,
+        );
+    }
+    for (index, file) in [(0, "a.txt"), (2, "c.txt"), (3, "d.txt")] {
+        w.services
+            .attachments
+            .upload(
+                &w.owner,
+                w.owner.id,
+                ids[index],
+                &mut FakeUpload::new(vec![Ok(upload(file, b"data"))]),
+            )
+            .await
+            .unwrap();
+    }
+    let queued = w
+        .services
+        .exports
+        .request(&w.reader, w.owner.id, &ids, Issued, None)
+        .await
+        .unwrap();
+    w.memory.reset_calls();
+    assert!(w.services.export_worker.run_once().await.unwrap());
+
+    assert_eq!(w.memory.calls("clients.find"), 0);
+    assert_eq!(w.memory.calls("clients.find_many"), 1);
+    assert_eq!(w.memory.calls("attachments.list_stored"), 0);
+    assert_eq!(w.memory.calls("attachments.list_stored_many"), 1);
+    let bundle = w.memory.archive(queued.id).unwrap();
+    let rows: Vec<(String, Option<String>, Vec<String>)> = bundle
+        .invoices
+        .iter()
+        .map(|entry| {
+            (
+                entry.document.view.invoice.invoice_number.clone(),
+                entry.document.client.as_ref().map(|c| c.name.clone()),
+                entry
+                    .attachments
+                    .iter()
+                    .map(|a| a.attachment.file_name.clone())
+                    .collect(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("000001", "Acme", vec!["a.txt"]),
+        ("000002", "Beta", vec![]),
+        ("000003", "Acme", vec!["c.txt"]),
+        ("000004", "Gamma", vec!["d.txt"]),
+    ];
+    assert_eq!(rows.len(), expected.len());
+    for (row, (number, client, files)) in rows.iter().zip(expected) {
+        assert_eq!(row.0, number);
+        assert_eq!(row.1.as_deref(), Some(client));
+        assert_eq!(row.2, files);
+    }
+
+    // A CSV export carries no attachments, so it never reads them.
+    let csv = w
+        .services
+        .exports
+        .request_with_kind(
+            &w.reader,
+            w.owner.id,
+            &ids,
+            Issued,
+            None,
+            ExportKind::InvoiceCsv,
+            None,
+        )
+        .await
+        .unwrap();
+    w.memory.reset_calls();
+    assert!(w.services.export_worker.run_once().await.unwrap());
+    assert_eq!(w.memory.calls("attachments.list_stored_many"), 0);
+    assert_eq!(w.memory.calls("clients.find_many"), 1);
+    assert!(
+        w.memory
+            .archive(csv.id)
+            .unwrap()
+            .invoices
+            .iter()
+            .all(|e| e.attachments.is_empty())
+    );
 }
 
 #[tokio::test]

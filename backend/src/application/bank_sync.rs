@@ -481,11 +481,16 @@ impl BankSyncService {
             .runs
             .list_runs_for_account(owner_id, bank_account_id, limit, offset)
             .await?;
-        let mut views = Vec::with_capacity(runs.len());
-        for run in runs {
-            let attempts = self.runs.list_run_attempts(run.id).await?;
-            views.push(run_view(&schedule, run, attempts));
-        }
+        // One query for the attempts of every listed run.
+        let run_ids = runs.iter().map(|run| run.id).collect::<Vec<_>>();
+        let mut attempts = self.runs.list_attempts_for_runs(owner_id, &run_ids).await?;
+        let views = runs
+            .into_iter()
+            .map(|run| {
+                let own = attempts.remove(&run.id).unwrap_or_default();
+                run_view(&schedule, run, own)
+            })
+            .collect();
         Ok((views, total))
     }
 

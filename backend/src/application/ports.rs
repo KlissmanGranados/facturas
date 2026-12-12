@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -34,7 +34,7 @@ use crate::domain::smtp::{
     AccountSmtp, MailSender, OauthStatus, StoredAccountSmtp, StoredMailSender,
 };
 use crate::domain::statement::{
-    BankMovement, MovementFilter, NewImport, NewMovement, StatementImport,
+    BankMovement, MovementCursor, MovementFilter, NewImport, NewMovement, StatementImport,
 };
 use crate::domain::system_mail::StoredSystemMail;
 use crate::domain::tax::{Tax, TaxDraft};
@@ -171,6 +171,9 @@ pub trait GrantRepository: Send + Sync {
 pub trait ClientRepository: Send + Sync {
     async fn list(&self, owner_id: i64) -> DomainResult<Vec<Client>>;
     async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<Client>>;
+    /// The account's clients among `ids` in one query, in no particular
+    /// order; unknown or foreign ids are simply absent.
+    async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<Client>>;
     async fn document_exists(
         &self,
         owner_id: i64,
@@ -231,6 +234,13 @@ pub trait InvoiceRepository: Send + Sync {
     /// Invoices of the account among `ids`, in no particular order; unknown
     /// or foreign ids are simply absent.
     async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<InvoiceView>>;
+    /// Direction of each account invoice among `ids` (one narrow query, no
+    /// views); unknown or foreign ids are simply absent.
+    async fn directions_of(
+        &self,
+        owner_id: i64,
+        ids: &[i64],
+    ) -> DomainResult<HashMap<i64, InvoiceDirection>>;
     async fn exists(&self, owner_id: i64, id: i64) -> DomainResult<bool>;
     /// The sequence value the next note of the given direction and kind
     /// would get (read-only: nothing is consumed). Payment notes only have
@@ -289,6 +299,14 @@ pub trait InvoiceRepository: Send + Sync {
 #[async_trait]
 pub trait AttachmentRepository: Send + Sync {
     async fn list(&self, owner_id: i64, invoice_id: i64) -> DomainResult<Vec<Attachment>>;
+    /// Attachments, with their storage names and in upload order, of the
+    /// account's invoices among `invoice_ids`, in one query. Invoices without
+    /// attachments (or foreign ones) have no entry.
+    async fn list_stored_many(
+        &self,
+        owner_id: i64,
+        invoice_ids: &[i64],
+    ) -> DomainResult<HashMap<i64, Vec<StoredAttachment>>>;
     /// Attachments of an invoice with their storage names, in upload order.
     async fn list_stored(
         &self,
@@ -1389,6 +1407,9 @@ pub trait TaxUnitRepository: Send + Sync {
 pub trait BankAccountRepository: Send + Sync {
     async fn list(&self, owner_id: i64) -> DomainResult<Vec<BankAccount>>;
     async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankAccount>>;
+    /// The account's bank accounts among `ids` in one query, in no
+    /// particular order; unknown or foreign ids are simply absent.
+    async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<BankAccount>>;
     async fn create(&self, owner_id: i64, draft: &BankAccountDraft) -> DomainResult<BankAccount>;
     async fn update(
         &self,
@@ -1443,6 +1464,18 @@ pub trait StatementRepository: Send + Sync {
         &self,
         owner_id: i64,
         filter: &MovementFilter,
+    ) -> DomainResult<Vec<BankMovement>>;
+    /// Keyset page of the movements the filter matches, in the same order as
+    /// `list_movements`: the `limit` movements that sort strictly after
+    /// `after` (from the start when `None`). The filter's own limit and
+    /// offset are ignored. Rows inserted while a caller walks the pages never
+    /// shift a page, unlike an offset.
+    async fn list_movements_after(
+        &self,
+        owner_id: i64,
+        filter: &MovementFilter,
+        after: Option<&MovementCursor>,
+        limit: i64,
     ) -> DomainResult<Vec<BankMovement>>;
     async fn find_movement(&self, owner_id: i64, id: i64) -> DomainResult<Option<BankMovement>>;
     /// Reference of the account's newest stored movement that has one
@@ -1691,6 +1724,14 @@ pub trait BankSyncRunRepository: Send + Sync {
     ) -> DomainResult<(Vec<BankSyncAttempt>, i64)>;
     /// The attempts of one run, oldest first.
     async fn list_run_attempts(&self, run_id: uuid::Uuid) -> DomainResult<Vec<BankSyncAttempt>>;
+    /// The attempts of the owner's runs among `run_ids`, one query: each run
+    /// maps to its own attempts, oldest first. Runs without attempts (or of
+    /// another owner) have no entry.
+    async fn list_attempts_for_runs(
+        &self,
+        owner_id: i64,
+        run_ids: &[uuid::Uuid],
+    ) -> DomainResult<HashMap<uuid::Uuid, Vec<BankSyncAttempt>>>;
 }
 
 /// Publishes sync jobs to the queue the bank-sync service consumes. The

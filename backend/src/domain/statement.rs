@@ -439,6 +439,28 @@ pub enum AmountMatch {
     Absolute(i64),
 }
 
+/// Position of a movement in the list ordering (`booked_on`, `import_id`,
+/// `line_no`, `id`, all descending): the next keyset page starts strictly
+/// after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MovementCursor {
+    pub booked_on: NaiveDate,
+    pub import_id: i64,
+    pub line_no: i32,
+    pub id: i64,
+}
+
+impl From<&BankMovement> for MovementCursor {
+    fn from(movement: &BankMovement) -> Self {
+        Self {
+            booked_on: movement.booked_on,
+            import_id: movement.import_id,
+            line_no: movement.line_no,
+            id: movement.id,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct MovementFilter {
     pub status: Option<ReconciliationStatus>,

@@ -62,6 +62,23 @@ impl ClientRepository for PgClientRepository {
         row.as_ref().map(map_client).transpose()
     }
 
+    async fn find_many(&self, owner_id: i64, ids: &[i64]) -> DomainResult<Vec<Client>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query(
+            "SELECT c.id, c.name, c.document_type, c.document_number, c.email, c.billing_email, c.phone, c.address, c.city, \
+             (SELECT count(*) FROM invoices i WHERE i.owner_id = c.owner_id AND i.client_id = c.id) AS invoice_count \
+             FROM clients c WHERE c.owner_id = $1 AND c.id = ANY($2)",
+        )
+        .bind(owner_id)
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
+        rows.iter().map(map_client).collect()
+    }
+
     async fn document_exists(
         &self,
         owner_id: i64,
