@@ -852,32 +852,69 @@ async fn side_connection(app: &TestApp) -> PgConnection {
         .expect("side connection")
 }
 
-/// The text of every statement of the database that is waiting for a lock.
-async fn lock_waiters(side: &mut PgConnection) -> Vec<String> {
+/// The sessions of the database that wait for a lock on the counters table,
+/// described for a failure message. Identified by the lock they wait for, not
+/// by the text `pg_stat_activity` shows: a statement blocked while it is being
+/// bound (its relation locks are taken then) still shows the previous text,
+/// such as `BEGIN`, in state `idle in transaction`.
+async fn waiting_on_counters(side: &mut PgConnection) -> Vec<String> {
     sqlx::query_scalar(
-        "SELECT query FROM pg_stat_activity WHERE datname = current_database() \
-         AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'",
+        "SELECT format('pid=%s | %s | wait_event=%s state=%s backend_type=%s', a.pid, a.query, \
+                a.wait_event, a.state, a.backend_type) \
+         FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
+         WHERE NOT l.granted AND l.locktype = 'relation' \
+           AND l.relation = 'invoice_number_sequences'::regclass \
+           AND a.datname = current_database() AND a.pid <> pg_backend_pid()",
     )
     .fetch_all(side)
     .await
     .unwrap()
 }
 
-/// Waits (no fixed sleep: it polls, up to a deadline) until `count`
-/// statements wait for a lock, and returns their text.
-async fn wait_for_lock_waiters(side: &mut PgConnection, count: usize) -> Vec<String> {
+/// Waits (no fixed sleep: it polls, up to a deadline) until `count` sessions
+/// wait for a lock on the counters table, and returns their description.
+async fn wait_for_counter_waiters(side: &mut PgConnection, count: usize) -> Vec<String> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        let waiting = lock_waiters(side).await;
+        let waiting = waiting_on_counters(side).await;
         if waiting.len() >= count {
             return waiting;
         }
         assert!(
             Instant::now() < deadline,
-            "{count} statements never waited for a lock, saw {waiting:?}"
+            "{count} sessions never waited on the counters table, saw {waiting:?}"
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+}
+
+/// Waits until the session `pid` waits for any lock (a row or transaction
+/// lock, in the tests that hold the counter row open in another transaction).
+async fn wait_until_blocked(side: &mut PgConnection, pid: i32) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let blocked: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE NOT granted AND pid = $1")
+                .bind(pid)
+                .fetch_one(&mut *side)
+                .await
+                .unwrap();
+        if blocked > 0 {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "session {pid} never waited for a lock"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn backend_pid(connection: &mut PgConnection) -> i32 {
+    sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(connection)
+        .await
+        .unwrap()
 }
 
 /// A note as the repository takes it, with no number (the repository numbers it).
@@ -1023,16 +1060,14 @@ async fn two_first_creations_at_the_same_moment_get_consecutive_numbers_and_one_
             )
         };
         let observe = async {
-            let waiting = wait_for_lock_waiters(&mut side, 2).await;
+            let waiting = wait_for_counter_waiters(&mut side, 2).await;
             lock.rollback().await.unwrap();
             waiting
         };
         let (first, second, waiting) = tokio::join!(send(), send(), observe);
         assert!(
-            waiting
-                .iter()
-                .all(|query| query.contains("invoice_number_sequences")),
-            "{waiting:?}"
+            waiting.len() == 2,
+            "exactly the two creations wait on the counters table: {waiting:?}"
         );
         let mut numbers = Vec::new();
         for reply in [&first, &second] {
@@ -1093,6 +1128,7 @@ async fn a_stale_counter_read_does_not_change_the_number() {
     let mut side = side_connection(&app).await;
     let mut held = first.begin().await.unwrap();
     assert_eq!(take_number(&mut held, a.id).await, 6);
+    let second_pid = backend_pid(&mut second).await;
     let mut waiting = second.begin().await.unwrap();
     let wait = async {
         let number = take_number(&mut waiting, a.id).await;
@@ -1100,7 +1136,7 @@ async fn a_stale_counter_read_does_not_change_the_number() {
         number
     };
     let release = async {
-        wait_for_lock_waiters(&mut side, 1).await;
+        wait_until_blocked(&mut side, second_pid).await;
         held.commit().await.unwrap();
     };
     let (number, ()) = tokio::join!(wait, release);
@@ -1130,6 +1166,7 @@ async fn a_first_creation_that_waits_for_a_rolled_back_first_creation_takes_the_
     let mut side = side_connection(&app).await;
     let mut held = first.begin().await.unwrap();
     assert_eq!(take_number(&mut held, a.id).await, 4);
+    let second_pid = backend_pid(&mut second).await;
     let mut waiting = second.begin().await.unwrap();
     let wait = async {
         let number = take_number(&mut waiting, a.id).await;
@@ -1137,7 +1174,7 @@ async fn a_first_creation_that_waits_for_a_rolled_back_first_creation_takes_the_
         number
     };
     let release = async {
-        wait_for_lock_waiters(&mut side, 1).await;
+        wait_until_blocked(&mut side, second_pid).await;
         held.rollback().await.unwrap();
     };
     let (number, ()) = tokio::join!(wait, release);

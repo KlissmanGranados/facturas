@@ -77,19 +77,30 @@ async fn post(app: &TestApp, path: &str, token: Option<&str>, body: Value) -> Re
 }
 
 async fn enabled_account(app: &TestApp) -> (Account, String) {
+    let (account, secret, _) = enabled_account_with_code(app).await;
+    (account, secret)
+}
+
+/// Like `enabled_account`, and also returns the code that enabled two-step
+/// verification. A test that checks that code cannot be used again must use
+/// this one: a code computed later with `code_at(.., 0)` belongs to another
+/// time step whenever a 30 second boundary passed in between, and is then a
+/// fresh, valid code.
+async fn enabled_account_with_code(app: &TestApp) -> (Account, String, String) {
     let account = verified_account(app).await;
     let setup = post(app, "/me/mfa/setup", Some(&account.token), json!({})).await;
     assert_eq!(setup.status, StatusCode::OK, "{:?}", setup.json());
     let secret = setup.json()["secret"].as_str().unwrap().to_string();
+    let code = code_at(&secret, 0);
     let enabled = post(
         app,
         "/me/mfa/enable",
         Some(&account.token),
-        json!({ "password": PASSWORD, "code": code_at(&secret, 0) }),
+        json!({ "password": PASSWORD, "code": code }),
     )
     .await;
     assert_eq!(enabled.status, StatusCode::OK, "{:?}", enabled.json());
-    (account, secret)
+    (account, secret, code)
 }
 
 async fn challenge(app: &TestApp, account: &Account) -> String {
@@ -487,7 +498,7 @@ async fn enabling_needs_the_right_code_and_locks_the_email() {
 #[tokio::test]
 async fn login_with_mfa_returns_a_challenge_then_a_session_and_rejects_replays() {
     let Some(app) = app().await else { return };
-    let (account, secret) = enabled_account(&app).await;
+    let (account, secret, enabling_code) = enabled_account_with_code(&app).await;
     let reply = app.login_reply(&account.username, PASSWORD).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert!(reply.headers.get("set-cookie").is_none());
@@ -509,7 +520,7 @@ async fn login_with_mfa_returns_a_challenge_then_a_session_and_rejects_replays()
     assert_eq!(wrong.code(), "mfa.code_invalid");
     assert!(wrong.headers.get("set-cookie").is_none());
 
-    let replayed = login_mfa(&app, &mfa_token, &code_at(&secret, 0)).await;
+    let replayed = login_mfa(&app, &mfa_token, &enabling_code).await;
     assert_eq!(
         replayed.code(),
         "mfa.code_invalid",
