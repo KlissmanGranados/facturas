@@ -241,6 +241,19 @@ impl StoredMailSender {
 }
 
 impl AccountSmtp {
+    /// Refuses saving a password sender that would send its credentials over
+    /// an unencrypted connection: no TLS with a user and a password (the
+    /// stored one counts, so `password_set` must be the final value). Only
+    /// saving is checked: a sender stored this way before the rule keeps
+    /// sending. The reason never carries the user name or the password.
+    pub fn ensure_credentials_over_tls(&self) -> DomainResult<()> {
+        let credentials = !self.username.is_empty() && self.password_set;
+        if self.tls == SmtpTls::None && credentials {
+            return Err(ErrorCode::SmtpCredentialsRequireTls.into());
+        }
+        Ok(())
+    }
+
     /// A Microsoft sender that has not been connected yet: the fixed Outlook
     /// server, disabled, without a mailbox.
     pub fn microsoft_placeholder(from_name: &str) -> Self {
@@ -457,6 +470,23 @@ mod tests {
             code(|v| v.from_email = "nope".into()),
             ErrorCode::SmtpFromInvalid
         );
+    }
+
+    #[test]
+    fn credentials_without_tls_are_the_only_refused_combination() {
+        let smtp = |tls, username: &str, password_set| AccountSmtp {
+            tls,
+            username: username.into(),
+            password_set,
+            ..AccountSmtp::default()
+        };
+        let refused = |value: AccountSmtp| value.ensure_credentials_over_tls().is_err();
+        assert!(refused(smtp(SmtpTls::None, "ana", true)));
+        assert!(!refused(smtp(SmtpTls::None, "", false)));
+        assert!(!refused(smtp(SmtpTls::None, "", true)), "no user, no AUTH");
+        assert!(!refused(smtp(SmtpTls::None, "ana", false)), "no password");
+        assert!(!refused(smtp(SmtpTls::StartTls, "ana", true)));
+        assert!(!refused(smtp(SmtpTls::Implicit, "ana", true)));
     }
 
     #[test]

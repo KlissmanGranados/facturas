@@ -170,6 +170,7 @@ impl SystemMailService {
         input: &SystemMailInput,
     ) -> DomainResult<StoredSystemMail> {
         let stored = self.prepare(input).await?;
+        stored.smtp.ensure_credentials_over_tls()?;
         let saved = self.repository.save(&stored, Some(actor.id)).await?;
         if let Err(failure) = self.mailer.refresh().await {
             // Saved but unusable (for instance the key changed): the mailer

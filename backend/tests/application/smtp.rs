@@ -8,13 +8,14 @@ use facturas_backend::application::ports::{EmailMessage, Mailer, MailerFactory};
 use facturas_backend::application::smtp::{MailSenderInput, TestEmailRequest};
 use facturas_backend::domain::error::{DomainResult, ErrorCode};
 use facturas_backend::domain::smtp::{
-    AccountSmtp, AccountSmtpInput, MailSender, TEST_EMAIL_BODY, TEST_EMAIL_SUBJECT,
+    AccountSmtp, AccountSmtpInput, MailSender, SmtpTls, StoredAccountSmtp, TEST_EMAIL_BODY,
+    TEST_EMAIL_SUBJECT,
 };
 use facturas_backend::domain::user::{Role, User};
 use facturas_backend::infrastructure::security::cipher::SecretCipher;
 
 use crate::code;
-use crate::fakes::{FakeResolver, Memory};
+use crate::fakes::{FakeResolver, MemSenders, Memory};
 
 /// Counts the mailers built and the messages sent through them.
 #[derive(Default)]
@@ -55,14 +56,16 @@ struct Setup {
     resolver: Arc<FakeResolver>,
     factory: Arc<CountingFactory>,
     memory: Memory,
+    senders: Arc<MemSenders>,
 }
 
 fn setup(allow_private_hosts: bool) -> Setup {
     let memory = Memory::default();
     let resolver = Arc::new(FakeResolver::default());
     let factory = Arc::new(CountingFactory::default());
+    let senders = Arc::new(MemSenders::default());
     let services = memory.services_with_hosts(
-        Arc::new(crate::fakes::MemSenders::default()),
+        senders.clone(),
         Arc::new(SecretCipher::new(Some([9; 32]))),
         factory.clone(),
         resolver.clone(),
@@ -75,6 +78,7 @@ fn setup(allow_private_hosts: bool) -> Setup {
         resolver,
         factory,
         memory,
+        senders,
     }
 }
 
@@ -368,4 +372,147 @@ async fn the_test_email_carries_the_chosen_recipient_subject_and_body() {
     let sent = s.factory.last.lock().unwrap().clone().unwrap();
     assert_eq!(sent.subject, TEST_EMAIL_SUBJECT, "blank keeps the default");
     assert_eq!(sent.body, TEST_EMAIL_BODY);
+}
+
+fn plain(username: &str, password: Option<&str>) -> AccountSmtpInput {
+    let mut value = input("smtp.example.com", password);
+    value.tls = "none".into();
+    value.port = 25;
+    value.username = username.into();
+    value
+}
+
+/// A sender stored before credentials without TLS were refused.
+fn legacy_sender(s: &Setup) -> i64 {
+    let smtp = AccountSmtp {
+        host: "smtp.example.com".into(),
+        port: 25,
+        tls: SmtpTls::None,
+        username: "ana@example.com".into(),
+        from_email: "ana@example.com".into(),
+        from_name: "Ana".into(),
+        enabled: true,
+        password_set: true,
+        ..AccountSmtp::default()
+    };
+    let sealed = SecretCipher::new(Some([9; 32])).seal(b"pw").unwrap();
+    s.senders.add(
+        s.owner.id,
+        "Antiguo",
+        StoredAccountSmtp {
+            smtp,
+            sealed_password: Some(sealed),
+        },
+    )
+}
+
+#[tokio::test]
+async fn creating_a_sender_with_credentials_and_no_tls_is_refused() {
+    let s = setup(false);
+    assert_eq!(
+        s.save(&plain("ana@example.com", Some("secret")))
+            .await
+            .unwrap_err(),
+        ErrorCode::SmtpCredentialsRequireTls
+    );
+    assert!(s.sender().await.is_none(), "nothing was saved");
+}
+
+#[tokio::test]
+async fn updating_to_credentials_and_no_tls_is_refused_even_keeping_the_stored_password() {
+    let s = setup(false);
+    s.save(&input("smtp.example.com", Some("pw")))
+        .await
+        .unwrap();
+    for password in [Some("new-pw"), None, Some("")] {
+        assert_eq!(
+            s.save(&plain("ana@example.com", password))
+                .await
+                .unwrap_err(),
+            ErrorCode::SmtpCredentialsRequireTls
+        );
+    }
+    assert_eq!(s.sender().await.unwrap().smtp.tls, SmtpTls::StartTls);
+}
+
+#[tokio::test]
+async fn no_tls_without_credentials_is_accepted() {
+    let s = setup(false);
+    let saved = s.save(&plain("", None)).await.unwrap();
+    assert_eq!(saved.tls, SmtpTls::None);
+    // An empty user with an empty password is no credentials either.
+    assert!(s.save(&plain("", Some(""))).await.is_ok());
+}
+
+#[tokio::test]
+async fn every_tls_mode_accepts_credentials() {
+    let s = setup(false);
+    for tls in ["starttls", "tls"] {
+        let mut value = input("smtp.example.com", Some("pw"));
+        value.tls = tls.into();
+        assert!(s.save(&value).await.is_ok(), "{tls}");
+    }
+}
+
+#[tokio::test]
+async fn a_sender_stored_with_credentials_and_no_tls_keeps_working() {
+    let s = setup(false);
+    s.resolver.set("smtp.example.com", &["93.184.216.34"]);
+    let id = legacy_sender(&s);
+    s.test().await.unwrap();
+    assert_eq!(s.factory.sent.load(Ordering::SeqCst), 1);
+    let smtp = &s.services.smtp;
+    smtp.set_default(&s.owner, s.owner.id, id).await.unwrap();
+    assert_eq!(s.sender().await.unwrap().smtp.tls, SmtpTls::None);
+    // Saving it again as it is stays refused, changing it to TLS is accepted.
+    assert_eq!(
+        s.save(&plain("ana@example.com", None)).await.unwrap_err(),
+        ErrorCode::SmtpCredentialsRequireTls
+    );
+    let saved = s.save(&input("smtp.example.com", None)).await.unwrap();
+    assert_eq!(saved.tls, SmtpTls::StartTls);
+    assert!(saved.password_set, "the stored password is kept");
+    smtp.delete(&s.owner, s.owner.id, id).await.unwrap();
+    assert!(s.sender().await.is_none());
+}
+
+#[tokio::test]
+async fn a_legacy_sender_can_drop_its_credentials_and_stay_without_tls() {
+    let s = setup(false);
+    s.resolver.set("smtp.example.com", &["93.184.216.34"]);
+    legacy_sender(&s);
+    // Without a user the password is never used to authenticate. (The
+    // existing rule that a changed user needs the password typed again holds.)
+    assert_eq!(
+        s.save(&plain("", None)).await.unwrap_err(),
+        ErrorCode::SmtpPasswordRequired
+    );
+    let saved = s.save(&plain("", Some("pw"))).await.unwrap();
+    assert_eq!(saved.tls, SmtpTls::None);
+    assert!(saved.username.is_empty());
+}
+
+#[tokio::test]
+async fn a_user_name_of_only_spaces_counts_as_no_credentials() {
+    let s = setup(false);
+    let saved = s.save(&plain("   ", Some("pw"))).await.unwrap();
+    assert_eq!(saved.tls, SmtpTls::None);
+    assert!(saved.username.is_empty());
+    assert!(s.sender().await.unwrap().smtp.username.is_empty());
+}
+
+#[tokio::test]
+async fn the_environment_seed_is_not_checked_by_the_save_rule() {
+    use facturas_backend::application::system_mail::SeedOutcome;
+    let s = setup(false);
+    let outcome = s
+        .services
+        .system_mail
+        .seed_and_load(Some(&plain("ana@example.com", Some("pw"))))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SeedOutcome::Seeded);
+    let stored = s.services.system_mail.get().await.unwrap().unwrap().stored;
+    assert_eq!(stored.smtp.tls, SmtpTls::None);
+    assert!(stored.smtp.password_set);
 }

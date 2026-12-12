@@ -162,12 +162,14 @@ impl SmtpService {
         prepared: PreparedSmtp,
     ) -> DomainResult<StoredAccountSmtp> {
         self.ensure_host_allowed(&prepared.smtp.host).await?;
-        seal_settings(
+        let stored = seal_settings(
             self.secrets.as_ref(),
             current.map(StoredMailSender::settings).as_ref(),
             prepared,
             false,
-        )
+        )?;
+        stored.smtp.ensure_credentials_over_tls()?;
+        Ok(stored)
     }
 
     /// A Microsoft sender: server, port, encryption and user are fixed

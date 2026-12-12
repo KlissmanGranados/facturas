@@ -513,3 +513,92 @@ async fn the_invoice_fallback_uses_the_system_mailer() {
     reset(&app).await;
     app.cleanup().await;
 }
+
+#[tokio::test]
+async fn saving_credentials_without_tls_is_refused_but_testing_and_open_relays_work() {
+    let _guard = SYSTEM_MAIL.lock().await;
+    let Some(app) = app_with(options()).await else {
+        return;
+    };
+    reset(&app).await;
+    let (_, token) = app.admin().await;
+    let mut clear = settings("smtp.example.com");
+    clear["tls"] = json!("none");
+    clear["port"] = json!(25);
+    let refused = put(&app, &token, clear.clone()).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "smtp.credentials_require_tls");
+    let raw = String::from_utf8_lossy(&refused.bytes);
+    assert!(!raw.contains("secret") && !raw.contains("mailer@example.com"));
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM system_mail_settings")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    // Trying settings without saving them is not a save.
+    let tried = app
+        .send(
+            Method::POST,
+            TEST,
+            Some(&token),
+            None,
+            Some(json!({ "to": "dest@example.com", "settings": clear })),
+        )
+        .await;
+    assert_eq!(tried.status, StatusCode::NO_CONTENT);
+    // No credentials is accepted, and so is TLS with them.
+    let mut open = settings("smtp.example.com");
+    open["tls"] = json!("none");
+    open["username"] = json!("");
+    open["password"] = json!("");
+    assert_eq!(put(&app, &token, open).await.status, StatusCode::OK);
+    assert_eq!(
+        put(&app, &token, settings("smtp.example.com")).await.status,
+        StatusCode::OK
+    );
+    reset(&app).await;
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn system_mail_stored_with_credentials_and_no_tls_keeps_working_until_saved_again() {
+    let _guard = SYSTEM_MAIL.lock().await;
+    let Some(app) = app_with(options()).await else {
+        return;
+    };
+    reset(&app).await;
+    let (_, token) = app.admin().await;
+    assert_eq!(
+        put(&app, &token, settings("smtp.example.com")).await.status,
+        StatusCode::OK
+    );
+    // The row as it was stored before the rule existed.
+    sqlx::query("UPDATE system_mail_settings SET tls = 'none', port = 25")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let sent = app
+        .send(
+            Method::POST,
+            TEST,
+            Some(&token),
+            None,
+            Some(json!({ "to": "dest@example.com" })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::NO_CONTENT, "{:?}", sent.json());
+    let mut same = settings("smtp.example.com");
+    same["tls"] = json!("none");
+    same["port"] = json!(25);
+    let refused = put(&app, &token, same).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "smtp.credentials_require_tls");
+    let mut fixed = settings("smtp.example.com");
+    fixed.as_object_mut().unwrap().remove("password");
+    let ok = put(&app, &token, fixed).await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
+    assert_eq!(ok.json()["password_set"], true);
+    assert!(stored_password(&app).await.is_some());
+    reset(&app).await;
+    app.cleanup().await;
+}

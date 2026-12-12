@@ -115,6 +115,7 @@
   "smtp.host_required": "El servidor SMTP es obligatorio",
   "smtp.port_invalid": "El puerto SMTP debe estar entre 1 y {max}",
   "smtp.tls_invalid": "El modo de cifrado \"{name}\" no es válido",
+  "smtp.credentials_require_tls": "No se puede guardar un usuario y contraseña sin cifrado. Elija STARTTLS o TLS, o quite las credenciales",
   "smtp.from_invalid": "El correo remitente \"{email}\" no es válido",
   "smtp.not_configured": "Esta cuenta no tiene un correo saliente configurado",
   "smtp.secret_key_missing": "El servidor no tiene clave de cifrado configurada: no se puede guardar la contraseña SMTP",

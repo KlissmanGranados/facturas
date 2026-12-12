@@ -36,7 +36,7 @@ docs {
   Adds a sender. Owner only. The account's first sender becomes its default.
 
   - `201 MailSenderDto`.
-  - `name` is required: `422 mail_sender.name_required`. Same SMTP rules as before: `422 smtp.host_required`, `smtp.port_invalid` (1 to 65535), `smtp.tls_invalid`, `smtp.from_invalid`, `smtp.host_not_allowed` (internal or reserved address).
+  - `name` is required: `422 mail_sender.name_required`. Same SMTP rules as before: `422 smtp.host_required`, `smtp.port_invalid` (1 to 65535), `smtp.tls_invalid`, `smtp.credentials_require_tls` (a user and password with `tls: none`; also when the stored password is kept; senders already stored that way keep sending and are refused only when saved again), `smtp.from_invalid`, `smtp.host_not_allowed` (internal or reserved address).
   - The password is sealed with AES-256-GCM (the MFA_ENCRYPTION_KEY). `503 smtp.secret_key_missing` when a password is sent but the server has no key; nothing is stored.
   - `auth_method: "microsoft"` creates a not yet connected Microsoft sender (host `smtp-mail.outlook.com`, 587, starttls, `enabled` false, empty `from_email` and `username`; the other fields except `name` and `from_name` are ignored): then call connect/poll. `503 smtp.microsoft_unavailable` when the server cannot connect Microsoft mailboxes.
   - Fields of a sender (`MailSenderDto`): `id`, `name`, `is_default`, `host`, `port`, `tls` (`starttls`|`tls`|`none`), `username`, `from_email`, `from_name`, `enabled`, `password_set`, `auth_method` (`password`|`microsoft`), `oauth_email`, `oauth_status` (`connected`|`reconnect_required`|null). The password is write-only: responses carry `password_set` only. Tokens are never returned.

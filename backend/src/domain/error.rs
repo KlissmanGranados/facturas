@@ -170,6 +170,7 @@ pub enum ErrorCode {
     SmtpHostRequired,
     SmtpPortInvalid,
     SmtpTlsInvalid,
+    SmtpCredentialsRequireTls,
     SmtpFromInvalid,
     SmtpNotConfigured,
     SmtpSecretKeyMissing,
@@ -438,6 +439,7 @@ impl ErrorCode {
             Self::SmtpHostRequired => "smtp.host_required",
             Self::SmtpPortInvalid => "smtp.port_invalid",
             Self::SmtpTlsInvalid => "smtp.tls_invalid",
+            Self::SmtpCredentialsRequireTls => "smtp.credentials_require_tls",
             Self::SmtpFromInvalid => "smtp.from_invalid",
             Self::SmtpNotConfigured => "smtp.not_configured",
             Self::SmtpSecretKeyMissing => "smtp.secret_key_missing",
@@ -684,6 +686,7 @@ impl ErrorCode {
             | Self::SmtpHostRequired
             | Self::SmtpPortInvalid
             | Self::SmtpTlsInvalid
+            | Self::SmtpCredentialsRequireTls
             | Self::SmtpFromInvalid
             | Self::SmtpHostNotAllowed
             | Self::SmtpPasswordRequired

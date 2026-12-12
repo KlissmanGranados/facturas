@@ -527,3 +527,116 @@ async fn the_test_email_accepts_cc_and_bcc_validated_and_counts_one_attempt() {
     let mail = app.account_mailer.last();
     assert!(mail.cc.is_empty() && mail.bcc.is_empty());
 }
+
+fn clear_text(username: &str, password: Option<&str>) -> Value {
+    let mut value = body(password);
+    value["tls"] = json!("none");
+    value["port"] = json!(25);
+    value["username"] = json!(username);
+    value
+}
+
+#[tokio::test]
+async fn credentials_without_tls_are_422_with_a_localized_message_and_no_secret() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    let attempt = clear_text("ana@example.com", Some(PASSWORD_PLAIN));
+    let mut payload = attempt.clone();
+    payload["name"] = json!("Principal");
+    for (language, text) in [
+        (
+            "en",
+            "A username and password cannot be saved without encryption. Choose STARTTLS or TLS, or remove the credentials",
+        ),
+        (
+            "es",
+            "No se puede guardar un usuario y contraseña sin cifrado. Elija STARTTLS o TLS, o quite las credenciales",
+        ),
+    ] {
+        let reply = app
+            .send(
+                Method::POST,
+                &path(id),
+                Some(&token),
+                Some(language),
+                Some(payload.clone()),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{language}");
+        assert_eq!(reply.code(), "smtp.credentials_require_tls");
+        assert_eq!(reply.message(), text);
+        let raw = String::from_utf8_lossy(&reply.bytes);
+        assert!(!raw.contains(PASSWORD_PLAIN) && !raw.contains("ana@example.com"));
+    }
+    assert!(first(&app, id, &token).await.is_none(), "nothing was saved");
+    // Updating to it is refused too, with the stored password kept.
+    put(&app, id, &token, body(Some(PASSWORD_PLAIN))).await;
+    for password in [None, Some(PASSWORD_PLAIN)] {
+        let reply = put(&app, id, &token, clear_text("ana@example.com", password)).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(reply.code(), "smtp.credentials_require_tls");
+    }
+    let kept = first(&app, id, &token).await.unwrap();
+    assert_eq!(kept["tls"], "starttls");
+}
+
+#[tokio::test]
+async fn no_tls_without_credentials_and_every_tls_mode_with_them_are_accepted() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    let open = put(&app, id, &token, clear_text("", None)).await;
+    assert_eq!(open.status, StatusCode::OK, "{:?}", open.json());
+    for tls in ["starttls", "tls"] {
+        let mut value = body(Some(PASSWORD_PLAIN));
+        value["tls"] = json!(tls);
+        let reply = put(&app, id, &token, value).await;
+        assert_eq!(reply.status, StatusCode::OK, "{tls}: {:?}", reply.json());
+    }
+}
+
+#[tokio::test]
+async fn a_sender_stored_with_credentials_and_no_tls_still_sends_until_it_is_saved_again() {
+    let Some(app) = app().await else { return };
+    let (id, token) = owner(&app).await;
+    put(&app, id, &token, body(Some(PASSWORD_PLAIN))).await;
+    sqlx::query("UPDATE mail_senders SET tls = 'none', port = 25 WHERE account_id = $1")
+        .bind(id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let sender = sender_path(&app, id, &token).await;
+    let sent = app
+        .send(
+            Method::POST,
+            &format!("{sender}/test"),
+            Some(&token),
+            None,
+            Some(json!({ "to": "x@example.com" })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::NO_CONTENT);
+    let default = app
+        .send(
+            Method::PUT,
+            &format!("{sender}/default"),
+            Some(&token),
+            None,
+            None,
+        )
+        .await;
+    assert!(default.status.is_success(), "{:?}", default.json());
+    assert_eq!(first(&app, id, &token).await.unwrap()["tls"], "none");
+    let again = put(&app, id, &token, clear_text("ana@example.com", None)).await;
+    assert_eq!(again.code(), "smtp.credentials_require_tls");
+    let fixed = put(&app, id, &token, body(None)).await;
+    assert_eq!(fixed.status, StatusCode::OK, "{:?}", fixed.json());
+    sqlx::query("UPDATE mail_senders SET tls = 'none', port = 25 WHERE account_id = $1")
+        .bind(id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let deleted = app
+        .send(Method::DELETE, &sender, Some(&token), None, None)
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+}
