@@ -198,11 +198,33 @@ impl RecurringInvoiceRepository for FakeRecurring {
                     .with(ErrorParam::Number, "000001"));
             }
         }
-        if self.has_period(run) {
+        // Like the SQL: a failed run without an invoice is taken over.
+        let revivable = {
+            let store = self.store.lock().unwrap();
+            store.runs.iter().position(|r| {
+                r.recurring_id == run.recurring_id
+                    && r.period_key == run.period_key
+                    && r.status == RunStatus::Failed
+                    && r.invoice_id.is_none()
+            })
+        };
+        if revivable.is_none() && self.has_period(run) {
             return Ok(None);
         }
         let invoice_id = self.memory.create(owner_id, draft).await?;
-        self.store.lock().unwrap().drafts.push(draft.clone());
+        let mut store = self.store.lock().unwrap();
+        store.drafts.push(draft.clone());
+        if let Some(index) = revivable {
+            let stored = &mut store.runs[index];
+            stored.status = run.status;
+            stored.scheduled_for = run.scheduled_for;
+            stored.error = run.error.clone();
+            stored.email_status = run.email_status.clone();
+            stored.rate = run.rate;
+            stored.invoice_id = Some(invoice_id);
+            return Ok(Some(stored.clone()));
+        }
+        drop(store);
         Ok(self.insert_run(run, Some(invoice_id)))
     }
     async fn set_run_email_status(
@@ -229,6 +251,37 @@ impl RecurringInvoiceRepository for FakeRecurring {
         template.last_run_at = last_run_at.or(template.last_run_at);
         store.leases.remove(&id);
         Ok(())
+    }
+    async fn postpone(
+        &self,
+        id: i64,
+        held_until: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        let mut store = self.store.lock().unwrap();
+        if store.leases.get(&id) != Some(&held_until) {
+            return Ok(false);
+        }
+        store.leases.insert(id, until);
+        Ok(true)
+    }
+    async fn update_failed_run_error(
+        &self,
+        recurring_id: i64,
+        period_key: &str,
+        error: &str,
+    ) -> DomainResult<bool> {
+        let mut store = self.store.lock().unwrap();
+        let run = store.runs.iter_mut().find(|r| {
+            r.recurring_id == recurring_id
+                && r.period_key == period_key
+                && r.status == RunStatus::Failed
+                && r.invoice_id.is_none()
+        });
+        Ok(run.is_some_and(|run| {
+            run.error = Some(error.to_string());
+            true
+        }))
     }
 }
 
@@ -382,6 +435,21 @@ impl Fixture {
             )
             .await
             .unwrap()
+    }
+
+    /// Puts a fresh quote back (the provider came back).
+    fn restore_rate(&self, at: DateTime<Utc>) {
+        self.rates.0.lock().unwrap().insert(
+            FixedRates::key(),
+            RateQuote {
+                from: "USD".into(),
+                to: "VES".into(),
+                rate: 41.5,
+                source: "BCV".into(),
+                source_url: "https://bcv.test".into(),
+                fetched_at: at,
+            },
+        );
     }
 
     /// Makes the stored quote that old relative to `now`.
@@ -538,16 +606,33 @@ async fn three_missed_periods_generate_one_invoice_and_the_next_run_is_in_the_fu
 }
 
 #[tokio::test]
-async fn a_missing_rate_records_a_failed_run_without_an_invoice_and_moves_on() {
+async fn a_rate_outage_keeps_the_period_and_a_later_cycle_generates_it() {
     let f = fixture(utc(2026, 12, 7, 9)).await;
     f.rates.0.lock().unwrap().clear();
     assert!(f.generator.run_once(f.now).await.unwrap());
+    // The outage is visible on the run, but the schedule did not move.
     assert!(f.invoices().await.is_empty());
     let runs = f.recurring.runs();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].status, RunStatus::Failed);
     assert_eq!(runs[0].error.as_deref(), Some("recurring.rate_unavailable"));
     assert_eq!(runs[0].invoice_id, None);
+    assert_eq!(
+        f.recurring.template(f.template_id).next_run_at,
+        Some(utc(2026, 12, 7, 8))
+    );
+    // The provider comes back; once the lease lapses the SAME period is made.
+    let later = f.now + Duration::seconds(GENERATION_LEASE_SECONDS + 1);
+    f.restore_rate(later - Duration::hours(1));
+    assert!(f.generator.run_once(later).await.unwrap());
+    let runs = f.recurring.runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, RunStatus::Created);
+    assert_eq!(runs[0].error, None);
+    assert_eq!(runs[0].period_key, "2026-12-07");
+    assert!(runs[0].invoice_id.is_some());
+    assert_eq!(runs[0].rate, Some(41.5));
+    assert_eq!(f.invoices().await.len(), 1);
     assert_eq!(
         f.recurring.template(f.template_id).next_run_at,
         Some(utc(2026, 12, 14, 8))
@@ -770,6 +855,110 @@ async fn a_crash_after_the_commit_still_sends_the_automatic_email_once() {
 }
 
 #[tokio::test]
+async fn a_second_worker_finding_the_send_under_way_records_nothing_and_keeps_the_period() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.generator.run_once(f.now).await.unwrap();
+    let invoice_id = f.recurring.runs()[0].invoice_id.unwrap();
+    // The first worker's lease lapsed while its email is still going out.
+    let later = f.now + Duration::seconds(GENERATION_LEASE_SECONDS + 1);
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        store.templates[0].auto_send = true;
+        store.templates[0].next_run_at = Some(utc(2026, 12, 7, 8));
+        store.leases.clear();
+    }
+    assert!(
+        f.w.memory
+            .claim_email(
+                f.w.owner.id,
+                invoice_id,
+                Utc::now(),
+                Utc::now() + Duration::minutes(5)
+            )
+            .await
+            .unwrap()
+    );
+    assert!(f.generator.run_once(later).await.unwrap());
+    assert!(f.w.memory.mails().is_empty());
+    let run = &f.recurring.runs()[0];
+    assert_eq!(run.email_status, None);
+    assert_eq!(run.error, None);
+    assert_eq!(
+        f.recurring.template(f.template_id).next_run_at,
+        Some(utc(2026, 12, 7, 8))
+    );
+}
+
+#[tokio::test]
+async fn a_rate_outage_on_a_created_unsent_period_still_sends_and_advances() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.generator.run_once(f.now).await.unwrap();
+    assert!(f.w.memory.mails().is_empty());
+    // The period exists but was never emailed (a crash); now the rate is gone.
+    f.rates.0.lock().unwrap().clear();
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        store.templates[0].auto_send = true;
+        store.templates[0].next_run_at = Some(utc(2026, 12, 7, 8));
+        store.leases.clear();
+    }
+    assert!(f.generator.run_once(f.now).await.unwrap());
+    assert_eq!(f.w.memory.mails().len(), 1);
+    let runs = f.recurring.runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, RunStatus::Created);
+    assert_eq!(runs[0].email_status.as_deref(), Some("sent"));
+    assert_eq!(f.invoices().await.len(), 1);
+    assert_eq!(
+        f.recurring.template(f.template_id).next_run_at,
+        Some(utc(2026, 12, 14, 8))
+    );
+}
+
+#[tokio::test]
+async fn a_later_failure_of_the_pending_period_replaces_the_shown_error() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.rates.0.lock().unwrap().clear();
+    f.generator.run_once(f.now).await.unwrap();
+    assert_eq!(
+        f.recurring.runs()[0].error.as_deref(),
+        Some("recurring.rate_unavailable")
+    );
+    // The rate returns but the number now clashes.
+    f.restore_rate(f.now);
+    f.recurring.store.lock().unwrap().number_conflicts = 1000;
+    let later = f.now + Duration::seconds(GENERATION_LEASE_SECONDS + 1);
+    f.generator.run_once(later).await.unwrap();
+    let runs = f.recurring.runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, RunStatus::Failed);
+    assert_eq!(runs[0].error.as_deref(), Some("invoice.number_duplicated"));
+}
+
+#[tokio::test]
+async fn a_late_postpone_does_not_delay_a_template_that_moved_on() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    let claimed_with = f.now + Duration::seconds(GENERATION_LEASE_SECONDS);
+    f.recurring
+        .claim_due(f.now, claimed_with)
+        .await
+        .unwrap()
+        .unwrap();
+    // The lease lapsed, another worker claimed and advanced the template.
+    f.recurring
+        .advance(f.template_id, Some(utc(2026, 12, 14, 8)), Some(f.now))
+        .await
+        .unwrap();
+    assert!(
+        !f.recurring
+            .postpone(f.template_id, claimed_with, f.now + Duration::hours(1))
+            .await
+            .unwrap()
+    );
+    assert!(f.recurring.store.lock().unwrap().leases.is_empty());
+}
+
+#[tokio::test]
 async fn two_manual_generations_in_the_same_instant_are_two_runs() {
     let f = fixture(utc(2026, 12, 3, 9)).await;
     let first = f
@@ -790,21 +979,59 @@ async fn two_manual_generations_in_the_same_instant_are_two_runs() {
 }
 
 #[tokio::test]
-async fn a_persistent_number_conflict_records_no_run_and_is_retried_next_tick() {
+async fn a_permanently_failing_template_shows_a_failed_run_and_backs_off() {
     let f = fixture(utc(2026, 12, 7, 9)).await;
     let before = f.recurring.template(f.template_id).next_run_at;
-    f.recurring.store.lock().unwrap().number_conflicts = 10;
+    f.recurring.store.lock().unwrap().number_conflicts = 1000;
     assert!(f.generator.run_once(f.now).await.unwrap());
-    assert!(f.recurring.runs().is_empty());
+    // The user sees the failure; nothing was generated and the schedule held.
+    let runs = f.recurring.runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, RunStatus::Failed);
+    assert_eq!(runs[0].error.as_deref(), Some("invoice.number_duplicated"));
+    assert_eq!(runs[0].invoice_id, None);
     assert!(f.invoices().await.is_empty());
     assert_eq!(f.recurring.template(f.template_id).next_run_at, before);
-    // The conflict clears; once the lease lapses the same period is generated.
-    f.recurring.store.lock().unwrap().number_conflicts = 0;
-    let later = f.now + Duration::seconds(GENERATION_LEASE_SECONDS + 1);
-    assert!(f.generator.run_once(later).await.unwrap());
+    // Not retried when the plain lease would have lapsed, nor soon after.
+    let attempts_left = f.recurring.store.lock().unwrap().number_conflicts;
+    for minutes in [6, 30, 59] {
+        let at = f.now + Duration::minutes(minutes);
+        assert!(!f.generator.run_once(at).await.unwrap(), "{minutes} min");
+    }
+    assert_eq!(
+        f.recurring.store.lock().unwrap().number_conflicts,
+        attempts_left
+    );
+    // It is retried later (still failing: still one failed run).
+    let retry = f.now + Duration::minutes(61);
+    assert!(f.generator.run_once(retry).await.unwrap());
+    assert_eq!(
+        f.recurring.store.lock().unwrap().number_conflicts,
+        attempts_left - 1
+    );
     assert_eq!(f.recurring.runs().len(), 1);
-    assert_eq!(f.recurring.runs()[0].status, RunStatus::Created);
+    assert_eq!(f.recurring.runs()[0].status, RunStatus::Failed);
+}
+
+#[tokio::test]
+async fn a_failed_template_generates_its_period_once_the_cause_is_fixed() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.recurring.store.lock().unwrap().number_conflicts = 1000;
+    f.generator.run_once(f.now).await.unwrap();
+    assert_eq!(f.recurring.runs()[0].status, RunStatus::Failed);
+    f.recurring.store.lock().unwrap().number_conflicts = 0;
+    let retry = f.now + Duration::minutes(61);
+    assert!(f.generator.run_once(retry).await.unwrap());
+    let runs = f.recurring.runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, RunStatus::Created);
+    assert_eq!(runs[0].error, None);
+    assert!(runs[0].invoice_id.is_some());
     assert_eq!(f.invoices().await.len(), 1);
+    assert_eq!(
+        f.recurring.template(f.template_id).next_run_at,
+        Some(utc(2026, 12, 14, 8))
+    );
 }
 
 #[tokio::test]

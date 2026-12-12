@@ -501,6 +501,14 @@ impl RecurringInvoiceRepository for NoRecurring {
     ) -> DomainResult<()> {
         Ok(())
     }
+
+    async fn postpone(&self, _: i64, _: DateTime<Utc>, _: DateTime<Utc>) -> DomainResult<bool> {
+        Ok(false)
+    }
+
+    async fn update_failed_run_error(&self, _: i64, _: &str, _: &str) -> DomainResult<bool> {
+        Ok(false)
+    }
 }
 
 /// No bank accounts or statements: these tests do not use them (the
@@ -732,6 +740,8 @@ struct State {
     /// Failures for the next mail sends.
     mail_failures: Vec<Failure>,
     emails: HashMap<(i64, i64), InvoiceEmail>,
+    /// How many `record_email` calls still fail with an internal error.
+    record_email_failures: usize,
     /// Mail templates by account, in creation order.
     mail_templates: Vec<(i64, MailTemplate)>,
     /// The mail template of the generating recurring template of an invoice.
@@ -1048,6 +1058,11 @@ impl Memory {
 
     pub fn fail_next_mails(&self, failures: Vec<Failure>) {
         self.state.lock().unwrap().mail_failures = failures;
+    }
+
+    /// Makes the next `count` stores of an email outcome fail.
+    pub fn fail_next_record_email(&self, count: usize) {
+        self.state.lock().unwrap().record_email_failures = count;
     }
 
     pub fn invoice_email(&self, owner: i64, id: i64) -> InvoiceEmail {
@@ -2035,6 +2050,10 @@ impl InvoiceRepository for Memory {
         email: &InvoiceEmail,
     ) -> DomainResult<bool> {
         let mut state = self.state.lock().unwrap();
+        if state.record_email_failures > 0 {
+            state.record_email_failures -= 1;
+            return Err(Failure::internal("the outcome could not be stored"));
+        }
         if !state
             .invoices
             .iter()

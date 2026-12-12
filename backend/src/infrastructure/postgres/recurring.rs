@@ -378,10 +378,16 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         let mut transaction = self.pool.begin().await.map_err(failure)?;
         // The run goes first: a concurrent attempt for the same period waits
         // on the unique key until this transaction ends, then inserts nothing.
+        // A failed run that never got an invoice is taken over, so a period
+        // that failed can still be generated once its cause is gone.
         let inserted = sqlx::query(concat!(
             "INSERT INTO recurring_invoice_runs (recurring_id, period_key, scheduled_for, status, \
              error, email_status, rate) VALUES ($1, $2, $3, $4, $5, $6, $7) \
-             ON CONFLICT (recurring_id, period_key) DO NOTHING RETURNING ",
+             ON CONFLICT (recurring_id, period_key) DO UPDATE SET status = EXCLUDED.status, \
+             scheduled_for = EXCLUDED.scheduled_for, error = EXCLUDED.error, \
+             email_status = EXCLUDED.email_status, rate = EXCLUDED.rate \
+             WHERE recurring_invoice_runs.status = 'failed' \
+             AND recurring_invoice_runs.invoice_id IS NULL RETURNING ",
             run_columns!()
         ))
         .bind(run.recurring_id)
@@ -447,5 +453,44 @@ impl RecurringInvoiceRepository for PgRecurringInvoiceRepository {
         .await
         .map_err(failure)?;
         Ok(())
+    }
+
+    async fn postpone(
+        &self,
+        id: i64,
+        held_until: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> DomainResult<bool> {
+        // Guarded by the caller's lease value: a template that lapsed and was
+        // claimed (or advanced) by someone else is left alone.
+        let moved = sqlx::query(
+            "UPDATE recurring_invoices SET lease_until = $3 WHERE id = $1 AND lease_until = $2",
+        )
+        .bind(id)
+        .bind(held_until)
+        .bind(until)
+        .execute(&self.pool)
+        .await
+        .map_err(failure)?;
+        Ok(moved.rows_affected() > 0)
+    }
+
+    async fn update_failed_run_error(
+        &self,
+        recurring_id: i64,
+        period_key: &str,
+        error: &str,
+    ) -> DomainResult<bool> {
+        let updated = sqlx::query(
+            "UPDATE recurring_invoice_runs SET error = $3 WHERE recurring_id = $1 \
+             AND period_key = $2 AND status = 'failed' AND invoice_id IS NULL",
+        )
+        .bind(recurring_id)
+        .bind(period_key)
+        .bind(error)
+        .execute(&self.pool)
+        .await
+        .map_err(failure)?;
+        Ok(updated.rows_affected() > 0)
     }
 }

@@ -640,34 +640,357 @@ async fn two_workers_on_the_same_due_template_produce_one_invoice() {
     assert_eq!(runs_of(&app, &s, id).await.len(), 1);
 }
 
-#[tokio::test]
-async fn a_missing_rate_fails_the_run_without_an_invoice_and_advances() {
-    let Some(app) = app().await else { return };
-    let _guard = GENERATOR.lock().await;
-    let s = setup(&app).await;
-    // QQX is answered by nobody: the BCV fake is unavailable by default.
-    let created = create(&app, &s, generated_body(s.client_id, "QQX")).await;
-    let id = created["id"].as_i64().unwrap();
-    make_due(&app, id).await;
-    drain(&app).await;
-    let runs = runs_of(&app, &s, id).await;
-    assert_eq!(runs[0]["status"], "failed");
-    assert_eq!(runs[0]["error"], "recurring.rate_unavailable");
-    assert_eq!(runs[0]["invoice_id"], Value::Null);
-    assert!(invoices_of(&app, &s).await.is_empty());
+async fn next_run_of(app: &TestApp, s: &Setup, id: i64) -> String {
     let template = app
         .send(
             Method::GET,
-            &format!("{}/{id}", base(&s)),
+            &format!("{}/{id}", base(s)),
             Some(&s.token),
             None,
             None,
         )
         .await
         .json();
-    let next: chrono::DateTime<chrono::Utc> =
-        template["next_run_at"].as_str().unwrap().parse().unwrap();
-    assert!(next > chrono::Utc::now());
+    template["next_run_at"].as_str().unwrap().to_string()
+}
+
+/// Three letters no earlier run is likely to have stored a rate for.
+fn unused_currency_code() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos() as usize
+        ^ std::process::id() as usize;
+    let mut value = nanos % (26 * 26 * 26);
+    let mut code = String::new();
+    for _ in 0..3 {
+        code.push(char::from(b'A' + (value % 26) as u8));
+        value /= 26;
+    }
+    code
+}
+
+/// Ends the template's lease, as if it had lapsed.
+async fn lapse_lease(app: &TestApp, id: i64) {
+    sqlx::query(
+        "UPDATE recurring_invoices SET lease_until = now() - interval '1 second' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+}
+
+async fn lease_of(app: &TestApp, id: i64) -> Option<chrono::DateTime<chrono::Utc>> {
+    sqlx::query_scalar("SELECT lease_until FROM recurring_invoices WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_missing_rate_fails_the_run_keeps_the_schedule_and_the_period_is_generated_later() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    // Nobody answers this fresh pair: the BCV fake is unavailable by default.
+    // (The code is random because the rate stored later outlives the run.)
+    let code = unused_currency_code();
+    let created = create(&app, &s, generated_body(s.client_id, &code)).await;
+    let id = created["id"].as_i64().unwrap();
+    make_due(&app, id).await;
+    let due = next_run_of(&app, &s, id).await;
+    drain(&app).await;
+    let runs = runs_of(&app, &s, id).await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["status"], "failed");
+    assert_eq!(runs[0]["error"], "recurring.rate_unavailable");
+    assert_eq!(runs[0]["invoice_id"], Value::Null);
+    assert!(invoices_of(&app, &s).await.is_empty());
+    assert_eq!(next_run_of(&app, &s, id).await, due);
+
+    // The rate comes back; once the lease lapses the same period is made
+    // and the failed run is taken over: one run, one invoice.
+    app.bcv.answer(Ok(45.0));
+    lapse_lease(&app, id).await;
+    drain(&app).await;
+    let after = runs_of(&app, &s, id).await;
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(after[0]["id"], runs[0]["id"]);
+    assert_eq!(after[0]["period_key"], runs[0]["period_key"]);
+    assert_eq!(after[0]["status"], "created");
+    assert_eq!(after[0]["error"], Value::Null);
+    assert_eq!(after[0]["rate"], 45.0);
+    let invoices = invoices_of(&app, &s).await;
+    assert_eq!(invoices.len(), 1);
+    assert_eq!(invoices[0]["id"], after[0]["invoice_id"]);
+    assert!(next_run_of(&app, &s, id).await > due);
+}
+
+#[tokio::test]
+async fn a_permanently_failing_template_shows_a_failed_run_and_is_left_alone_for_a_while() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    app.bcv.answer(Ok(46.0));
+    // A hand-made note takes the number the generator would use next.
+    let manual = app
+        .send(
+            Method::POST,
+            &format!("/accounts/{}/invoices", s.id),
+            Some(&s.token),
+            None,
+            Some(crate::invoice_body("000001", "2026-01-05", s.client_id)),
+        )
+        .await;
+    assert_eq!(manual.status, StatusCode::CREATED, "{:?}", manual.json());
+    let manual_id = manual.json()["id"].as_i64().unwrap();
+    sqlx::query("UPDATE invoices SET invoice_number = '000002' WHERE id = $1")
+        .bind(manual_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let created = create(&app, &s, generated_body(s.client_id, "QQP")).await;
+    let id = created["id"].as_i64().unwrap();
+    make_due(&app, id).await;
+    let due = next_run_of(&app, &s, id).await;
+    drain(&app).await;
+
+    let runs = runs_of(&app, &s, id).await;
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0]["status"], "failed");
+    assert_eq!(runs[0]["error"], "invoice.number_duplicated");
+    assert_eq!(runs[0]["invoice_id"], Value::Null);
+    assert_eq!(invoices_of(&app, &s).await.len(), 1);
+    assert_eq!(next_run_of(&app, &s, id).await, due);
+    let lease = lease_of(&app, id).await.expect("the lease is postponed");
+    assert!(
+        lease > chrono::Utc::now() + chrono::Duration::minutes(50),
+        "{lease}"
+    );
+    // Inside the postponement the template is not claimed again.
+    assert!(
+        !app.services
+            .recurring_generator
+            .run_once(chrono::Utc::now() + chrono::Duration::minutes(10))
+            .await
+            .unwrap()
+    );
+    assert_eq!(runs_of(&app, &s, id).await.len(), 1);
+
+    // The clash is cured; after the postponement the period is generated.
+    sqlx::query("UPDATE invoices SET invoice_number = '000001' WHERE id = $1")
+        .bind(manual_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    lapse_lease(&app, id).await;
+    drain(&app).await;
+    let after = runs_of(&app, &s, id).await;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0]["id"], runs[0]["id"]);
+    assert_eq!(after[0]["status"], "created");
+    assert_eq!(after[0]["error"], Value::Null);
+    assert_eq!(invoices_of(&app, &s).await.len(), 2);
+    assert!(next_run_of(&app, &s, id).await > due);
+}
+
+#[tokio::test]
+async fn reaching_a_period_that_already_has_its_invoice_creates_no_second_one() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    app.bcv.answer(Ok(47.0));
+    let created = create(&app, &s, generated_body(s.client_id, "QQR")).await;
+    let id = created["id"].as_i64().unwrap();
+    make_due(&app, id).await;
+    drain(&app).await;
+    assert_eq!(invoices_of(&app, &s).await.len(), 1);
+    // Make the same period due again (a worker that lost the lease race).
+    sqlx::query(
+        "UPDATE recurring_invoices SET lease_until = NULL, next_run_at = \
+         (SELECT scheduled_for FROM recurring_invoice_runs WHERE recurring_id = $1) WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    drain(&app).await;
+    let runs = runs_of(&app, &s, id).await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["status"], "created");
+    assert_eq!(invoices_of(&app, &s).await.len(), 1);
+}
+
+// ---- the repository's guarded statements, against PostgreSQL -----------
+
+mod sql {
+    use super::*;
+    use chrono::{Duration, NaiveDate, TimeZone, Utc};
+    use facturas_backend::application::ports::RecurringInvoiceRepository;
+    use facturas_backend::domain::recurring::{NewRun, RunStatus};
+    use facturas_backend::infrastructure::postgres::recurring::PgRecurringInvoiceRepository;
+
+    fn period_run(recurring_id: i64, status: RunStatus, error: Option<&str>) -> NewRun {
+        NewRun {
+            recurring_id,
+            period_key: "2026-12-07".into(),
+            scheduled_for: Utc.with_ymd_and_hms(2026, 12, 7, 8, 0, 0).unwrap(),
+            status,
+            invoice_id: None,
+            error: error.map(str::to_string),
+            email_status: None,
+            rate: None,
+        }
+    }
+
+    async fn setup_template(app: &TestApp, code: &str) -> (Setup, i64) {
+        let s = setup(app).await;
+        let created = create(app, &s, generated_body(s.client_id, code)).await;
+        let id = created["id"].as_i64().unwrap();
+        (s, id)
+    }
+
+    async fn draft(
+        repo: &PgRecurringInvoiceRepository,
+        s: &Setup,
+        id: i64,
+    ) -> facturas_backend::domain::invoice::InvoiceDraft {
+        let template = repo.find(s.id, id).await.unwrap().unwrap();
+        let mut draft = template
+            .template
+            .to_input(
+                String::new(),
+                NaiveDate::from_ymd_opt(2026, 12, 7).unwrap(),
+                template.client_id,
+                1.0,
+            )
+            .prepare(true)
+            .unwrap();
+        draft.recurring_invoice_id = Some(id);
+        draft
+    }
+
+    #[tokio::test]
+    async fn postpone_after_advance_does_not_delay_the_next_run() {
+        let Some(app) = app().await else { return };
+        let _guard = GENERATOR.lock().await;
+        let (_, id) = setup_template(&app, "QQS").await;
+        let repo = PgRecurringInvoiceRepository::new(app.pool.clone());
+        make_due(&app, id).await;
+        let now = Utc::now();
+        let held = now + Duration::seconds(300);
+        let claimed = repo.claim_due(now, held).await.unwrap().expect("claimed");
+        assert_eq!(claimed.id, id);
+        // The claim lapsed and another worker advanced the template.
+        repo.advance(id, Some(now + Duration::days(7)), Some(now))
+            .await
+            .unwrap();
+        assert!(
+            !repo
+                .postpone(id, held, now + Duration::hours(1))
+                .await
+                .unwrap()
+        );
+        assert_eq!(lease_of(&app, id).await, None);
+        // While the claim is still the owner's, it does move the lease.
+        make_due(&app, id).await;
+        repo.claim_due(now, held).await.unwrap().expect("claimed");
+        let until = now + Duration::hours(1);
+        assert!(repo.postpone(id, held, until).await.unwrap());
+        assert_eq!(
+            lease_of(&app, id).await.unwrap().timestamp_micros(),
+            until.timestamp_micros()
+        );
+    }
+
+    #[tokio::test]
+    async fn takeover_never_overwrites_a_created_run() {
+        let Some(app) = app().await else { return };
+        let (s, id) = setup_template(&app, "QQT").await;
+        let repo = PgRecurringInvoiceRepository::new(app.pool.clone());
+        let run = period_run(id, RunStatus::Created, None);
+        let first = repo
+            .record_run_with_invoice(s.id, &draft(&repo, &s, id).await, &run)
+            .await
+            .unwrap()
+            .expect("first generation");
+        let second = repo
+            .record_run_with_invoice(s.id, &draft(&repo, &s, id).await, &run)
+            .await
+            .unwrap();
+        assert!(second.is_none());
+        assert_eq!(
+            repo.find_run(id, "2026-12-07").await.unwrap().unwrap(),
+            first
+        );
+        assert_eq!(invoices_of(&app, &s).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn takeover_skips_a_failed_run_that_has_an_invoice() {
+        let Some(app) = app().await else { return };
+        let (s, id) = setup_template(&app, "QQU").await;
+        let repo = PgRecurringInvoiceRepository::new(app.pool.clone());
+        let run = period_run(id, RunStatus::Created, None);
+        repo.record_run_with_invoice(s.id, &draft(&repo, &s, id).await, &run)
+            .await
+            .unwrap()
+            .unwrap();
+        sqlx::query("UPDATE recurring_invoice_runs SET status = 'failed' WHERE recurring_id = $1")
+            .bind(id)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        let again = repo
+            .record_run_with_invoice(s.id, &draft(&repo, &s, id).await, &run)
+            .await
+            .unwrap();
+        assert!(again.is_none());
+        assert_eq!(invoices_of(&app, &s).await.len(), 1);
+        let stored = repo.find_run(id, "2026-12-07").await.unwrap().unwrap();
+        assert_eq!(stored.status, RunStatus::Failed);
+        // Its error is not rewritten either.
+        assert!(
+            !repo
+                .update_failed_run_error(id, "2026-12-07", "x")
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_takeover_creates_one_invoice() {
+        let Some(app) = app().await else { return };
+        let (s, id) = setup_template(&app, "QQV").await;
+        let repo = PgRecurringInvoiceRepository::new(app.pool.clone());
+        repo.record_run(&period_run(
+            id,
+            RunStatus::Failed,
+            Some("recurring.rate_unavailable"),
+        ))
+        .await
+        .unwrap()
+        .expect("failed run");
+        let run = period_run(id, RunStatus::Created, None);
+        let (first, second) = tokio::join!(
+            async {
+                repo.record_run_with_invoice(s.id, &draft(&repo, &s, id).await, &run)
+                    .await
+            },
+            async {
+                repo.record_run_with_invoice(s.id, &draft(&repo, &s, id).await, &run)
+                    .await
+            },
+        );
+        let results = [first.unwrap(), second.unwrap()];
+        assert_eq!(results.iter().filter(|r| r.is_some()).count(), 1);
+        assert_eq!(invoices_of(&app, &s).await.len(), 1);
+        let stored = repo.find_run(id, "2026-12-07").await.unwrap().unwrap();
+        assert_eq!(stored.status, RunStatus::Created);
+        assert!(stored.invoice_id.is_some());
+    }
 }
 
 #[tokio::test]

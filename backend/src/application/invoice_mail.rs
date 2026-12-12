@@ -17,7 +17,16 @@ use super::smtp::SmtpService;
 
 const MAX_ERROR_LEN: usize = 500;
 /// How long a send holds its claim on the invoice before another may take it.
-const CLAIM_LEASE: chrono::Duration = chrono::Duration::minutes(2);
+/// It must outlast [`DELIVERY_DEADLINE`] plus the time spent storing the
+/// outcome, so a send that is still alive is never overtaken by another.
+const CLAIM_LEASE: chrono::Duration = chrono::Duration::minutes(10);
+/// The longest one delivery may take; past it the attempt is a failure.
+const DELIVERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+/// Pauses between the attempts to store a delivered email's outcome.
+const RECORD_RETRY_PAUSES: [std::time::Duration; 2] = [
+    std::time::Duration::from_millis(200),
+    std::time::Duration::from_secs(1),
+];
 /// Largest total (invoice PDF plus flagged files) one email may carry.
 pub const MAX_EMAIL_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
 const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
@@ -210,7 +219,7 @@ impl InvoiceMailService {
                 (None, _) => Err(ErrorCode::InvoiceEmailInProgress.into()),
             };
         }
-        let outcome = self
+        let (outcome, keep_claim) = self
             .send_claimed(
                 account_id,
                 invoice_id,
@@ -220,7 +229,10 @@ impl InvoiceMailService {
                 message,
             )
             .await;
-        if outcome.is_err() {
+        // A delivered email whose outcome could not be stored, and one whose
+        // delivery timed out (the message may have left), keep their claim:
+        // releasing it would let a retry deliver the same email again.
+        if outcome.is_err() && !keep_claim {
             // `record_email` frees the claim when it stores an outcome; this
             // covers every path that did not get that far.
             let _ = self
@@ -231,6 +243,9 @@ impl InvoiceMailService {
         outcome
     }
 
+    /// Delivers the claimed email and stores the outcome. The flag tells
+    /// whether the claim must be kept: the email was delivered (whatever came
+    /// of storing it) or its delivery ended with an unknown outcome.
     async fn send_claimed(
         &self,
         account_id: i64,
@@ -239,42 +254,98 @@ impl InvoiceMailService {
         sender_id: Option<i64>,
         template_id: Option<i64>,
         message: EmailMessage,
-    ) -> DomainResult<InvoiceView> {
+    ) -> (DomainResult<InvoiceView>, bool) {
         let recipient = message.to.clone();
-        match self.smtp.deliver(account_id, sender_id, message).await {
+        let delivery = tokio::time::timeout(
+            DELIVERY_DEADLINE,
+            self.smtp.deliver(account_id, sender_id, message),
+        )
+        .await;
+        // Past the deadline the message may have left: unknown outcome.
+        let timed_out = delivery.is_err();
+        let delivery = delivery.unwrap_or_else(|_| Err(ErrorCode::EmailSendFailed.into()));
+        match delivery {
             Ok(used_sender) => {
-                self.record(
-                    account_id,
-                    invoice_id,
-                    InvoiceEmail {
-                        emailed_at: Some(self.clock.now()),
-                        emailed_to: Some(recipient),
-                        mode: Some(mode),
-                        error: None,
-                        sender_id: used_sender,
-                        template_id,
-                    },
+                let email = InvoiceEmail {
+                    emailed_at: Some(self.clock.now()),
+                    emailed_to: Some(recipient),
+                    mode: Some(mode),
+                    error: None,
+                    sender_id: used_sender,
+                    template_id,
+                };
+                if let Err(failure) = self.record_delivered(account_id, invoice_id, &email).await {
+                    return (Err(failure), true);
+                }
+                (
+                    self.invoices.get_unchecked(account_id, invoice_id).await,
+                    true,
                 )
-                .await?;
-                self.invoices.get_unchecked(account_id, invoice_id).await
             }
             Err(failure) => {
                 if failure.code != ErrorCode::SmtpNotConfigured {
-                    self.record(
-                        account_id,
-                        invoice_id,
-                        InvoiceEmail {
-                            emailed_at: None,
-                            emailed_to: None,
-                            mode: None,
-                            error: Some(describe(&failure)),
-                            sender_id: None,
-                            template_id: None,
-                        },
-                    )
-                    .await?;
+                    let recorded = self
+                        .record(
+                            account_id,
+                            invoice_id,
+                            InvoiceEmail {
+                                emailed_at: None,
+                                emailed_to: None,
+                                mode: None,
+                                error: Some(describe(&failure)),
+                                sender_id: None,
+                                template_id: None,
+                            },
+                        )
+                        .await;
+                    if let Err(record_failure) = recorded {
+                        return (Err(record_failure), timed_out);
+                    }
+                    if timed_out {
+                        // Storing the failure freed the claim; take it again
+                        // so nobody resends until it lapses.
+                        let now = self.clock.now();
+                        let _ = self
+                            .repository
+                            .claim_email(account_id, invoice_id, now, now + CLAIM_LEASE)
+                            .await;
+                    }
                 }
-                Err(failure)
+                (Err(failure), timed_out)
+            }
+        }
+    }
+
+    /// Stores that the email went out, trying a few times: it is already
+    /// delivered, so the outcome is worth a short wait.
+    async fn record_delivered(
+        &self,
+        account_id: i64,
+        id: i64,
+        email: &InvoiceEmail,
+    ) -> DomainResult<()> {
+        let mut pauses = RECORD_RETRY_PAUSES.iter();
+        loop {
+            match self.record(account_id, id, email.clone()).await {
+                Ok(()) => return Ok(()),
+                Err(failure) => match pauses.next() {
+                    Some(pause) => {
+                        tracing::warn!(
+                            invoice_id = id,
+                            code = %failure.code,
+                            "delivered email not recorded yet; retrying"
+                        );
+                        tokio::time::sleep(*pause).await;
+                    }
+                    None => {
+                        tracing::error!(
+                            invoice_id = id,
+                            code = %failure.code,
+                            "email delivered but its delivery could not be recorded"
+                        );
+                        return Err(failure);
+                    }
+                },
             }
         }
     }

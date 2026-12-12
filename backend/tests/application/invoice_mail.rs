@@ -1181,3 +1181,248 @@ async fn a_manual_send_with_nothing_to_send_fails_and_marks_nothing() {
     assert!(email.emailed_at.is_none());
     assert!(email.error.is_none());
 }
+
+#[tokio::test]
+async fn a_delivered_email_whose_record_failed_is_not_delivered_again_on_retry() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    // Every attempt to store the outcome fails: the email already left.
+    w.memory.fail_next_record_email(100);
+    let failure = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::InternalUnexpected);
+    assert_eq!(w.memory.mails().len(), 1);
+    // The store recovers; the retry (manual or automatic) must not resend.
+    w.memory.fail_next_record_email(0);
+    for automatic in [false, true] {
+        let retry = if automatic {
+            w.services.invoice_mail.send_automatic(w.owner.id, id).await
+        } else {
+            w.services
+                .invoice_mail
+                .send(&w.owner, w.owner.id, id, None)
+                .await
+        };
+        assert_eq!(code(retry), ErrorCode::InvoiceEmailInProgress);
+    }
+    assert_eq!(w.memory.mails().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_record_after_delivery_is_retried_before_giving_up() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    w.memory.fail_next_record_email(1);
+    let sent = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap();
+    assert!(sent.email.emailed_at.is_some());
+    assert_eq!(w.memory.mails().len(), 1);
+    assert!(w.memory.invoice_email(w.owner.id, id).emailed_at.is_some());
+}
+
+/// A mailer whose first delivery stays "in flight" until released.
+struct GatedMailer {
+    sent: Arc<std::sync::atomic::AtomicUsize>,
+    started: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl Mailer for GatedMailer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    async fn send(&self, _message: EmailMessage) -> DomainResult<()> {
+        let earlier = self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if earlier == 0 {
+            self.started.notify_one();
+            self.release.notified().await;
+        }
+        Ok(())
+    }
+}
+
+struct GatedFactory(Arc<GatedMailer>);
+
+impl MailerFactory for GatedFactory {
+    fn build(&self, _smtp: &AccountSmtp, _password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
+        Ok(self.0.clone())
+    }
+}
+
+struct TestClock(std::sync::Mutex<chrono::DateTime<chrono::Utc>>);
+
+impl facturas_backend::application::ports::Clock for TestClock {
+    fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        *self.0.lock().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_second_worker_after_minutes_does_not_resend_while_the_first_is_still_delivering() {
+    use crate::fakes::{FakeResolver, MicrosoftParts, NoOAuth};
+    use facturas_backend::infrastructure::microsoft::UnavailableMicrosoft;
+
+    let memory = Memory::default();
+    let cipher = SecretCipher::new(Some([9; 32]));
+    let owner = memory.add_user("owner", facturas_backend::domain::user::Role::User);
+    let senders = Arc::new(MemSenders::default());
+    senders.add(
+        owner.id,
+        "Principal",
+        StoredAccountSmtp {
+            smtp: AccountSmtp {
+                host: "smtp.example.test".into(),
+                from_email: "me@example.test".into(),
+                enabled: true,
+                password_set: true,
+                ..AccountSmtp::default()
+            },
+            sealed_password: Some(cipher.seal(PASSWORD.as_bytes()).unwrap()),
+        },
+    );
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let clock = Arc::new(TestClock(std::sync::Mutex::new(chrono::Utc::now())));
+    let services = memory.services_with_microsoft(
+        senders,
+        Arc::new(cipher),
+        Arc::new(GatedFactory(Arc::new(GatedMailer {
+            sent: sent.clone(),
+            started: started.clone(),
+            release: release.clone(),
+        }))),
+        Arc::new(FakeResolver::default()),
+        false,
+        MicrosoftParts {
+            repository: Arc::new(NoOAuth),
+            oauth: Arc::new(UnavailableMicrosoft),
+            clock: clock.clone(),
+        },
+    );
+    let mut input = client_input("Acme", "J-1");
+    input.billing_email = "billing@acme.test".into();
+    let client = services
+        .clients
+        .create(&owner, owner.id, &input)
+        .await
+        .unwrap();
+    let id = services
+        .invoices
+        .create(&owner, owner.id, invoice_input("000001", client.id))
+        .await
+        .unwrap()
+        .invoice
+        .id;
+
+    let first = services.invoice_mail.send_automatic(owner.id, id);
+    let second = async {
+        started.notified().await;
+        // Minutes later (the recurring lease lapsed): another worker arrives
+        // while the first delivery is still going.
+        *clock.0.lock().unwrap() += chrono::Duration::minutes(4);
+        let outcome = services.invoice_mail.send_automatic(owner.id, id).await;
+        release.notify_one();
+        outcome
+    };
+    let (first, second) = tokio::join!(first, second);
+    assert!(first.is_ok(), "{first:?}");
+    assert_eq!(code(second), ErrorCode::InvoiceEmailInProgress);
+    assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// A mailer that never answers.
+struct HangingFactory(Arc<std::sync::atomic::AtomicUsize>);
+
+struct HangingMailer(Arc<std::sync::atomic::AtomicUsize>);
+
+#[async_trait]
+impl Mailer for HangingMailer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    async fn send(&self, _message: EmailMessage) -> DomainResult<()> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::future::pending().await
+    }
+}
+
+impl MailerFactory for HangingFactory {
+    fn build(&self, _smtp: &AccountSmtp, _password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
+        Ok(Arc::new(HangingMailer(self.0.clone())))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_delivery_that_times_out_keeps_its_claim() {
+    let memory = Memory::default();
+    let cipher = SecretCipher::new(Some([9; 32]));
+    let owner = memory.add_user("owner", facturas_backend::domain::user::Role::User);
+    let senders = Arc::new(MemSenders::default());
+    senders.add(
+        owner.id,
+        "Principal",
+        StoredAccountSmtp {
+            smtp: AccountSmtp {
+                host: "smtp.example.test".into(),
+                from_email: "me@example.test".into(),
+                enabled: true,
+                password_set: true,
+                ..AccountSmtp::default()
+            },
+            sealed_password: Some(cipher.seal(PASSWORD.as_bytes()).unwrap()),
+        },
+    );
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let services = memory.services_with(
+        senders,
+        Arc::new(cipher),
+        Arc::new(HangingFactory(attempts.clone())),
+    );
+    let mut input = client_input("Acme", "J-1");
+    input.billing_email = "billing@acme.test".into();
+    let client = services
+        .clients
+        .create(&owner, owner.id, &input)
+        .await
+        .unwrap();
+    let id = services
+        .invoices
+        .create(&owner, owner.id, invoice_input("000001", client.id))
+        .await
+        .unwrap()
+        .invoice
+        .id;
+    // The deadline passes (paused time jumps forward): the outcome is unknown.
+    let failure = services
+        .invoice_mail
+        .send(&owner, owner.id, id, None)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::EmailSendFailed);
+    assert!(memory.invoice_email(owner.id, id).error.is_some());
+    // Neither the user nor the worker resends at once.
+    for automatic in [false, true] {
+        let retry = if automatic {
+            services.invoice_mail.send_automatic(owner.id, id).await
+        } else {
+            services.invoice_mail.send(&owner, owner.id, id, None).await
+        };
+        assert_eq!(code(retry), ErrorCode::InvoiceEmailInProgress);
+    }
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+// `a_delivery_the_server_refused_releases_its_claim` is pinned by the
+// existing `a_failed_attempt_is_stored_and_can_be_retried`.

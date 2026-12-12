@@ -28,6 +28,10 @@ use super::ports::{Clock, InvoiceView, RecurringInvoiceRepository};
 pub const GENERATION_LEASE_SECONDS: i64 = 300;
 /// A stored rate older than this is not used for a new invoice.
 const MAX_RATE_AGE: Duration = Duration::hours(24);
+/// How long a template that failed for a reason a retry may not cure (an
+/// unexpected error, a number clashing with a legacy one) is left alone
+/// before the same period is tried again.
+const PERMANENT_RETRY_DELAY: Duration = Duration::hours(1);
 const MAX_ERROR_LEN: usize = 500;
 const EMAIL_SENT: &str = "sent";
 const EMAIL_FAILED: &str = "failed";
@@ -72,14 +76,15 @@ impl RecurringGenerator {
 
     /// One worker step: claims one due template and generates it. `false`
     /// when none was due. A failure inside one template is logged, never
-    /// propagated, so the others are still served; a template that failed
-    /// for an unexpected reason keeps its lease and is retried when it lapses.
+    /// propagated, so the others are still served. A template whose period
+    /// could not be generated keeps its schedule (the same period is tried
+    /// again) and leaves a failed run for the user to see.
     pub async fn run_once(&self, now: DateTime<Utc>) -> DomainResult<bool> {
         let lease_until = now + Duration::seconds(GENERATION_LEASE_SECONDS);
         let Some(template) = self.recurring.claim_due(now, lease_until).await? else {
             return Ok(false);
         };
-        if let Err(failure) = self.generate_due(&template, now).await {
+        if let Err(failure) = self.generate_due(&template, now, lease_until).await {
             tracing::warn!(
                 recurring_id = template.id,
                 code = %failure.code,
@@ -110,8 +115,10 @@ impl RecurringGenerator {
             .issue(&template, key, now, date, now)
             .await?
             .ok_or_else(|| Failure::internal("manual run was already recorded"))?;
-        if template.auto_send {
-            run = self.send(&template, run).await;
+        if template.auto_send
+            && let Ok(sent) = self.send(&template, run.clone()).await
+        {
+            run = sent;
         }
         let invoice = match run.invoice_id {
             Some(invoice_id) => Some(self.invoices.get_unchecked(account_id, invoice_id).await?),
@@ -124,6 +131,7 @@ impl RecurringGenerator {
         &self,
         template: &RecurringInvoice,
         now: DateTime<Utc>,
+        lease_until: DateTime<Utc>,
     ) -> DomainResult<()> {
         let schedule = &template.schedule;
         let latest = template
@@ -134,44 +142,65 @@ impl RecurringGenerator {
             // are not recorded).
             let key = schedule.period_key(scheduled_for);
             let date = local_date(template, scheduled_for);
-            match self
-                .issue(template, key.clone(), scheduled_for, date, now)
-                .await
-            {
-                Ok(Some(run)) => {
-                    if template.auto_send {
-                        self.send(template, run).await;
+            // A period that already has its invoice needs no rate: it goes
+            // straight on to its send and its advance.
+            let generated = self
+                .recurring
+                .find_run(template.id, &key)
+                .await?
+                .filter(|run| run.invoice_id.is_some());
+            if let Some(run) = generated {
+                self.finish_generated(template, &key, run).await?;
+            } else {
+                match self
+                    .issue(template, key.clone(), scheduled_for, date, now)
+                    .await
+                {
+                    Ok(Some(run)) => {
+                        if template.auto_send {
+                            self.send(template, run).await?;
+                        }
                     }
-                }
-                Ok(None) => {
-                    tracing::info!(
-                        recurring_id = template.id,
-                        period = key,
-                        "period already generated"
-                    );
-                    // A crash between the commit and the send leaves a run
-                    // whose invoice was never emailed: finish it. The send
-                    // is idempotent (emailed_at + the atomic claim).
-                    if template.auto_send
-                        && let Some(run) = self.recurring.find_run(template.id, &key).await?
-                        && run.invoice_id.is_some()
-                        && run.email_status.as_deref() != Some(EMAIL_SENT)
+                    Ok(None) => {
+                        // Another worker generated it meanwhile.
+                        if let Some(run) = self
+                            .recurring
+                            .find_run(template.id, &key)
+                            .await?
+                            .filter(|run| run.invoice_id.is_some())
+                        {
+                            self.finish_generated(template, &key, run).await?;
+                        }
+                    }
+                    // No usable rate right now: show it on the run, keep the
+                    // schedule and the lease, so the same period is tried
+                    // again when the lease lapses. The next claim takes the
+                    // failed run over, so no period is lost.
+                    Err(failure) if failure.code == ErrorCode::RecurringRateUnavailable => {
+                        self.record_failure(template, key, scheduled_for, &failure)
+                            .await?;
+                        return Err(failure);
+                    }
+                    // The number clashed with a legacy one, or something
+                    // unexpected broke: nothing a quick retry cures. Show it
+                    // on the run, keep the schedule and leave the template
+                    // alone for a while instead of retrying on every lease.
+                    Err(failure)
+                        if failure.code == ErrorCode::InvoiceNumberDuplicated
+                            || failure.code.category() == ErrorCategory::Internal =>
                     {
-                        self.send(template, run).await;
+                        self.record_failure(template, key, scheduled_for, &failure)
+                            .await?;
+                        // Only while this claim still owns the lease.
+                        self.recurring
+                            .postpone(template.id, lease_until, now + PERMANENT_RETRY_DELAY)
+                            .await?;
+                        return Err(failure);
                     }
-                }
-                // The number clashed with a legacy one: record nothing and
-                // keep the lease and the schedule, so the same period is
-                // retried when the lease lapses.
-                Err(failure) if failure.code == ErrorCode::InvoiceNumberDuplicated => {
-                    return Err(failure);
-                }
-                Err(failure) if failure.code.category() == ErrorCategory::Internal => {
-                    return Err(failure);
-                }
-                Err(failure) => {
-                    self.record_failure(template, key, scheduled_for, &failure)
-                        .await?;
+                    Err(failure) => {
+                        self.record_failure(template, key, scheduled_for, &failure)
+                            .await?;
+                    }
                 }
             }
         }
@@ -179,6 +208,26 @@ impl RecurringGenerator {
         self.recurring
             .advance(template.id, schedule.next_run_after(now), Some(now))
             .await
+    }
+
+    /// The period already has its invoice: finish the email a crash or a
+    /// concurrent worker may have left undone. The send is idempotent
+    /// (`emailed_at` plus the atomic claim).
+    async fn finish_generated(
+        &self,
+        template: &RecurringInvoice,
+        key: &str,
+        run: RecurringRun,
+    ) -> DomainResult<()> {
+        tracing::info!(
+            recurring_id = template.id,
+            period = key,
+            "period already generated"
+        );
+        if template.auto_send && run.email_status.as_deref() != Some(EMAIL_SENT) {
+            self.send(template, run).await?;
+        }
+        Ok(())
     }
 
     async fn record_failure(
@@ -194,18 +243,27 @@ impl RecurringGenerator {
             code = %failure.code,
             "recurring invoice not generated"
         );
-        self.recurring
+        let error = failure.code.as_str().to_string();
+        let recorded = self
+            .recurring
             .record_run(&NewRun {
                 recurring_id: template.id,
-                period_key,
+                period_key: period_key.clone(),
                 scheduled_for,
                 status: RunStatus::Failed,
                 invoice_id: None,
-                error: Some(failure.code.as_str().to_string()),
+                error: Some(error.clone()),
                 email_status: None,
                 rate: None,
             })
             .await?;
+        if recorded.is_none() {
+            // The period already has a run: while it is a pending failed one,
+            // show the latest failure (a created run is never touched).
+            self.recurring
+                .update_failed_run_error(template.id, &period_key, &error)
+                .await?;
+        }
         Ok(())
     }
 
@@ -303,10 +361,17 @@ impl RecurringGenerator {
     }
 
     /// Emails the generated invoice and records how it went on the run. A
-    /// failure never touches the invoice.
-    async fn send(&self, template: &RecurringInvoice, mut run: RecurringRun) -> RecurringRun {
+    /// failure never touches the invoice. When another send of the invoice is
+    /// still under way nothing is recorded and that is an error: the caller
+    /// keeps the schedule, so the period is revisited and finds the outcome
+    /// the other send stored.
+    async fn send(
+        &self,
+        template: &RecurringInvoice,
+        mut run: RecurringRun,
+    ) -> DomainResult<RecurringRun> {
         let Some(invoice_id) = run.invoice_id else {
-            return run;
+            return Ok(run);
         };
         let (status, error) = match self
             .mail
@@ -316,6 +381,9 @@ impl RecurringGenerator {
             Ok(_) => (EMAIL_SENT, None),
             Err(failure) if failure.code == ErrorCode::InvoiceEmailNothingToSend => {
                 (EMAIL_SKIPPED, Some(SKIP_NOTHING_TO_SEND.to_string()))
+            }
+            Err(failure) if failure.code == ErrorCode::InvoiceEmailInProgress => {
+                return Err(failure);
             }
             Err(failure) => {
                 tracing::warn!(
@@ -342,7 +410,7 @@ impl RecurringGenerator {
                 "email outcome of a run could not be stored"
             ),
         }
-        run
+        Ok(run)
     }
 }
 

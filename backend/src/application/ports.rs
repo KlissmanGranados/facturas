@@ -893,8 +893,9 @@ pub trait RecurringInvoiceRepository: Send + Sync {
     ) -> DomainResult<Option<RecurringRun>>;
     /// Creates the invoice of a period and records its run (status
     /// `created`, linked to the invoice) in ONE transaction: both exist or
-    /// neither. `None` when that period of the template already has a run;
-    /// nothing is written then. The run is inserted first, so a concurrent
+    /// neither. A period whose run is a `failed` one without an invoice is
+    /// taken over by this attempt (the run becomes `created`); `None` when
+    /// the period already has any other run, and nothing is written then. The run is inserted first, so a concurrent
     /// attempt for the same period waits on the unique key and then yields
     /// `None`.
     async fn record_run_with_invoice(
@@ -918,6 +919,25 @@ pub trait RecurringInvoiceRepository: Send + Sync {
         next_run_at: Option<DateTime<Utc>>,
         last_run_at: Option<DateTime<Utc>>,
     ) -> DomainResult<()>;
+    /// Holds the template's lease until `until` without moving its schedule:
+    /// the same period is claimed again only after that instant. Only the
+    /// claim that still owns the lease (`held_until`, the value it was
+    /// claimed with) moves it; false when the template moved on meanwhile.
+    async fn postpone(
+        &self,
+        id: i64,
+        held_until: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> DomainResult<bool>;
+    /// Replaces the error shown on the period's run while it is still a
+    /// failed run without an invoice; a run that has an invoice is never
+    /// touched. False when nothing changed.
+    async fn update_failed_run_error(
+        &self,
+        recurring_id: i64,
+        period_key: &str,
+        error: &str,
+    ) -> DomainResult<bool>;
 }
 
 /// What deleting a mail template came to.
