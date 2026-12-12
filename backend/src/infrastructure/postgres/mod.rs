@@ -26,6 +26,7 @@ pub mod users;
 pub mod withholdings;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use sqlx::PgPool;
 use sqlx::migrate::{MigrateError, Migrator};
@@ -40,6 +41,41 @@ pub async fn connect(database_url: &str, max_connections: u32) -> Result<PgPool,
         .max_connections(max_connections)
         .connect(database_url)
         .await
+}
+
+/// The pool of the request path and the workers: every connection it opens
+/// refuses to run one statement for longer than `statement_timeout`.
+pub async fn connect_with_statement_timeout(
+    database_url: &str,
+    max_connections: u32,
+    statement_timeout: Duration,
+) -> Result<PgPool, sqlx::Error> {
+    // A session setting of each connection of the pool, not of the database
+    // or of the URL: whatever opens a connection another way (the migrations,
+    // `pg_dump`, the rate cycle's lock session) does not carry it.
+    let millis = statement_timeout.as_millis().max(1);
+    let statement = format!("SET statement_timeout = {millis}");
+    PgPoolOptions::new()
+        .max_connections(max_connections)
+        .after_connect(move |connection, _| {
+            let statement = statement.clone();
+            Box::pin(async move {
+                sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+                    .execute(connection)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect(database_url)
+        .await
+}
+
+/// Applies the pending migrations on a connection of its own, which carries no
+/// statement timeout.
+pub async fn migrate_database(database_url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let pool = connect(database_url, 1).await?;
+    migrate(&pool).await?;
+    Ok(())
 }
 
 pub async fn migrate(pool: &PgPool) -> Result<(), MigrateError> {

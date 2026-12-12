@@ -1,3 +1,8 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::Semaphore;
+
 use crate::application::ports::{EmailMessage, Mailer, SettingsRepository};
 use crate::domain::mfa::CODE_TTL_MINUTES;
 use crate::domain::settings::Language;
@@ -16,29 +21,188 @@ pub enum Notice<'a> {
     AdminRevoked,
 }
 
-/// Tells an account's owner about a change made by someone else, in the
-/// account language. A missing mailer or a failed delivery never fails the
-/// operation that caused the notice.
-pub async fn notify_account(
-    mailer: &dyn Mailer,
-    settings: &dyn SettingsRepository,
-    user_id: i64,
-    email: Option<&str>,
-    notice: Notice<'_>,
-) {
-    let Some(email) = email else { return };
-    if !mailer.available() {
-        return;
+impl Notice<'_> {
+    /// What the notice is about, for logs: never the code it may carry.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Notice::VerifyEmail { .. } => "verify_email",
+            Notice::MfaRecoveryCode { .. } => "mfa_recovery_code",
+            Notice::MfaDisableCode { .. } => "mfa_disable_code",
+            Notice::MfaEnabled => "mfa_enabled",
+            Notice::MfaDisabled => "mfa_disabled",
+            Notice::MfaRecoveryLogin => "mfa_recovery_login",
+            Notice::AccountDeactivated => "account_deactivated",
+            Notice::AccountReactivated => "account_reactivated",
+            Notice::PasswordResetByAdmin => "password_reset_by_admin",
+            Notice::AdminGranted => "admin_granted",
+            Notice::AdminRevoked => "admin_revoked",
+        }
     }
-    let language = settings
-        .find(user_id)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_default()
-        .locale;
-    if let Err(failure) = mailer.send(compose(email, language, &notice)).await {
-        tracing::warn!(code = %failure.code, "account notification was not delivered");
+}
+
+/// Notices that may be in flight at once, per service.
+pub const NOTIFICATION_SLOTS: usize = 32;
+/// Notices that may wait for a free slot at once, per service. With the slots
+/// this bounds the tasks a stuck mail host can pile up to 96 per service.
+pub const NOTIFICATION_WAITING: usize = 64;
+/// How long a notice waits for a free slot before it is dropped. Security
+/// notices queue behind a busy mail host instead of vanishing at once, but the
+/// wait is short next to the delivery deadline, so a long outage cannot grow a
+/// backlog.
+pub const NOTIFICATION_SLOT_WAIT: Duration = Duration::from_secs(10);
+/// The longest one notice may take once it holds a slot, language lookup and
+/// delivery together; past it the attempt is abandoned and the slot freed.
+/// This is the only bound on a notice's delivery: the SMTP timeout covers
+/// just the connection attempt, so a host that accepts and goes silent is cut
+/// here (and, for the emails of a request, by the request's own bound).
+pub const NOTIFICATION_DEADLINE: Duration = Duration::from_secs(60);
+
+/// The limits of a [`Notifier`].
+#[derive(Debug, Clone, Copy)]
+pub struct NotifierLimits {
+    /// Notices being delivered at once.
+    pub slots: usize,
+    /// Notices waiting for a slot at once; past it a notice is dropped.
+    pub waiting: usize,
+    /// How long a waiting notice waits for a slot.
+    pub slot_wait: Duration,
+    /// How long one notice may take once it holds a slot.
+    pub deadline: Duration,
+}
+
+impl Default for NotifierLimits {
+    fn default() -> Self {
+        Self {
+            slots: NOTIFICATION_SLOTS,
+            waiting: NOTIFICATION_WAITING,
+            slot_wait: NOTIFICATION_SLOT_WAIT,
+            deadline: NOTIFICATION_DEADLINE,
+        }
+    }
+}
+
+/// Tells an account's owner about a change made by someone else, in the
+/// account language, without making the request that caused it wait.
+///
+/// A notice is best effort by nature: nothing the caller answers depends on
+/// it, so it is sent from a task of its own. A missing mailer, a failed or a
+/// slow delivery never fails or delays the operation that caused the notice;
+/// a failure is logged with the user id and the kind of notice, never with
+/// the address or a code. When every slot is busy a notice waits for one, up
+/// to `slot_wait`, in a queue of bounded length; only a notice that finds the
+/// queue full, or whose wait runs out, is dropped, with a warning. A process
+/// that shuts down does not wait for notices still in flight: they are
+/// dropped with the runtime, as a notice the mail host never got would be.
+///
+/// The emails that ARE the answer to the user (the codes typed next) do not
+/// come through here: they are sent inside the request and their failure is
+/// the request's.
+#[derive(Clone)]
+pub struct Notifier {
+    mailer: Arc<dyn Mailer>,
+    settings: Arc<dyn SettingsRepository>,
+    slots: Arc<Semaphore>,
+    waiting: Arc<Semaphore>,
+    limits: NotifierLimits,
+}
+
+impl Notifier {
+    pub fn new(mailer: Arc<dyn Mailer>, settings: Arc<dyn SettingsRepository>) -> Self {
+        Self::with_limits(mailer, settings, NotifierLimits::default())
+    }
+
+    pub fn with_limits(
+        mailer: Arc<dyn Mailer>,
+        settings: Arc<dyn SettingsRepository>,
+        limits: NotifierLimits,
+    ) -> Self {
+        Self {
+            mailer,
+            settings,
+            slots: Arc::new(Semaphore::new(limits.slots)),
+            waiting: Arc::new(Semaphore::new(limits.waiting)),
+            limits,
+        }
+    }
+
+    /// Queues the notice and returns at once.
+    pub fn notify(&self, user_id: i64, email: Option<&str>, notice: Notice<'static>) {
+        let Some(email) = email else { return };
+        if !self.mailer.available() {
+            return;
+        }
+        let kind = notice.kind();
+        let (slot, place) = match self.slots.clone().try_acquire_owned() {
+            Ok(slot) => (Some(slot), None),
+            Err(_) => match self.waiting.clone().try_acquire_owned() {
+                Ok(place) => (None, Some(place)),
+                Err(_) => {
+                    tracing::warn!(
+                        user_id,
+                        notice = kind,
+                        "account notification dropped: the waiting queue is full"
+                    );
+                    return;
+                }
+            },
+        };
+        let (mailer, settings, slots) = (
+            self.mailer.clone(),
+            self.settings.clone(),
+            self.slots.clone(),
+        );
+        let limits = self.limits;
+        let email = email.to_string();
+        tokio::spawn(async move {
+            let _slot = match slot {
+                Some(slot) => slot,
+                None => {
+                    let waited =
+                        tokio::time::timeout(limits.slot_wait, slots.acquire_owned()).await;
+                    drop(place);
+                    match waited {
+                        Ok(Ok(slot)) => slot,
+                        _ => {
+                            tracing::warn!(
+                                user_id,
+                                notice = kind,
+                                "account notification dropped: no free slot in time"
+                            );
+                            return;
+                        }
+                    }
+                }
+            };
+            let delivery = async {
+                let language = settings
+                    .find(user_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default()
+                    .locale;
+                mailer.send(compose(&email, language, &notice)).await
+            };
+            match tokio::time::timeout(limits.deadline, delivery).await {
+                Ok(Ok(())) => {}
+                Ok(Err(failure)) => tracing::warn!(
+                    user_id,
+                    notice = kind,
+                    code = %failure.code,
+                    "account notification was not delivered"
+                ),
+                Err(_) => tracing::warn!(user_id, notice = kind, "account notification timed out"),
+            }
+        });
+    }
+
+    /// Waits until every notice queued so far has been delivered or given up.
+    /// Production never needs it; tests use it to observe delivery.
+    pub async fn settled(&self) {
+        // Waiting notices first: each frees its place once it holds a slot.
+        let waiting = self.waiting.acquire_many(self.limits.waiting as u32).await;
+        let slots = self.slots.acquire_many(self.limits.slots as u32).await;
+        drop((waiting, slots));
     }
 }
 

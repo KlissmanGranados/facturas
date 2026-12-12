@@ -41,11 +41,14 @@ use super::routes::{
     USER_STATUS, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
+use super::timeout::{DEFAULT_REQUEST_TIMEOUT, RequestBounds, bounded};
+use crate::infrastructure::exchange_rates::DEFAULT_TIMEOUT_SECONDS as DEFAULT_RATE_TIMEOUT_SECONDS;
 
 pub const JSON_BODY_LIMIT_BYTES: usize = 1_048_576;
 pub const MAX_FILES_PER_UPLOAD: usize = 20;
 pub const MULTIPART_OVERHEAD_BYTES: usize = 65_536;
 pub const WILDCARD_ORIGIN: &str = "*";
+const DEFAULT_RATE_TIMEOUT: Duration = Duration::from_secs(DEFAULT_RATE_TIMEOUT_SECONDS);
 const CORS_MAX_AGE: Duration = Duration::from_secs(3600);
 
 fn cors(origins: &[String]) -> CorsLayer {
@@ -74,6 +77,19 @@ fn cors(origins: &[String]) -> CorsLayer {
 }
 
 pub fn router(state: AppState, cors_origins: &[String]) -> Router {
+    router_with_bounds(
+        state,
+        cors_origins,
+        RequestBounds::production(DEFAULT_REQUEST_TIMEOUT, DEFAULT_RATE_TIMEOUT),
+    )
+}
+
+/// The router with the request bounds the operator chose.
+pub fn router_with_bounds(
+    state: AppState,
+    cors_origins: &[String],
+    bounds: RequestBounds,
+) -> Router {
     let upload_limit = state
         .max_upload_bytes
         .saturating_mul(MAX_FILES_PER_UPLOAD)
@@ -285,9 +301,10 @@ pub fn router(state: AppState, cors_origins: &[String]) -> Router {
                 .layer(DefaultBodyLimit::disable())
                 .layer(RequestBodyLimitLayer::new(upload_limit)),
         );
-    Router::new()
+    let app = Router::new()
         .nest(API_PREFIX, api)
-        .fallback(route_not_found)
+        .fallback(route_not_found);
+    bounded(app, bounds)
         .layer(DefaultBodyLimit::max(JSON_BODY_LIMIT_BYTES))
         .layer(from_fn_with_state(state.clone(), localize_errors))
         .layer(TraceLayer::new_for_http())

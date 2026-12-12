@@ -1192,3 +1192,50 @@ async fn many_mfa_tokens_still_hit_the_per_user_code_limit() {
     assert_eq!(blocked.code(), "auth.rate_limited");
     app.cleanup().await;
 }
+
+#[tokio::test]
+async fn enabling_two_step_answers_while_the_mail_host_is_stuck_and_the_notice_arrives_after() {
+    let Some(app) = app().await else { return };
+    let account = verified_account(&app).await;
+    let setup = post(&app, "/me/mfa/setup", Some(&account.token), json!({})).await;
+    let secret = setup.json()["secret"].as_str().unwrap().to_string();
+    let before = app.mailer.count();
+    app.settle_requests
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    app.mailer.block();
+    let enabled = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        post(
+            &app,
+            "/me/mfa/enable",
+            Some(&account.token),
+            json!({ "password": PASSWORD, "code": code_at(&secret, 0) }),
+        ),
+    )
+    .await
+    .expect("the request must not wait for the mail host");
+    assert_eq!(enabled.status, StatusCode::OK, "{:?}", enabled.json());
+    assert_eq!(app.mailer.count(), before);
+    app.mailer.release();
+    app.settle().await;
+    assert_eq!(app.mailer.count(), before + 1);
+    assert!(app.mailer.last().subject.contains("activada"));
+    app.cleanup().await;
+}
+
+/// The emails that are the answer (the code the user types next) are still
+/// sent inside the request, and their failure is still the request's.
+#[tokio::test]
+async fn a_code_email_that_cannot_be_sent_still_fails_the_request() {
+    let Some(app) = app().await else { return };
+    let account = account(&app).await;
+    app.mailer.fail_with("550 mailbox unavailable");
+    let reply = put_email(&app, &account.token, &email_of(&app)).await;
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(reply.code(), "email.send_failed");
+    app.mailer.recover();
+    let again = put_email(&app, &account.token, &email_of(&app)).await;
+    assert_eq!(again.status, StatusCode::OK, "{:?}", again.json());
+    assert_eq!(app.mailer.count(), 1, "the code arrived in the request");
+    app.cleanup().await;
+}

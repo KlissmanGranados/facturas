@@ -27,10 +27,11 @@ use facturas_backend::infrastructure::export::files::LocalExportArchiver;
 use facturas_backend::infrastructure::export::queue::{
     DEFAULT_POLL_INTERVAL, NotifyQueue, spawn_worker,
 };
-use facturas_backend::infrastructure::http::router::router;
+use facturas_backend::infrastructure::http::router::router_with_bounds;
 use facturas_backend::infrastructure::http::state::AppState;
+use facturas_backend::infrastructure::http::timeout::RequestBounds;
 use facturas_backend::infrastructure::i18n::Catalog;
-use facturas_backend::infrastructure::mail::SmtpConfig;
+use facturas_backend::infrastructure::mail::{SmtpConfig, TimedSmtpMailerFactory};
 use facturas_backend::infrastructure::maintenance::{PgMaintenanceStore, spawn_purge_worker};
 use facturas_backend::infrastructure::microsoft::{HttpMicrosoftOAuth, UnavailableMicrosoft};
 use facturas_backend::infrastructure::postgres::{self, DEFAULT_MAX_CONNECTIONS};
@@ -69,8 +70,15 @@ async fn main() -> ExitCode {
 async fn run() -> Result<(), Box<dyn Error>> {
     let config = Config::from_env()?;
     let catalog = Catalog::load(config.default_locale)?;
-    let pool = postgres::connect(&config.database_url, DEFAULT_MAX_CONNECTIONS).await?;
-    postgres::migrate(&pool).await?;
+    // The migrations (migration 0049 builds indexes, and builds grow with the
+    // tables) run on a connection of their own, without the statement timeout.
+    postgres::migrate_database(&config.database_url).await?;
+    let pool = postgres::connect_with_statement_timeout(
+        &config.database_url,
+        DEFAULT_MAX_CONNECTIONS,
+        std::time::Duration::from_secs(config.db_statement_timeout_seconds),
+    )
+    .await?;
     let job_pool = pool.clone();
     let storage = Arc::new(LocalFileStorage::new(config.attachments_dir.clone()).await?);
     let archiver =
@@ -144,6 +152,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
             bank_sync: bank_sync_adapters,
             binance,
             passkeys,
+            mailer_factory: Arc::new(TimedSmtpMailerFactory::new(std::time::Duration::from_secs(
+                config.smtp_timeout_seconds,
+            ))),
             ..SecurityOptions::new(None, config.mfa_encryption_key)
         },
     )?);
@@ -185,7 +196,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
         trust_proxy_headers: config.trust_proxy_headers,
         exports: archiver,
     };
-    let app = router(state, &config.cors_allowed_origins);
+    let bounds = RequestBounds::production(
+        std::time::Duration::from_secs(config.request_timeout_seconds),
+        rate_timeout,
+    );
+    let app = router_with_bounds(state, &config.cors_allowed_origins, bounds);
     let listener = TcpListener::bind(&config.bind_address).await?;
     tracing::info!(address = %config.bind_address, "listening");
     axum::serve(

@@ -4,6 +4,7 @@
   "request.invalid_path": "The path contains an invalid identifier",
   "request.invalid_multipart": "The file upload form is not valid",
   "request.body_too_large": "The request body exceeds the allowed size",
+  "request.timeout": "The request took too long and was cancelled. Try again in a moment",
   "attachment.file_missing": "Send at least one file in the \"file\" field",
   "attachment.too_large": "The file \"{file_name}\" exceeds the maximum size of {max} bytes",
   "auth.invalid_credentials": "Incorrect username or password",

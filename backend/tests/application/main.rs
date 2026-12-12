@@ -6,6 +6,7 @@ mod fakes;
 mod grant_levels;
 mod invoice_mail;
 mod maintenance;
+mod notifications;
 mod passkeys;
 mod recurring;
 mod recurring_generator;

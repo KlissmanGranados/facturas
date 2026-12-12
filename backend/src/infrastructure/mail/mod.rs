@@ -1,10 +1,12 @@
 use async_trait::async_trait;
 use lettre::message::header::ContentType;
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
+use lettre::transport::smtp::AsyncSmtpTransportBuilder;
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::application::ports::{EmailMessage, HostResolver, Mailer, MailerFactory};
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
@@ -45,47 +47,78 @@ pub enum MailerError {
     Transport(#[from] lettre::transport::smtp::Error),
 }
 
+/// The time allowed to connect to the mail server (`SMTP_TIMEOUT_SECONDS`).
+/// With lettre's tokio executor the transport timeout bounds only the TCP
+/// connection attempt (one per resolved address); reads, writes and the TLS
+/// handshake are not bounded by it, so a server that accepts and then goes
+/// silent is not cut here. Every delivery is bounded by its caller instead:
+/// the invoice delivery by its 300 second deadline, a notice by the
+/// notifier's deadline, and the emails sent inside a request (codes, test
+/// sends) by the bound of their route (`http/timeout.rs`). Do not shorten
+/// this to make a delivery fail faster: attachments over a slow link
+/// legitimately take minutes.
+pub const DEFAULT_SMTP_TIMEOUT: Duration = Duration::from_secs(20);
+
 pub struct SmtpMailer {
     transport: AsyncSmtpTransport<Tokio1Executor>,
     from: Mailbox,
+    timeout: Duration,
 }
 
 impl SmtpMailer {
     pub fn new(config: &SmtpConfig) -> Result<Self, MailerError> {
-        Self::build(config, None)
+        Self::build(config, None, DEFAULT_SMTP_TIMEOUT)
     }
 
     /// Authenticates with XOAUTH2: `config.password` is the OAuth access
     /// token and `config.username` the mailbox.
     pub fn new_xoauth2(config: &SmtpConfig) -> Result<Self, MailerError> {
-        Self::build(config, Some(vec![Mechanism::Xoauth2]))
+        Self::build(config, Some(vec![Mechanism::Xoauth2]), DEFAULT_SMTP_TIMEOUT)
     }
 
-    fn build(config: &SmtpConfig, mechanisms: Option<Vec<Mechanism>>) -> Result<Self, MailerError> {
-        let builder = match config.tls {
-            SmtpTls::StartTls => {
-                AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&config.host)?
-            }
-            SmtpTls::Implicit => AsyncSmtpTransport::<Tokio1Executor>::relay(&config.host)?,
-            SmtpTls::None => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.host),
-        };
-        let builder = builder.port(config.port);
-        let builder = match (&config.username, &config.password) {
-            (Some(username), Some(password)) => {
-                builder.credentials(Credentials::new(username.clone(), password.clone()))
-            }
-            _ => builder,
-        };
-        let builder = match mechanisms {
-            Some(mechanisms) => builder.authentication(mechanisms),
-            None => builder,
-        };
+    /// The time this mailer allows to connect to the mail server.
+    pub fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    fn build(
+        config: &SmtpConfig,
+        mechanisms: Option<Vec<Mechanism>>,
+        timeout: Duration,
+    ) -> Result<Self, MailerError> {
+        let builder = transport_builder(config, mechanisms, timeout)?;
         let from = config.from.parse().map_err(|_| MailerError::InvalidFrom)?;
         Ok(Self {
             transport: builder.build(),
             from,
+            timeout,
         })
     }
+}
+
+/// The transport of every outbound SMTP session, whatever the sender kind,
+/// with the connection attempt bounded by `timeout`.
+fn transport_builder(
+    config: &SmtpConfig,
+    mechanisms: Option<Vec<Mechanism>>,
+    timeout: Duration,
+) -> Result<AsyncSmtpTransportBuilder, MailerError> {
+    let builder = match config.tls {
+        SmtpTls::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&config.host)?,
+        SmtpTls::Implicit => AsyncSmtpTransport::<Tokio1Executor>::relay(&config.host)?,
+        SmtpTls::None => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.host),
+    };
+    let builder = builder.port(config.port).timeout(Some(timeout));
+    let builder = match (&config.username, &config.password) {
+        (Some(username), Some(password)) => {
+            builder.credentials(Credentials::new(username.clone(), password.clone()))
+        }
+        _ => builder,
+    };
+    Ok(match mechanisms {
+        Some(mechanisms) => builder.authentication(mechanisms),
+        None => builder,
+    })
 }
 
 #[async_trait]
@@ -173,11 +206,32 @@ impl HostResolver for SystemHostResolver {
 }
 
 /// Builds the per-account mailers from the same lettre transport the server
-/// mailer uses.
+/// mailer uses, with the default SMTP timeout.
 pub struct SmtpMailerFactory;
 
 impl MailerFactory for SmtpMailerFactory {
     fn build(&self, smtp: &AccountSmtp, password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
+        TimedSmtpMailerFactory::new(DEFAULT_SMTP_TIMEOUT).build(smtp, password)
+    }
+}
+
+/// The factory of the server: account senders, the system mail and Microsoft
+/// OAuth mailboxes all come out of it, each with the configured SMTP timeout.
+pub struct TimedSmtpMailerFactory {
+    timeout: Duration,
+}
+
+impl TimedSmtpMailerFactory {
+    pub fn new(timeout: Duration) -> Self {
+        Self { timeout }
+    }
+
+    /// The concrete mailer of an account sender.
+    pub fn build_smtp(
+        &self,
+        smtp: &AccountSmtp,
+        password: Option<&str>,
+    ) -> DomainResult<SmtpMailer> {
         let from = if smtp.from_name.is_empty() {
             smtp.from_email.clone()
         } else {
@@ -197,17 +251,22 @@ impl MailerFactory for SmtpMailerFactory {
             from,
             tls: smtp.tls,
         };
-        let mailer = match smtp.auth_method {
-            SmtpAuthMethod::Password => SmtpMailer::new(&config),
-            SmtpAuthMethod::Microsoft => SmtpMailer::new_xoauth2(&config),
-        }
-        .map_err(|error| match error {
+        let mechanisms = match smtp.auth_method {
+            SmtpAuthMethod::Password => None,
+            SmtpAuthMethod::Microsoft => Some(vec![Mechanism::Xoauth2]),
+        };
+        SmtpMailer::build(&config, mechanisms, self.timeout).map_err(|error| match error {
             MailerError::InvalidFrom => {
                 Failure::new(ErrorCode::SmtpFromInvalid).with(ErrorParam::Email, &smtp.from_email)
             }
             MailerError::Transport(_) => Failure::new(ErrorCode::SmtpHostRequired),
-        })?;
-        Ok(Arc::new(mailer))
+        })
+    }
+}
+
+impl MailerFactory for TimedSmtpMailerFactory {
+    fn build(&self, smtp: &AccountSmtp, password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
+        Ok(Arc::new(self.build_smtp(smtp, password)?))
     }
 }
 
@@ -215,6 +274,94 @@ impl MailerFactory for SmtpMailerFactory {
 mod tests {
     use super::*;
     use crate::application::ports::EmailAttachment;
+
+    const SEVEN: Duration = Duration::from_secs(7);
+
+    fn config(tls: SmtpTls) -> SmtpConfig {
+        SmtpConfig {
+            host: "smtp.example.com".into(),
+            port: 587,
+            username: Some("user".into()),
+            password: Some("secret".into()),
+            from: "Facturas <noreply@example.com>".into(),
+            tls,
+        }
+    }
+
+    fn account(auth_method: SmtpAuthMethod, tls: SmtpTls) -> AccountSmtp {
+        AccountSmtp {
+            host: "smtp.example.com".into(),
+            port: 587,
+            username: "user".into(),
+            tls,
+            from_name: "Facturas".into(),
+            from_email: "noreply@example.com".into(),
+            enabled: true,
+            password_set: true,
+            auth_method,
+            oauth_email: None,
+            oauth_status: None,
+        }
+    }
+
+    #[test]
+    fn every_transport_is_built_with_the_explicit_timeout() {
+        for tls in [SmtpTls::StartTls, SmtpTls::Implicit, SmtpTls::None] {
+            for mechanisms in [None, Some(vec![Mechanism::Xoauth2])] {
+                let builder = transport_builder(&config(tls), mechanisms, SEVEN).unwrap();
+                assert!(
+                    format!("{builder:?}").contains("timeout: Some(7s)"),
+                    "{builder:?}"
+                );
+            }
+        }
+    }
+
+    /// What the timeout really is: the connection attempt. An address that
+    /// never answers (a non-routable one) fails within the configured time.
+    #[tokio::test]
+    async fn the_timeout_bounds_the_connection_attempt() {
+        let mut unreachable = config(SmtpTls::None);
+        unreachable.host = "10.255.255.1".into();
+        unreachable.port = 25;
+        unreachable.username = None;
+        unreachable.password = None;
+        let mailer = SmtpMailer::build(&unreachable, None, Duration::from_millis(300)).unwrap();
+        let started = std::time::Instant::now();
+        let outcome = mailer.send(message(false)).await;
+        assert!(outcome.is_err(), "nothing answers at that address");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "the connection attempt was cut at the configured time, took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn every_kind_of_sender_the_factory_builds_carries_the_configured_timeout() {
+        let factory = TimedSmtpMailerFactory::new(SEVEN);
+        // Account sender with a password, and a Microsoft OAuth mailbox; the
+        // system mail is built by the same factory.
+        for method in [SmtpAuthMethod::Password, SmtpAuthMethod::Microsoft] {
+            let mailer = factory
+                .build_smtp(&account(method, SmtpTls::StartTls), Some("token"))
+                .unwrap();
+            assert_eq!(mailer.timeout(), SEVEN);
+        }
+        assert_eq!(
+            SmtpMailer::new(&config(SmtpTls::StartTls))
+                .unwrap()
+                .timeout(),
+            DEFAULT_SMTP_TIMEOUT
+        );
+        assert_eq!(
+            SmtpMailer::new_xoauth2(&config(SmtpTls::StartTls))
+                .unwrap()
+                .timeout(),
+            DEFAULT_SMTP_TIMEOUT
+        );
+        assert!(DEFAULT_SMTP_TIMEOUT < Duration::from_secs(300));
+    }
 
     fn from() -> Mailbox {
         "Facturas <noreply@example.com>".parse().unwrap()

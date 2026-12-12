@@ -28,8 +28,9 @@ use facturas_backend::infrastructure::backup::files::LocalBackupFiles;
 use facturas_backend::infrastructure::backup::queue::BackupNotifyQueue;
 use facturas_backend::infrastructure::export::files::LocalExportArchiver;
 use facturas_backend::infrastructure::export::queue::NotifyQueue;
-use facturas_backend::infrastructure::http::router::router;
+use facturas_backend::infrastructure::http::router::{router, router_with_bounds};
 use facturas_backend::infrastructure::http::state::AppState;
+use facturas_backend::infrastructure::http::timeout::RequestBounds;
 use facturas_backend::infrastructure::i18n::Catalog;
 use facturas_backend::infrastructure::microsoft::UnavailableMicrosoft;
 use facturas_backend::infrastructure::postgres::users::PgUserRepository;
@@ -90,6 +91,8 @@ pub struct FakeMailer {
     available: bool,
     sent: Mutex<Vec<EmailMessage>>,
     failure: Mutex<Option<String>>,
+    /// While `false`, a send waits (the mail host does not answer).
+    gate: tokio::sync::watch::Sender<bool>,
 }
 
 /// Resolves only the names it was told about; any other name is unresolvable.
@@ -143,7 +146,19 @@ impl FakeMailer {
             available,
             sent: Mutex::new(Vec::new()),
             failure: Mutex::new(None),
+            gate: tokio::sync::watch::channel(true).0,
         }
+    }
+
+    /// Makes every later send wait until `release`, like a mail host that
+    /// accepts the connection and never answers.
+    pub fn block(&self) {
+        self.gate.send_replace(false);
+    }
+
+    /// Lets the sends that wait (and the later ones) go on.
+    pub fn release(&self) {
+        self.gate.send_replace(true);
     }
 
     /// Makes every later send fail the way an SMTP server refusal does.
@@ -195,6 +210,8 @@ impl Mailer for FakeMailer {
     }
 
     async fn send(&self, message: EmailMessage) -> DomainResult<()> {
+        let mut gate = self.gate.subscribe();
+        let _ = gate.wait_for(|open| *open).await;
         if let Some(reason) = self.failure.lock().unwrap().clone() {
             return Err(Failure::new(ErrorCode::EmailSendFailed).with(ErrorParam::Reason, reason));
         }
@@ -356,6 +373,7 @@ pub struct TestApp {
     /// What account SMTP hosts resolve to (unlisted names do not resolve).
     pub resolver: Arc<FakeResolver>,
     pub router: Router,
+    pub state: AppState,
     pub pool: PgPool,
     /// No background worker runs in tests: they drive it with `run_once`.
     pub services: Arc<Services>,
@@ -363,6 +381,9 @@ pub struct TestApp {
     pub exports_dir: PathBuf,
     pub backups_dir: PathBuf,
     pub prefix: String,
+    /// Whether every request waits, before it returns, for the notification
+    /// emails it queued (the default: tests then read them like a reply).
+    pub settle_requests: std::sync::atomic::AtomicBool,
 }
 
 pub struct Reply {
@@ -535,13 +556,15 @@ pub async fn app_on_pool(
         account_mailer,
         factory,
         resolver,
-        router: router(state, &["http://localhost:8081".to_string()]),
+        router: router(state.clone(), &["http://localhost:8081".to_string()]),
+        state,
         pool,
         services,
         storage_dir,
         exports_dir,
         backups_dir,
         prefix,
+        settle_requests: std::sync::atomic::AtomicBool::new(true),
     }
 }
 
@@ -708,7 +731,25 @@ impl TestApp {
         .await
     }
 
+    /// Waits until the notification emails queued so far were delivered or
+    /// given up. They are sent from tasks of their own, after the reply.
+    pub async fn settle(&self) {
+        self.services.users.notifier().settled().await;
+        self.services.mfa.notifier().settled().await;
+    }
+
     pub async fn dispatch(&self, request: Request<Body>) -> Reply {
+        let reply = self.dispatch_unsettled(request).await;
+        if self
+            .settle_requests
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            self.settle().await;
+        }
+        reply
+    }
+
+    pub async fn dispatch_unsettled(&self, request: Request<Body>) -> Reply {
         let response = self.router.clone().oneshot(request).await.unwrap();
         let status = response.status();
         let headers = response.headers().clone();
@@ -721,6 +762,16 @@ impl TestApp {
             headers,
             bytes,
         }
+    }
+
+    /// The same app answering under other request bounds.
+    pub fn with_bounds(mut self, bounds: RequestBounds) -> Self {
+        self.router = router_with_bounds(
+            self.state.clone(),
+            &["http://localhost:8081".to_string()],
+            bounds,
+        );
+        self
     }
 
     pub fn stored_files(&self) -> usize {
@@ -774,6 +825,13 @@ impl ScratchDatabase {
             .await
             .expect("scratch database");
         Some((Self { admin, name }, pool))
+    }
+
+    /// The URL of this database.
+    pub fn url(&self) -> String {
+        let url = std::env::var(TEST_DATABASE_URL).expect("test database");
+        let (base, _) = url.rsplit_once('/').expect("database url");
+        format!("{base}/{}", self.name)
     }
 
     pub async fn drop(self, pool: PgPool) {

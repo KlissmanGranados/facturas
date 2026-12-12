@@ -11,7 +11,7 @@ use crate::domain::user::User;
 
 use super::auth::{constant_time_eq, rate_limited, reject_disabled};
 use super::blocking;
-use super::notifications::{Notice, compose};
+use super::notifications::{Notice, Notifier, compose};
 use super::ports::{
     EmailCodeRepository, Mailer, NewEmailCode, PasswordHasher, RateLimiter, RateScope,
     SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository, StoredEmailCode,
@@ -47,6 +47,7 @@ pub struct MfaService {
     settings: Arc<dyn SettingsRepository>,
     sessions: Arc<dyn SessionRepository>,
     limiter: Arc<dyn RateLimiter>,
+    notifier: Notifier,
 }
 
 fn scoped_key(kind: &str, user_id: i64) -> String {
@@ -68,6 +69,7 @@ impl MfaService {
         limiter: Arc<dyn RateLimiter>,
     ) -> Self {
         Self {
+            notifier: Notifier::new(mailer.clone(), settings.clone()),
             users,
             security,
             codes,
@@ -79,6 +81,11 @@ impl MfaService {
             sessions,
             limiter,
         }
+    }
+
+    /// The queue of the notices sent after a change to two-step verification.
+    pub fn notifier(&self) -> &Notifier {
+        &self.notifier
     }
 
     pub async fn set_email(&self, actor: &User, raw: &str) -> DomainResult<User> {
@@ -180,7 +187,7 @@ impl MfaService {
             return Err(ErrorCode::MfaAlreadyEnabled.into());
         }
         self.limiter.reset(RateScope::MfaVerify, &key);
-        self.notify(&record, Notice::MfaEnabled, actor.id).await;
+        self.notify(&record, Notice::MfaEnabled, actor.id);
         self.reload(actor.id).await
     }
 
@@ -217,7 +224,7 @@ impl MfaService {
             .revoke_all(actor.id, Some(keep_session), Utc::now())
             .await?;
         self.limiter.reset(RateScope::MfaVerify, &key);
-        self.notify(&record, Notice::MfaDisabled, actor.id).await;
+        self.notify(&record, Notice::MfaDisabled, actor.id);
         self.reload(actor.id).await
     }
 
@@ -315,8 +322,7 @@ impl MfaService {
         let record = self.security.find(user_id).await?;
         self.security.disable_mfa(user_id).await?;
         self.sessions.revoke_all(user_id, None, Utc::now()).await?;
-        self.notify(&record, Notice::MfaRecoveryLogin, user_id)
-            .await;
+        self.notify(&record, Notice::MfaRecoveryLogin, user_id);
         self.reload(user_id).await
     }
 
@@ -447,14 +453,11 @@ impl MfaService {
         Ok(expires_at)
     }
 
-    async fn notify(&self, record: &SecurityRecord, notice: Notice<'_>, user_id: i64) {
-        let Some(email) = record.email.as_deref() else {
-            return;
-        };
-        let language = self.language_of(user_id).await;
-        if let Err(failure) = self.mailer.send(compose(email, language, &notice)).await {
-            tracing::warn!(code = %failure.code, "security notification was not delivered");
-        }
+    /// Tells the owner about a change to their two-step verification. Sent
+    /// from a task of its own: the request does not wait for the mail host.
+    fn notify(&self, record: &SecurityRecord, notice: Notice<'static>, user_id: i64) {
+        self.notifier
+            .notify(user_id, record.email.as_deref(), notice);
     }
 
     async fn language_of(&self, user_id: i64) -> Language {

@@ -25,6 +25,7 @@ pub enum ErrorCode {
     RequestInvalidPath,
     RequestInvalidMultipart,
     RequestBodyTooLarge,
+    RequestTimeout,
     AttachmentFileMissing,
     AttachmentTooLarge,
     AuthInvalidCredentials,
@@ -264,6 +265,7 @@ impl ErrorCode {
             Self::RequestInvalidPath => "request.invalid_path",
             Self::RequestInvalidMultipart => "request.invalid_multipart",
             Self::RequestBodyTooLarge => "request.body_too_large",
+            Self::RequestTimeout => "request.timeout",
             Self::AttachmentFileMissing => "attachment.file_missing",
             Self::AttachmentTooLarge => "attachment.too_large",
             Self::AuthInvalidCredentials => "auth.invalid_credentials",
@@ -577,7 +579,8 @@ impl ErrorCode {
             | Self::ReconciliationInvoiceHasLinks
             | Self::MailSenderInUse
             | Self::MailTemplateInUse => ErrorCategory::Conflict,
-            Self::MfaEmailUnavailable
+            Self::RequestTimeout
+            | Self::MfaEmailUnavailable
             | Self::MfaUnavailable
             | Self::EmailSendFailed
             | Self::SmtpNotConfigured

@@ -33,6 +33,11 @@ fn fixture() -> Fixture {
     }
 }
 
+/// The notices are sent from tasks of their own; waits until they were.
+async fn settled(f: &Fixture) {
+    f.services.users.notifier().settled().await;
+}
+
 async fn with_verified_email(f: &Fixture, user: &User) -> User {
     f.services
         .mfa
@@ -394,6 +399,7 @@ async fn verified_users_get_a_notice_for_each_change_and_others_none() {
         .set_disabled(&f.admin, f.user.id, true)
         .await
         .unwrap();
+    settled(&f).await;
     assert_eq!(
         f.memory.mails().len(),
         before,
@@ -427,6 +433,7 @@ async fn verified_users_get_a_notice_for_each_change_and_others_none() {
         .set_admin_granted(&f.admin, verified.id, false)
         .await
         .unwrap();
+    settled(&f).await;
     let mails = f.memory.mails();
     assert_eq!(mails.len(), sent + 5);
     assert!(mails.iter().all(|mail| mail.to == "ana@example.com"));

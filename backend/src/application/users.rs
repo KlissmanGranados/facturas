@@ -7,7 +7,7 @@ use crate::domain::user::{AdminChange, User, UserInput, validate_password};
 
 use super::auth::rate_limited;
 use super::blocking;
-use super::notifications::{Notice, notify_account};
+use super::notifications::{Notice, Notifier};
 use super::ports::{
     Mailer, NewUserRecord, PasswordHasher, RateLimiter, RateScope, SessionRepository,
     SettingsRepository, UserRepository,
@@ -17,8 +17,7 @@ pub struct UserService {
     users: Arc<dyn UserRepository>,
     hasher: Arc<dyn PasswordHasher>,
     sessions: Arc<dyn SessionRepository>,
-    settings: Arc<dyn SettingsRepository>,
-    mailer: Arc<dyn Mailer>,
+    notifier: Notifier,
     limiter: Arc<dyn RateLimiter>,
 }
 
@@ -35,10 +34,15 @@ impl UserService {
             users,
             hasher,
             sessions,
-            settings,
-            mailer,
+            notifier: Notifier::new(mailer, settings),
             limiter,
         }
+    }
+
+    /// The queue of the notices this service sends after an administrator's
+    /// change.
+    pub fn notifier(&self) -> &Notifier {
+        &self.notifier
     }
 
     pub async fn list(&self, actor: &User) -> DomainResult<Vec<User>> {
@@ -151,7 +155,7 @@ impl UserService {
         actor: &User,
         target_id: i64,
         change: AdminChange,
-        notice: Notice<'_>,
+        notice: Notice<'static>,
     ) -> DomainResult<User> {
         actor.require_admin()?;
         let user = self
@@ -160,14 +164,7 @@ impl UserService {
             .await?
             .ok_or(Failure::new(ErrorCode::UserNotFound))?;
         if user.email_verified {
-            notify_account(
-                self.mailer.as_ref(),
-                self.settings.as_ref(),
-                user.id,
-                user.email.as_deref(),
-                notice,
-            )
-            .await;
+            self.notifier.notify(user.id, user.email.as_deref(), notice);
         }
         Ok(user)
     }

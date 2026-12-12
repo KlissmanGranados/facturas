@@ -4,6 +4,7 @@
   "request.invalid_path": "La ruta contiene un identificador no válido",
   "request.invalid_multipart": "El formulario de carga de archivos no es válido",
   "request.body_too_large": "El cuerpo de la solicitud supera el tamaño permitido",
+  "request.timeout": "La solicitud tardó demasiado y fue cancelada. Inténtalo de nuevo en unos momentos",
   "attachment.file_missing": "Debe enviar al menos un archivo en el campo \"file\"",
   "attachment.too_large": "El archivo \"{file_name}\" supera el tamaño máximo de {max} bytes",
   "auth.invalid_credentials": "Usuario o contraseña incorrectos",

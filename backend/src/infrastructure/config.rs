@@ -52,6 +52,9 @@ pub const ENV_MS_OAUTH_CLIENT_ID: &str = "MS_OAUTH_CLIENT_ID";
 pub const ENV_MS_OAUTH_AUTHORITY: &str = "MS_OAUTH_AUTHORITY";
 pub const ENV_WEBAUTHN_RP_ID: &str = "WEBAUTHN_RP_ID";
 pub const ENV_WEBAUTHN_RP_ORIGIN: &str = "WEBAUTHN_RP_ORIGIN";
+pub const ENV_REQUEST_TIMEOUT_SECONDS: &str = "REQUEST_TIMEOUT_SECONDS";
+pub const ENV_DB_STATEMENT_TIMEOUT_SECONDS: &str = "DB_STATEMENT_TIMEOUT_SECONDS";
+pub const ENV_SMTP_TIMEOUT_SECONDS: &str = "SMTP_TIMEOUT_SECONDS";
 pub const ENV_REDIS_URL: &str = "REDIS_URL";
 pub const ENV_BANK_SYNC_PAYLOAD_KEY: &str = "BANK_SYNC_PAYLOAD_KEY";
 pub const ENV_BANK_SYNC_RUN_TIMEOUT_MINUTES: &str = "BANK_SYNC_RUN_TIMEOUT_MINUTES";
@@ -70,6 +73,19 @@ pub const DEFAULT_BACKUPS_DIR: &str = "./storage/backups";
 pub const DEFAULT_PG_DUMP_PATH: &str = "pg_dump";
 pub const DEFAULT_PDFTOTEXT_PATH: &str = "pdftotext";
 pub const DEFAULT_BACKUP_TIMEOUT_MINUTES: u64 = 120;
+/// What an ordinary request may take; the long routes have their own bounds.
+pub const DEFAULT_REQUEST_TIMEOUT_SECONDS: u64 = 30;
+/// What one SQL statement of the request path and the workers may take. It is
+/// below the request bound, so a stuck statement fails (and rolls back)
+/// before the request is cut.
+pub const DEFAULT_DB_STATEMENT_TIMEOUT_SECONDS: u64 = 20;
+/// The time allowed to connect to a mail server (the connection attempt only;
+/// each delivery is bounded by its caller).
+pub const DEFAULT_SMTP_TIMEOUT_SECONDS: u64 = 20;
+/// Upper limits: a connection attempt above two minutes is no bound, and a
+/// request bound above an hour is no bound.
+pub const MAX_SMTP_TIMEOUT_SECONDS: u64 = 120;
+pub const MAX_TIMEOUT_SECONDS: u64 = 3600;
 pub const DEFAULT_MAX_UPLOAD_BYTES: usize = 10_485_760;
 pub const JWT_SECRET_MIN_BYTES: usize = 32;
 const ORIGIN_SEPARATOR: char = ',';
@@ -119,6 +135,14 @@ pub struct Config {
     /// Seconds between two refresh cycles.
     pub rate_refresh_seconds: u64,
     pub max_upload_bytes: usize,
+    /// Longest an ordinary request may take (the long routes have their own).
+    pub request_timeout_seconds: u64,
+    /// Longest one SQL statement of the request path and the workers may take.
+    pub db_statement_timeout_seconds: u64,
+    /// The time allowed to connect to a mail server, for every outbound SMTP
+    /// session (the connection attempt only; each delivery is bounded by its
+    /// caller).
+    pub smtp_timeout_seconds: u64,
     pub default_locale: Language,
     /// The removed `ADMIN_*` bootstrap variables are still set; they are ignored.
     pub ignored_admin_env: Vec<&'static str>,
@@ -171,6 +195,12 @@ impl std::fmt::Debug for Config {
             .field("rate_pairs", &self.rate_pairs)
             .field("rate_refresh_seconds", &self.rate_refresh_seconds)
             .field("max_upload_bytes", &self.max_upload_bytes)
+            .field("request_timeout_seconds", &self.request_timeout_seconds)
+            .field(
+                "db_statement_timeout_seconds",
+                &self.db_statement_timeout_seconds,
+            )
+            .field("smtp_timeout_seconds", &self.smtp_timeout_seconds)
             .field("default_locale", &self.default_locale)
             .field("ignored_admin_env", &self.ignored_admin_env)
             .field(
@@ -298,6 +328,29 @@ impl Config {
                 .ok_or(ConfigError::Invalid(ENV_MAX_UPLOAD_BYTES))?,
             None => DEFAULT_MAX_UPLOAD_BYTES,
         };
+        let seconds = |name: &'static str, default: u64, max: u64| match get(name) {
+            Some(value) => value
+                .parse::<u64>()
+                .ok()
+                .filter(|seconds| (1..=max).contains(seconds))
+                .ok_or(ConfigError::Invalid(name)),
+            None => Ok(default),
+        };
+        let request_timeout_seconds = seconds(
+            ENV_REQUEST_TIMEOUT_SECONDS,
+            DEFAULT_REQUEST_TIMEOUT_SECONDS,
+            MAX_TIMEOUT_SECONDS,
+        )?;
+        let db_statement_timeout_seconds = seconds(
+            ENV_DB_STATEMENT_TIMEOUT_SECONDS,
+            DEFAULT_DB_STATEMENT_TIMEOUT_SECONDS,
+            MAX_TIMEOUT_SECONDS,
+        )?;
+        let smtp_timeout_seconds = seconds(
+            ENV_SMTP_TIMEOUT_SECONDS,
+            DEFAULT_SMTP_TIMEOUT_SECONDS,
+            MAX_SMTP_TIMEOUT_SECONDS,
+        )?;
         let default_locale = match get(ENV_DEFAULT_LOCALE) {
             Some(value) => Language::parse(&value.to_lowercase())
                 .ok_or(ConfigError::Invalid(ENV_DEFAULT_LOCALE))?,
@@ -404,6 +457,9 @@ impl Config {
             rate_pairs,
             rate_refresh_seconds,
             max_upload_bytes,
+            request_timeout_seconds,
+            db_statement_timeout_seconds,
+            smtp_timeout_seconds,
             default_locale,
             ignored_admin_env,
             mfa_encryption_key,
@@ -477,6 +533,47 @@ mod tests {
         assert!(config.ignored_admin_env.is_empty());
         assert!(config.mfa_encryption_key.is_none());
         assert!(config.smtp.is_none());
+    }
+
+    #[test]
+    fn the_time_bounds_have_safe_defaults_and_reject_invalid_values() {
+        let base = [(ENV_DATABASE_URL, "x"), (ENV_JWT_SECRET, SECRET)];
+        let config = Config::from_map(&vars(&base)).unwrap();
+        assert_eq!(config.request_timeout_seconds, 30);
+        assert_eq!(config.db_statement_timeout_seconds, 20);
+        assert_eq!(config.smtp_timeout_seconds, 20);
+        let mut pairs = base.to_vec();
+        pairs.extend([
+            (ENV_REQUEST_TIMEOUT_SECONDS, "45"),
+            (ENV_DB_STATEMENT_TIMEOUT_SECONDS, "10"),
+            (ENV_SMTP_TIMEOUT_SECONDS, "15"),
+        ]);
+        let config = Config::from_map(&vars(&pairs)).unwrap();
+        assert_eq!(config.request_timeout_seconds, 45);
+        assert_eq!(config.db_statement_timeout_seconds, 10);
+        assert_eq!(config.smtp_timeout_seconds, 15);
+        let shown = format!("{config:?}");
+        assert!(shown.contains("request_timeout_seconds: 45"), "{shown}");
+        for (name, bad) in [
+            (ENV_REQUEST_TIMEOUT_SECONDS, "0"),
+            (ENV_REQUEST_TIMEOUT_SECONDS, "-1"),
+            (ENV_REQUEST_TIMEOUT_SECONDS, "soon"),
+            (ENV_REQUEST_TIMEOUT_SECONDS, "3601"),
+            (ENV_DB_STATEMENT_TIMEOUT_SECONDS, "0"),
+            (ENV_DB_STATEMENT_TIMEOUT_SECONDS, "1.5"),
+            (ENV_DB_STATEMENT_TIMEOUT_SECONDS, "3601"),
+            (ENV_SMTP_TIMEOUT_SECONDS, "0"),
+            (ENV_SMTP_TIMEOUT_SECONDS, "abc"),
+            (ENV_SMTP_TIMEOUT_SECONDS, "121"),
+        ] {
+            let mut pairs = base.to_vec();
+            pairs.push((name, bad));
+            assert_eq!(
+                Config::from_map(&vars(&pairs)).unwrap_err(),
+                ConfigError::Invalid(name),
+                "{name}={bad}"
+            );
+        }
     }
 
     #[test]

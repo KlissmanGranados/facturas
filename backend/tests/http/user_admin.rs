@@ -437,3 +437,49 @@ async fn without_a_mailer_the_admin_action_still_succeeds() {
     assert_eq!(app.mailer.count(), 0);
     app.cleanup().await;
 }
+
+/// How long a reply may take while the mail host does not answer: far less
+/// than the host's own timeout, so only a request that waits for it fails.
+const PROMPT: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[tokio::test]
+async fn a_status_change_answers_while_the_mail_host_is_stuck_and_the_notice_arrives_after() {
+    let Some(app) = app().await else { return };
+    let (_, admin) = app.admin().await;
+    let (id, _) = app.user(&admin, "gus").await;
+    let email = format!("{}@example.com", app.username("gus"));
+    verify_email(&app, id, &email).await;
+    let before = app.mailer.count();
+    app.settle_requests
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    app.mailer.block();
+    let reply = tokio::time::timeout(PROMPT, status(&app, &admin, id, true))
+        .await
+        .expect("the request must not wait for the mail host");
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(app.mailer.count(), before, "the host has not answered yet");
+    app.mailer.release();
+    app.settle().await;
+    assert_eq!(app.mailer.count(), before + 1, "delivered afterwards");
+    let mail = app.mailer.last();
+    assert_eq!(mail.to, email);
+    assert!(mail.subject.contains("desactivada"), "{}", mail.subject);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_notice_the_mail_host_refuses_neither_fails_nor_delays_the_request() {
+    let Some(app) = app().await else { return };
+    let (_, admin) = app.admin().await;
+    let (id, _) = app.user(&admin, "hal").await;
+    let email = format!("{}@example.com", app.username("hal"));
+    verify_email(&app, id, &email).await;
+    let before = app.mailer.count();
+    app.mailer.fail_with("550 mailbox unavailable");
+    let reply = tokio::time::timeout(PROMPT, status(&app, &admin, id, true))
+        .await
+        .expect("a refused notice must not delay the request");
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(app.mailer.count(), before, "nothing was delivered");
+    app.cleanup().await;
+}
