@@ -232,7 +232,7 @@
 					<NavGroup label={t('nav.administration')} items={adminItems} active={groupActive(adminItems)} />
 				{/if}
 			{/if}
-			<a href={paths.settings} class="tab" class:active={isLinkActive(pathname, paths.settings)} aria-current={isLinkActive(pathname, paths.settings) ? 'page' : undefined}>{t('nav.settings')}</a>
+			<a href={paths.settings} class="tab" class:active={isLinkActive(pathname, paths.settings)} aria-current={isLinkActive(pathname, paths.settings) ? 'page' : undefined}>{t('nav.settings')}{#if store.settingsDirty}<span class="unsaved-dot" data-testid="settings-unsaved-mark" role="img" title={t('settings.unsaved')} aria-label={t('settings.unsaved')}></span>{/if}</a>
 		</nav>
 		<div class="spacer"></div>
 		{#if store.canWrite}
@@ -278,7 +278,7 @@
 </main>
 
 <div class="bottom-nav-host" class:hidden={bottomNavHidden} bind:this={bottomNavHost}>
-	<BottomNav item={navItem} {invoicesHref} canWrite={store.canWrite} admin={store.inAdmin} {pathname} {moreOpen} onnew={create} onmore={() => (moreOpen = !moreOpen)} />
+	<BottomNav item={navItem} {invoicesHref} canWrite={store.canWrite} admin={store.inAdmin} {pathname} {moreOpen} moreMarked={store.settingsDirty} onnew={create} onmore={() => (moreOpen = !moreOpen)} />
 </div>
 
 {#if createOpen}
@@ -294,7 +294,7 @@
 {/if}
 
 {#if moreOpen}
-	<MoreSheet {groups} {pathname} {draft} onclose={() => (moreOpen = false)}>
+	<MoreSheet {groups} {pathname} {draft} settingsUnsaved={store.settingsDirty} onclose={() => (moreOpen = false)}>
 		{#snippet account()}
 			{@render accountControls(true)}
 		{/snippet}

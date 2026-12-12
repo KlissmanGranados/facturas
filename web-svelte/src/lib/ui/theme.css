@@ -709,14 +709,29 @@ label.radio {
 
 }
 
-/* Phones: 16px fields keep iOS from zooming on focus; tighter spacing. */
-@media (max-width: 639px) {
+/* Mark on a navigation entry whose page has unsaved changes (it always comes with a text alternative). */
+.unsaved-dot {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	margin-left: 8px;
+	border-radius: 50%;
+	background: var(--warning, #f5a524);
+	box-shadow: 0 0 0 2px var(--surface);
+	flex: none;
+}
+
+/* Touch screens (any width, an iPad in portrait included): 16px fields keep iOS from zooming on focus. */
+@media (pointer: coarse) {
 	.input,
 	.select,
 	.textarea {
 		font-size: 16px;
 	}
+}
 
+/* Phones: tighter spacing. */
+@media (max-width: 639px) {
 	.card {
 		padding: 14px;
 	}

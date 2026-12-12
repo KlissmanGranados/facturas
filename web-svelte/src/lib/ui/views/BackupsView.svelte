@@ -257,7 +257,7 @@
 				{#if settings.frequency === 'monthly'}
 					<div class="field">
 						<label class="field-label" for="backup-day">{t('backups.day_of_month')}</label>
-						<input id="backup-day" class="input" type="number" min="1" max={MAX_DAY_OF_MONTH} step="1" bind:value={settings.dayOfMonth} />
+						<input id="backup-day" class="input" type="number" inputmode="numeric" autocomplete="off" min="1" max={MAX_DAY_OF_MONTH} step="1" bind:value={settings.dayOfMonth} />
 					</div>
 				{/if}
 				<div class="field">
@@ -275,7 +275,7 @@
 				</div>
 				<div class="field">
 					<label class="field-label" for="backup-retention">{t('backups.retention')}</label>
-					<input id="backup-retention" class="input" type="number" min="1" max={MAX_RETENTION} step="1" bind:value={settings.retention} />
+					<input id="backup-retention" class="input" type="number" inputmode="numeric" autocomplete="off" min="1" max={MAX_RETENTION} step="1" bind:value={settings.retention} />
 				</div>
 			</fieldset>
 			<p class="muted hint">{t('backups.retention_hint')}</p>

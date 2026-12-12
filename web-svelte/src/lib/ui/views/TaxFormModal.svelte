@@ -70,7 +70,7 @@
 		<div class="field rate">
 			<label class="field-label" for="tax-form-rate">{t('taxes.col_rate')}<span class="required" aria-hidden="true">*</span></label>
 			<div class="row">
-				<input id="tax-form-rate" class="input" type="number" min="0" max="100" step="0.1" bind:value={rate} onchange={commitRate} />
+				<input id="tax-form-rate" class="input" type="number" inputmode="decimal" autocomplete="off" min="0" max="100" step="0.1" bind:value={rate} onchange={commitRate} />
 				<span class="muted">%</span>
 			</div>
 		</div>

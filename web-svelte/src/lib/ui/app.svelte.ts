@@ -97,6 +97,7 @@ import { editorPath, listPath, paths } from './paths';
 import { homeFor } from './route-guard';
 import { Selection } from './selection.svelte';
 import { draftInvoice } from './views/invoice/rules';
+import { sameSettings } from './views/parts/forms';
 import { applyTemplateEditor, templateEditor } from './views/parts/recurring';
 import { emailRecipientLines } from './views/parts/recipients';
 
@@ -364,6 +365,10 @@ export class AppStore {
 	/** Settings of the active account (currency, issuer). */
 	settings = $state<AppSettings>(defaultSettings());
 	settingsDraft = $state<AppSettings>(defaultSettings());
+	/** The draft differs from the saved settings; it survives navigation, so every page can say there are pending changes. */
+	get settingsDirty(): boolean {
+		return !sameSettings(this.settingsDraft, this.settings);
+	}
 
 	clients = $state<Client[]>([]);
 	/** Cobrar: every issued invoice of the account (dashboard, counts). */

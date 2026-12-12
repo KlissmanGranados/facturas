@@ -12,12 +12,14 @@
 		admin?: boolean;
 		pathname?: string;
 		moreOpen: boolean;
+		/** The «more» sheet holds an entry with unsaved changes (Settings): the button that opens it says so. */
+		moreMarked?: boolean;
 		onnew: () => void;
 		onmore: () => void;
 	}
 
 	/** The mobile (<900px) bottom bar: Home, Invoices, + New, Banks, More. */
-	let { item, invoicesHref, canWrite, admin = false, pathname = '', moreOpen, onnew, onmore }: Props = $props();
+	let { item, invoicesHref, canWrite, admin = false, pathname = '', moreOpen, moreMarked = false, onnew, onmore }: Props = $props();
 	const adminIcons = { 'nav.users': 'people', 'nav.backups': 'save', 'nav.system_mail': 'share' } as const;
 </script>
 
@@ -53,6 +55,7 @@
 	<button type="button" class:active={item === 'more' || moreOpen} aria-haspopup="dialog" aria-expanded={moreOpen} onclick={onmore}>
 		<span class="glyph" aria-hidden="true"><Icon name="menu" /></span>
 		<span class="label">{t('nav.more')}</span>
+		{#if moreMarked}<span class="unsaved-dot mark" data-testid="more-unsaved-mark" role="img" title={t('settings.unsaved')} aria-label={t('settings.unsaved')}></span>{/if}
 	</button>
 </nav>
 
@@ -73,6 +76,7 @@
 
 	a,
 	button {
+		position: relative;
 		flex: 1;
 		min-width: 0;
 		min-height: 56px;
@@ -95,6 +99,14 @@
 	.glyph {
 		font-size: 20px;
 		line-height: 1;
+	}
+
+	/* The mark sits over the corner of the button, so its height does not change. */
+	button .mark {
+		position: absolute;
+		top: 8px;
+		left: calc(50% + 10px);
+		margin: 0;
 	}
 
 	.label {

@@ -58,6 +58,9 @@ function routerReady(): Promise<void> {
 	});
 }
 
+/** Whether any overlay is open, readable by the UI (the stack itself is not reactive): follows the stack's lock. */
+export const overlayState = $state({ open: false });
+
 /**
  * Locks or unlocks the page scroll. Hiding the root's overflow removes a classic scrollbar and would widen the
  * page: when there was one, its gutter is kept (see theme.css), so the layout width never changes.
@@ -66,6 +69,7 @@ function lockScroll(locked: boolean): void {
 	const root = document.documentElement;
 	root.classList.toggle('overlay-gutter', locked && window.innerWidth > root.clientWidth);
 	root.classList.toggle('overlay-open', locked);
+	overlayState.open = locked;
 }
 
 /** The one stack of open overlays of the app. */

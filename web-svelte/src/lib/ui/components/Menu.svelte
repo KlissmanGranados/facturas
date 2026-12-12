@@ -2,6 +2,7 @@
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { setContext, tick, type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
+	import { createWidthChange } from '../overlay-viewport';
 	import BottomSheet from './BottomSheet.svelte';
 	import { PHONE_QUERY, placePopover, rowTitle, SHEET_CONTEXT, type SheetContext } from './popover';
 
@@ -64,6 +65,12 @@
 		open = false;
 	}
 
+	// Mobile browsers also fire `resize` when the address bar collapses or the keyboard opens: only a change of width closes the menu.
+	const widthChanged = createWidthChange(typeof window === 'undefined' ? 0 : window.innerWidth);
+	function onresize() {
+		if (widthChanged(window.innerWidth) && !sheet) close();
+	}
+
 	function onscroll(event: Event) {
 		if (open && !sheet && !list?.contains(event.target as Node)) open = false;
 	}
@@ -82,7 +89,7 @@
 	}
 </script>
 
-<svelte:window onclick={onwindowclick} {onkeydown} onresize={() => !sheet && close()} onscrollcapture={onscroll} />
+<svelte:window onclick={onwindowclick} {onkeydown} {onresize} onscrollcapture={onscroll} />
 
 <button
 	type="button"

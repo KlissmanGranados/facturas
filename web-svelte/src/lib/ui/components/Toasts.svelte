@@ -2,11 +2,12 @@
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
+	import { overlayState } from '../overlay-browser.svelte';
 
 	const store = app();
 </script>
 
-<div class="toasts" aria-live="polite">
+<div class="toasts" class:over-overlay={overlayState.open} aria-live="polite">
 	{#each store.toasts as toast (toast.id)}
 		<div class="toast" class:error={toast.error} role={toast.error ? 'alert' : 'status'}>
 			<span class="icon"><Icon name={toast.error ? 'error' : 'ok'} /></span>
@@ -41,6 +42,15 @@
 			bottom: var(--toast-bottom, var(--toast-bottom-nav, calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-sm))));
 			max-width: none;
 		}
+	}
+
+	/*
+	 * While an overlay is open the bottom belongs to its action buttons (a phone dialog pins its footer there, a
+	 * sheet its last rows), so toasts move to the top edge on every viewport and never cover them.
+	 */
+	.toasts.over-overlay {
+		top: calc(var(--space-sm) + env(safe-area-inset-top, 0px));
+		bottom: auto;
 	}
 
 	.toast {

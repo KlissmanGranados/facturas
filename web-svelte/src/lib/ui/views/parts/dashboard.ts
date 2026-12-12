@@ -104,3 +104,51 @@ export function recentNotes(issued: Invoice[], received: Invoice[], filter: Rece
 	const source = filter === 'issued' ? issued : filter === 'received' ? received : [...issued, ...received];
 	return [...source].sort((a, b) => b.date.localeCompare(a.date) || (b.id ?? 0) - (a.id ?? 0)).slice(0, count);
 }
+
+/** What the dashboard shows for a given date: the month of its totals and the months of the chart. */
+export function dashboardPeriod(today: Date, count: number): { today: Date; prefix: string; months: ChartMonth[] } {
+	return { today, prefix: monthPrefix(today), months: lastMonths(today, count) };
+}
+
+/** Milliseconds from `now` to the next local midnight. */
+export function msUntilNextDay(now: Date): number {
+	return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime();
+}
+
+export interface DayClockEnv {
+	now(): Date;
+	setTimer(fn: () => void, ms: number): unknown;
+	clearTimer(handle: unknown): void;
+	/** Calls `fn` whenever the tab becomes visible again; returns the way to stop listening. */
+	onVisible(fn: () => void): () => void;
+}
+
+/**
+ * Calls `onChange` with the new date when the local day changes, noticed at midnight and when the tab becomes
+ * visible again (a hidden tab's timers are throttled or suspended). Returns the way to stop watching.
+ */
+export function watchToday(env: DayClockEnv, onChange: (today: Date) => void): () => void {
+	let day = isoDate(env.now());
+	let timer: unknown;
+	const check = () => {
+		const now = env.now();
+		const today = isoDate(now);
+		if (today !== day) {
+			day = today;
+			onChange(now);
+		}
+	};
+	const schedule = () => {
+		env.clearTimer(timer);
+		timer = env.setTimer(() => {
+			check();
+			schedule();
+		}, msUntilNextDay(env.now()) + 1000);
+	};
+	const stopVisible = env.onVisible(check);
+	schedule();
+	return () => {
+		env.clearTimer(timer);
+		stopVisible();
+	};
+}

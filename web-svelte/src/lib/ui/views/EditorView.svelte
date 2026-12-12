@@ -261,7 +261,7 @@
 		<div class="alert" role="alert" bind:this={errorBanner}>{editor.error}</div>
 	{/if}
 
-	<div class="panes" data-pane={store.editorPane} data-collapsed={previewCollapsed}>
+	<div class="panes" data-pane={store.editorPane} data-collapsed={previewCollapsed} style:--action-bar-space={actionBarHeight > 0 ? `${actionBarHeight}px` : undefined}>
 		<!-- One mechanism for the whole form: a disabled fieldset locks every control inside while a save is in flight. -->
 		<fieldset class="stack form" disabled={store.saving} aria-busy={store.saving}>
 			<section class="card">
@@ -292,7 +292,7 @@
 		</div>
 	</div>
 
-	<div class="action-bar" class:previewing={store.editorPane === 'preview'} bind:this={actionBar} bind:clientHeight={actionBarHeight}>
+	<div class="action-bar" class:previewing={store.editorPane === 'preview'} bind:this={actionBar} bind:offsetHeight={actionBarHeight}>
 		<p class="live-total num" data-testid="editor-live-total" aria-live="polite">{liveTotal}</p>
 		{#if blockedReason}<p class="bar-reason">{@render blockedNote('bar')}</p>{/if}
 		<div class="bar-row">
@@ -442,12 +442,14 @@
 			position: fixed;
 			left: 0;
 			right: 0;
-			bottom: env(safe-area-inset-bottom);
+			bottom: 0;
 			z-index: 20;
 			display: flex;
 			flex-direction: column;
 			gap: 4px;
 			padding: 8px var(--space-md);
+			/* The bar reaches the bottom edge; the home indicator's safe area is part of it, so nothing shows through. */
+			padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
 			background: var(--surface);
 			border-top: 1px solid var(--border);
 			box-shadow: var(--shadow-lg);
@@ -494,7 +496,8 @@
 		}
 
 		.panes {
-			padding-bottom: 120px;
+			/* The measured height of the bar (it grows with the reason row); 120px until it is measured. */
+			padding-bottom: var(--action-bar-space, 120px);
 		}
 
 		/* Preview mode: the sheet shows its own total, so the bar keeps only the buttons. */

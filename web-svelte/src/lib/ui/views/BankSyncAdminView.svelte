@@ -271,7 +271,7 @@
 				{#if settings.frequency === 'monthly'}
 					<div class="field">
 						<label class="field-label" for="bank-sync-day">{t('bank_sync.day_of_month')}</label>
-						<input id="bank-sync-day" class="input" type="number" min="1" max={MAX_DAY_OF_MONTH} step="1" bind:value={settings.dayOfMonth} />
+						<input id="bank-sync-day" class="input" type="number" inputmode="numeric" autocomplete="off" min="1" max={MAX_DAY_OF_MONTH} step="1" bind:value={settings.dayOfMonth} />
 					</div>
 				{/if}
 				<div class="field">
@@ -291,19 +291,19 @@
 			<fieldset class="fields">
 				<div class="field">
 					<label class="field-label" for="bank-sync-lookback">{t('bank_sync.lookback_days')}</label>
-					<input id="bank-sync-lookback" class="input" type="number" min="1" max={MAX_LOOKBACK_DAYS} step="1" bind:value={settings.lookbackDays} />
+					<input id="bank-sync-lookback" class="input" type="number" inputmode="numeric" autocomplete="off" min="1" max={MAX_LOOKBACK_DAYS} step="1" bind:value={settings.lookbackDays} />
 				</div>
 				<div class="field">
 					<label class="field-label" for="bank-sync-retries">{t('bank_sync.max_retries')}</label>
-					<input id="bank-sync-retries" class="input" type="number" min="0" max={MAX_MAX_RETRIES} step="1" bind:value={settings.maxRetries} />
+					<input id="bank-sync-retries" class="input" type="number" inputmode="numeric" autocomplete="off" min="0" max={MAX_MAX_RETRIES} step="1" bind:value={settings.maxRetries} />
 				</div>
 				<div class="field">
 					<label class="field-label" for="bank-sync-retry-delay">{t('bank_sync.retry_delay')}</label>
-					<input id="bank-sync-retry-delay" class="input" type="number" min="1" max={MAX_RETRY_DELAY_MINUTES} step="1" bind:value={settings.retryDelayMinutes} />
+					<input id="bank-sync-retry-delay" class="input" type="number" inputmode="numeric" autocomplete="off" min="1" max={MAX_RETRY_DELAY_MINUTES} step="1" bind:value={settings.retryDelayMinutes} />
 				</div>
 				<div class="field">
 					<label class="field-label" for="bank-sync-suspend">{t('bank_sync.suspend_after')}</label>
-					<input id="bank-sync-suspend" class="input" type="number" min="0" max={MAX_SUSPEND_AFTER_FAILURES} step="1" bind:value={settings.suspendAfterFailures} />
+					<input id="bank-sync-suspend" class="input" type="number" inputmode="numeric" autocomplete="off" min="0" max={MAX_SUSPEND_AFTER_FAILURES} step="1" bind:value={settings.suspendAfterFailures} />
 				</div>
 			</fieldset>
 			<p class="muted hint">{t('bank_sync.lookback_hint')}</p>

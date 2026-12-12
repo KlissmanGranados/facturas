@@ -22,14 +22,15 @@
 	let busy = $state<'checking' | 'importing' | null>(null);
 	const accountId = $derived(bankAccount.id as number);
 
-	const columns: Column<PreviewRow>[] = [
+	// Derived: the labels come from `t()`, so they follow a change of language.
+	const columns: Column<PreviewRow>[] = $derived([
 		{ id: 'date', label: t('col.date'), cell: dateCell, primary: true },
 		{ id: 'line', label: t('banks.col_line'), cell: lineCell, hideOnMobile: true },
 		{ id: 'reference', label: t('banks.col_reference'), cell: referenceCell },
 		{ id: 'description', label: t('banks.col_description'), cell: descriptionCell },
 		{ id: 'amount', label: t('col.amount'), cell: amountCell, align: 'end' },
 		{ id: 'duplicate', label: '', cell: duplicateCell }
-	];
+	]);
 
 	function picked(event: Event) {
 		file = (event.currentTarget as HTMLInputElement).files?.[0] ?? null;

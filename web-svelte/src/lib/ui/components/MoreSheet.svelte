@@ -12,6 +12,8 @@
 		pathname: string;
 		/** The link to the draft in progress, when there is one. */
 		draft?: { href: string; label: string } | null;
+		/** The Settings draft has unsaved changes: its entry says so. */
+		settingsUnsaved?: boolean;
 		onclose: () => void;
 		account: Snippet;
 	}
@@ -21,7 +23,7 @@
 	 * `BottomSheet`: Escape closes it (and only it), focus stays inside while it is open and goes back to
 	 * the button that opened it.
 	 */
-	let { groups, pathname, draft = null, onclose, account }: Props = $props();
+	let { groups, pathname, draft = null, settingsUnsaved = false, onclose, account }: Props = $props();
 
 	let sheet: HTMLDivElement | undefined = $state();
 	/** Registered with the overlay stack: it owns the order, the Back button and the scroll lock. */
@@ -90,7 +92,9 @@
 						<h3>{t(group.labelKey)}</h3>
 					{/if}
 					{#each group.links as link (link.href)}
-						<a href={link.href} class:active={isLinkActive(pathname, link.href)} aria-current={isLinkActive(pathname, link.href) ? 'page' : undefined} onclick={onclose}>{t(link.labelKey)}</a>
+						<a href={link.href} class:active={isLinkActive(pathname, link.href)} aria-current={isLinkActive(pathname, link.href) ? 'page' : undefined} onclick={onclose}
+							>{t(link.labelKey)}{#if settingsUnsaved && link.labelKey === 'nav.settings'}<span class="unsaved-dot" data-testid="settings-unsaved-mark" role="img" title={t('settings.unsaved')} aria-label={t('settings.unsaved')}></span>{/if}</a
+						>
 					{/each}
 				</section>
 			{/each}

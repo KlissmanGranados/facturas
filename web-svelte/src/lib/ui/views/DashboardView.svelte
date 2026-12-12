@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { goto } from '$app/navigation';
+	import { onMount } from 'svelte';
 	import { displayDate, isoDate, type Invoice } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, pendingKey } from '../app.svelte';
@@ -15,10 +16,10 @@
 	import HeroCard from './dashboard/HeroCard.svelte';
 	import {
 		amountsCaptionKey,
-		lastMonths,
+		dashboardPeriod,
 		monthKey,
 		monthlyTotals,
-		monthPrefix,
+		watchToday,
 		netBalance,
 		summarizeDirection,
 		barHeightCss,
@@ -35,8 +36,25 @@
 	const UNKNOWN = '—';
 
 	const store = app();
-	const today = new Date();
-	const prefix = monthPrefix(today);
+	// «Today», its month and the chart months follow the clock: re-read when the tab shows again and when the day changes.
+	let today = $state(new Date());
+	const period = $derived(dashboardPeriod(today, CHART_MONTHS));
+	const prefix = $derived(period.prefix);
+	onMount(() =>
+		watchToday(
+			{
+				now: () => new Date(),
+				setTimer: (fn, ms) => setTimeout(fn, ms),
+				clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+				onVisible: (fn) => {
+					const listener = () => document.visibilityState === 'visible' && fn();
+					document.addEventListener('visibilitychange', listener);
+					return () => document.removeEventListener('visibilitychange', listener);
+				}
+			},
+			(now) => (today = now)
+		)
+	);
 
 	const failed = $derived(store.dataStatus === 'error');
 	const loading = $derived(!store.dataLoaded && !failed);
@@ -45,7 +63,7 @@
 	const receivable = $derived(summarizeDirection(store.invoices, prefix, code));
 	const payable = $derived(summarizeDirection(store.receivedInvoices, prefix, code));
 	const net = $derived(netBalance(receivable.total, payable.total));
-	const months = lastMonths(today, CHART_MONTHS);
+	const months = $derived(period.months);
 	const receivableSeries = $derived(monthlyTotals(store.invoices, months, code));
 	const payableSeries = $derived(monthlyTotals(store.receivedInvoices, months, code));
 	const chartMax = $derived(Math.max(0, ...receivableSeries, ...payableSeries));
