@@ -727,21 +727,122 @@ async fn a_successful_login_forgives_earlier_failures() {
     assert!(w.service.start_login(&client()).await.is_ok());
 }
 
+/// Rows stored for sign-ins that were started and never answered.
+fn pending_challenges(w: &World) -> usize {
+    w.challenges.rows.lock().unwrap().len()
+}
+
 #[tokio::test]
-async fn starting_logins_is_throttled_per_client_without_touching_finish_failures() {
+async fn ordinary_use_never_locks_a_client_out_of_starting_a_login() {
     let w = world();
-    for _ in 0..30 {
+    for _ in 0..100 {
+        w.service.start_login(&client()).await.unwrap();
+    }
+    assert_eq!(pending_challenges(&w), 100);
+}
+
+#[tokio::test]
+async fn the_301st_start_in_a_window_is_rate_limited_per_client() {
+    let w = world();
+    for _ in 0..300 {
         w.service.start_login(&client()).await.unwrap();
     }
     assert_eq!(
         code(w.service.start_login(&client()).await),
         ErrorCode::AuthRateLimited
     );
+    assert_eq!(pending_challenges(&w), 300);
     let other_client = ClientContext {
         ip: Some("10.0.0.3".into()),
         user_agent: None,
     };
     assert!(w.service.start_login(&other_client).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_successful_login_resets_the_start_budget() {
+    let w = world();
+    registered(&w, &w.owner, &[7]).await;
+    for _ in 0..299 {
+        w.service.start_login(&client()).await.unwrap();
+    }
+    let offer = w.service.start_login(&client()).await.unwrap();
+    assert_eq!(
+        code(w.service.start_login(&client()).await),
+        ErrorCode::AuthRateLimited
+    );
+    w.service
+        .finish_login(offer.challenge_id, &assertion(&w.owner, &[7]), &client())
+        .await
+        .unwrap();
+    for _ in 0..300 {
+        w.service.start_login(&client()).await.unwrap();
+    }
+    assert_eq!(
+        code(w.service.start_login(&client()).await),
+        ErrorCode::AuthRateLimited
+    );
+}
+
+#[tokio::test]
+async fn starting_logins_does_not_consume_the_finish_failure_budget() {
+    let w = world();
+    registered(&w, &w.owner, &[7]).await;
+    let mut offers = Vec::new();
+    for _ in 0..100 {
+        offers.push(w.service.start_login(&client()).await.unwrap());
+    }
+    assert_eq!(
+        code(
+            w.service
+                .finish_login(
+                    offers[0].challenge_id,
+                    &assertion(&w.owner, &[9]),
+                    &client()
+                )
+                .await
+        ),
+        ErrorCode::PasskeyUnknownCredential
+    );
+    w.service
+        .finish_login(
+            offers[1].challenge_id,
+            &assertion(&w.owner, &[7]),
+            &client(),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_success_from_one_client_does_not_reset_another_clients_start_budget() {
+    let w = world();
+    registered(&w, &w.owner, &[7]).await;
+    let client_b = ClientContext {
+        ip: Some("10.0.0.4".into()),
+        user_agent: None,
+    };
+    let mut first_of_a = None;
+    for i in 0..300 {
+        let offer = w.service.start_login(&client()).await.unwrap();
+        if i == 0 {
+            first_of_a = Some(offer);
+        }
+        w.service.start_login(&client_b).await.unwrap();
+    }
+    w.service
+        .finish_login(
+            first_of_a.unwrap().challenge_id,
+            &assertion(&w.owner, &[7]),
+            &client(),
+        )
+        .await
+        .unwrap();
+    assert!(w.service.start_login(&client()).await.is_ok());
+    assert_eq!(
+        code(w.service.start_login(&client_b).await),
+        ErrorCode::AuthRateLimited
+    );
 }
 
 #[tokio::test]

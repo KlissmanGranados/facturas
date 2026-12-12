@@ -503,6 +503,9 @@ pub enum RateScope {
     SmtpTest,
     SmtpOAuth,
     PasskeyLogin,
+    /// Counts uses, not failures: every start of a usernameless sign-in
+    /// stores a challenge row, so this is an abuse bound on usage. It is
+    /// reset together with `PasskeyLogin` by a successful sign-in.
     PasskeyLoginStart,
     Setup,
     PasswordChange,
@@ -547,7 +550,9 @@ impl RateScope {
             Self::LoginUser | Self::MfaUser => 20,
             Self::EmailSend => 3,
             Self::EmailVerify => 10,
-            Self::PasskeyLoginStart => 30,
+            // Usage budget (see the variant): sized so that about 20 active
+            // users behind one shared address stay under it.
+            Self::PasskeyLoginStart => 300,
             Self::SmtpTest | Self::SmtpOAuth => 5,
         };
         let window = match self {

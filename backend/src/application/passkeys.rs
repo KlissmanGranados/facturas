@@ -173,9 +173,11 @@ impl PasskeyService {
         }
     }
 
-    /// Starts a usernameless sign-in. Anyone may ask, so every call counts
-    /// against a generous per-client budget (each one stores a challenge), and
-    /// a client that keeps failing the sign-in is turned away too.
+    /// Starts a usernameless sign-in. Starting is not a failure: anyone may
+    /// ask, and a web client may do so on every visit. Each call only uses up
+    /// a generous per-client usage budget (each one stores a challenge), which
+    /// a successful sign-in resets. A client that keeps failing the sign-in
+    /// is turned away too.
     pub async fn start_login(&self, client: &ClientContext) -> DomainResult<PasskeyLoginOffer> {
         self.limiter
             .check(RateScope::PasskeyLogin, client.address())
@@ -183,6 +185,7 @@ impl PasskeyService {
         self.limiter
             .check(RateScope::PasskeyLoginStart, client.address())
             .map_err(rate_limited)?;
+        // The limiter only knows how to count; for this scope it counts uses.
         self.limiter
             .record_failure(RateScope::PasskeyLoginStart, client.address());
         let start = self.engine.start_authentication()?;
@@ -217,6 +220,7 @@ impl PasskeyService {
         match self.verify_login(challenge_id, response).await {
             Ok(user) => {
                 self.limiter.reset(RateScope::PasskeyLogin, key);
+                self.limiter.reset(RateScope::PasskeyLoginStart, key);
                 self.auth.open_session(user, client).await
             }
             Err(failure) => {

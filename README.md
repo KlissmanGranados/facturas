@@ -146,7 +146,7 @@ La verificación TLS siempre está activa. El BCV sirve una cadena de certificad
 
 Los correos (código de verificación, código de recuperación y avisos de 2FA activada/desactivada/inicio de sesión con recuperación) se envían en texto plano en el idioma de la cuenta (`es`/`en`).
 
-Con `docker compose`, el tráfico llega al backend a través de nginx, por eso el ejemplo de `.env` activa `TRUST_PROXY_HEADERS`. Sin él, todos los clientes compartirían la IP del proxy en el límite de intentos de login (5 fallos por IP y usuario cada 15 min).
+Con `docker compose`, el tráfico llega al backend a través de nginx, por eso el ejemplo de `.env` activa `TRUST_PROXY_HEADERS`. Sin él, todos los clientes compartirían la IP del proxy en el límite de intentos de login (5 fallos por IP y usuario cada 15 min). El inicio de sesión con llave de acceso tiene sus propios límites por IP: 5 intentos fallidos cada 15 min y, aparte, 300 inicios de ceremonia cada 15 min (cada uno guarda un desafío); un inicio de sesión exitoso reinicia ambos contadores.
 
 Las variables `POSTGRES_*` son opcionales (por defecto `facturas`/`facturas`/`facturas`). El compose las usa para armar `DATABASE_URL` del backend, por lo que un `DATABASE_URL` en `.env` se ignora dentro de Docker. Las variables `ADMIN_USERNAME`, `ADMIN_PASSWORD` y `ADMIN_DISPLAY_NAME` ya no existen (se ignoran con una advertencia en el log). Si no existe ningún admin, el backend imprime en su log (nivel WARN) un token de un solo uso; abre `/setup` en el cliente web y úsalo para crear el primer admin.
 
