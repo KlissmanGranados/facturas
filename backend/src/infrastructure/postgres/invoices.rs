@@ -12,6 +12,7 @@ use crate::domain::invoice::{
     EmailMode, Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoiceItem,
     InvoicePayment, InvoiceStatus, InvoiceTax, InvoiceWithholding, format_invoice_number,
 };
+use crate::domain::money::AmountsVersion;
 use crate::domain::withholding::{SubtrahendKind, WithholdingBase};
 
 use super::errors::{failure, with_conflict_detail};
@@ -23,7 +24,7 @@ macro_rules! view_query {
         concat!(
             "SELECT i.id, i.direction, i.invoice_number, i.supplier_reference, i.fiscal, i.date, i.client_id, i.notes, i.currency_code, \
              i.currency_symbol, i.exchange_rate, i.exchange_rate_source, i.rate_currency_code, i.rate_currency_symbol, \
-             i.status, i.amounts_in, i.attach_pdf, c.name AS client_name, c.document_type AS client_document_type, \
+             i.status, i.amounts_in, i.attach_pdf, i.amounts_version, c.name AS client_name, c.document_type AS client_document_type, \
              c.document_number AS client_document_number, \
              i.emailed_at, i.emailed_to, i.email_mode, i.email_error, i.email_attempt_started_at, \
              i.email_sending_until, i.recurring_invoice_id, \
@@ -212,6 +213,10 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
             amounts_in: AmountsIn::parse(row.try_get("amounts_in").map_err(failure)?)
                 .ok_or_else(|| Failure::internal("unknown invoice amounts_in in storage"))?,
             attach_pdf: row.try_get("attach_pdf").map_err(failure)?,
+            amounts_version: AmountsVersion::from_number(
+                row.try_get("amounts_version").map_err(failure)?,
+            )
+            .ok_or_else(|| Failure::internal("unknown invoice amounts_version in storage"))?,
             status: InvoiceStatus::parse(row.try_get("status").map_err(failure)?)
                 .map_err(|_| Failure::internal("unknown invoice status in storage"))?,
             items: Vec::new(),
@@ -324,8 +329,8 @@ pub(super) async fn insert_invoice(
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO invoices (owner_id, invoice_number, date, client_id, notes, currency_code, currency_symbol, \
          exchange_rate, rate_currency_code, rate_currency_symbol, direction, recurring_invoice_id, fiscal, \
-         supplier_reference, exchange_rate_source, amounts_in, attach_pdf) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id",
+         supplier_reference, exchange_rate_source, amounts_in, attach_pdf, amounts_version) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id",
     )
     .bind(owner_id)
     .bind(&number)
@@ -344,6 +349,7 @@ pub(super) async fn insert_invoice(
     .bind(draft.exchange_rate_source.as_deref())
     .bind(draft.amounts_in.as_str())
     .bind(draft.attach_pdf)
+    .bind(draft.amounts_version.number())
     .fetch_one(&mut **transaction)
     .await
     .map_err(|error| {
@@ -656,7 +662,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         let mut transaction = self.pool.begin().await.map_err(failure)?;
         let updated = sqlx::query(
             "UPDATE invoices SET supplier_reference = $3, date = $4, client_id = $5, notes = $6, currency_code = $7, \
-             currency_symbol = $8, exchange_rate = $9, rate_currency_code = $10, rate_currency_symbol = $11, exchange_rate_source = $12, amounts_in = $13, attach_pdf = $14 \
+             currency_symbol = $8, exchange_rate = $9, rate_currency_code = $10, rate_currency_symbol = $11, exchange_rate_source = $12, amounts_in = $13, attach_pdf = $14, amounts_version = $15 \
              WHERE owner_id = $1 AND id = $2",
         )
         .bind(owner_id)
@@ -673,6 +679,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         .bind(draft.exchange_rate_source.as_deref())
         .bind(draft.amounts_in.as_str())
         .bind(draft.attach_pdf)
+        .bind(draft.amounts_version.number())
         .execute(&mut *transaction)
         .await
         .map_err(|error| with_conflict_detail(error, duplicated(reference)))?;

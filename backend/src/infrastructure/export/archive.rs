@@ -366,7 +366,7 @@ fn workbook(export: &ExportBundle, folders: &[String], labels: &ExportLabels) ->
                 Cell::LongText(item.description.clone()),
                 Cell::Rate(item.quantity),
                 Cell::Money(item.unit_price),
-                Cell::Money(item.subtotal()),
+                Cell::Money(invoice.item_subtotal(item)),
                 Cell::Text(invoice.currency_code.clone()),
             ]);
         }
@@ -378,7 +378,7 @@ fn workbook(export: &ExportBundle, folders: &[String], labels: &ExportLabels) ->
                 Cell::Text(tax.name.clone()),
                 Cell::Rate(tax.rate),
                 Cell::Money(totals.subtotal),
-                Cell::Money(tax.amount(totals.subtotal)),
+                Cell::Money(invoice.tax_amount(tax, &totals)),
                 Cell::Text(invoice.currency_code.clone()),
             ]);
         }
@@ -530,6 +530,7 @@ mod tests {
                         rate_currency_symbol: "$".into(),
                         amounts_in: Default::default(),
                         attach_pdf: true,
+                        amounts_version: crate::domain::money::AmountsVersion::V1,
                         status: InvoiceStatus::Paid,
                         items: vec![
                             InvoiceItem::new("Servicio", 2.0, 100.0),
@@ -911,5 +912,44 @@ mod tests {
             "1_11-20-2026_client-7/1_11-20-2026_client-7_collection-note.pdf"
         );
         assert!(sheet_xml(&entries, 1).contains(">Client<"));
+    }
+
+    #[test]
+    fn the_sheets_follow_the_rounding_version_of_each_invoice() {
+        use crate::domain::money::AmountsVersion;
+
+        // `2.90` at 5 %: a half cent in the tax.
+        let half_cent = |id: i64, version: AmountsVersion| {
+            let mut note = entry(id, &format!("00000{id}"), "Acme", &[]);
+            let invoice = &mut note.document.view.invoice;
+            invoice.items = vec![InvoiceItem::new("Servicio", 1.0, 2.90)];
+            invoice.taxes = vec![InvoiceTax::new(None, "IVA", 5.0)];
+            invoice.exchange_rate = 1.0;
+            invoice.rate_currency_code = invoice.currency_code.clone();
+            invoice.amounts_version = version;
+            note
+        };
+        let entries = archive(
+            &bundle(
+                vec![
+                    half_cent(1, AmountsVersion::V1),
+                    half_cent(2, AmountsVersion::V2),
+                ],
+                Language::Es,
+            ),
+            &HashMap::new(),
+        );
+        let invoices = sheet_xml(&entries, 1);
+        let taxes = sheet_xml(&entries, 3);
+        let cell = |xml: &str, reference: &str| {
+            let start = xml.find(&format!("<c r=\"{reference}\"")).unwrap();
+            xml[start..xml[start..].find("</c>").unwrap() + start].to_string()
+        };
+        // Rows 2 and 3 are the two invoices; I is the total and K the net.
+        assert!(cell(&invoices, "I2").ends_with("<v>3.04</v>"));
+        assert!(cell(&invoices, "I3").ends_with("<v>3.05</v>"));
+        assert!(cell(&invoices, "K2").ends_with("<v>3.04</v>"));
+        assert!(cell(&invoices, "K3").ends_with("<v>3.05</v>"));
+        assert!(taxes.contains("<v>0.14</v>") && taxes.contains("<v>0.15</v>"));
     }
 }

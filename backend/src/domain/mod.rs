@@ -28,3 +28,6 @@ pub mod tax;
 pub mod tax_unit;
 pub mod user;
 pub mod withholding;
+
+#[cfg(test)]
+mod rounding_vectors;

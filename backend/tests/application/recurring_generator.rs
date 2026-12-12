@@ -1481,6 +1481,37 @@ async fn a_template_without_the_pdf_makes_notes_that_inherit_it() {
 }
 
 #[tokio::test]
+async fn a_note_generated_from_a_template_gets_the_current_rounding_version() {
+    use facturas_backend::domain::invoice::InvoiceTaxInput;
+    use facturas_backend::domain::money::AmountsVersion;
+
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    {
+        // 2.90 at 5 %: a half cent, which only version 2 rounds up.
+        let mut store = f.recurring.store.lock().unwrap();
+        let template = &mut store.templates[0].template;
+        template.items = vec![InvoiceItemInput {
+            description: "Service".into(),
+            quantity: 1.0,
+            unit_price: 2.90,
+            ..InvoiceItemInput::default()
+        }];
+        template.taxes = vec![InvoiceTaxInput {
+            name: "IVA".into(),
+            rate: 5.0,
+            ..InvoiceTaxInput::default()
+        }];
+    }
+    f.generator.run_once(f.now).await.unwrap();
+    let invoices = f.invoices().await;
+    assert_eq!(invoices.len(), 1, "{:?}", f.recurring.runs());
+    let invoice = &invoices[0].invoice;
+    assert_eq!(invoice.amounts_version, AmountsVersion::V2);
+    assert_eq!(invoice.totals().taxes_total, 0.15);
+    assert_eq!(invoice.totals().total, 3.05);
+}
+
+#[tokio::test]
 async fn auto_send_with_nothing_to_send_is_skipped_and_the_run_still_succeeds() {
     let f = fixture(utc(2026, 12, 7, 9)).await;
     f.set_auto_send(true);

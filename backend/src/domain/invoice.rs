@@ -7,7 +7,7 @@ use super::amounts_in::{AmountsIn, convert_base_price};
 use super::client::normalize_document;
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use super::exchange_rate::RateSource;
-use super::money::round_money;
+use super::money::{AmountsVersion, round_sum};
 use super::withholding::{
     SubtrahendFault, SubtrahendKind, SubtrahendParts, TAX_UNIT_CURRENCY_CODE,
     TAX_UNIT_CURRENCY_SYMBOL, WithholdingBase, is_valid_factor, normalize_subtrahend,
@@ -50,8 +50,8 @@ impl InvoiceItem {
         }
     }
 
-    pub fn subtotal(&self) -> f64 {
-        round_money(self.quantity * self.unit_price)
+    pub fn subtotal(&self, version: AmountsVersion) -> f64 {
+        version.round(self.quantity * self.unit_price)
     }
 }
 
@@ -83,24 +83,33 @@ impl InvoiceTax {
         self
     }
 
-    pub fn amount(&self, base: f64) -> f64 {
-        round_money(base * self.rate / PERCENT)
+    pub fn amount(&self, base: f64, version: AmountsVersion) -> f64 {
+        version.round(base * self.rate / PERCENT)
     }
 }
 
+/// How an invoice is priced and rounded: its currencies, its exchange rate
+/// and the version of the rounding rule its amounts are computed with.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pricing<'a> {
     pub currency_code: &'a str,
     pub rate_currency_code: &'a str,
     pub exchange_rate: f64,
+    pub version: AmountsVersion,
 }
 
 impl<'a> Pricing<'a> {
-    pub fn new(currency_code: &'a str, rate_currency_code: &'a str, exchange_rate: f64) -> Self {
+    pub fn new(
+        currency_code: &'a str,
+        rate_currency_code: &'a str,
+        exchange_rate: f64,
+        version: AmountsVersion,
+    ) -> Self {
         Self {
             currency_code,
             rate_currency_code,
             exchange_rate,
+            version,
         }
     }
 
@@ -179,8 +188,13 @@ impl InvoiceWithholding {
 
     /// A subtrahend computed from the U.T.: `ut x rate / 100 x factor` in
     /// bolivares, with the figures it came from kept as the snapshot.
-    pub fn with_tax_unit(mut self, tax_unit_value: f64, factor: f64) -> Self {
-        let amount = tax_unit_subtrahend(tax_unit_value, self.rate, factor);
+    pub fn with_tax_unit(
+        mut self,
+        tax_unit_value: f64,
+        factor: f64,
+        version: AmountsVersion,
+    ) -> Self {
+        let amount = tax_unit_subtrahend(tax_unit_value, self.rate, factor, version);
         self = self.with_subtrahend(
             Some(amount),
             TAX_UNIT_CURRENCY_CODE,
@@ -199,7 +213,8 @@ impl InvoiceWithholding {
     }
 
     pub fn subtrahend_converted(&self, pricing: Pricing) -> Option<f64> {
-        self.deduction(pricing).map(round_money)
+        self.deduction(pricing)
+            .map(|deduction| pricing.version.round(deduction))
     }
 
     /// `taxes` are the tax lines of the same document, which a `tax` base
@@ -218,12 +233,24 @@ impl InvoiceWithholding {
                 .base_tax_key
                 .as_deref()
                 .and_then(|key| taxes.iter().find(|tax| tax.key == key))
-                .map_or(0.0, |tax| tax.amount(subtotal)),
+                .map_or(0.0, |tax| tax.amount(subtotal, pricing.version)),
         };
         let gross = base * self.rate / PERCENT;
         match self.deduction(pricing) {
-            Some(deduction) => round_money((gross - deduction).max(0.0)),
-            None => round_money(gross),
+            // The error of the difference comes from the two large operands,
+            // not from the small net: the rounding is told their size (an
+            // explicit comparison, never a max function).
+            Some(deduction) => {
+                let magnitude = if deduction.abs() > gross.abs() {
+                    deduction.abs()
+                } else {
+                    gross.abs()
+                };
+                pricing
+                    .version
+                    .round_near((gross - deduction).max(0.0), magnitude)
+            }
+            None => pricing.version.round(gross),
         }
     }
 }
@@ -247,25 +274,31 @@ impl InvoiceTotals {
         pricing: Pricing,
     ) -> Self {
         let exchange_rate = pricing.exchange_rate;
-        let subtotal = round_money(items.iter().fold(0.0, |acc, item| acc + item.subtotal()));
-        let taxes_total = round_money(
+        let version = pricing.version;
+        let subtotal = version.round(
+            items
+                .iter()
+                .fold(0.0, |acc, item| acc + item.subtotal(version)),
+        );
+        let taxes_total = version.round(
             taxes
                 .iter()
-                .fold(0.0, |acc, tax| acc + tax.amount(subtotal)),
+                .fold(0.0, |acc, tax| acc + tax.amount(subtotal, version)),
         );
-        let total = round_money(subtotal + taxes_total);
-        let withholdings_total = round_money(withholdings.iter().fold(0.0, |acc, withholding| {
-            acc + withholding.amount(subtotal, taxes_total, taxes, pricing)
-        }));
-        let amount_due = round_money(total - withholdings_total);
+        let total = version.round(subtotal + taxes_total);
+        let withholdings_total =
+            version.round(withholdings.iter().fold(0.0, |acc, withholding| {
+                acc + withholding.amount(subtotal, taxes_total, taxes, pricing)
+            }));
+        let amount_due = version.round(total - withholdings_total);
         Self {
             subtotal,
             taxes_total,
             total,
-            total_in_rate_currency: round_money(total / exchange_rate),
+            total_in_rate_currency: version.round(total / exchange_rate),
             withholdings_total,
             amount_due,
-            amount_due_in_rate_currency: round_money(amount_due / exchange_rate),
+            amount_due_in_rate_currency: version.round(amount_due / exchange_rate),
         }
     }
 }
@@ -419,6 +452,9 @@ pub struct Invoice {
     /// Whether the note PDF goes in its email, besides the attachments
     /// marked to be emailed.
     pub attach_pdf: bool,
+    /// Which rounding rule computes every amount of this invoice. Set when it
+    /// is created or edited; nothing else changes it.
+    pub amounts_version: AmountsVersion,
     pub status: InvoiceStatus,
     pub items: Vec<InvoiceItem>,
     pub taxes: Vec<InvoiceTax>,
@@ -435,6 +471,7 @@ impl Invoice {
             &self.currency_code,
             &self.rate_currency_code,
             self.exchange_rate,
+            self.amounts_version,
         )
     }
 
@@ -453,6 +490,16 @@ impl Invoice {
 
     pub fn subtrahend_converted(&self, withholding: &InvoiceWithholding) -> Option<f64> {
         withholding.subtrahend_converted(self.pricing())
+    }
+
+    /// The subtotal of one line, with this invoice's rounding version.
+    pub fn item_subtotal(&self, item: &InvoiceItem) -> f64 {
+        item.subtotal(self.amounts_version)
+    }
+
+    /// The amount of one tax line, with this invoice's rounding version.
+    pub fn tax_amount(&self, tax: &InvoiceTax, totals: &InvoiceTotals) -> f64 {
+        tax.amount(totals.subtotal, self.amounts_version)
     }
 
     pub fn needs_exchange_rate(&self) -> bool {
@@ -493,12 +540,12 @@ impl DisplayTotals {
         let mut totals = Self::default();
         for invoice in invoices {
             match invoice.total_in(code) {
-                Some(amount) => totals.converted = round_money(totals.converted + amount),
+                Some(amount) => totals.converted = round_sum(totals.converted + amount),
                 None => {
                     let key = invoice.currency_code.trim().to_uppercase();
                     let total = invoice.totals().amount_due;
                     match totals.others.iter_mut().find(|other| other.code == key) {
-                        Some(other) => other.amount = round_money(other.amount + total),
+                        Some(other) => other.amount = round_sum(other.amount + total),
                         None => totals.others.push(CurrencyAmount {
                             code: key,
                             symbol: invoice.currency_symbol.clone(),
@@ -599,6 +646,11 @@ pub struct InvoiceDraft {
     pub fiscal: bool,
     pub amounts_in: AmountsIn,
     pub attach_pdf: bool,
+    /// The rounding rule the stored amounts and the amounts it will show are
+    /// computed with: always `AmountsVersion::CURRENT`, whatever the client
+    /// sent, because saving a draft (a creation or an edit) recomputes the
+    /// document.
+    pub amounts_version: AmountsVersion,
     pub date: NaiveDate,
     pub client_id: i64,
     pub notes: String,
@@ -625,6 +677,7 @@ impl InvoiceDraft {
                 &self.currency_code,
                 &self.rate_currency_code,
                 self.exchange_rate,
+                self.amounts_version,
             ),
         )
     }
@@ -639,6 +692,7 @@ pub fn billable_items(
     items: &[InvoiceItemInput],
     amounts_in: AmountsIn,
     exchange_rate: f64,
+    version: AmountsVersion,
 ) -> DomainResult<Vec<InvoiceItem>> {
     items
         .iter()
@@ -658,7 +712,7 @@ pub fn billable_items(
                             .with(ErrorParam::Description, description)
                     })?;
                 row.base_unit_price = Some(base);
-                row.unit_price = convert_base_price(base, exchange_rate);
+                row.unit_price = convert_base_price(base, exchange_rate, version);
             }
             Ok(row)
         })
@@ -721,6 +775,9 @@ fn currency_pair(code: &str, symbol: &str) -> (String, String) {
 
 impl InvoiceInput {
     pub fn prepare(self, client_belongs_to_account: bool) -> DomainResult<InvoiceDraft> {
+        // Saving recomputes the document, so it always takes the current
+        // rounding rule; nothing the client sent can choose another.
+        let version = AmountsVersion::CURRENT;
         let issued = self.direction == InvoiceDirection::Issued;
         let supplier_reference = self.supplier_reference.trim().to_string();
         let fiscal = !issued || self.fiscal.unwrap_or(true);
@@ -834,7 +891,9 @@ impl InvoiceInput {
                             .tax_unit_value
                             .filter(|value| is_valid_factor(*value));
                         let parts = match unit
-                            .map(|unit| tax_unit_subtrahend(unit, withholding.rate, factor))
+                            .map(|unit| {
+                                tax_unit_subtrahend(unit, withholding.rate, factor, version)
+                            })
                             .and_then(|amount| normalize_subtrahend(Some(amount)))
                         {
                             Some(amount) => SubtrahendParts {
@@ -849,7 +908,7 @@ impl InvoiceInput {
                 },
             );
         }
-        let pricing = Pricing::new(&currency_code, &rate_currency_code, exchange_rate);
+        let pricing = Pricing::new(&currency_code, &rate_currency_code, exchange_rate, version);
         for (withholding, (kind, subtrahend, _)) in self.withholdings.iter().zip(&subtrahends) {
             let code = match (&subtrahend.currency_code, kind) {
                 (Some(code), _) => Some(code.as_str()),
@@ -866,7 +925,7 @@ impl InvoiceInput {
                 );
             }
         }
-        let items = billable_items(&self.items, self.amounts_in, exchange_rate)?;
+        let items = billable_items(&self.items, self.amounts_in, exchange_rate, version)?;
         if items.is_empty() {
             return Err(ErrorCode::InvoiceItemsRequired.into());
         }
@@ -923,6 +982,7 @@ impl InvoiceInput {
             fiscal,
             amounts_in: self.amounts_in,
             attach_pdf: self.attach_pdf.unwrap_or(true),
+            amounts_version: version,
             date,
             client_id: self.client_id,
             notes,
@@ -1007,6 +1067,11 @@ pub fn format_invoice_number(fiscal: bool, sequence: i64) -> String {
 mod tests {
     use super::*;
 
+    /// The rule the fixtures of this module were written with.
+    fn round_money(value: f64) -> f64 {
+        AmountsVersion::V1.round(value)
+    }
+
     fn invoice(
         currency: (&str, &str),
         rate: f64,
@@ -1031,6 +1096,7 @@ mod tests {
             rate_currency_symbol: rate_currency.into(),
             amounts_in: AmountsIn::Invoice,
             attach_pdf: true,
+            amounts_version: AmountsVersion::V1,
             status: InvoiceStatus::default(),
             items,
             taxes,
@@ -1196,7 +1262,7 @@ mod tests {
         let lines: Vec<String> = invoice
             .taxes
             .iter()
-            .map(|tax| amount(tax.amount(totals.subtotal)))
+            .map(|tax| amount(tax.amount(totals.subtotal, AmountsVersion::V1)))
             .collect();
         assert_eq!(
             (amount(totals.subtotal), lines),
@@ -1207,12 +1273,20 @@ mod tests {
         );
         assert_eq!(amount(totals.total), "11.93");
         assert_eq!(amount(totals.total_in_rate_currency), amount(11.93 * 36.5));
-        assert_eq!(InvoiceItem::new("y", 0.333, 10.0).subtotal(), 3.33);
+        assert_eq!(
+            InvoiceItem::new("y", 0.333, 10.0).subtotal(AmountsVersion::V1),
+            3.33
+        );
     }
 
     #[test]
     fn empty_invoice_totals_are_positive_zero() {
-        let totals = InvoiceTotals::of(&[], &[], &[], Pricing::new("USD", "USD", 1.0));
+        let totals = InvoiceTotals::of(
+            &[],
+            &[],
+            &[],
+            Pricing::new("USD", "USD", 1.0, AmountsVersion::V1),
+        );
         assert_eq!(format!("{:.2}", totals.subtotal), "0.00");
         assert_eq!(format!("{:.2}", totals.taxes_total), "0.00");
         assert_eq!(format!("{:.2}", totals.total_in_rate_currency), "0.00");
@@ -1261,7 +1335,7 @@ mod tests {
     fn withholding_amount_uses_its_base_and_rounds_like_taxes() {
         let on_taxes = InvoiceWithholding::new(None, "A", 33.333, WithholdingBase::Taxes);
         let on_subtotal = InvoiceWithholding::new(None, "B", 33.333, WithholdingBase::Subtotal);
-        let pricing = Pricing::new("USD", "USD", 1.0);
+        let pricing = Pricing::new("USD", "USD", 1.0, AmountsVersion::V1);
         assert_eq!(on_taxes.amount(100.0, 16.0, &[], pricing), 5.33);
         assert_eq!(on_subtotal.amount(100.0, 16.0, &[], pricing), 33.33);
     }
@@ -1984,7 +2058,7 @@ mod tests {
 
     #[test]
     fn the_existing_bases_ignore_the_tax_lines_of_the_document() {
-        let pricing = Pricing::new("USD", "USD", 1.0);
+        let pricing = Pricing::new("USD", "USD", 1.0, AmountsVersion::V1);
         let lines = [InvoiceTax::new(None, "IVA", 16.0).with_key("t1")];
         let on_taxes = InvoiceWithholding::new(None, "A", 75.0, WithholdingBase::Taxes);
         let on_subtotal = InvoiceWithholding::new(None, "B", 2.0, WithholdingBase::Subtotal);
@@ -2111,7 +2185,7 @@ mod tests {
         let invoice = Invoice {
             withholdings: vec![
                 InvoiceWithholding::new(None, "Ret. ISLR", 3.0, WithholdingBase::Subtotal)
-                    .with_tax_unit(43.0, 83.3334),
+                    .with_tax_unit(43.0, 83.3334, AmountsVersion::V1),
             ],
             ..priced(("VES", "Bs"), 1.0, "VES", 10_000.0)
         };
@@ -2126,7 +2200,7 @@ mod tests {
         let invoice = Invoice {
             withholdings: vec![
                 InvoiceWithholding::new(None, "Ret. ISLR", 3.0, WithholdingBase::Subtotal)
-                    .with_tax_unit(43.0, 83.3334),
+                    .with_tax_unit(43.0, 83.3334, AmountsVersion::V1),
             ],
             ..priced(("VES", "Bs"), 1.0, "VES", 1_000.0)
         };
@@ -2284,5 +2358,138 @@ mod tests {
             valid_input().prepare(true).unwrap().amounts_in,
             AmountsIn::Invoice
         );
+    }
+
+    /// `2.90` at 5 %: the tax is an exact half cent.
+    fn half_cent_note(version: AmountsVersion) -> Invoice {
+        Invoice {
+            amounts_version: version,
+            ..invoice(
+                ("USD", "$"),
+                40.0,
+                "VES",
+                vec![InvoiceItem::new("x", 1.0, 2.90)],
+                vec![InvoiceTax::new(None, "IVA", 5.0)],
+            )
+        }
+    }
+
+    #[test]
+    fn every_amount_of_an_invoice_follows_its_own_rounding_version() {
+        let old = half_cent_note(AmountsVersion::V1);
+        let totals = old.totals();
+        assert_eq!(old.tax_amount(&old.taxes[0], &totals), 0.14);
+        assert_eq!(totals.taxes_total, 0.14);
+        assert_eq!(totals.total, 3.04);
+        assert_eq!(totals.amount_due, 3.04);
+        assert_eq!(totals.total_in_rate_currency, round_money(3.04 / 40.0));
+        assert_eq!(old.total_in("USD"), Some(3.04));
+
+        let new = half_cent_note(AmountsVersion::V2);
+        let totals = new.totals();
+        assert_eq!(new.tax_amount(&new.taxes[0], &totals), 0.15);
+        assert_eq!(totals.taxes_total, 0.15);
+        assert_eq!(totals.total, 3.05);
+        assert_eq!(totals.amount_due, 3.05);
+        assert_eq!(new.total_in("USD"), Some(3.05));
+        assert_eq!(new.item_subtotal(&new.items[0]), 2.9);
+    }
+
+    #[test]
+    fn a_withholding_and_its_converted_subtrahend_follow_the_version_too() {
+        // 2.90 at 5 % of the subtotal: 0.145, a half cent.
+        for (version, amount) in [(AmountsVersion::V1, 0.14), (AmountsVersion::V2, 0.15)] {
+            let mut note = half_cent_note(version);
+            note.taxes.clear();
+            note.withholdings = vec![InvoiceWithholding::new(
+                None,
+                "Ret",
+                5.0,
+                WithholdingBase::Subtotal,
+            )];
+            let totals = note.totals();
+            assert_eq!(
+                note.withholding_amount(&note.withholdings[0], &totals),
+                amount
+            );
+            assert_eq!(totals.withholdings_total, amount);
+        }
+        // A subtrahend of 0.145 USD converted at rate 1 (rate currency USD).
+        for (version, converted) in [(AmountsVersion::V1, 0.14), (AmountsVersion::V2, 0.15)] {
+            let note = Invoice {
+                amounts_version: version,
+                exchange_rate: 1.0,
+                rate_currency_code: "USD".into(),
+                ..half_cent_note(version)
+            };
+            let withholding = InvoiceWithholding::new(None, "Ret", 5.0, WithholdingBase::Subtotal)
+                .with_subtrahend(Some(2.9 * 5.0 / 100.0), "USD", "$");
+            assert_eq!(note.subtrahend_converted(&withholding), Some(converted));
+        }
+    }
+
+    #[test]
+    fn saving_prepares_the_current_version_and_a_base_price_is_converted_with_it() {
+        let draft = valid_input().prepare(true).unwrap();
+        assert_eq!(draft.amounts_version, AmountsVersion::CURRENT);
+        assert_eq!(AmountsVersion::CURRENT, AmountsVersion::V2);
+        let mut half_cent = valid_input();
+        half_cent.items[0].quantity = 1.0;
+        half_cent.items[0].unit_price = 2.90;
+        half_cent.taxes = vec![InvoiceTaxInput {
+            rate: 5.0,
+            ..tax_input(None, "IVA", 5.0)
+        }];
+        let draft = half_cent.prepare(true).unwrap();
+        assert_eq!(draft.totals().taxes_total, 0.15);
+        assert_eq!(draft.totals().total, 3.05);
+
+        // 1.005 USD at rate 1 is a half cent of the invoice currency.
+        let items = [InvoiceItemInput {
+            description: "x".into(),
+            quantity: 1.0,
+            unit_price: 0.0,
+            base_unit_price: Some(1.005),
+        }];
+        for (version, price) in [(AmountsVersion::V1, 1.0), (AmountsVersion::V2, 1.01)] {
+            let rows = billable_items(&items, AmountsIn::Base, 1.0, version).unwrap();
+            assert_eq!(rows[0].unit_price, price);
+        }
+    }
+
+    #[test]
+    fn display_totals_add_whole_cents_so_no_version_changes_them() {
+        let old = half_cent_note(AmountsVersion::V1);
+        let new = half_cent_note(AmountsVersion::V2);
+        let totals = DisplayTotals::of([&old, &new, &old], "USD");
+        assert_eq!(totals.converted, 9.13);
+    }
+
+    #[test]
+    fn a_withholding_with_a_fixed_subtrahend_rounds_the_exact_half_cent_up_in_version_2() {
+        // 16583.00 x 7.5 % = 1243.725; less 1212.17 is exactly 31.555.
+        for (version, expected) in [(AmountsVersion::V1, 31.55), (AmountsVersion::V2, 31.56)] {
+            let note = Invoice {
+                amounts_version: version,
+                withholdings: vec![
+                    InvoiceWithholding::new(None, "Ret", 7.5, WithholdingBase::Subtotal)
+                        .with_subtrahend(Some(1212.17), "USD", "$"),
+                ],
+                ..invoice(
+                    ("USD", "$"),
+                    1.0,
+                    "USD",
+                    vec![InvoiceItem::new("x", 1.0, 16583.0)],
+                    vec![],
+                )
+            };
+            let totals = note.totals();
+            assert_eq!(
+                note.withholding_amount(&note.withholdings[0], &totals),
+                expected,
+                "{version:?}"
+            );
+            assert_eq!(totals.withholdings_total, expected, "{version:?}");
+        }
     }
 }

@@ -84,7 +84,9 @@ docs {
 
   A `tax_id` that is not a tax of the account is stored as `null`; the same applies to `withholding_id`.
 
-  - `201 Invoice` (with the assigned `invoice_number`, `fiscal`, `supplier_reference` and `payment`: `null` until a bank movement is linked, then `{ "date": "YYYY-MM-DD", "reference": string|null }` of the latest linked movement by booked date, then id).
+  The invoice is created with `amounts_version` `2` (the corrected rounding: an exact half cent rounds up); any `amounts_version` in the body is ignored. A note priced in the base currency converts its unit prices with that rule.
+
+  - `201 Invoice` (with `amounts_version`, the assigned `invoice_number`, `fiscal`, `supplier_reference` and `payment`: `null` until a bank movement is linked, then `{ "date": "YYYY-MM-DD", "reference": string|null }` of the latest linked movement by booked date, then id).
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

@@ -27,7 +27,7 @@ body:json {
 docs {
   Sets the payment status of an invoice: `PENDIENTE`, `PAGADA` or `ANULADA` (exact strings). New invoices start as `PENDIENTE`; any status may follow any other. Owner only.
 
-  - `200 Invoice` with the new `status`.
+  - `200 Invoice` with the new `status`; `amounts_version` and every amount stay as they were.
   - `403 access.read_only` for readers.
   - `404 invoice.not_found`.
   - `422 invoice.status_invalid`.

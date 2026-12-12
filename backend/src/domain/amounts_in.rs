@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::money::round_money;
+use super::money::AmountsVersion;
 
 /// The currency the item prices of a note or template are written in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -36,9 +36,9 @@ impl AmountsIn {
 }
 
 /// A unit price written in the base currency, in the invoice currency:
-/// `round_money(base_price * exchange_rate)`.
-pub fn convert_base_price(base_price: f64, exchange_rate: f64) -> f64 {
-    round_money(base_price * exchange_rate)
+/// `version.round(base_price * exchange_rate)`.
+pub fn convert_base_price(base_price: f64, exchange_rate: f64, version: AmountsVersion) -> f64 {
+    version.round(base_price * exchange_rate)
 }
 
 #[cfg(test)]
@@ -47,8 +47,11 @@ mod tests {
 
     #[test]
     fn base_price_converts_with_cent_rounding() {
-        assert_eq!(convert_base_price(10.0, 40.0), 400.0);
-        assert_eq!(convert_base_price(33.333, 36.5), 1216.65);
+        assert_eq!(convert_base_price(10.0, 40.0, AmountsVersion::V1), 400.0);
+        assert_eq!(
+            convert_base_price(33.333, 36.5, AmountsVersion::V1),
+            1216.65
+        );
     }
 
     #[test]

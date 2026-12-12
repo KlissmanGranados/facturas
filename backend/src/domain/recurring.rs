@@ -16,6 +16,7 @@ use super::invoice::{
     DATE_FORMAT, InvoiceDirection, InvoiceDraft, InvoiceInput, InvoiceItemInput, InvoiceTaxInput,
     InvoiceWithholdingInput, needs_exchange_rate, parse_date,
 };
+use super::money::AmountsVersion;
 use super::recipients::normalize_recipients;
 use super::schedule::{Frequency, Schedule};
 use super::withholding::SubtrahendKind;
@@ -303,7 +304,7 @@ impl InvoiceTemplate {
     }
 
     /// Like `to_input`, but with `AmountsIn::Base` each unit price (written
-    /// in the rate currency) becomes `round_money(price * exchange_rate)` in
+    /// in the rate currency) becomes `AmountsVersion::CURRENT.round(price * exchange_rate)` in
     /// the invoice currency; the rate itself is kept on the invoice. `fiscal`
     /// picks the number sequence of the generated collection note.
     pub fn to_input_in(
@@ -319,7 +320,8 @@ impl InvoiceTemplate {
         if amounts_in == AmountsIn::Base {
             for item in &mut items {
                 item.base_unit_price = Some(item.unit_price);
-                item.unit_price = convert_base_price(item.unit_price, exchange_rate);
+                item.unit_price =
+                    convert_base_price(item.unit_price, exchange_rate, AmountsVersion::CURRENT);
             }
         }
         InvoiceInput {

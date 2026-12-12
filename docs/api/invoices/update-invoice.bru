@@ -60,7 +60,9 @@ body:json {
 docs {
   Replaces an invoice, its items, its taxes and its withholdings. Owner only. Same rules as create, including the withholding `subtrahend` and `422 invoice.subtrahend_currency_unavailable` when a subtrahend currency is neither the new invoice currency nor the new rate currency. `direction` is immutable: the stored value is kept whatever the body says. The server-assigned `invoice_number` and `fiscal` are fixed too, for both directions: whatever the body says is ignored. For `received` invoices `supplier_reference` stays editable (required, `422 invoice.supplier_reference_required`; unique per supplier, `409 invoice.supplier_reference_duplicated`); for `issued` it is ignored (`null`).
 
-  - `200 Invoice`; `404 invoice.not_found`.
+  An edit recomputes the document, so it moves the invoice to `amounts_version` `2` whatever it was (an invoice created before the field was `1`): an amount that is an exact half cent can change by one cent on that save. Any `amounts_version` in the body is ignored. A base-currency note converts its unit prices with version 2 on every edit.
+
+  - `200 Invoice` (with `amounts_version` `2`); `404 invoice.not_found`.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

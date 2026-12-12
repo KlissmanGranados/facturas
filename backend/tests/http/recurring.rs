@@ -1130,6 +1130,35 @@ async fn generate_now_returns_the_run_and_the_invoice_without_moving_the_schedul
 }
 
 #[tokio::test]
+async fn a_generated_invoice_is_version_2_and_the_template_has_no_version() {
+    let Some(app) = app().await else { return };
+    let _guard = GENERATOR.lock().await;
+    let s = setup(&app).await;
+    app.bcv.answer(Ok(45.0));
+    // 2.90 at 5 %: a half cent in the tax, which version 2 rounds up.
+    let mut payload = generated_body(s.client_id, "QQH");
+    payload["items"] = json!([{ "description": "Service", "quantity": 1.0, "unit_price": 2.90 }]);
+    payload["taxes"] = json!([{ "tax_id": null, "name": "IVA", "rate": 5.0 }]);
+    let created = create(&app, &s, payload).await;
+    assert!(created.get("amounts_version").is_none(), "{created}");
+    let id = created["id"].as_i64().unwrap();
+    let reply = app
+        .send(
+            Method::POST,
+            &format!("{}/{id}/generate", base(&s)),
+            Some(&s.token),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    let invoice = &reply.json()["invoice"];
+    assert_eq!(invoice["amounts_version"], 2, "{invoice}");
+    assert_eq!(invoice["taxes"][0]["amount"], 0.15);
+    assert_eq!(invoice["total"], 3.05);
+}
+
+#[tokio::test]
 async fn generate_now_without_a_rate_is_a_422_and_creates_nothing() {
     let Some(app) = app().await else { return };
     let _guard = GENERATOR.lock().await;

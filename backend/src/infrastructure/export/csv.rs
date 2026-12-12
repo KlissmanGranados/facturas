@@ -69,7 +69,7 @@ pub(crate) fn write_invoices_csv<W: Write>(
                     "{} {}%: {:.2}",
                     tax.name,
                     tax.rate,
-                    tax.amount(totals.subtotal)
+                    invoice.tax_amount(tax, &totals)
                 )
             })
             .collect::<Vec<_>>()
@@ -100,7 +100,7 @@ pub(crate) fn write_invoices_csv<W: Write>(
                         item.description.clone(),
                         item.quantity.to_string(),
                         format!("{:.2}", item.unit_price),
-                        format!("{:.2}", item.subtotal()),
+                        format!("{:.2}", invoice.item_subtotal(item)),
                     ]
                 })
                 .collect()
@@ -340,6 +340,7 @@ mod tests {
             rate_currency_symbol: "$".into(),
             amounts_in: AmountsIn::Invoice,
             attach_pdf: true,
+            amounts_version: crate::domain::money::AmountsVersion::V1,
             status: InvoiceStatus::default(),
             items,
             taxes: Vec::new(),
@@ -469,5 +470,51 @@ mod tests {
         );
         assert_eq!(lines.next(), Some(""));
         assert_eq!(lines.next(), None);
+    }
+
+    /// `2.90` at 5 %: the tax is a half cent, 0.15 with version 2 and 0.14
+    /// (so a total of 3.04) with version 1; each invoice keeps its own rule.
+    #[test]
+    fn invoice_csv_follows_the_rounding_version_of_each_invoice() {
+        use crate::domain::invoice::InvoiceTax;
+        use crate::domain::money::AmountsVersion;
+
+        let half_cent = |id: i64, version: AmountsVersion| {
+            let mut note = invoice(
+                id,
+                &format!("N-{id}"),
+                vec![InvoiceItem::new("Servicio", 1.0, 2.90)],
+                "",
+            );
+            note.taxes = vec![InvoiceTax::new(None, "IVA", 5.0)];
+            note.amounts_version = version;
+            note
+        };
+        let invoices = [
+            half_cent(1, AmountsVersion::V1),
+            half_cent(2, AmountsVersion::V2),
+        ];
+        let mut output = Vec::new();
+        write_invoices_csv(
+            &mut output,
+            &invoices,
+            &[],
+            "USD",
+            InvoiceDirection::Issued,
+            Language::En,
+        )
+        .unwrap();
+        let output = String::from_utf8(output).unwrap();
+        let rows: Vec<&str> = output.split("\r\n").skip(1).collect();
+        assert!(
+            rows[0].contains(",2.90,2.90,IVA 5%: 0.14,0.14,3.04,0.00,3.04,"),
+            "{}",
+            rows[0]
+        );
+        assert!(
+            rows[1].contains(",2.90,2.90,IVA 5%: 0.15,0.15,3.05,0.00,3.05,"),
+            "{}",
+            rows[1]
+        );
     }
 }

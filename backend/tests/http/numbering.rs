@@ -9,6 +9,7 @@ use chrono::NaiveDate;
 use facturas_backend::application::ports::InvoiceRepository;
 use facturas_backend::domain::amounts_in::AmountsIn;
 use facturas_backend::domain::invoice::{InvoiceDirection, InvoiceDraft, InvoiceItem};
+use facturas_backend::domain::money::AmountsVersion;
 use facturas_backend::infrastructure::microsoft::UnavailableMicrosoft;
 use facturas_backend::infrastructure::postgres::invoices::PgInvoiceRepository;
 use futures_util::future::join_all;
@@ -926,6 +927,7 @@ fn draft(client_id: i64) -> InvoiceDraft {
         fiscal: true,
         amounts_in: AmountsIn::default(),
         attach_pdf: false,
+        amounts_version: AmountsVersion::CURRENT,
         date: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
         client_id,
         notes: String::new(),

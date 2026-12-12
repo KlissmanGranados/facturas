@@ -33,7 +33,7 @@ docs {
   - `number`: substring of the invoice number or of the supplier reference.
   - `client_document`: normalized (uppercase, `-`, space and `.` removed) and matched as a substring of the normalized client document.
   - `date_from` / `date_to`: inclusive `YYYY-MM-DD` (`422 invoice.filter_date_from_invalid`, `422 invoice.filter_date_to_invalid`); `date_from` after `date_to`: `422 invoice.filter_date_range_invalid`.
-  - `200 [Invoice]`; each carries `supplier_reference` and `payment` (`null`, or `{ "date", "reference" }` of the latest linked bank movement), resolved in one query for the whole list.
+  - `200 [Invoice]`; each carries `amounts_version` (the rounding rule its amounts use: `1` for invoices that predate the field, `2` for those created or edited since), `supplier_reference` and `payment` (`null`, or `{ "date", "reference" }` of the latest linked bank movement), resolved in one query for the whole list.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

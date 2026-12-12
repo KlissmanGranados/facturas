@@ -767,3 +767,69 @@ async fn the_movement_is_compared_with_the_amount_due_after_withholdings() {
     );
     assert_eq!(confirmed.json()["remaining_cents"], -10_000);
 }
+
+async fn version_of(app: &TestApp, invoice_id: i64) -> i64 {
+    sqlx::query_scalar::<_, i16>("SELECT amounts_version FROM invoices WHERE id = $1")
+        .bind(invoice_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+        .into()
+}
+
+/// 2.90 with 5 % tax: the amount due is 3.04 with version 1 and 3.05 with
+/// version 2, and a movement of 2.04 is exactly 1.00 (the floor of the
+/// tolerance) from the first and 1.01 from the second.
+#[tokio::test]
+async fn the_amount_check_follows_the_rounding_version_of_the_invoice() {
+    let Some(app) = app().await else { return };
+    let mut owner = owner(&app, "versions").await;
+    let mut body = invoice_body(&owner, "V-1", "issued", 2.90);
+    body["taxes"] = json!([{ "tax_id": null, "name": "IVA", "rate": 5.0 }]);
+    let old = invoice_with(&app, &owner, body.clone()).await;
+    sqlx::query("UPDATE invoices SET amounts_version = 1 WHERE id = $1")
+        .bind(old)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    body["invoice_number"] = json!("V-2");
+    let new = invoice_with(&app, &owner, body.clone()).await;
+    assert_eq!(version_of(&app, new).await, 2);
+
+    // Version 1 does not change: the movement is within the tolerance, and
+    // linking it leaves the version alone.
+    let movement_id = movement(&app, &mut owner, 204).await;
+    let linked = link(&app, &owner, old, movement_id, false, true).await;
+    assert_eq!(linked.status, StatusCode::CREATED, "{:?}", linked.json());
+    assert_eq!(version_of(&app, old).await, 1);
+
+    // The same movement against a version 2 invoice is 1.01 away.
+    let other = movement(&app, &mut owner, 204).await;
+    let refused = link(&app, &owner, new, other, false, false).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "reconciliation.amount_mismatch");
+    assert!(refused.message().contains("3.05"), "{}", refused.message());
+    assert_eq!(version_of(&app, new).await, 2);
+
+    // Editing the version 1 invoice moves it to version 2: from then on it is
+    // compared with 3.05 (the link it already has is not checked again).
+    assert_eq!(
+        unlink(&app, &owner, old, movement_id).await.status,
+        StatusCode::NO_CONTENT
+    );
+    body["invoice_number"] = json!("V-1");
+    let edited = app
+        .send(
+            Method::PUT,
+            &format!("/accounts/{}/invoices/{old}", owner.id),
+            Some(&owner.token),
+            None,
+            Some(body),
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{:?}", edited.json());
+    assert_eq!(edited.json()["amount_due"], 3.05);
+    assert_eq!(version_of(&app, old).await, 2);
+    let again = link(&app, &owner, old, movement_id, false, false).await;
+    assert_eq!(again.code(), "reconciliation.amount_mismatch");
+}

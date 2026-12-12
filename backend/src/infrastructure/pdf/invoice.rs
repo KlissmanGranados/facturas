@@ -750,7 +750,7 @@ impl InvoiceLayout<'_> {
         if first {
             let quantity = self.labels.quantity(item.quantity);
             let unit_price = self.money(item.unit_price);
-            let amount = self.money(item.subtotal());
+            let amount = self.money(self.invoice().item_subtotal(item));
             let number = (index + 1).to_string();
             self.writer.text_right(
                 INDEX_RIGHT,
@@ -792,7 +792,7 @@ impl InvoiceLayout<'_> {
         for tax in &invoice.taxes {
             rows.push((
                 format!("{} ({})", tax.name, labels.percent(tax.rate)),
-                self.money(tax.amount(totals.subtotal)),
+                self.money(invoice.tax_amount(tax, &totals)),
             ));
         }
         let has_withholdings = !invoice.withholdings.is_empty();
@@ -1193,6 +1193,7 @@ mod tests {
                     rate_currency_symbol: "$".into(),
                     amounts_in: Default::default(),
                     attach_pdf: true,
+                    amounts_version: crate::domain::money::AmountsVersion::V1,
                     status: InvoiceStatus::Pending,
                     items: (0..items)
                         .map(|index| {
@@ -1454,7 +1455,7 @@ mod tests {
             let mut document = sample(2, locale);
             document.view.invoice.withholdings = vec![
                 InvoiceWithholding::new(None, "Ret. ISLR", 3.0, WithholdingBase::Subtotal)
-                    .with_tax_unit(43.0, 83.3334),
+                    .with_tax_unit(43.0, 83.3334, crate::domain::money::AmountsVersion::V1),
             ];
             let content = text(&render(&document));
             assert!(content.contains(expected), "{locale:?}");
@@ -2043,5 +2044,32 @@ mod tests {
         document.settings.locale = Language::En;
         document.view.invoice.invoice_number = "A/1 2".into();
         assert_eq!(file_name(&document), "payment-note-A_1_2.pdf");
+    }
+
+    #[test]
+    fn the_totals_follow_the_rounding_version_of_the_invoice() {
+        use crate::domain::money::AmountsVersion;
+
+        // `2.90` at 5 %: a half cent in the tax.
+        let mut half_cent = sample(1, Language::En);
+        let invoice = &mut half_cent.view.invoice;
+        invoice.currency_code = "USD".into();
+        invoice.currency_symbol = "$".into();
+        invoice.rate_currency_code = "USD".into();
+        invoice.exchange_rate = 1.0;
+        invoice.items = vec![InvoiceItem::new("Service", 1.0, 2.90)];
+        invoice.taxes = vec![InvoiceTax::new(Some(1), "VAT", 5.0)];
+        invoice.amounts_version = AmountsVersion::V1;
+        let old = text(&render(&half_cent));
+        for expected in ["($0.14)", "($3.04)"] {
+            assert!(old.contains(expected), "version 1 lacks {expected}");
+        }
+        assert!(!old.contains("($3.05)"));
+        half_cent.view.invoice.amounts_version = AmountsVersion::V2;
+        let new = text(&render(&half_cent));
+        for expected in ["($0.15)", "($3.05)"] {
+            assert!(new.contains(expected), "version 2 lacks {expected}");
+        }
+        assert!(!new.contains("($3.04)"));
     }
 }

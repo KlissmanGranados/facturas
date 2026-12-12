@@ -403,6 +403,7 @@ mod tests {
             rate_currency_symbol: "$".into(),
             amounts_in: Default::default(),
             attach_pdf: true,
+            amounts_version: crate::domain::money::AmountsVersion::V1,
             status: InvoiceStatus::Pending,
             items: vec![InvoiceItem::new("Servicio", 1.0, 1000.0)],
             taxes: vec![InvoiceTax::new(None, "IVA", 16.0)],
@@ -592,5 +593,21 @@ mod tests {
         };
         let draft = ok.prepare().unwrap();
         assert_eq!((draft.name.as_str(), draft.subject.as_str()), ("n", "s"));
+    }
+
+    #[test]
+    fn the_total_follows_the_rounding_version_of_the_invoice() {
+        use crate::domain::money::AmountsVersion;
+
+        // `2.90` at 5 %: a half cent in the tax.
+        let mut half_cent = invoice();
+        half_cent.items = vec![InvoiceItem::new("Servicio", 1.0, 2.90)];
+        half_cent.taxes = vec![InvoiceTax::new(None, "IVA", 5.0)];
+        half_cent.amounts_version = AmountsVersion::V1;
+        let old = render_mail("{{invoice_total}}", "", &values(&half_cent, Language::Es));
+        assert_eq!(old.subject, "Bs 3,04");
+        half_cent.amounts_version = AmountsVersion::V2;
+        let new = render_mail("{{invoice_total}}", "", &values(&half_cent, Language::Es));
+        assert_eq!(new.subject, "Bs 3,05");
     }
 }

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use super::invoice::is_valid_tax_rate;
-use super::money::round_money;
+use super::money::AmountsVersion;
 
 /// What a withholding rate is applied to: the invoice subtotal, the total of
 /// its taxes, or one specific tax line of the invoice.
@@ -67,8 +67,8 @@ pub fn is_valid_factor(value: f64) -> bool {
 }
 
 /// `U.T. x (rate / 100) x factor`, rounded to cents.
-pub fn tax_unit_subtrahend(tax_unit: f64, rate: f64, factor: f64) -> f64 {
-    round_money(tax_unit * (rate / 100.0) * factor)
+pub fn tax_unit_subtrahend(tax_unit: f64, rate: f64, factor: f64, version: AmountsVersion) -> f64 {
+    version.round(tax_unit * (rate / 100.0) * factor)
 }
 
 pub fn is_valid_subtrahend(value: f64) -> bool {
@@ -524,8 +524,14 @@ mod tests {
 
     #[test]
     fn the_tax_unit_subtrahend_is_rounded_to_cents() {
-        assert_eq!(tax_unit_subtrahend(43.0, 3.0, 83.3334), 107.5);
-        assert_eq!(tax_unit_subtrahend(9.0, 3.0, 83.3334), 22.5);
+        assert_eq!(
+            tax_unit_subtrahend(43.0, 3.0, 83.3334, AmountsVersion::V1),
+            107.5
+        );
+        assert_eq!(
+            tax_unit_subtrahend(9.0, 3.0, 83.3334, AmountsVersion::V1),
+            22.5
+        );
     }
 
     #[test]
@@ -562,5 +568,13 @@ mod tests {
             serde_json::to_string(&WithholdingBase::Taxes).unwrap(),
             "\"taxes\""
         );
+    }
+
+    #[test]
+    fn the_tax_unit_subtrahend_follows_the_version_it_is_computed_with() {
+        // 1 x 5 % x 2.9 is 0.145: a half cent.
+        let half = |version| tax_unit_subtrahend(1.0, 5.0, 2.9, version);
+        assert_eq!(half(AmountsVersion::V1), 0.14);
+        assert_eq!(half(AmountsVersion::V2), 0.15);
     }
 }

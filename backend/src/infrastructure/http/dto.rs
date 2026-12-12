@@ -780,6 +780,10 @@ pub struct InvoiceDto {
     pub amounts_in: AmountsIn,
     /// Whether the note PDF goes in its email besides the attachments marked to be emailed.
     pub attach_pdf: bool,
+    /// The rounding rule every amount of this note is computed with: 1 for
+    /// notes created before the corrected rounding, 2 for notes created or
+    /// edited since. Set by the server; a value sent in a request is ignored.
+    pub amounts_version: i16,
     pub rate_currency_code: String,
     pub rate_currency_symbol: String,
     pub items: Vec<InvoiceItemDto>,
@@ -906,6 +910,7 @@ impl From<InvoiceView> for InvoiceDto {
     fn from(view: InvoiceView) -> Self {
         let totals = view.invoice.totals();
         let invoice = view.invoice;
+        let amounts_version = invoice.amounts_version;
         let withholding_figures: Vec<(f64, Option<f64>)> = invoice
             .withholdings
             .iter()
@@ -934,6 +939,7 @@ impl From<InvoiceView> for InvoiceDto {
             exchange_rate_source: invoice.exchange_rate_source,
             amounts_in: invoice.amounts_in,
             attach_pdf: invoice.attach_pdf,
+            amounts_version: amounts_version.number(),
             rate_currency_code: invoice.rate_currency_code,
             rate_currency_symbol: invoice.rate_currency_symbol,
             items: invoice
@@ -941,7 +947,7 @@ impl From<InvoiceView> for InvoiceDto {
                 .into_iter()
                 .map(|item| InvoiceItemDto {
                     id: item.id,
-                    subtotal: item.subtotal(),
+                    subtotal: item.subtotal(amounts_version),
                     description: item.description,
                     quantity: item.quantity,
                     unit_price: item.unit_price,
@@ -953,7 +959,7 @@ impl From<InvoiceView> for InvoiceDto {
                 .into_iter()
                 .map(|tax| InvoiceTaxDto {
                     id: tax.id,
-                    amount: tax.amount(totals.subtotal),
+                    amount: tax.amount(totals.subtotal, amounts_version),
                     tax_id: tax.tax_id,
                     key: tax.key,
                     name: tax.name,
