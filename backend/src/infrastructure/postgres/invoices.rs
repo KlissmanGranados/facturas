@@ -25,7 +25,8 @@ macro_rules! view_query {
              i.currency_symbol, i.exchange_rate, i.exchange_rate_source, i.rate_currency_code, i.rate_currency_symbol, \
              i.status, i.amounts_in, i.attach_pdf, c.name AS client_name, c.document_type AS client_document_type, \
              c.document_number AS client_document_number, \
-             i.emailed_at, i.emailed_to, i.email_mode, i.email_error, i.recurring_invoice_id, \
+             i.emailed_at, i.emailed_to, i.email_mode, i.email_error, i.email_attempt_started_at, \
+             i.email_sending_until, i.recurring_invoice_id, \
              COALESCE((SELECT t.cc FROM recurring_invoices t WHERE t.id = i.recurring_invoice_id \
              AND t.owner_id = i.owner_id), '{}'::text[]) AS email_cc, \
              COALESCE((SELECT t.bcc FROM recurring_invoices t WHERE t.id = i.recurring_invoice_id \
@@ -249,6 +250,8 @@ fn map_view(row: &PgRow) -> DomainResult<InvoiceView> {
             error: row.try_get("email_error").map_err(failure)?,
             sender_id: row.try_get("emailed_sender_id").map_err(failure)?,
             template_id: row.try_get("emailed_template_id").map_err(failure)?,
+            attempt_started_at: row.try_get("email_attempt_started_at").map_err(failure)?,
+            claim_until: row.try_get("email_sending_until").map_err(failure)?,
         },
     })
 }
@@ -412,10 +415,12 @@ impl InvoiceRepository for PgInvoiceRepository {
         owner_id: i64,
         id: i64,
         email: &InvoiceEmail,
+        message_may_have_left: bool,
     ) -> DomainResult<bool> {
         let updated = sqlx::query(
             "UPDATE invoices SET emailed_at = $3, emailed_to = $4, email_mode = $5, email_error = $6, \
-             emailed_sender_id = $7, emailed_template_id = $8, email_sending_until = NULL \
+             emailed_sender_id = $7, emailed_template_id = $8, email_sending_until = NULL, \
+             email_attempt_started_at = CASE WHEN $9 THEN email_attempt_started_at END \
              WHERE owner_id = $1 AND id = $2 AND emailed_at IS NULL",
         )
         .bind(owner_id)
@@ -426,6 +431,7 @@ impl InvoiceRepository for PgInvoiceRepository {
         .bind(email.error.as_deref())
         .bind(email.sender_id)
         .bind(email.template_id)
+        .bind(message_may_have_left)
         .execute(&self.pool)
         .await
         .map_err(failure)?;
@@ -438,17 +444,20 @@ impl InvoiceRepository for PgInvoiceRepository {
         id: i64,
         now: DateTime<Utc>,
         until: DateTime<Utc>,
+        confirm_resend: bool,
     ) -> DomainResult<bool> {
         let claimed = sqlx::query(
-            "UPDATE invoices SET email_sending_until = $4 \
+            "UPDATE invoices SET email_sending_until = $4, email_attempt_started_at = $3 \
              WHERE owner_id = $1 AND id = $2 AND emailed_at IS NULL \
              AND (email_sending_until IS NULL OR email_sending_until < $3) \
+             AND ($5 OR email_attempt_started_at IS NULL) \
              RETURNING id",
         )
         .bind(owner_id)
         .bind(id)
         .bind(now)
         .bind(until)
+        .bind(confirm_resend)
         .fetch_optional(&self.pool)
         .await
         .map_err(failure)?;
@@ -457,7 +466,8 @@ impl InvoiceRepository for PgInvoiceRepository {
 
     async fn release_email_claim(&self, owner_id: i64, id: i64) -> DomainResult<()> {
         sqlx::query(
-            "UPDATE invoices SET email_sending_until = NULL WHERE owner_id = $1 AND id = $2",
+            "UPDATE invoices SET email_sending_until = NULL, email_attempt_started_at = NULL \
+             WHERE owner_id = $1 AND id = $2",
         )
         .bind(owner_id)
         .bind(id)

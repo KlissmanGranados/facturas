@@ -138,6 +138,7 @@ pub async fn send_email(
             SendChoice {
                 sender_id: request.sender_id,
                 mail_template_id: request.mail_template_id,
+                confirm_resend: request.confirm_resend.unwrap_or(false),
             },
         )
         .await?;

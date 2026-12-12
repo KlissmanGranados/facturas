@@ -338,6 +338,23 @@ pub struct InvoiceEmail {
     /// The mail template it was sent with; `None` for the generic text (or
     /// when that template was deleted since).
     pub template_id: Option<i64>,
+    /// Read side only (never written through [`InvoiceEmail`]): when the
+    /// last attempt to send started. Cleared once the outcome is known for
+    /// sure; kept when the message may have left without being recorded.
+    pub attempt_started_at: Option<DateTime<Utc>>,
+    /// Read side only: when the claim of the send in progress lapses.
+    pub claim_until: Option<DateTime<Utc>>,
+}
+
+impl InvoiceEmail {
+    /// A previous attempt may have been delivered without anyone recording
+    /// it: not emailed, an attempt marker left behind and no send under way
+    /// at `now`.
+    pub fn is_unconfirmed(&self, now: DateTime<Utc>) -> bool {
+        self.emailed_at.is_none()
+            && self.attempt_started_at.is_some()
+            && self.claim_until.is_none_or(|until| until < now)
+    }
 }
 
 /// Which side of the business an invoice belongs to: `issued` invoices are

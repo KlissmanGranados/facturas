@@ -820,6 +820,8 @@ struct State {
     template_recipients: HashMap<(i64, i64), (Vec<String>, Vec<String>)>,
     /// Invoice => when its email claim lapses.
     claims: HashMap<(i64, i64), DateTime<Utc>>,
+    /// `email_attempt_started_at` of the invoices with an attempt marker.
+    attempts: HashMap<(i64, i64), DateTime<Utc>>,
     grants: Vec<(i64, i64, GrantLevel, DateTime<Utc>)>,
     clients: Vec<(i64, Client)>,
     taxes: Vec<(i64, Tax)>,
@@ -1181,6 +1183,12 @@ impl Memory {
     /// Makes the next `count` stores of an email outcome fail.
     pub fn fail_next_record_email(&self, count: usize) {
         self.state.lock().unwrap().record_email_failures = count;
+    }
+
+    /// Lets the claim of a send lapse (the process that held it is gone):
+    /// the attempt marker stays.
+    pub fn lapse_email_claim(&self, owner: i64, id: i64) {
+        self.state.lock().unwrap().claims.remove(&(owner, id));
     }
 
     pub fn invoice_email(&self, owner: i64, id: i64) -> InvoiceEmail {
@@ -1597,11 +1605,15 @@ fn view(state: &State, owner: i64, invoice: &Invoice) -> InvoiceView {
             .get(&(owner, invoice.id))
             .map(|(_, bcc)| bcc.clone())
             .unwrap_or_default(),
-        email: state
-            .emails
-            .get(&(owner, invoice.id))
-            .cloned()
-            .unwrap_or_default(),
+        email: InvoiceEmail {
+            attempt_started_at: state.attempts.get(&(owner, invoice.id)).copied(),
+            claim_until: state.claims.get(&(owner, invoice.id)).copied(),
+            ..state
+                .emails
+                .get(&(owner, invoice.id))
+                .cloned()
+                .unwrap_or_default()
+        },
     }
 }
 
@@ -2197,6 +2209,7 @@ impl InvoiceRepository for Memory {
         owner_id: i64,
         id: i64,
         email: &InvoiceEmail,
+        message_may_have_left: bool,
     ) -> DomainResult<bool> {
         let mut state = self.state.lock().unwrap();
         if state.record_email_failures > 0 {
@@ -2219,6 +2232,9 @@ impl InvoiceRepository for Memory {
         }
         state.emails.insert((owner_id, id), email.clone());
         state.claims.remove(&(owner_id, id));
+        if !message_may_have_left {
+            state.attempts.remove(&(owner_id, id));
+        }
         Ok(true)
     }
 
@@ -2228,6 +2244,7 @@ impl InvoiceRepository for Memory {
         id: i64,
         now: DateTime<Utc>,
         until: DateTime<Utc>,
+        confirm_resend: bool,
     ) -> DomainResult<bool> {
         let mut state = self.state.lock().unwrap();
         if !state
@@ -2242,15 +2259,19 @@ impl InvoiceRepository for Memory {
                 .claims
                 .get(&(owner_id, id))
                 .is_some_and(|lapses| *lapses >= now)
+            || (!confirm_resend && state.attempts.contains_key(&(owner_id, id)))
         {
             return Ok(false);
         }
         state.claims.insert((owner_id, id), until);
+        state.attempts.insert((owner_id, id), now);
         Ok(true)
     }
 
     async fn release_email_claim(&self, owner_id: i64, id: i64) -> DomainResult<()> {
-        self.state.lock().unwrap().claims.remove(&(owner_id, id));
+        let mut state = self.state.lock().unwrap();
+        state.claims.remove(&(owner_id, id));
+        state.attempts.remove(&(owner_id, id));
         Ok(())
     }
 

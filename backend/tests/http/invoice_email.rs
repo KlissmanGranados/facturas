@@ -352,7 +352,7 @@ async fn only_one_of_two_simultaneous_claims_wins() {
     let now = chrono::Utc::now();
     let until = now + chrono::Duration::minutes(2);
     let attempts = futures_util::future::join_all(
-        (0..8).map(|_| repository.claim_email(s.id, id, now, until)),
+        (0..8).map(|_| repository.claim_email(s.id, id, now, until, false)),
     )
     .await;
     let won = attempts
@@ -435,4 +435,481 @@ async fn a_note_without_the_pdf_and_without_attachments_has_nothing_to_send() {
         .json();
     assert!(after["emailed_at"].is_null());
     assert!(after["email_error"].is_null());
+}
+
+// ---- unconfirmed attempts (the delivered-but-not-recorded marker) --------
+
+/// What a send that died after the mail server accepted the message leaves:
+/// the attempt marker, and a claim that has lapsed.
+async fn leave_unconfirmed(app: &TestApp, invoice: &Value) {
+    sqlx::query(
+        "UPDATE invoices SET email_attempt_started_at = now() - interval '20 minutes', \
+         email_sending_until = now() - interval '10 minutes' WHERE id = $1",
+    )
+    .bind(invoice["id"].as_i64().unwrap())
+    .execute(&app.pool)
+    .await
+    .unwrap();
+}
+
+async fn marker_column(app: &TestApp, invoice: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    sqlx::query("SELECT email_attempt_started_at FROM invoices WHERE id = $1")
+        .bind(invoice["id"].as_i64().unwrap())
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+        .get("email_attempt_started_at")
+}
+
+async fn read_invoice(app: &TestApp, s: &Setup, invoice: &Value) -> Value {
+    app.send(
+        Method::GET,
+        &format!("/accounts/{}/invoices/{}", s.id, invoice["id"]),
+        Some(&s.token),
+        None,
+        None,
+    )
+    .await
+    .json()
+}
+
+async fn post_email(
+    app: &TestApp,
+    s: &Setup,
+    invoice: &Value,
+    body: Option<Value>,
+) -> super::support::Reply {
+    app.send(
+        Method::POST,
+        &email_path(s, invoice),
+        Some(&s.token),
+        None,
+        body,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_unconfirmed_invoice_asks_for_confirmation_and_a_confirmed_send_goes_out_once() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    assert_eq!(invoice["email_unconfirmed"], false);
+    leave_unconfirmed(&app, &invoice).await;
+    assert_eq!(
+        read_invoice(&app, &s, &invoice).await["email_unconfirmed"],
+        true
+    );
+
+    let refused = post_email(&app, &s, &invoice, None).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{:?}", refused.json());
+    assert_eq!(refused.code(), "invoice.email_unconfirmed");
+    // `confirm_resend: false` is the same as leaving it out.
+    let refused = post_email(&app, &s, &invoice, Some(json!({ "confirm_resend": false }))).await;
+    assert_eq!(refused.code(), "invoice.email_unconfirmed");
+    assert_eq!(app.mailer.count(), 0);
+
+    let sent = post_email(&app, &s, &invoice, Some(json!({ "confirm_resend": true }))).await;
+    assert_eq!(sent.status, StatusCode::OK, "{:?}", sent.json());
+    let sent = sent.json();
+    assert!(sent["emailed_at"].is_string());
+    assert_eq!(sent["email_unconfirmed"], false);
+    assert_eq!(app.mailer.count(), 1);
+    assert_eq!(marker_column(&app, &invoice).await, None);
+    assert_eq!(claim_column(&app, &invoice).await, None);
+
+    // Once emailed, a confirmation changes nothing: still one email.
+    let again = post_email(&app, &s, &invoice, Some(json!({ "confirm_resend": true }))).await;
+    assert_eq!(again.status, StatusCode::CONFLICT);
+    assert_eq!(again.code(), "invoice.already_emailed");
+    assert_eq!(app.mailer.count(), 1);
+}
+
+#[tokio::test]
+async fn a_confirmation_never_bypasses_a_live_claim_and_a_live_claim_is_not_unconfirmed() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    sqlx::query(
+        "UPDATE invoices SET email_attempt_started_at = now(), \
+         email_sending_until = now() + interval '5 minutes' WHERE id = $1",
+    )
+    .bind(invoice["id"].as_i64().unwrap())
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        read_invoice(&app, &s, &invoice).await["email_unconfirmed"],
+        false
+    );
+    let blocked = post_email(&app, &s, &invoice, Some(json!({ "confirm_resend": true }))).await;
+    assert_eq!(blocked.status, StatusCode::CONFLICT);
+    assert_eq!(blocked.code(), "invoice.email_in_progress");
+    assert_eq!(app.mailer.count(), 0);
+}
+
+#[tokio::test]
+async fn a_refused_delivery_leaves_no_marker_and_the_retry_needs_no_confirmation() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    app.mailer.fail_with("550 mailbox unavailable");
+    let refused = post_email(&app, &s, &invoice, None).await;
+    assert_eq!(refused.code(), "email.send_failed");
+    assert_eq!(marker_column(&app, &invoice).await, None);
+    assert_eq!(claim_column(&app, &invoice).await, None);
+    assert_eq!(
+        read_invoice(&app, &s, &invoice).await["email_unconfirmed"],
+        false
+    );
+    app.mailer.recover();
+    let retry = post_email(&app, &s, &invoice, None).await;
+    assert_eq!(retry.status, StatusCode::OK, "{:?}", retry.json());
+    assert_eq!(retry.json()["email_unconfirmed"], false);
+    assert_eq!(app.mailer.count(), 1);
+}
+
+#[tokio::test]
+async fn the_claim_record_and_release_statements_keep_the_marker_as_designed() {
+    use facturas_backend::application::ports::InvoiceRepository;
+    use facturas_backend::domain::invoice::InvoiceEmail;
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    let id = invoice["id"].as_i64().unwrap();
+    let repository = facturas_backend::infrastructure::postgres::invoices::PgInvoiceRepository::new(
+        app.pool.clone(),
+    );
+    let now = chrono::Utc::now();
+    let lease = chrono::Duration::minutes(10);
+
+    // The claim sets the claim and the marker in one statement.
+    assert!(
+        repository
+            .claim_email(s.id, id, now, now + lease, false)
+            .await
+            .unwrap()
+    );
+    assert!(marker_column(&app, &invoice).await.is_some());
+    assert!(claim_column(&app, &invoice).await.is_some());
+    // A refusal the server answered clears both.
+    let refused = InvoiceEmail {
+        error: Some("550".into()),
+        ..InvoiceEmail::default()
+    };
+    assert!(
+        repository
+            .record_email(s.id, id, &refused, false)
+            .await
+            .unwrap()
+    );
+    assert_eq!(marker_column(&app, &invoice).await, None);
+    assert_eq!(claim_column(&app, &invoice).await, None);
+
+    // A timed-out delivery stores its text, frees the claim, keeps the marker.
+    assert!(
+        repository
+            .claim_email(s.id, id, now, now + lease, false)
+            .await
+            .unwrap()
+    );
+    let timed_out = InvoiceEmail {
+        error: Some("timeout".into()),
+        ..InvoiceEmail::default()
+    };
+    assert!(
+        repository
+            .record_email(s.id, id, &timed_out, true)
+            .await
+            .unwrap()
+    );
+    assert!(marker_column(&app, &invoice).await.is_some());
+    assert_eq!(claim_column(&app, &invoice).await, None);
+    let stored = read_invoice(&app, &s, &invoice).await;
+    assert_eq!(stored["email_error"], "timeout");
+    assert_eq!(stored["email_unconfirmed"], true);
+
+    // Unconfirmed: the claim is refused unless confirmed, and then taken.
+    assert!(
+        !repository
+            .claim_email(s.id, id, now, now + lease, false)
+            .await
+            .unwrap()
+    );
+    assert!(
+        repository
+            .claim_email(s.id, id, now, now + lease, true)
+            .await
+            .unwrap()
+    );
+    // A confirmation does not get past the live claim it just created.
+    assert!(
+        !repository
+            .claim_email(s.id, id, now, now + lease, true)
+            .await
+            .unwrap()
+    );
+    // Releasing an attempt that never reached the server clears both.
+    repository.release_email_claim(s.id, id).await.unwrap();
+    assert_eq!(marker_column(&app, &invoice).await, None);
+    assert_eq!(claim_column(&app, &invoice).await, None);
+
+    // A recorded success clears the marker too, and then nothing can claim.
+    assert!(
+        repository
+            .claim_email(s.id, id, now, now + lease, false)
+            .await
+            .unwrap()
+    );
+    let delivered = InvoiceEmail {
+        emailed_at: Some(now),
+        emailed_to: Some(BILLING.into()),
+        ..InvoiceEmail::default()
+    };
+    assert!(
+        repository
+            .record_email(s.id, id, &delivered, false)
+            .await
+            .unwrap()
+    );
+    assert_eq!(marker_column(&app, &invoice).await, None);
+    assert!(
+        !repository
+            .claim_email(s.id, id, now, now + lease, true)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn the_marker_migration_applies_over_existing_invoices_and_old_code_never_touches_it() {
+    use facturas_backend::application::ports::InvoiceRepository;
+    use facturas_backend::infrastructure::postgres::MIGRATOR;
+    let Some((scratch, pool)) = super::support::ScratchDatabase::create().await else {
+        return;
+    };
+    MIGRATOR
+        .run_to(47, &pool)
+        .await
+        .expect("migrations up to 0047");
+    let owner: i64 = sqlx::query_scalar(
+        "INSERT INTO users (username, display_name, password_hash, role) \
+         VALUES ('legacy', 'legacy', 'x', 'user') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let client: i64 = sqlx::query_scalar(
+        "INSERT INTO clients (owner_id, name, document_type, document_number) \
+         VALUES ($1, 'Acme', 'RIF', 'J-1') RETURNING id",
+    )
+    .bind(owner)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut ids = Vec::new();
+    for number in ["1", "2", "3"] {
+        ids.push(
+            sqlx::query_scalar::<_, i64>(
+                "INSERT INTO invoices (owner_id, invoice_number, date, client_id, currency_code, \
+                 currency_symbol, exchange_rate, rate_currency_code, rate_currency_symbol) \
+                 VALUES ($1, $2, '2026-01-01', $3, 'VES', 'Bs', 1, 'VES', 'Bs') RETURNING id",
+            )
+            .bind(owner)
+            .bind(number)
+            .bind(client)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        );
+    }
+    // Sent, failed (refused) and claimed-and-lapsed before the deploy.
+    sqlx::query("UPDATE invoices SET emailed_at = now(), email_mode = 'manual' WHERE id = $1")
+        .bind(ids[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE invoices SET email_error = 'refused' WHERE id = $1")
+        .bind(ids[1])
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE invoices SET email_sending_until = now() - interval '1 hour' WHERE id = $1",
+    )
+    .bind(ids[2])
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    MIGRATOR
+        .run(&pool)
+        .await
+        .expect("0048 applies over existing rows");
+    let markers: Vec<Option<chrono::DateTime<chrono::Utc>>> = sqlx::query_scalar(
+        "SELECT email_attempt_started_at FROM invoices WHERE owner_id = $1 ORDER BY id",
+    )
+    .bind(owner)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(markers, vec![None, None, None]);
+
+    // The repository reads every old row as "not unconfirmed", and the row
+    // that was claimed and lapsed under the old code is still claimable
+    // without confirmation (nothing changes for it).
+    let repository = facturas_backend::infrastructure::postgres::invoices::PgInvoiceRepository::new(
+        pool.clone(),
+    );
+    let now = chrono::Utc::now();
+    for id in &ids {
+        let view = repository.find(owner, *id).await.unwrap().expect("invoice");
+        assert!(!view.email.is_unconfirmed(now), "{id}");
+    }
+    assert!(
+        repository
+            .claim_email(
+                owner,
+                ids[2],
+                now,
+                now + chrono::Duration::minutes(10),
+                false
+            )
+            .await
+            .unwrap()
+    );
+
+    // Old code claims (claim column only) and records (never the marker): a
+    // marker the new code left earlier stays, and never matters once sent.
+    sqlx::query(
+        "UPDATE invoices SET email_sending_until = NULL, emailed_at = now(), email_mode = 'manual' \
+         WHERE id = $1",
+    )
+    .bind(ids[2])
+    .execute(&pool)
+    .await
+    .unwrap();
+    let view = repository
+        .find(owner, ids[2])
+        .await
+        .unwrap()
+        .expect("invoice");
+    assert!(view.email.attempt_started_at.is_some());
+    assert!(!view.email.is_unconfirmed(now));
+    scratch.drop(pool).await;
+}
+
+#[tokio::test]
+async fn a_confirmed_resend_the_server_refuses_ends_as_a_plain_failure() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    leave_unconfirmed(&app, &invoice).await;
+    app.mailer.fail_with("550 mailbox unavailable");
+    // Accepted on purpose by the spec: a definite answer from the mail server
+    // clears the marker even when the send was a confirmed resend.
+    let refused = post_email(&app, &s, &invoice, Some(json!({ "confirm_resend": true }))).await;
+    assert_eq!(refused.code(), "email.send_failed");
+    assert_eq!(marker_column(&app, &invoice).await, None);
+    let stored = read_invoice(&app, &s, &invoice).await;
+    assert_eq!(stored["email_error"], "550 mailbox unavailable");
+    assert_eq!(stored["email_unconfirmed"], false);
+    app.mailer.recover();
+    let retry = post_email(&app, &s, &invoice, None).await;
+    assert_eq!(retry.status, StatusCode::OK, "{:?}", retry.json());
+    assert_eq!(app.mailer.count(), 1);
+}
+
+#[tokio::test]
+async fn a_confirm_resend_of_the_wrong_type_is_rejected_as_a_bad_request() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    leave_unconfirmed(&app, &invoice).await;
+    let reply = post_email(
+        &app,
+        &s,
+        &invoice,
+        Some(json!({ "confirm_resend": "true" })),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.json());
+    assert_eq!(reply.code(), "request.malformed_json");
+    assert_eq!(app.mailer.count(), 0);
+}
+
+#[tokio::test]
+async fn an_invoice_claimed_before_the_marker_existed_is_sent_like_before() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    // What the previous code leaves behind: a lapsed claim, no marker.
+    sqlx::query(
+        "UPDATE invoices SET email_sending_until = now() - interval '1 hour', \
+         email_attempt_started_at = NULL WHERE id = $1",
+    )
+    .bind(invoice["id"].as_i64().unwrap())
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        read_invoice(&app, &s, &invoice).await["email_unconfirmed"],
+        false
+    );
+    let sent = post_email(&app, &s, &invoice, None).await;
+    assert_eq!(sent.status, StatusCode::OK, "{:?}", sent.json());
+    assert_eq!(app.mailer.count(), 1);
+}
+
+#[tokio::test]
+async fn two_confirmed_resends_at_the_same_moment_deliver_once() {
+    use facturas_backend::application::ports::InvoiceRepository;
+    let Some((scratch, pool)) = super::support::ScratchDatabase::create().await else {
+        return;
+    };
+    let app = super::support::app_on_pool(
+        pool,
+        AppOptions::default(),
+        std::sync::Arc::new(facturas_backend::infrastructure::microsoft::UnavailableMicrosoft),
+    )
+    .await;
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    let id = invoice["id"].as_i64().unwrap();
+    leave_unconfirmed(&app, &invoice).await;
+    let repository = facturas_backend::infrastructure::postgres::invoices::PgInvoiceRepository::new(
+        app.pool.clone(),
+    );
+    let now = chrono::Utc::now();
+    let until = now + chrono::Duration::minutes(2);
+    let claims = futures_util::future::join_all(
+        (0..2).map(|_| repository.claim_email(s.id, id, now, until, true)),
+    )
+    .await;
+    assert_eq!(
+        claims.into_iter().filter(|c| *c.as_ref().unwrap()).count(),
+        1
+    );
+    // Back to unconfirmed, then through the endpoint.
+    leave_unconfirmed(&app, &invoice).await;
+    let body = || Some(json!({ "confirm_resend": true }));
+    let (first, second) = tokio::join!(
+        post_email(&app, &s, &invoice, body()),
+        post_email(&app, &s, &invoice, body()),
+    );
+    let mut codes = [first.status.as_u16(), second.status.as_u16()];
+    codes.sort_unstable();
+    assert_eq!(codes, [200, 409], "{:?} {:?}", first.json(), second.json());
+    assert_eq!(app.mailer.count(), 1);
+    let pool = app.pool.clone();
+    app.cleanup().await;
+    scratch.drop(pool).await;
 }

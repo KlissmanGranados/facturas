@@ -44,6 +44,7 @@
   "invoice.email_attachments_too_large": "The PDF and the files marked to be emailed add up to {actual}, over the {max} limit. Unmark some files and try again",
   "invoice.email_nothing_to_send": "There is nothing to send: the note does not include its PDF and no files are marked to be emailed",
   "invoice.email_in_progress": "This invoice is being emailed right now; try again in a few minutes",
+  "invoice.email_unconfirmed": "A previous attempt to email this invoice may have reached the client; confirm to send it again",
   "invoice.already_emailed": "This invoice was already emailed on {date}",
   "invoice.number_duplicated": "An invoice with number \"{number}\" already exists",
   "user.username_invalid": "The username must have 3 to 32 characters: lowercase letters, digits, dot, hyphen or underscore",

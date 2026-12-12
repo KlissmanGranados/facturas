@@ -196,6 +196,7 @@ pub enum ErrorCode {
     InvoiceEmailVoided,
     InvoiceAlreadyEmailed,
     InvoiceEmailInProgress,
+    InvoiceEmailUnconfirmed,
     InvoiceEmailAttachmentsTooLarge,
     InvoiceEmailNothingToSend,
     RecurringNotFound,
@@ -465,6 +466,7 @@ impl ErrorCode {
             Self::InvoiceEmailVoided => "invoice.email_voided",
             Self::InvoiceAlreadyEmailed => "invoice.already_emailed",
             Self::InvoiceEmailInProgress => "invoice.email_in_progress",
+            Self::InvoiceEmailUnconfirmed => "invoice.email_unconfirmed",
             Self::InvoiceEmailAttachmentsTooLarge => "invoice.email_attachments_too_large",
             Self::InvoiceEmailNothingToSend => "invoice.email_nothing_to_send",
             Self::RecurringNotFound => "recurring.not_found",
@@ -554,6 +556,7 @@ impl ErrorCode {
             | Self::SupplierReferenceDuplicated
             | Self::InvoiceAlreadyEmailed
             | Self::InvoiceEmailInProgress
+            | Self::InvoiceEmailUnconfirmed
             | Self::ExportNotReady
             | Self::ExportFailed
             | Self::BackupAlreadyRunning

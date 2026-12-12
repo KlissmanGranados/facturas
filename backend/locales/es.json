@@ -44,6 +44,7 @@
   "invoice.email_attachments_too_large": "El PDF y los archivos marcados para enviar por correo suman {actual}, por encima del límite de {max}. Desmarque algunos archivos e inténtelo de nuevo",
   "invoice.email_nothing_to_send": "No hay nada que enviar: la nota no incluye su PDF y no hay archivos marcados para enviar por correo",
   "invoice.email_in_progress": "Esta factura se está enviando por correo en este momento; inténtelo de nuevo en unos minutos",
+  "invoice.email_unconfirmed": "Un intento anterior de enviar esta factura por correo pudo haber llegado al cliente; confirme para enviarla de nuevo",
   "invoice.already_emailed": "Esta factura ya fue enviada por correo el {date}",
   "invoice.number_duplicated": "Ya existe una factura con el número \"{number}\"",
   "user.username_invalid": "El nombre de usuario debe tener entre 3 y 32 caracteres: letras minúsculas, números, punto, guion o guion bajo",

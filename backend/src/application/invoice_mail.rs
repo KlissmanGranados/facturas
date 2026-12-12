@@ -39,6 +39,10 @@ const DATE_FORMAT: &str = "%Y-%m-%d";
 pub struct SendChoice {
     pub sender_id: Option<i64>,
     pub mail_template_id: Option<i64>,
+    /// Sends although a previous attempt is unconfirmed (it may have reached
+    /// the client). Only a manual send carries it; it never gets past an
+    /// already emailed invoice nor a send under way.
+    pub confirm_resend: bool,
 }
 
 /// A bare sender id is a choice of sender only.
@@ -47,6 +51,7 @@ impl From<Option<i64>> for SendChoice {
         Self {
             sender_id,
             mail_template_id: None,
+            confirm_resend: false,
         }
     }
 }
@@ -91,7 +96,10 @@ impl InvoiceMailService {
         }
     }
 
-    /// Manual send: allowed once per invoice; a failed attempt may be retried.
+    /// Manual send: allowed once per invoice; a failed attempt the mail
+    /// server answered may be retried. An invoice whose previous attempt is
+    /// unconfirmed (it may have been delivered without being recorded) is
+    /// refused with `invoice.email_unconfirmed` unless `choice.confirm_resend`.
     /// `choice.sender_id` picks the mail sender (it must be the account's);
     /// without it the recurring template's sender, else the account's
     /// default, else the server's SMTP is used. `choice.mail_template_id`
@@ -124,7 +132,9 @@ impl InvoiceMailService {
     }
 
     /// Automatic send for the scheduled generator (no actor). An invoice
-    /// that was already emailed is returned untouched, never sent twice.
+    /// that was already emailed is returned untouched, never sent twice; one
+    /// whose previous attempt is unconfirmed is never sent (it fails with
+    /// `invoice.email_unconfirmed`: a person decides).
     pub async fn send_automatic(
         &self,
         account_id: i64,
@@ -160,6 +170,13 @@ impl InvoiceMailService {
                     .with(ErrorParam::Date, at.format(DATE_FORMAT))),
                 EmailMode::Automatic => Ok(document.view),
             };
+        }
+        // A previous attempt may have been delivered without being recorded
+        // and nothing is sending now: a person decides whether to send again.
+        // Checked here to fail before composing, and again, atomically, by
+        // the claim.
+        if !choice.confirm_resend && document.view.email.is_unconfirmed(self.clock.now()) {
+            return Err(ErrorCode::InvoiceEmailUnconfirmed.into());
         }
         // Explicit choice, else the generating template's sender; `None`
         // leaves the account's default (then the server's SMTP) to resolve.
@@ -198,24 +215,33 @@ impl InvoiceMailService {
         let now = self.clock.now();
         let claimed = self
             .repository
-            .claim_email(account_id, invoice_id, now, now + CLAIM_LEASE)
+            .claim_email(
+                account_id,
+                invoice_id,
+                now,
+                now + CLAIM_LEASE,
+                choice.confirm_resend,
+            )
             .await?;
         if !claimed {
-            // Either someone finished in between, or a send is under way.
-            let at = self
+            // Someone finished in between, a send is under way, or an earlier
+            // attempt turned out unconfirmed in between.
+            let email = self
                 .invoices
                 .load_document(account_id, invoice_id)
                 .await?
                 .view
-                .email
-                .emailed_at;
-            return match (at, mode) {
+                .email;
+            return match (email.emailed_at, mode) {
                 (Some(at), EmailMode::Manual) => {
                     Err(Failure::new(ErrorCode::InvoiceAlreadyEmailed)
                         .with(ErrorParam::Date, at.format(DATE_FORMAT)))
                 }
                 (Some(_), EmailMode::Automatic) => {
                     self.invoices.get_unchecked(account_id, invoice_id).await
+                }
+                (None, _) if email.is_unconfirmed(self.clock.now()) => {
+                    Err(ErrorCode::InvoiceEmailUnconfirmed.into())
                 }
                 (None, _) => Err(ErrorCode::InvoiceEmailInProgress.into()),
             };
@@ -231,11 +257,14 @@ impl InvoiceMailService {
             )
             .await;
         // A delivered email whose outcome could not be stored, and one whose
-        // delivery timed out (the message may have left), keep their claim:
-        // releasing it would let a retry deliver the same email again.
+        // delivery timed out (the message may have left), keep their claim
+        // and their attempt marker: releasing them would let a retry deliver
+        // the same email again. Whatever the claim's fate, the marker leaves
+        // the invoice unconfirmed once the claim lapses.
         if outcome.is_err() && !keep_claim {
             // `record_email` frees the claim when it stores an outcome; this
-            // covers every path that did not get that far.
+            // covers every path that did not get that far (the message never
+            // reached the mail server, so the marker goes too).
             let _ = self
                 .repository
                 .release_email_claim(account_id, invoice_id)
@@ -274,6 +303,7 @@ impl InvoiceMailService {
                     error: None,
                     sender_id: used_sender,
                     template_id,
+                    ..InvoiceEmail::default()
                 };
                 if let Err(failure) = self.record_delivered(account_id, invoice_id, &email).await {
                     return (Err(failure), true);
@@ -285,31 +315,25 @@ impl InvoiceMailService {
             }
             Err(failure) => {
                 if failure.code != ErrorCode::SmtpNotConfigured {
+                    // The failure and its text are stored either way. A refusal
+                    // the server answered is definite, so the attempt marker
+                    // goes with it. After the deadline the message may have
+                    // left: the marker stays, and with the claim freed by
+                    // this very statement the invoice is unconfirmed at once
+                    // (no second claim is needed to hold off a resend).
                     let recorded = self
                         .record(
                             account_id,
                             invoice_id,
                             InvoiceEmail {
-                                emailed_at: None,
-                                emailed_to: None,
-                                mode: None,
                                 error: Some(describe(&failure)),
-                                sender_id: None,
-                                template_id: None,
+                                ..InvoiceEmail::default()
                             },
+                            timed_out,
                         )
                         .await;
                     if let Err(record_failure) = recorded {
                         return (Err(record_failure), timed_out);
-                    }
-                    if timed_out {
-                        // Storing the failure freed the claim; take it again
-                        // so nobody resends until it lapses.
-                        let now = self.clock.now();
-                        let _ = self
-                            .repository
-                            .claim_email(account_id, invoice_id, now, now + CLAIM_LEASE)
-                            .await;
                     }
                 }
                 (Err(failure), timed_out)
@@ -327,7 +351,8 @@ impl InvoiceMailService {
     ) -> DomainResult<()> {
         let mut pauses = RECORD_RETRY_PAUSES.iter();
         loop {
-            match self.record(account_id, id, email.clone()).await {
+            // Delivered and recorded: the outcome is definite, marker cleared.
+            match self.record(account_id, id, email.clone(), false).await {
                 Ok(()) => return Ok(()),
                 Err(failure) => match pauses.next() {
                     Some(pause) => {
@@ -351,8 +376,16 @@ impl InvoiceMailService {
         }
     }
 
-    async fn record(&self, account_id: i64, id: i64, email: InvoiceEmail) -> DomainResult<()> {
-        self.repository.record_email(account_id, id, &email).await?;
+    async fn record(
+        &self,
+        account_id: i64,
+        id: i64,
+        email: InvoiceEmail,
+        message_may_have_left: bool,
+    ) -> DomainResult<()> {
+        self.repository
+            .record_email(account_id, id, &email, message_may_have_left)
+            .await?;
         Ok(())
     }
 

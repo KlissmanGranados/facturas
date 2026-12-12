@@ -855,6 +855,49 @@ async fn a_crash_after_the_commit_still_sends_the_automatic_email_once() {
 }
 
 #[tokio::test]
+async fn an_unconfirmed_invoice_is_never_sent_automatically_and_the_run_shows_it_once() {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.generator.run_once(f.now).await.unwrap();
+    let invoice_id = f.recurring.runs()[0].invoice_id.unwrap();
+    // A first attempt may have been delivered: claimed and marked, never
+    // recorded, and its claim has lapsed.
+    assert!(
+        f.w.memory
+            .claim_email(
+                f.w.owner.id,
+                invoice_id,
+                Utc::now(),
+                Utc::now() + Duration::minutes(5),
+                false
+            )
+            .await
+            .unwrap()
+    );
+    f.w.memory.lapse_email_claim(f.w.owner.id, invoice_id);
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        store.templates[0].auto_send = true;
+        store.templates[0].next_run_at = Some(utc(2026, 12, 7, 8));
+        store.leases.clear();
+    }
+    f.generator.run_once(f.now).await.unwrap();
+    assert!(f.w.memory.mails().is_empty());
+    let run = &f.recurring.runs()[0];
+    assert_eq!(run.email_status.as_deref(), Some("failed"));
+    assert_eq!(run.error.as_deref(), Some("invoice.email_unconfirmed"));
+    // The schedule moved on: later cycles do not look at the period again.
+    let next = f.recurring.template(f.template_id).next_run_at;
+    assert!(next.is_some_and(|next| next > f.now), "{next:?}");
+    f.generator.run_once(f.now).await.unwrap();
+    f.generator
+        .run_once(f.now + Duration::days(1))
+        .await
+        .unwrap();
+    assert!(f.w.memory.mails().is_empty());
+    assert_eq!(f.recurring.runs().len(), 1);
+}
+
+#[tokio::test]
 async fn a_second_worker_finding_the_send_under_way_records_nothing_and_keeps_the_period() {
     let f = fixture(utc(2026, 12, 7, 9)).await;
     f.generator.run_once(f.now).await.unwrap();
@@ -873,7 +916,8 @@ async fn a_second_worker_finding_the_send_under_way_records_nothing_and_keeps_th
                 f.w.owner.id,
                 invoice_id,
                 Utc::now(),
-                Utc::now() + Duration::minutes(5)
+                Utc::now() + Duration::minutes(5),
+                false
             )
             .await
             .unwrap()

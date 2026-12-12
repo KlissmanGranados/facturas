@@ -277,22 +277,32 @@ pub trait InvoiceRepository: Send + Sync {
     async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<Option<Vec<String>>>;
     /// Stores the outcome of an email attempt; false when nothing changed
     /// (the invoice is gone, or it was already emailed: that outcome is final).
+    /// The outcome is definite, so the attempt marker is cleared with it,
+    /// unless `message_may_have_left` (the delivery timed out): then the
+    /// marker stays and the invoice is left unconfirmed.
     async fn record_email(
         &self,
         owner_id: i64,
         id: i64,
         email: &InvoiceEmail,
+        message_may_have_left: bool,
     ) -> DomainResult<bool>;
-    /// Atomically claims the right to email the invoice until `until`; false
-    /// when it was already emailed or another send holds a claim still valid
-    /// at `now`. `record_email` and `release_email_claim` free the claim.
+    /// Atomically claims the right to email the invoice until `until` and
+    /// marks the attempt as started at `now`; false when it was already
+    /// emailed, another send holds a claim still valid at `now`, or an
+    /// earlier attempt is unconfirmed (an attempt marker with no claim) and
+    /// `confirm_resend` is not set. `record_email` and `release_email_claim`
+    /// free the claim.
     async fn claim_email(
         &self,
         owner_id: i64,
         id: i64,
         now: DateTime<Utc>,
         until: DateTime<Utc>,
+        confirm_resend: bool,
     ) -> DomainResult<bool>;
+    /// Frees the claim and the attempt marker of a send that never reached
+    /// the mail server.
     async fn release_email_claim(&self, owner_id: i64, id: i64) -> DomainResult<()>;
 }
 

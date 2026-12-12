@@ -798,6 +798,9 @@ pub struct InvoiceDto {
     /// `PENDIENTE`, `PAGADA` or `ANULADA`.
     pub status: &'static str,
     pub emailed_at: Option<String>,
+    /// True when a previous attempt may have been delivered without being
+    /// recorded: sending again needs `confirm_resend`.
+    pub email_unconfirmed: bool,
     pub emailed_to: Option<String>,
     /// `manual` or `automatic`; empty until the invoice is emailed.
     pub email_mode: Option<&'static str>,
@@ -833,6 +836,9 @@ pub struct InvoiceEmailRequest {
     /// The mail template to use; omitted: the generating recurring
     /// template's, else the account's default, else the generic text.
     pub mail_template_id: Option<i64>,
+    /// Sends an invoice whose previous attempt is unconfirmed (it may have
+    /// reached the client); ignored for any other invoice.
+    pub confirm_resend: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -991,6 +997,7 @@ impl From<InvoiceView> for InvoiceDto {
             }),
             status: invoice.status.as_str(),
             emailed_at: view.email.emailed_at.map(timestamp),
+            email_unconfirmed: view.email.is_unconfirmed(Utc::now()),
             emailed_to: view.email.emailed_to,
             email_mode: view.email.mode.map(EmailMode::as_str),
             email_error: view.email.error,

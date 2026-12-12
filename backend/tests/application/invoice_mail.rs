@@ -987,6 +987,7 @@ async fn a_template_of_another_account_is_not_found_and_nothing_is_sent() {
             SendChoice {
                 mail_template_id: Some(foreign),
                 sender_id: None,
+                ..SendChoice::default()
             },
         )
         .await
@@ -1364,8 +1365,16 @@ impl MailerFactory for HangingFactory {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_delivery_that_times_out_keeps_its_claim() {
+/// Services over a mailer of the test's own, one issued invoice and its
+/// owner.
+async fn world_with_factory(
+    factory: Arc<dyn MailerFactory>,
+) -> (
+    Memory,
+    facturas_backend::application::Services,
+    facturas_backend::domain::user::User,
+    i64,
+) {
     let memory = Memory::default();
     let cipher = SecretCipher::new(Some([9; 32]));
     let owner = memory.add_user("owner", facturas_backend::domain::user::Role::User);
@@ -1384,12 +1393,7 @@ async fn a_delivery_that_times_out_keeps_its_claim() {
             sealed_password: Some(cipher.seal(PASSWORD.as_bytes()).unwrap()),
         },
     );
-    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let services = memory.services_with(
-        senders,
-        Arc::new(cipher),
-        Arc::new(HangingFactory(attempts.clone())),
-    );
+    let services = memory.services_with(senders, Arc::new(cipher), factory);
     let mut input = client_input("Acme", "J-1");
     input.billing_email = "billing@acme.test".into();
     let client = services
@@ -1404,24 +1408,295 @@ async fn a_delivery_that_times_out_keeps_its_claim() {
         .unwrap()
         .invoice
         .id;
-    // The deadline passes (paused time jumps forward): the outcome is unknown.
-    let failure = services
+    (memory, services, owner, id)
+}
+
+async fn email_state(
+    services: &facturas_backend::application::Services,
+    owner: &facturas_backend::domain::user::User,
+    id: i64,
+) -> facturas_backend::domain::invoice::InvoiceEmail {
+    services
+        .invoices
+        .get(owner, owner.id, id)
+        .await
+        .unwrap()
+        .email
+}
+
+fn confirmed() -> SendChoice {
+    SendChoice {
+        confirm_resend: true,
+        ..SendChoice::default()
+    }
+}
+
+#[tokio::test]
+async fn the_claim_marks_the_attempt_and_a_recorded_success_clears_it() {
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (_memory, services, owner, id) =
+        world_with_factory(Arc::new(GatedFactory(Arc::new(GatedMailer {
+            sent: sent.clone(),
+            started: started.clone(),
+            release: release.clone(),
+        }))))
+        .await;
+    assert_eq!(
+        email_state(&services, &owner, id).await.attempt_started_at,
+        None
+    );
+    let send = services.invoice_mail.send(&owner, owner.id, id, None);
+    let watch = async {
+        started.notified().await;
+        let during = email_state(&services, &owner, id).await;
+        release.notify_one();
+        during
+    };
+    let (outcome, during) = tokio::join!(send, watch);
+    assert!(outcome.is_ok(), "{outcome:?}");
+    // While the delivery runs the attempt is marked and claimed, and that is
+    // not "unconfirmed" (a send is under way).
+    assert!(during.attempt_started_at.is_some());
+    assert!(during.claim_until.is_some());
+    assert!(!during.is_unconfirmed(chrono::Utc::now()));
+    let after = email_state(&services, &owner, id).await;
+    assert!(after.emailed_at.is_some());
+    assert_eq!(after.attempt_started_at, None);
+    assert_eq!(after.claim_until, None);
+}
+
+#[tokio::test]
+async fn a_refused_delivery_clears_the_marker_and_the_retry_needs_no_confirmation() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    w.memory.fail_next_mails(vec![
+        Failure::new(ErrorCode::EmailSendFailed).with(ErrorParam::Reason, "mailbox full"),
+    ]);
+    let failure = w
+        .services
         .invoice_mail
-        .send(&owner, owner.id, id, None)
+        .send(&w.owner, w.owner.id, id, None)
         .await
         .unwrap_err();
     assert_eq!(failure.code, ErrorCode::EmailSendFailed);
-    assert!(memory.invoice_email(owner.id, id).error.is_some());
-    // Neither the user nor the worker resends at once.
+    let stored = email_state(&w.services, &w.owner, id).await;
+    assert_eq!(stored.attempt_started_at, None);
+    assert!(!stored.is_unconfirmed(chrono::Utc::now()));
+    assert!(
+        w.services
+            .invoice_mail
+            .send(&w.owner, w.owner.id, id, None)
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn a_send_that_never_reached_the_server_leaves_no_marker() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    w.memory.turn_mailer_off();
+    let failure = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::SmtpNotConfigured);
+    assert_eq!(
+        email_state(&w.services, &w.owner, id)
+            .await
+            .attempt_started_at,
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_process_that_dies_after_smtp_accepted_leaves_the_invoice_unconfirmed() {
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (memory, services, owner, id) =
+        world_with_factory(Arc::new(HangingFactory(attempts.clone()))).await;
+    // The delivery is under way when the process dies: its future is dropped
+    // with the claim and the marker still stored.
+    let dying = tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        services.invoice_mail.send(&owner, owner.id, id, None),
+    )
+    .await;
+    assert!(dying.is_err());
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // The claim lapses; nobody confirmed anything.
+    memory.lapse_email_claim(owner.id, id);
+    let state = email_state(&services, &owner, id).await;
+    assert!(state.is_unconfirmed(chrono::Utc::now()), "{state:?}");
     for automatic in [false, true] {
         let retry = if automatic {
             services.invoice_mail.send_automatic(owner.id, id).await
         } else {
             services.invoice_mail.send(&owner, owner.id, id, None).await
         };
-        assert_eq!(code(retry), ErrorCode::InvoiceEmailInProgress);
+        assert_eq!(code(retry), ErrorCode::InvoiceEmailUnconfirmed);
     }
     assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_record_that_keeps_failing_leaves_the_invoice_unconfirmed_once_the_claim_lapses() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    w.memory.fail_next_record_email(100);
+    let failure = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::InternalUnexpected);
+    w.memory.fail_next_record_email(0);
+    // Under the live claim it is a send in progress, not yet unconfirmed.
+    let live = email_state(&w.services, &w.owner, id).await;
+    assert!(!live.is_unconfirmed(chrono::Utc::now()));
+    w.memory.lapse_email_claim(w.owner.id, id);
+    let lapsed = email_state(&w.services, &w.owner, id).await;
+    assert!(lapsed.is_unconfirmed(chrono::Utc::now()), "{lapsed:?}");
+    for automatic in [false, true] {
+        let retry = if automatic {
+            w.services.invoice_mail.send_automatic(w.owner.id, id).await
+        } else {
+            w.services
+                .invoice_mail
+                .send(&w.owner, w.owner.id, id, None)
+                .await
+        };
+        assert_eq!(code(retry), ErrorCode::InvoiceEmailUnconfirmed);
+    }
+    assert_eq!(w.memory.mails().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_delivery_that_hits_the_deadline_is_recorded_and_left_unconfirmed_at_once() {
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (memory, services, owner, id) =
+        world_with_factory(Arc::new(HangingFactory(attempts.clone()))).await;
+    let failure = services
+        .invoice_mail
+        .send(&owner, owner.id, id, None)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::EmailSendFailed);
+    // The failure is still stored with its text, and the claim is not taken
+    // again: the marker alone keeps the invoice from being resent.
+    assert!(memory.invoice_email(owner.id, id).error.is_some());
+    let state = email_state(&services, &owner, id).await;
+    assert_eq!(state.claim_until, None);
+    assert!(state.is_unconfirmed(chrono::Utc::now()), "{state:?}");
+    for automatic in [false, true] {
+        let retry = if automatic {
+            services.invoice_mail.send_automatic(owner.id, id).await
+        } else {
+            services.invoice_mail.send(&owner, owner.id, id, None).await
+        };
+        assert_eq!(code(retry), ErrorCode::InvoiceEmailUnconfirmed);
+    }
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// An invoice delivered once whose outcome was never stored, claim lapsed.
+async fn unconfirmed_invoice(w: &World) -> i64 {
+    let id = issued_invoice(w, "billing@acme.test").await;
+    w.memory.fail_next_record_email(100);
+    let _ = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await;
+    w.memory.fail_next_record_email(0);
+    w.memory.lapse_email_claim(w.owner.id, id);
+    id
+}
+
+#[tokio::test]
+async fn a_confirmed_resend_sends_an_unconfirmed_invoice_once_and_records_it() {
+    let w = shared_world().await;
+    let id = unconfirmed_invoice(&w).await;
+    assert_eq!(w.memory.mails().len(), 1);
+    let sent = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, confirmed())
+        .await
+        .unwrap();
+    assert!(sent.email.emailed_at.is_some());
+    assert_eq!(sent.email.attempt_started_at, None);
+    assert!(!sent.email.is_unconfirmed(chrono::Utc::now()));
+    assert_eq!(w.memory.mails().len(), 2);
+    // Now it is emailed: a second confirmed send is still refused.
+    let again = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, confirmed())
+        .await;
+    assert_eq!(code(again), ErrorCode::InvoiceAlreadyEmailed);
+    assert_eq!(w.memory.mails().len(), 2);
+}
+
+#[tokio::test]
+async fn a_confirmation_gets_past_neither_an_emailed_invoice_nor_a_live_claim() {
+    let w = shared_world().await;
+    // Emailed: still `invoice.already_emailed`.
+    let emailed = issued_invoice(&w, "billing@acme.test").await;
+    w.services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, emailed, None)
+        .await
+        .unwrap();
+    let again = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, emailed, confirmed())
+        .await;
+    assert_eq!(code(again), ErrorCode::InvoiceAlreadyEmailed);
+    // A send under way (marker and live claim): still `in progress`.
+    let busy = issued_invoice_numbered(&w, "000002").await;
+    w.memory.fail_next_record_email(100);
+    let _ = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, busy, None)
+        .await;
+    w.memory.fail_next_record_email(0);
+    let before = w.memory.mails().len();
+    let retry = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, busy, confirmed())
+        .await;
+    assert_eq!(code(retry), ErrorCode::InvoiceEmailInProgress);
+    assert_eq!(w.memory.mails().len(), before);
+}
+
+#[tokio::test]
+async fn the_unconfirmed_state_shows_only_when_an_attempt_may_have_been_delivered() {
+    let w = shared_world().await;
+    let id = unconfirmed_invoice(&w).await;
+    let now = chrono::Utc::now();
+    assert!(
+        email_state(&w.services, &w.owner, id)
+            .await
+            .is_unconfirmed(now)
+    );
+    w.services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, confirmed())
+        .await
+        .unwrap();
+    assert!(
+        !email_state(&w.services, &w.owner, id)
+            .await
+            .is_unconfirmed(now)
+    );
 }
 
 // `a_delivery_the_server_refused_releases_its_claim` is pinned by the
