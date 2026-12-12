@@ -11,6 +11,7 @@ use tokio::task::JoinHandle;
 
 use crate::application::backups::BackupWorker;
 use crate::application::ports::BackupQueue;
+use crate::infrastructure::supervise::spawn_loop;
 
 /// Scheduled runs are noticed at least this often.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(60);
@@ -34,22 +35,31 @@ pub fn spawn_backup_worker(
     queue: Arc<BackupNotifyQueue>,
     poll: Duration,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            loop {
-                match worker.run_once(Utc::now()).await {
-                    Ok(true) => continue,
-                    Ok(false) => break,
-                    Err(failure) => {
-                        tracing::warn!(code = %failure.code, detail = ?failure.detail, "backup queue unavailable");
-                        break;
+    spawn_loop(
+        "backup queue",
+        move || {
+            let worker = worker.clone();
+            async move {
+                loop {
+                    match worker.run_once(Utc::now()).await {
+                        Ok(true) => continue,
+                        Ok(false) => break,
+                        Err(failure) => {
+                            tracing::warn!(code = %failure.code, detail = ?failure.detail, "backup queue unavailable");
+                            break;
+                        }
                     }
                 }
             }
-            tokio::select! {
-                () = queue.notify.notified() => {}
-                () = tokio::time::sleep(poll) => {}
+        },
+        move || {
+            let queue = queue.clone();
+            async move {
+                tokio::select! {
+                    () = queue.notify.notified() => {}
+                    () = tokio::time::sleep(poll) => {}
+                }
             }
-        }
-    })
+        },
+    )
 }

@@ -259,6 +259,18 @@ pub struct FakeRates {
     pub calls: std::sync::atomic::AtomicUsize,
     /// Every (from, to) pair asked for, in order.
     pub pairs: Mutex<Vec<(String, String)>>,
+    /// When set, `fetch` panics (a source that blows up on odd data).
+    pub panics: std::sync::atomic::AtomicBool,
+    /// When set, `fetch` announces itself and waits until released.
+    gate: Mutex<Option<Arc<FetchGate>>>,
+}
+
+/// Lets a test hold a rate fetch open: `entered` fires when a fetch starts,
+/// the fetch then waits for `release`.
+#[derive(Default)]
+pub struct FetchGate {
+    pub entered: tokio::sync::Notify,
+    pub release: tokio::sync::Notify,
 }
 
 impl FakeRates {
@@ -267,7 +279,16 @@ impl FakeRates {
             outcome: Mutex::new(Err(RateError::SourceUnavailable)),
             calls: std::sync::atomic::AtomicUsize::new(0),
             pairs: Mutex::new(Vec::new()),
+            panics: std::sync::atomic::AtomicBool::new(false),
+            gate: Mutex::new(None),
         })
+    }
+
+    /// Makes the next fetches wait on the returned gate.
+    pub fn hold_fetches(&self) -> Arc<FetchGate> {
+        let gate = Arc::new(FetchGate::default());
+        *self.gate.lock().unwrap() = Some(gate.clone());
+        gate
     }
 
     pub fn answer(&self, outcome: Result<f64, RateError>) {
@@ -287,6 +308,14 @@ impl RateProvider for FakeRates {
             .lock()
             .unwrap()
             .push((from.to_string(), to.to_string()));
+        if self.panics.load(std::sync::atomic::Ordering::SeqCst) {
+            panic!("rate source blew up");
+        }
+        let gate = self.gate.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            gate.entered.notify_one();
+            gate.release.notified().await;
+        }
         let rate = (*self.outcome.lock().unwrap())?;
         Ok(RateQuote {
             from: from.to_string(),

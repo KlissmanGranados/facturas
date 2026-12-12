@@ -3,6 +3,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use facturas_backend::application::Services;
+use facturas_backend::application::maintenance::MaintenanceService;
 use facturas_backend::application::ports::{MicrosoftOAuth, PasskeyEngine};
 use facturas_backend::application::system_mail::SeedOutcome;
 use facturas_backend::domain::exchange_rate::CurrencyPair;
@@ -20,7 +21,7 @@ use facturas_backend::infrastructure::binance::{
 use facturas_backend::infrastructure::config::Config;
 use facturas_backend::infrastructure::exchange_rates::job::spawn_rate_refresh_worker;
 use facturas_backend::infrastructure::exchange_rates::{
-    BcvRateProvider, BinanceP2pRateProvider, FrankfurterRateProvider,
+    BcvRateProvider, BinanceP2pRateProvider, FrankfurterRateProvider, SystemClock,
 };
 use facturas_backend::infrastructure::export::files::LocalExportArchiver;
 use facturas_backend::infrastructure::export::queue::{
@@ -30,6 +31,7 @@ use facturas_backend::infrastructure::http::router::router;
 use facturas_backend::infrastructure::http::state::AppState;
 use facturas_backend::infrastructure::i18n::Catalog;
 use facturas_backend::infrastructure::mail::SmtpConfig;
+use facturas_backend::infrastructure::maintenance::{PgMaintenanceStore, spawn_purge_worker};
 use facturas_backend::infrastructure::microsoft::{HttpMicrosoftOAuth, UnavailableMicrosoft};
 use facturas_backend::infrastructure::postgres::{self, DEFAULT_MAX_CONNECTIONS};
 use facturas_backend::infrastructure::recurring::worker::{
@@ -154,6 +156,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
     load_system_mail(&services, config.smtp.as_ref()).await;
     announce_setup(&services).await;
     bootstrap_rates(&services, &config.rate_pairs).await;
+    spawn_purge_worker(Arc::new(MaintenanceService::new(
+        Arc::new(PgMaintenanceStore::new(job_pool.clone())),
+        Arc::new(SystemClock),
+    )));
     spawn_rate_refresh_worker(
         job_pool,
         services.clone(),

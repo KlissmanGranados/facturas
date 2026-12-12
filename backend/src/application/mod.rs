@@ -13,6 +13,7 @@ pub mod exports;
 pub mod grants;
 pub mod invoice_mail;
 pub mod invoices;
+pub mod maintenance;
 pub mod mail_templates;
 pub mod mfa;
 pub mod notifications;

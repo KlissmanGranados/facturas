@@ -478,6 +478,19 @@ impl StoredSession {
     }
 }
 
+/// Removal of rows that can never be used again. Every method deletes at
+/// most `limit` rows per call and returns how many it removed, so a first run
+/// over a large table never holds a long lock; callers repeat until a call
+/// removes fewer than `limit`. Safe to run from two replicas at once.
+#[async_trait]
+pub trait MaintenanceStore: Send + Sync {
+    /// Deletes sessions that were revoked, or whose absolute lifetime ended,
+    /// before `cutoff`. A session that can still be refreshed is never touched.
+    async fn purge_sessions(&self, cutoff: DateTime<Utc>, limit: i64) -> DomainResult<u64>;
+    /// Deletes WebAuthn challenges that expired before `cutoff`.
+    async fn purge_challenges(&self, cutoff: DateTime<Utc>, limit: i64) -> DomainResult<u64>;
+}
+
 #[async_trait]
 pub trait SessionRepository: Send + Sync {
     async fn create(&self, session: NewSession) -> DomainResult<StoredSession>;

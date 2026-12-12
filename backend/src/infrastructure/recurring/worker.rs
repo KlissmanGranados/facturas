@@ -9,6 +9,7 @@ use chrono::Utc;
 use tokio::task::JoinHandle;
 
 use crate::application::recurring_generator::RecurringGenerator;
+use crate::infrastructure::supervise::spawn_loop;
 
 /// Due templates are noticed at least this often.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(60);
@@ -17,19 +18,23 @@ pub fn spawn_recurring_worker(
     generator: Arc<RecurringGenerator>,
     poll: Duration,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            loop {
-                match generator.run_once(Utc::now()).await {
-                    Ok(true) => continue,
-                    Ok(false) => break,
-                    Err(failure) => {
-                        tracing::warn!(code = %failure.code, detail = ?failure.detail, "recurring invoice queue unavailable");
-                        break;
+    spawn_loop(
+        "recurring invoice worker",
+        move || {
+            let generator = generator.clone();
+            async move {
+                loop {
+                    match generator.run_once(Utc::now()).await {
+                        Ok(true) => continue,
+                        Ok(false) => break,
+                        Err(failure) => {
+                            tracing::warn!(code = %failure.code, detail = ?failure.detail, "recurring invoice queue unavailable");
+                            break;
+                        }
                     }
                 }
             }
-            tokio::time::sleep(poll).await;
-        }
-    })
+        },
+        move || tokio::time::sleep(poll),
+    )
 }

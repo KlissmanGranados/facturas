@@ -9,6 +9,7 @@ mod grant_levels;
 mod invoice_email;
 mod mail_senders;
 mod mail_templates;
+mod maintenance;
 mod mfa;
 mod numbering;
 mod passkeys;

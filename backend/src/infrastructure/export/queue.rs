@@ -11,6 +11,7 @@ use tokio::task::JoinHandle;
 
 use crate::application::exports::ExportWorker;
 use crate::application::ports::ExportQueue;
+use crate::infrastructure::supervise::spawn_loop;
 
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// How often finished exports past their retention are expired and their
@@ -37,29 +38,41 @@ pub fn spawn_worker(
     queue: Arc<NotifyQueue>,
     poll: Duration,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut last_cleanup: Option<tokio::time::Instant> = None;
-        loop {
-            if last_cleanup.is_none_or(|at| at.elapsed() >= CLEANUP_INTERVAL) {
-                if let Err(failure) = worker.expire_due().await {
-                    tracing::warn!(code = %failure.code, detail = ?failure.detail, "export cleanup failed");
-                }
+    let mut last_cleanup: Option<tokio::time::Instant> = None;
+    let cycle_worker = worker;
+    let wake = queue;
+    spawn_loop(
+        "export queue",
+        move || {
+            let cleanup_due = last_cleanup.is_none_or(|at| at.elapsed() >= CLEANUP_INTERVAL);
+            if cleanup_due {
                 last_cleanup = Some(tokio::time::Instant::now());
             }
-            loop {
-                match worker.run_once().await {
-                    Ok(true) => continue,
-                    Ok(false) => break,
-                    Err(failure) => {
-                        tracing::warn!(code = %failure.code, detail = ?failure.detail, "export queue unavailable");
-                        break;
+            let worker = cycle_worker.clone();
+            async move {
+                if cleanup_due && let Err(failure) = worker.expire_due().await {
+                    tracing::warn!(code = %failure.code, detail = ?failure.detail, "export cleanup failed");
+                }
+                loop {
+                    match worker.run_once().await {
+                        Ok(true) => continue,
+                        Ok(false) => break,
+                        Err(failure) => {
+                            tracing::warn!(code = %failure.code, detail = ?failure.detail, "export queue unavailable");
+                            break;
+                        }
                     }
                 }
             }
-            tokio::select! {
-                () = queue.notify.notified() => {}
-                () = tokio::time::sleep(poll) => {}
+        },
+        move || {
+            let wake = wake.clone();
+            async move {
+                tokio::select! {
+                    () = wake.notify.notified() => {}
+                    () = tokio::time::sleep(poll) => {}
+                }
             }
-        }
-    })
+        },
+    )
 }
