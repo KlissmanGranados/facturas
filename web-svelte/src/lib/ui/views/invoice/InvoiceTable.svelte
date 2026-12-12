@@ -3,7 +3,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { displayDate, emptyFilter, isFilterActive, isUnsent, total, type Invoice, type InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app, PAGE_SIZE } from '#lib/ui/app.svelte';
+	import { app, PAGE_SIZE, pendingKey } from '#lib/ui/app.svelte';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
 	import InvoiceStatusBadge from '#lib/ui/components/InvoiceStatusBadge.svelte';
@@ -111,7 +111,7 @@
 		{#if !phone.current}
 			<button type="button" class="btn" title={t('action.view_invoice')} onclick={() => store.openDetail(id)}>{t('action.view')}</button>
 		{/if}
-		<ActionMenu label={t('action.more')} title={`${invoice.invoiceNumber} · ${store.clientLabel(invoice.clientId, direction)}`}>
+		<ActionMenu label={t('action.more')} busy={store.isPending(pendingKey.invoicePdf(id)) || store.isPending(pendingKey.invoiceStatus(id))} title={`${invoice.invoiceNumber} · ${store.clientLabel(invoice.clientId, direction)}`}>
 			{#snippet trigger()}<strong><Icon name="more" /></strong>{/snippet}
 			<button type="button" role="menuitem" onclick={() => store.downloadInvoicePdf(invoice)}><Icon name="download" /> {t('action.download')}</button>
 			{#if store.canWrite}
@@ -128,7 +128,14 @@
 {/snippet}
 
 {#snippet bulkActions()}
-	<button type="button" class="btn" title={t('invoices.export_tip')} onclick={() => store.exportSelectedInvoices()}>
+	<button
+		type="button"
+		class="btn"
+		title={t('invoices.export_tip')}
+		disabled={store.isPending(pendingKey.exportInvoices())}
+		aria-busy={store.isPending(pendingKey.exportInvoices())}
+		onclick={() => store.exportSelectedInvoices()}
+	>
 		<Icon name="download" /> {t('invoices.export')}
 	</button>
 {/snippet}

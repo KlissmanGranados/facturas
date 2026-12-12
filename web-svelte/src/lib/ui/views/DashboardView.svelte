@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { displayDate, isoDate, type Invoice } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '../app.svelte';
+	import { app, pendingKey } from '../app.svelte';
 		import { paths } from '../paths';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import InvoiceTotalCell from './invoice/InvoiceTotalCell.svelte';
@@ -209,8 +209,20 @@
 			<p class="muted">{t('dashboard.export_hint')}</p>
 		</div>
 		<div class="row">
-			<button type="button" class="btn" disabled={store.invoices.length === 0} onclick={exportAll}><Icon name="download" /> {t('dashboard.export_all')}</button>
-			<button type="button" class="btn" disabled={store.receivedInvoices.length === 0} onclick={exportAllReceived}>
+			<button
+				type="button"
+				class="btn"
+				disabled={store.invoices.length === 0 || store.isPending(pendingKey.exportCsv('issued'))}
+				aria-busy={store.isPending(pendingKey.exportCsv('issued'))}
+				onclick={exportAll}
+			><Icon name="download" /> {t('dashboard.export_all')}</button>
+			<button
+				type="button"
+				class="btn"
+				disabled={store.receivedInvoices.length === 0 || store.isPending(pendingKey.exportCsv('received'))}
+				aria-busy={store.isPending(pendingKey.exportCsv('received'))}
+				onclick={exportAllReceived}
+			>
 				<Icon name="download" /> {t('dashboard.export_all_payables')}
 			</button>
 		</div>

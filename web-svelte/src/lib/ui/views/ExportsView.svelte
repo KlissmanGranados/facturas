@@ -14,7 +14,7 @@
 	import { createPoller } from '#lib/application/polling';
 	import { t } from '#lib/i18n/index.svelte';
 	import { goto } from '$app/navigation';
-	import { app } from '../app.svelte';
+	import { app, pendingKey } from '../app.svelte';
 	import { paths } from '../paths';
 	import { directionLabel, exportStatusLabel } from '../labels';
 	import DataList, { type Column } from '../components/DataList.svelte';
@@ -102,6 +102,10 @@
 	]);
 
 	async function download(id: number) {
+		await store.runOnce(pendingKey.exportDownload(id), () => downloadOnce(id));
+	}
+
+	async function downloadOnce(id: number) {
 		const account = store.account;
 		if (!account) return;
 		const current = await store.take(store.exportService.get(account, id));
@@ -171,7 +175,13 @@
 {#snippet rowActions(item: Export)}
 	<div class="row actions">
 		{#if isDownloadable(item)}
-			<button type="button" class="btn" onclick={() => download(item.id)}><Icon name="download" /> {t('exports.download')}</button>
+			<button
+				type="button"
+				class="btn"
+				disabled={store.isPending(pendingKey.exportDownload(item.id))}
+				aria-busy={store.isPending(pendingKey.exportDownload(item.id))}
+				onclick={() => download(item.id)}
+			><Icon name="download" /> {t('exports.download')}</button>
 		{/if}
 		<button type="button" class="btn btn-danger" onclick={() => askDelete(item)}>{t('exports.delete')}</button>
 	</div>

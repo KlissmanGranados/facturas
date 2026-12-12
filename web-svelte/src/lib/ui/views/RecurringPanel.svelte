@@ -2,7 +2,7 @@
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { displayLocalTimestamp, senderName, type MailSender, type RecurringInvoice, type RecurringRun } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '../app.svelte';
+	import { app, pendingKey } from '../app.svelte';
 	import { icons } from '../icons';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
@@ -85,7 +85,7 @@
 
 {#snippet activeCell(template: RecurringInvoice)}
 	<label class="checkbox" title={t('recurring.active_help')}>
-		<input type="checkbox" checked={template.active} disabled={!store.canWrite} data-testid="recurring-active" onchange={(event) => toggle(event, template, 'active')} />
+		<input type="checkbox" checked={template.active} disabled={!store.canWrite || store.isPending(pendingKey.recurringActive(template.id ?? 0))} data-testid="recurring-active" onchange={(event) => toggle(event, template, 'active')} />
 		{t('recurring.active')}
 	</label>
 {/snippet}
@@ -96,7 +96,7 @@
 		<input
 			type="checkbox"
 			checked={template.autoSend}
-			disabled={state.disabled}
+			disabled={state.disabled || store.isPending(pendingKey.recurringAutoSend(template.id ?? 0))}
 			data-testid="recurring-auto-send"
 			aria-describedby={state.reason ? 'recurring-auto-send-reason' : undefined}
 			onchange={(event) => toggle(event, template, 'auto')}

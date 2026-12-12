@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '#lib/ui/app.svelte';
+	import { app, pendingKey } from '#lib/ui/app.svelte';
 	import EditorSection from './EditorSection.svelte';
 	import { addPendingFiles, attachmentsSummary, notesSummary } from './rules';
 
@@ -63,7 +63,14 @@
 		<ul>
 			{#each editor.attachments as attachment, i (attachment.id)}
 				<li>
-					<button type="button" class="btn-link file-link" title={t('attachments.open')} onclick={() => store.openAttachment(attachment)}>
+					<button
+						type="button"
+						class="btn-link file-link"
+						title={t('attachments.open')}
+						disabled={store.isPending(pendingKey.attachmentOpen(attachment.id))}
+						aria-busy={store.isPending(pendingKey.attachmentOpen(attachment.id))}
+						onclick={() => store.openAttachment(attachment)}
+					>
 						<Icon name="document" /> {attachment.fileName}
 					</button>
 					{#if editor.invoice.direction === 'issued'}
@@ -72,7 +79,7 @@
 								type="checkbox"
 								data-testid="attachment-send-by-email"
 								checked={attachment.sendByEmail}
-								disabled={!store.canWrite}
+								disabled={!store.canWrite || store.isPending(pendingKey.attachmentSend(attachment.id))}
 								onchange={(event) => store.setAttachmentSendByEmail(attachment, event.currentTarget.checked)}
 							/>
 							{t('attachments.send_by_email')}

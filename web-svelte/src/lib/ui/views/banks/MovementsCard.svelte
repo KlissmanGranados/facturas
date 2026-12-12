@@ -15,7 +15,7 @@
 	} from '#lib/domain';
 	import { bankErrorMessage } from '#lib/application/banks';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '../../app.svelte';
+	import { app, pendingKey } from '../../app.svelte';
 	import { icons } from '../../icons';
 	import Icon from '../../components/Icon.svelte';
 	import { MOVEMENT_STATUS_TONE, movementDirectionLabel, movementStatusLabel } from '../../labels';
@@ -218,7 +218,13 @@
 		{#if store.movementSelection.count > 0}
 			<div class="bulk-bar" role="region" aria-label={t('list.selected', { count: store.movementSelection.count })}>
 				<strong>{t('list.selected', { count: store.movementSelection.count })}</strong>
-				<button type="button" class="btn btn-primary" onclick={() => store.exportSelectedMovements(list)}>
+				<button
+					type="button"
+					class="btn btn-primary"
+					disabled={store.isPending(pendingKey.exportMovements())}
+					aria-busy={store.isPending(pendingKey.exportMovements())}
+					onclick={() => store.exportSelectedMovements(list)}
+				>
 					<Icon name="download" /> {t('banks.export_selected')} ({store.movementSelection.count})
 				</button>
 			</div>
@@ -229,7 +235,13 @@
 	{:else}
 		<DataList rows={list} key={(item) => item.id} {columns} selection={store.movementSelection}>
 			{#snippet bulkActions()}
-				<button type="button" class="btn btn-primary" onclick={() => store.exportSelectedMovements(list)}>
+				<button
+					type="button"
+					class="btn btn-primary"
+					disabled={store.isPending(pendingKey.exportMovements())}
+					aria-busy={store.isPending(pendingKey.exportMovements())}
+					onclick={() => store.exportSelectedMovements(list)}
+				>
 					<Icon name="download" /> {t('banks.export_selected')} ({store.movementSelection.count})
 				</button>
 			{/snippet}

@@ -22,7 +22,7 @@
 	import { toAppError } from '#lib/application/errors';
 	import { createPoller } from '#lib/application/polling';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '../app.svelte';
+	import { app, pendingKey } from '../app.svelte';
 	import { icons } from '../icons';
 	import { BACKUP_STATUS_TONE, backupKindLabel, backupStatusLabel } from '../labels';
 	import DataList, { type Column } from '../components/DataList.svelte';
@@ -171,9 +171,11 @@
 	}
 
 	async function download(item: Backup) {
-		const done = await store.take(store.backupService.save(item).then(() => true));
-		if (done) store.toastOk(t('toast.backup_saved', { path: item.fileName ?? `backup-${item.id}.tar.gz` }));
-		else await reload(true);
+		await store.runOnce(pendingKey.action('backup-download', item.id), async () => {
+			const done = await store.take(store.backupService.save(item).then(() => true));
+			if (done) store.toastOk(t('toast.backup_saved', { path: item.fileName ?? `backup-${item.id}.tar.gz` }));
+			else await reload(true);
+		});
 	}
 
 	function askDelete(item: Backup) {
@@ -203,7 +205,13 @@
 {#snippet rowActions(item: Backup)}
 	<div class="row actions">
 		{#if isBackupDownloadable(item)}
-			<button type="button" class="btn" onclick={() => download(item)}><Icon name="download" /> {t('backups.download')}</button>
+			<button
+				type="button"
+				class="btn"
+				disabled={store.isPending(pendingKey.action('backup-download', item.id))}
+				aria-busy={store.isPending(pendingKey.action('backup-download', item.id))}
+				onclick={() => download(item)}
+			><Icon name="download" /> {t('backups.download')}</button>
 		{/if}
 		<button type="button" class="btn btn-danger" disabled={item.status === 'pending' || item.status === 'running'} onclick={() => askDelete(item)}>{t('backups.delete')}</button>
 	</div>

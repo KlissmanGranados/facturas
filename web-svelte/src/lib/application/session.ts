@@ -133,6 +133,9 @@ export function effectiveLocale(loginChoice: Locale, ownSettings?: AppSettings |
 	return ownSettings?.locale ?? loginChoice;
 }
 
+/** How long a sign-out waits for the server to confirm the revoke before it goes ahead locally. */
+export const REVOKE_WAIT_MS = 5000;
+
 export class AuthService {
 	constructor(
 		private readonly connection: ConnectionPort,
@@ -240,12 +243,18 @@ export class AuthService {
 		this.connection.setToken(token);
 	}
 
-	/** Revokes the session on the server (best effort) and forgets the token. */
+	/**
+	 * Revokes the session on the server (best effort) and forgets the token. The local sign-out does not wait longer than
+	 * `REVOKE_WAIT_MS` for the server: a late answer or failure of the revoke changes nothing.
+	 */
 	async logout(): Promise<void> {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const bound = new Promise<void>((done) => (timer = setTimeout(done, REVOKE_WAIT_MS)));
 		try {
-			await this.auth.logout();
-		} catch {
-			/* offline or already revoked: the client forgets the token anyway */
+			// A failure after the bound is swallowed here too, so it never surfaces as an unhandled rejection.
+			await Promise.race([this.auth.logout().catch(() => {}), bound]);
+		} finally {
+			clearTimeout(timer);
 		}
 		this.forget();
 	}

@@ -281,6 +281,24 @@ const CACHED_LIST_WRITES = {
  * desktop `FacturadorApp`: session and active account, the account data
  * (clients, invoices, taxes), the editor draft, dialogs and toasts.
  */
+/** Keys of the actions that run at most once at a time, one per action and target. */
+export const pendingKey = {
+	invoicePdf: (invoiceId: number) => `invoice-pdf:${invoiceId}`,
+	invoiceStatus: (invoiceId: number) => `invoice-status:${invoiceId}`,
+	invoiceEmail: (invoiceId: number) => `invoice-email:${invoiceId}`,
+	attachmentOpen: (attachmentId: number) => `attachment-open:${attachmentId}`,
+	exportDownload: (exportId: number) => `export-download:${exportId}`,
+	attachmentSend: (attachmentId: number) => `attachment-send:${attachmentId}`,
+	recurringActive: (templateId: number) => `recurring-active:${templateId}`,
+	recurringAutoSend: (templateId: number) => `recurring-auto-send:${templateId}`,
+	exportInvoices: () => 'export-invoices',
+	exportCsv: (direction: InvoiceDirection) => `export-csv:${direction}`,
+	exportMovements: () => 'export-movements',
+	signOut: () => 'sign-out',
+	/** For an action a view starts itself (a service call from a button): the action's name and its target. */
+	action: (name: string, target: number | string = '') => `${name}:${target}`
+} as const;
+
 export class AppStore {
 	readonly api: HttpApi;
 	/** Short-lived copies of the lists several screens open with (bank accounts, mail senders and templates, sync offers). */
@@ -402,6 +420,12 @@ export class AppStore {
 	recurringForm = $state<RecurringFormState | null>(null);
 	detail = $state<DetailState | null>(null);
 	confirmRequest = $state<ConfirmRequest | null>(null);
+	/** True while the work the open confirmation asked for runs: the dialog stays open and cannot be answered. */
+	confirmBusy = $state(false);
+	private confirmRun = 0;
+	/** Keys of the actions in flight (see `runOnce`). */
+	private pending = $state<Record<string, true>>({});
+	private pendingEpoch = 0;
 	/** Remaining milliseconds while the expiry warning is open, otherwise null. */
 	expiryRemainingMs = $state<number | null>(null);
 	expiryBusy = $state(false);
@@ -570,6 +594,31 @@ export class AppStore {
 	report(error: unknown): void {
 		const text = this.fail(error);
 		if (text) this.toastError(text);
+	}
+
+	isPending(key: string): boolean {
+		return this.pending[key] === true;
+	}
+
+	/**
+	 * Runs `work` unless the same key is already running: a second start makes no request and resolves to undefined. The key
+	 * is released when the work settles (success or failure) and when the session ends or the account changes.
+	 */
+	async runOnce<T>(key: string, work: () => Promise<T>): Promise<T | undefined> {
+		if (this.pending[key]) return undefined;
+		const epoch = this.pendingEpoch;
+		this.pending[key] = true;
+		try {
+			return await work();
+		} finally {
+			// A reset in between already released the key, and the same key may belong to a newer run by now.
+			if (this.pendingEpoch === epoch) delete this.pending[key];
+		}
+	}
+
+	private clearPending(): void {
+		this.pendingEpoch++;
+		this.pending = {};
 	}
 
 	/** Awaits `work`; on failure reports it and resolves to undefined. */
@@ -889,12 +938,14 @@ export class AppStore {
 
 	/** Revokes the session on the server (errors ignored), then forgets it here and in other tabs. */
 	async signOut(): Promise<void> {
-		await this.auth.logout();
-		this.sync.broadcast({ type: 'logout' });
-		// Signing out on purpose: the next sign-in of this tab starts on the password step.
-		this.passkeyHint.refuse();
-		this.endSession();
-		void goto(paths.login);
+		await this.runOnce(pendingKey.signOut(), async () => {
+			await this.auth.logout();
+			this.sync.broadcast({ type: 'logout' });
+			// Signing out on purpose: the next sign-in of this tab starts on the password step.
+			this.passkeyHint.refuse();
+			this.endSession();
+			void goto(paths.login);
+		});
 	}
 
 	/** The token ran out: revoke best effort (the server accepts an expired-but-signed one) and show why. */
@@ -982,6 +1033,8 @@ export class AppStore {
 		this.sharingStatus = 'idle';
 		this.users = { list: [], form: newUser(), error: null };
 		this.confirmRequest = null;
+		this.confirmBusy = false;
+		this.confirmRun++;
 		this.replaceEditor(new EditorState(draftInvoice('issued', defaultSettings(), [], '')));
 		this.detailSeq++;
 		// The next person to sign in must not see these settings: only the device's own choices (login language, stored theme) stay.
@@ -993,6 +1046,7 @@ export class AppStore {
 	}
 
 	private clearAccountState(): void {
+		this.clearPending();
 		// What was cached belongs to the account being left.
 		this.lists.clear();
 		// A search of the account being left must not land on the next one.
@@ -1376,14 +1430,32 @@ export class AppStore {
 	/* Dialogs */
 
 	confirm(request: ConfirmRequest): void {
+		// A request opened by the work of the previous one starts answerable; the older run no longer owns the busy state.
+		this.confirmRun++;
+		this.confirmBusy = false;
 		this.confirmRequest = request;
 	}
 
 	async resolveConfirm(accepted: boolean): Promise<void> {
 		const request = this.confirmRequest;
-		if (accepted && request?.textEntry && request.textEntry.value !== request.textEntry.expectedValue) return;
-		this.confirmRequest = null;
-		if (accepted && request) await request.onConfirm(request.select?.value, request.extraSelect?.value);
+		// While the confirmed work runs the dialog cannot be answered again.
+		if (!request || this.confirmBusy) return;
+		if (!accepted) {
+			this.confirmRequest = null;
+			return;
+		}
+		if (request.textEntry && request.textEntry.value !== request.textEntry.expectedValue) return;
+		const run = ++this.confirmRun;
+		this.confirmBusy = true;
+		try {
+			await request.onConfirm(request.select?.value, request.extraSelect?.value);
+		} catch (error) {
+			this.report(error);
+		} finally {
+			if (this.confirmRun === run) this.confirmBusy = false;
+			// Only the request that was confirmed closes: the work may have opened another one, and a session end closed it already.
+			if (this.confirmRequest === request) this.confirmRequest = null;
+		}
 	}
 
 	/**
@@ -1586,19 +1658,23 @@ export class AppStore {
 	async setRecurringActive(template: RecurringInvoice, active: boolean): Promise<void> {
 		const account = this.account;
 		if (!account || template.id === null) return;
-		const updated = await this.take(this.recurringService.setActive(account, template.id, active));
-		if (!updated) return;
-		this.replaceRecurring(updated);
-		this.toastOk(t(active ? 'toast.recurring_active_on' : 'toast.recurring_active_off', { name: updated.name }));
+		await this.runOnce(pendingKey.recurringActive(template.id), async () => {
+			const updated = await this.take(this.recurringService.setActive(account, template.id as number, active));
+			if (!updated) return;
+			this.replaceRecurring(updated);
+			this.toastOk(t(active ? 'toast.recurring_active_on' : 'toast.recurring_active_off', { name: updated.name }));
+		});
 	}
 
 	async setRecurringAutoSend(template: RecurringInvoice, autoSend: boolean): Promise<void> {
 		const account = this.account;
 		if (!account || template.id === null) return;
-		const updated = await this.take(this.recurringService.setAutoSend(account, template.id, autoSend));
-		if (!updated) return;
-		this.replaceRecurring(updated);
-		this.toastOk(t(autoSend ? 'toast.recurring_auto_send_on' : 'toast.recurring_auto_send_off', { name: updated.name }));
+		await this.runOnce(pendingKey.recurringAutoSend(template.id), async () => {
+			const updated = await this.take(this.recurringService.setAutoSend(account, template.id as number, autoSend));
+			if (!updated) return;
+			this.replaceRecurring(updated);
+			this.toastOk(t(autoSend ? 'toast.recurring_auto_send_on' : 'toast.recurring_auto_send_off', { name: updated.name }));
+		});
 	}
 
 	askDeleteRecurring(template: RecurringInvoice): void {
@@ -1859,7 +1935,8 @@ export class AppStore {
 
 	async openAttachment(attachment: Attachment): Promise<void> {
 		const account = this.account;
-		if (account) await this.take(this.invoiceService.openAttachment(account, attachment));
+		if (!account) return;
+		await this.runOnce(pendingKey.attachmentOpen(attachment.id), () => this.take(this.invoiceService.openAttachment(account, attachment)));
 	}
 
 	/** Queues the server-rendered PDF of the invoice. */
@@ -1868,30 +1945,35 @@ export class AppStore {
 		if (invoice.id === null || !account) return;
 		const prefix = invoice.direction === 'received' ? t('file.pdf_prefix_received') : t('file.pdf_prefix');
 		const fileName = pdfFileName(prefix, invoice.invoiceNumber);
-		const created = await this.take(this.exportService.request(account, [invoice.id], new Date(), invoice.direction, { kind: 'invoice_pdf', fileName }));
-		if (created) this.reportExportRequested();
+		const id = invoice.id;
+		await this.runOnce(pendingKey.invoicePdf(id), async () => {
+			const created = await this.take(this.exportService.request(account, [id], new Date(), invoice.direction, { kind: 'invoice_pdf', fileName }));
+			if (created) this.reportExportRequested();
+		});
 	}
 
 	/** Changes the payment status and updates every loaded copy of the invoice. */
 	async setInvoiceStatus(invoiceId: number, status: InvoiceStatus): Promise<void> {
 		const account = this.account;
 		if (!account) return;
-		const updated = await this.take(this.invoiceService.setStatus(account, invoiceId, status));
-		if (!updated) return;
-		this.applyInvoiceStatus(invoiceId, updated.status);
-		this.toastOk(t('toast.status_updated', { number: updated.invoiceNumber, status: invoiceStatusLabel(updated.status, updated.direction) }));
+		await this.runOnce(pendingKey.invoiceStatus(invoiceId), async () => {
+			const updated = await this.take(this.invoiceService.setStatus(account, invoiceId, status));
+			if (!updated) return;
+			this.applyInvoiceStatus(invoiceId, updated.status);
+			this.toastOk(t('toast.status_updated', { number: updated.invoiceNumber, status: invoiceStatusLabel(updated.status, updated.direction) }));
+		});
 	}
 
 	/** Flips "attach to email" on a stored attachment and refreshes the loaded copies. */
 	async setAttachmentSendByEmail(attachment: Attachment, value: boolean): Promise<void> {
 		const account = this.account;
 		if (!account) return;
-		const updated = await this.take(this.invoiceService.setAttachmentSendByEmail(account, attachment, value));
-		if (!updated) return;
-		const lists = [this.detail?.attachments, this.editor?.attachments];
-		for (const list of lists) {
-			for (const item of list ?? []) if (item.id === updated.id) item.sendByEmail = updated.sendByEmail;
-		}
+		await this.runOnce(pendingKey.attachmentSend(attachment.id), async () => {
+			const updated = await this.take(this.invoiceService.setAttachmentSendByEmail(account, attachment, value));
+			if (!updated) return;
+			const lists = [this.detail?.attachments, this.editor?.attachments];
+			for (const item of lists.flatMap((list) => list ?? [])) if (item.id === updated.id) item.sendByEmail = updated.sendByEmail;
+		});
 	}
 
 	/**
@@ -1900,8 +1982,14 @@ export class AppStore {
 	 */
 	async askSendInvoiceEmail(invoice: Invoice, recipient: string, attachments: readonly Attachment[] = []): Promise<void> {
 		const id = invoice.id;
+		if (id === null || !this.account) return;
+		// Pending while the lookups run, so a second tap does not open a second dialog.
+		await this.runOnce(pendingKey.invoiceEmail(id), () => this.openSendInvoiceEmail(invoice, id, recipient, attachments));
+	}
+
+	private async openSendInvoiceEmail(invoice: Invoice, id: number, recipient: string, attachments: readonly Attachment[]): Promise<void> {
 		const account = this.account;
-		if (id === null || !account) return;
+		if (!account) return;
 		if (!hasSomethingToSend(invoice, attachments)) {
 			this.toastError(t('invoice_email.nothing_to_send'));
 			return;
@@ -2016,10 +2104,10 @@ export class AppStore {
 	async exportSelectedInvoices(): Promise<void> {
 		const account = this.account;
 		if (!account) return;
-		const created = await this.take(
-			this.exportService.request(account, this.invoiceSelection.ids(), new Date(), this.listDirection)
-		);
-		if (created) this.reportExportRequested();
+		await this.runOnce(pendingKey.exportInvoices(), async () => {
+			const created = await this.take(this.exportService.request(account, this.invoiceSelection.ids(), new Date(), this.listDirection));
+			if (created) this.reportExportRequested();
+		});
 	}
 
 	private reportExportRequested(): void {
@@ -2033,8 +2121,10 @@ export class AppStore {
 		if (!account) return;
 		const fileName = `${baseName}_${isoDate(new Date())}.csv`;
 		const invoiceIds = invoices.flatMap((invoice) => (invoice.id === null ? [] : [invoice.id]));
-		const created = await this.take(this.exportService.request(account, invoiceIds, new Date(), direction, { kind: 'invoice_csv', fileName }));
-		if (created) this.reportExportRequested();
+		await this.runOnce(pendingKey.exportCsv(direction), async () => {
+			const created = await this.take(this.exportService.request(account, invoiceIds, new Date(), direction, { kind: 'invoice_csv', fileName }));
+			if (created) this.reportExportRequested();
+		});
 	}
 
 	/** Queues the checked movements as CSV; with nothing checked only warns. */
@@ -2048,8 +2138,10 @@ export class AppStore {
 			return;
 		}
 		const fileName = `${t('banks.export_file')}_${isoDate(new Date())}.csv`;
-		const created = await this.take(this.exportService.requestMovements(account, { movementIds }, fileName));
-		if (created) this.reportExportRequested();
+		await this.runOnce(pendingKey.exportMovements(), async () => {
+			const created = await this.take(this.exportService.requestMovements(account, { movementIds }, fileName));
+			if (created) this.reportExportRequested();
+		});
 	}
 
 	/** Queues every movement matching the filter as CSV. */

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '../app.svelte';
+	import { app, pendingKey } from '../app.svelte';
 	import { icons } from '../icons';
 	import PasswordChangeForm from './PasswordChangeForm.svelte';
 
@@ -16,7 +16,7 @@
 		</div>
 		<p class="muted">{t('password.forced_intro')}</p>
 		<PasswordChangeForm id="forced-password-form" />
-		<button type="button" class="btn-link is-underlined out" onclick={() => store.logout()}>{t('action.logout')}</button>
+		<button type="button" class="btn-link is-underlined out" disabled={store.isPending(pendingKey.signOut())} aria-busy={store.isPending(pendingKey.signOut())} onclick={() => store.logout()}>{t('action.logout')}</button>
 	</div>
 </div>
 

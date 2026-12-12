@@ -41,12 +41,13 @@
 			{/if}
 		{/each}
 		{#snippet footer()}
-			<button type="button" class="btn" onclick={() => store.resolveConfirm(false)}>{request.cancelLabel ?? t('action.cancel')}</button>
+			<button type="button" class="btn" disabled={store.confirmBusy} onclick={() => store.resolveConfirm(false)}>{request.cancelLabel ?? t('action.cancel')}</button>
 			<button
 				type="button"
 				class="btn btn-danger"
 				data-autofocus
-				disabled={request.textEntry !== undefined && request.textEntry.value !== request.textEntry.expectedValue}
+				disabled={store.confirmBusy || (request.textEntry !== undefined && request.textEntry.value !== request.textEntry.expectedValue)}
+				aria-busy={store.confirmBusy}
 				onclick={() => store.resolveConfirm(true)}
 			>
 				{request.confirmLabel}

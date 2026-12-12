@@ -2,7 +2,7 @@
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { displayLocalTimestamp, emailAction, fileSize, hasSomethingToSend, isUnsent } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '#lib/ui/app.svelte';
+	import { app, pendingKey } from '#lib/ui/app.svelte';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
 	import InvoiceStatusBadge from '#lib/ui/components/InvoiceStatusBadge.svelte';
 	import InvoiceStatusMenu from '#lib/ui/components/InvoiceStatusMenu.svelte';
@@ -27,6 +27,9 @@
 	{@const billingEmail = store.client(invoice.clientId)?.billingEmail ?? ''}
 	{@const sendable = hasSomethingToSend(invoice, attachments)}
 	{@const emailing = emailAction(invoice, billingEmail, store.canWrite)}
+	{@const pdfPending = id !== null && store.isPending(pendingKey.invoicePdf(id))}
+	{@const statusPending = id !== null && store.isPending(pendingKey.invoiceStatus(id))}
+	{@const emailPending = id !== null && store.isPending(pendingKey.invoiceEmail(id))}
 	<Modal title={t(invoice.direction === 'received' ? 'editor.title_edit_received' : 'editor.title_edit', { number: invoice.invoiceNumber })} width={820} onclose={close}>
 		{#snippet header()}
 			<InvoiceStatusBadge status={invoice.status} direction={invoice.direction} />
@@ -45,10 +48,15 @@
 		{/snippet}
 
 		<div class="row actions">
-			<button type="button" class="btn btn-primary" onclick={() => store.downloadInvoicePdf(invoice)}><Icon name="download" /> {t('action.download')}</button>
+			<button
+				type="button"
+				class="btn btn-primary"
+				disabled={pdfPending}
+				aria-busy={pdfPending}
+				onclick={() => store.downloadInvoicePdf(invoice)}><Icon name="download" /> {t('action.download')}</button>
 			{#if store.canWrite && id !== null}
 				<button type="button" class="btn" onclick={() => store.editInvoice(id)}><Icon name="edit" /> {t('action.edit')}</button>
-				<ActionMenu label={t('invoice_status.change')} buttonClass="btn">
+				<ActionMenu label={t('invoice_status.change')} buttonClass="btn" busy={statusPending}>
 					{#snippet trigger()}{t('invoice_status.change')} <Icon name="chevronDown" size="0.9em" />{/snippet}
 					<InvoiceStatusMenu current={invoice.status} direction={invoice.direction} onpick={(status) => store.setInvoiceStatus(id, status)} />
 				</ActionMenu>
@@ -83,7 +91,8 @@
 					type="button"
 					class="btn"
 					data-testid="invoice-send-email"
-					disabled={emailing === 'no_billing_email' || !sendable}
+					disabled={emailing === 'no_billing_email' || !sendable || emailPending}
+					aria-busy={emailPending}
 					title={emailing === 'no_billing_email' ? t('invoice_email.no_billing_email') : !sendable ? t('invoice_email.nothing_to_send_hint') : undefined}
 					onclick={() => store.askSendInvoiceEmail(invoice, billingEmail, attachments)}
 				>
@@ -113,7 +122,13 @@
 				<ul>
 					{#each attachments as attachment (attachment.id)}
 						<li>
-							<button type="button" class="btn-link is-underlined file-link" title={t('attachments.open')} onclick={() => store.openAttachment(attachment)}>
+							<button
+								type="button"
+								class="btn-link is-underlined file-link"
+								title={t('attachments.open')}
+								disabled={store.isPending(pendingKey.attachmentOpen(attachment.id))}
+								aria-busy={store.isPending(pendingKey.attachmentOpen(attachment.id))}
+								onclick={() => store.openAttachment(attachment)}>
 								<Icon name="attach" /> {attachment.fileName}
 							</button>
 							<span class="muted small nowrap">{fileSize(attachment.sizeBytes, store.locale)}</span>
@@ -123,7 +138,7 @@
 										type="checkbox"
 										data-testid="attachment-send-by-email"
 										checked={attachment.sendByEmail}
-										disabled={!store.canWrite}
+										disabled={!store.canWrite || store.isPending(pendingKey.attachmentSend(attachment.id))}
 										onchange={(event) => store.setAttachmentSendByEmail(attachment, event.currentTarget.checked)}
 									/>
 									{t('attachments.send_by_email')}

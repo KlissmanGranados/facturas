@@ -4,7 +4,7 @@
 	import type { Snippet } from 'svelte';
 	import { accountId, isShared, type AccountAccess } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '../app.svelte';
+	import { app, pendingKey } from '../app.svelte';
 	import { icons } from '../icons';
 	import { adminLinks, bottomNavItem, createMenuOptions, parseCreateOption, type CreateMenuOption, type CreateOption, desktopNavSection, hidesBottomNav, hidesCreateAction, isLinkActive, moreGroups, sectionOf, showsDraftTab } from '../nav';
 	import { editorPath, listPath, paths } from '../paths';
@@ -194,7 +194,7 @@
 					{@render themeToggle()}
 				{/if}
 			</div>
-			<button type="button" class="btn" onclick={() => store.logout()}><Icon name="logout" /> {t('action.logout')}</button>
+			<button type="button" class="btn" disabled={store.isPending(pendingKey.signOut())} aria-busy={store.isPending(pendingKey.signOut())} onclick={() => store.logout()}><Icon name="logout" /> {t('action.logout')}</button>
 		</div>
 	{/if}
 {/snippet}

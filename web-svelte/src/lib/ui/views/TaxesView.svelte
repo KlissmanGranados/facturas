@@ -2,7 +2,7 @@
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { newTax, percent, type Tax } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '../app.svelte';
+	import { app, pendingKey } from '../app.svelte';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import ErrorState from '../components/ErrorState.svelte';
@@ -19,9 +19,11 @@
 		const account = store.account;
 		if (!account) return;
 		const iva: Tax = { ...newTax(), name: t('taxes.quick_name'), rate: QUICK_TAX_RATE, isDefault: true };
-		const saved = await store.take(store.saveTax(account, iva));
-		if (!saved) return;
-		store.toastOk(t('toast.tax_created', { name: saved.name }));
+		await store.runOnce(pendingKey.action('tax-quick-create'), async () => {
+			const saved = await store.take(store.saveTax(account, iva));
+			if (!saved) return;
+			store.toastOk(t('toast.tax_created', { name: saved.name }));
+		});
 	}
 
 	const columns: Column<Tax>[] = $derived([
@@ -36,9 +38,11 @@
 		const account = store.account;
 		if (!account) return;
 		const updated: Tax = { ...$state.snapshot(tax), active: !tax.active };
-		const saved = await store.take(store.saveTax(account, updated));
-		if (!saved) return;
-		store.toastOk(t(updated.active ? 'toast.tax_activated' : 'toast.tax_deactivated', { name: saved.name }));
+		await store.runOnce(pendingKey.action('tax-toggle', tax.id ?? 0), async () => {
+			const saved = await store.take(store.saveTax(account, updated));
+			if (!saved) return;
+			store.toastOk(t(updated.active ? 'toast.tax_activated' : 'toast.tax_deactivated', { name: saved.name }));
+		});
 	}
 
 	function askDelete(tax: Tax, usage: number) {
@@ -76,7 +80,14 @@
 		{@const toggleTip = t(tax.active ? 'taxes.deactivate_tip' : 'taxes.activate_tip')}
 		<div class="row actions">
 			<button type="button" class="btn btn-icon" title={t('taxes.edit')} aria-label={t('taxes.edit')} onclick={() => store.openTaxForm(tax)}><Icon name="edit" /></button>
-			<button type="button" class="btn" title={toggleTip} onclick={() => toggle(tax)}>{#if tax.active}<Icon name="pause" /> {t('action.deactivate')}{:else}<Icon name="play" /> {t('action.activate')}{/if}</button>
+			<button
+				type="button"
+				class="btn"
+				title={toggleTip}
+				disabled={store.isPending(pendingKey.action('tax-toggle', tax.id ?? 0))}
+				aria-busy={store.isPending(pendingKey.action('tax-toggle', tax.id ?? 0))}
+				onclick={() => toggle(tax)}
+			>{#if tax.active}<Icon name="pause" /> {t('action.deactivate')}{:else}<Icon name="play" /> {t('action.activate')}{/if}</button>
 			<button type="button" class="btn btn-icon danger apart" title={t('taxes.delete')} aria-label={t('taxes.delete')} onclick={() => askDelete(tax, usage)}><Icon name="delete" /></button>
 		</div>
 	{/if}
@@ -112,7 +123,13 @@
 			/>
 			{#if store.canWrite}
 				<div class="quick">
-					<button type="button" class="btn" onclick={quickCreate}><Icon name="add" /> {t('taxes.quick_create')}</button>
+					<button
+						type="button"
+						class="btn"
+						disabled={store.isPending(pendingKey.action('tax-quick-create'))}
+						aria-busy={store.isPending(pendingKey.action('tax-quick-create'))}
+						onclick={quickCreate}
+					><Icon name="add" /> {t('taxes.quick_create')}</button>
 				</div>
 			{/if}
 		{:else}

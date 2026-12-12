@@ -3,7 +3,7 @@
 	import { untrack } from 'svelte';
 	import { isPureAdmin, newUser, ROLES, type User } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '../app.svelte';
+	import { app, pendingKey } from '../app.svelte';
 	import { roleLabel } from '../labels';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import ForbiddenNotice from '../components/ForbiddenNotice.svelte';
@@ -42,7 +42,7 @@
 	}
 
 	function toggleDisabled(user: AppUser) {
-		if (user.disabled) return void change(store.userService.setDisabled(user.id, false), 'toast.user_reactivated', user);
+		if (user.disabled) return void store.runOnce(pendingKey.action('user-reactivate', user.id), () => change(store.userService.setDisabled(user.id, false), 'toast.user_reactivated', user));
 		store.confirm({
 			title: t('users.deactivate_title'),
 			message: t('users.deactivate_message', { name: user.username }),
@@ -96,7 +96,14 @@
 {#snippet userActions(user: AppUser)}
 	{#if !isSelf(user)}
 		<div class="actions">
-			<button type="button" class="btn" data-testid="user-toggle-disabled" onclick={() => toggleDisabled(user)}>{t(user.disabled ? 'users.reactivate' : 'users.deactivate')}</button>
+			<button
+				type="button"
+				class="btn"
+				data-testid="user-toggle-disabled"
+				disabled={store.isPending(pendingKey.action('user-reactivate', user.id))}
+				aria-busy={store.isPending(pendingKey.action('user-reactivate', user.id))}
+				onclick={() => toggleDisabled(user)}
+			>{t(user.disabled ? 'users.reactivate' : 'users.deactivate')}</button>
 			<button type="button" class="btn" data-testid="user-set-password" onclick={() => (passwordFor = user)}>{t('users.set_password')}</button>
 			{#if !isPureAdmin(user)}
 				<button type="button" class="btn" data-testid="user-toggle-admin" onclick={() => toggleAdmin(user)}>{t(user.adminGranted ? 'users.revoke_admin' : 'users.grant_admin')}</button>

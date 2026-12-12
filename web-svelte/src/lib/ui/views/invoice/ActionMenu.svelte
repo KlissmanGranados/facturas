@@ -13,11 +13,13 @@
 		trigger?: Snippet;
 		/** Menu items; any click inside closes the menu. */
 		children: Snippet;
+		/** An action of this row is running: the trigger is disabled and busy. */
+		busy?: boolean;
 	}
 
-	let { label, buttonClass = 'btn btn-icon', title, trigger, children }: Props = $props();
+	let { label, buttonClass = 'btn btn-icon', title, trigger, children, busy = false }: Props = $props();
 </script>
 
-<Menu {label} {buttonClass} {trigger} sheetTitle={title ?? ''}>
+<Menu {label} {buttonClass} {trigger} {busy} sheetTitle={title ?? ''}>
 	{@render children()}
 </Menu>

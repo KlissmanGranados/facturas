@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AppError } from './errors';
 import type { AccountPort, AuthPort, ConnectionPort, SettingsPort } from './ports';
 import { AuthService } from './session';
@@ -112,6 +112,21 @@ describe('AuthService', () => {
 		await service.logout();
 		expect(log).toEqual(['logout']);
 		expect(tokens.at(-1)).toBeNull();
+	});
+
+	it('logout forgets the token after the bound when the revoke never answers', async () => {
+		vi.useFakeTimers();
+		try {
+			const { service, tokens } = build({ logout: () => new Promise<void>(() => {}) });
+			const done = service.logout();
+			await vi.advanceTimersByTimeAsync(4_000);
+			expect(tokens.at(-1)).not.toBeNull();
+			await vi.advanceTimersByTimeAsync(1_500);
+			await done;
+			expect(tokens.at(-1)).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('logout ignores network errors', async () => {

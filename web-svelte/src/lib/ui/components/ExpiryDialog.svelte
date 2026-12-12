@@ -2,7 +2,7 @@
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import { countdownText } from '#lib/application/expiry';
-	import { app } from '../app.svelte';
+	import { app, pendingKey } from '../app.svelte';
 	import Modal from './Modal.svelte';
 
 	const store = app();
@@ -13,7 +13,7 @@
 		{#snippet icon()}<span class="icon"><Icon name="error" /></span>{/snippet}
 		<p id="expiry-message" class="muted">{t('session.expiring_message', { time: countdownText(store.expiryRemainingMs) })}</p>
 		{#snippet footer()}
-			<button type="button" class="btn" onclick={() => store.logout()}>{t('action.logout')}</button>
+			<button type="button" class="btn" disabled={store.isPending(pendingKey.signOut())} aria-busy={store.isPending(pendingKey.signOut())} onclick={() => store.logout()}>{t('action.logout')}</button>
 			<button type="button" class="btn btn-primary" data-autofocus disabled={store.expiryBusy} onclick={() => store.keepSession()}>{t('session.keep')}</button>
 		{/snippet}
 	</Modal>

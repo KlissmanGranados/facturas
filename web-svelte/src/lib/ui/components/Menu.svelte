@@ -16,9 +16,11 @@
 		trigger?: Snippet;
 		/** Heading of the phone bottom sheet; the menu stays a popover on phones when absent. */
 		sheetTitle?: string;
+		/** An action of what the menu belongs to is running: the trigger is disabled and busy, so closing the menu on a pick still shows it. */
+		busy?: boolean;
 	}
 
-	let { label, buttonClass = 'btn btn-icon', children, trigger, sheetTitle }: Props = $props();
+	let { label, buttonClass = 'btn btn-icon', children, trigger, sheetTitle, busy = false }: Props = $props();
 
 	const phone = new MediaQuery(PHONE_QUERY);
 	// Menus inside a dialog stay popovers: the dialog and the sheet would fight over focus and Escape.
@@ -89,6 +91,8 @@
 	aria-label={label}
 	aria-haspopup="menu"
 	aria-expanded={open}
+	aria-busy={busy}
+	disabled={busy}
 	bind:this={button}
 	onclick={toggle}
 >

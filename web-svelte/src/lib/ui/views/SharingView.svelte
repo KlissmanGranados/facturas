@@ -3,7 +3,7 @@
 	import { untrack } from 'svelte';
 	import { accountId, GRANT_LEVELS, isShared, parseGrantLevel, type AccountAccess, type Grant, type GrantLevel } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '../app.svelte';
+	import { app, pendingKey } from '../app.svelte';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
 	import ErrorState from '../components/ErrorState.svelte';
@@ -47,9 +47,11 @@
 
 	async function setLevel(item: Grant, level: GrantLevel) {
 		if (level === item.level) return;
-		const updated = await store.take(store.accountService.setLevel(item.reader.id, level, scope));
-		if (updated) store.toastOk(t('toast.access_level_changed', { name: item.reader.displayName, level: levelLabel(level) }));
-		await store.loadSharing();
+		await store.runOnce(pendingKey.action('grant-level', item.reader.id), async () => {
+			const updated = await store.take(store.accountService.setLevel(item.reader.id, level, scope));
+			if (updated) store.toastOk(t('toast.access_level_changed', { name: item.reader.displayName, level: levelLabel(level) }));
+			await store.loadSharing();
+		});
 	}
 
 	async function grant(event: SubmitEvent) {
@@ -94,7 +96,7 @@
 {#snippet grantName(item: Grant)}<span class="strong">{item.reader.displayName}</span>{/snippet}
 {#snippet grantUsername(item: Grant)}<span class="muted">{item.reader.username}</span>{/snippet}
 {#snippet grantLevel(item: Grant)}
-	<select class="select level-select" aria-label={t('sharing.level_of', { name: item.reader.displayName })} data-testid="grant-level" value={item.level} onchange={(event) => setLevel(item, parseGrantLevel(event.currentTarget.value))}>
+	<select class="select level-select" aria-label={t('sharing.level_of', { name: item.reader.displayName })} data-testid="grant-level" disabled={store.isPending(pendingKey.action('grant-level', item.reader.id))} aria-busy={store.isPending(pendingKey.action('grant-level', item.reader.id))} value={item.level} onchange={(event) => setLevel(item, parseGrantLevel(event.currentTarget.value))}>
 		{#each GRANT_LEVELS as level (level)}
 			<option value={level}>{levelLabel(level)}</option>
 		{/each}

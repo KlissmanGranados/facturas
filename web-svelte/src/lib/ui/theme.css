@@ -216,6 +216,24 @@ h3 {
 	cursor: not-allowed;
 }
 
+/* An action in flight: the control keeps its size and label, is disabled and pulses. */
+@keyframes pending-pulse {
+	50% {
+		opacity: 0.8;
+	}
+}
+
+button[aria-busy='true']:disabled {
+	cursor: progress;
+	animation: pending-pulse 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	button[aria-busy='true']:disabled {
+		animation: none;
+	}
+}
+
 .btn-primary {
 	background: var(--accent);
 	border-color: var(--accent);

@@ -2,7 +2,7 @@
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { money, percent, rate as formatRate, type Withholding } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app } from '../app.svelte';
+	import { app, pendingKey } from '../app.svelte';
 	import { icons } from '../icons';
 	import DataList, { type Column } from '../components/DataList.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
@@ -27,9 +27,11 @@
 		const account = store.account;
 		if (!account) return;
 		const updated: Withholding = { ...$state.snapshot(withholding), active: !withholding.active };
-		const saved = await store.take(store.saveWithholding(account, updated));
-		if (!saved) return;
-		store.toastOk(t(updated.active ? 'toast.withholding_activated' : 'toast.withholding_deactivated', { name: saved.name }));
+		await store.runOnce(pendingKey.action('withholding-toggle', withholding.id ?? 0), async () => {
+			const saved = await store.take(store.saveWithholding(account, updated));
+			if (!saved) return;
+			store.toastOk(t(updated.active ? 'toast.withholding_activated' : 'toast.withholding_deactivated', { name: saved.name }));
+		});
 	}
 
 	function askDelete(withholding: Withholding, usage: number) {
@@ -79,7 +81,14 @@
 		{@const toggleTip = t(withholding.active ? 'withholdings.deactivate_tip' : 'withholdings.activate_tip')}
 		<div class="row actions">
 			<button type="button" class="btn btn-icon" title={t('withholdings.edit')} aria-label={t('withholdings.edit')} onclick={() => store.openWithholdingForm(withholding)}><Icon name="edit" /></button>
-			<button type="button" class="btn" title={toggleTip} onclick={() => toggle(withholding)}>{#if withholding.active}<Icon name="pause" /> {t('action.deactivate')}{:else}<Icon name="play" /> {t('action.activate')}{/if}</button>
+			<button
+				type="button"
+				class="btn"
+				title={toggleTip}
+				disabled={store.isPending(pendingKey.action('withholding-toggle', withholding.id ?? 0))}
+				aria-busy={store.isPending(pendingKey.action('withholding-toggle', withholding.id ?? 0))}
+				onclick={() => toggle(withholding)}
+			>{#if withholding.active}<Icon name="pause" /> {t('action.deactivate')}{:else}<Icon name="play" /> {t('action.activate')}{/if}</button>
 			<button type="button" class="btn btn-icon danger apart" title={t('withholdings.delete')} aria-label={t('withholdings.delete')} onclick={() => askDelete(withholding, usage)}><Icon name="delete" /></button>
 		</div>
 	{/if}
