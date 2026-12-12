@@ -21,6 +21,9 @@
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 
+	/** Escape, the backdrop, the close button, Cancel and Back ask first when something was typed. */
+	const requestClose = () => store.dismissForm(password !== '' || confirm !== '', onclose);
+
 	async function save(event?: SubmitEvent) {
 		event?.preventDefault();
 		if (busy) return;
@@ -45,7 +48,7 @@
 	}
 </script>
 
-<Modal title={t('users.password_title', { name: user.username })} width={460} {onclose}>
+<Modal title={t('users.password_title', { name: user.username })} width={460} onclose={requestClose}>
 	<form id={FORM_ID} class="stack" novalidate onsubmit={save} data-testid="user-password-form">
 		<p class="muted">{t('users.password_message')}</p>
 		<TextField label={t('password.new')} type="password" bind:value={password} bind:error={errors.password} autocomplete="new-password" required />
@@ -57,7 +60,7 @@
 	</form>
 	{#snippet footer()}
 		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy}>{t('users.password_save')}</button>
-		<button type="button" class="btn" onclick={onclose}>{t('action.cancel')}</button>
+		<button type="button" class="btn" onclick={requestClose}>{t('action.cancel')}</button>
 	{/snippet}
 </Modal>
 

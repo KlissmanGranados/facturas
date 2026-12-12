@@ -1323,6 +1323,7 @@
   "no.": "No",
   "nav.reports": "Reports",
   "confirm.discard_client": "There are unsaved changes in the client. If you continue they will be lost.",
+  "confirm.discard_form": "This form has unsaved changes. They will be lost if you continue.",
   "clients.results": "{count} result(s)",
   "clients.search_hint_short": "Search clients",
   "bank_sync.save_idle_hint": "No changes to save",

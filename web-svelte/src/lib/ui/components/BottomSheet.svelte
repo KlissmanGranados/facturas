@@ -2,6 +2,8 @@
 	import { onMount, type Snippet } from 'svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import Icon from './Icon.svelte';
+	import { overlays } from '../overlay-browser.svelte';
+	import type { OverlayEntry } from '../overlay';
 	import { FOCUSABLE_SELECTOR, nextFocusIndex } from './focus';
 
 	interface Props {
@@ -24,6 +26,8 @@
 
 	const titleId = `sheet-title-${Math.random().toString(36).slice(2, 9)}`;
 	let sheet: HTMLDivElement | undefined = $state();
+	/** Registered with the overlay stack: it owns the order, the Back button and the scroll lock. */
+	let entry: OverlayEntry | undefined;
 
 	function focusables(): HTMLElement[] {
 		if (!sheet) return [];
@@ -31,10 +35,12 @@
 	}
 
 	onMount(() => {
+		entry = overlays.open({ layer: 60, canDismiss: () => true, dismiss: () => onclose() });
 		const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		const preferred = sheet?.querySelector<HTMLElement>('[data-autofocus]');
 		(preferred ?? focusables().find((el) => !el.closest('header')) ?? sheet)?.focus();
 		return () => {
+			entry?.release();
 			// Do not steal focus from a dialog the chosen action just opened.
 			const active = document.activeElement;
 			const free = !active || active === document.body || !active.isConnected || sheet?.contains(active);
@@ -43,6 +49,7 @@
 	});
 
 	function onkeydown(event: KeyboardEvent) {
+		if (!entry?.isTop()) return;
 		if (event.key === 'Escape') {
 			event.stopPropagation();
 			onclose();
@@ -132,6 +139,8 @@
 
 	.body {
 		overflow-y: auto;
+		/* Scrolling past its end must not move the page behind. */
+		overscroll-behavior: contain;
 		padding: 0 12px 12px;
 		display: flex;
 		flex-direction: column;

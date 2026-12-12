@@ -1323,6 +1323,7 @@
   "no.": "No",
   "nav.reports": "Informes",
   "confirm.discard_client": "Hay cambios sin guardar en el cliente. Si continúas se perderán.",
+  "confirm.discard_form": "Hay cambios sin guardar en este formulario. Si continúas se perderán.",
   "clients.results": "{count} resultado(s)",
   "clients.search_hint_short": "Buscar cliente",
   "bank_sync.save_idle_hint": "No hay cambios por guardar",

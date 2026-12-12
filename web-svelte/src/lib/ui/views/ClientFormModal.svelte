@@ -33,13 +33,7 @@
 			close();
 			return;
 		}
-		store.confirm({
-			title: t('confirm.discard_title'),
-			message: t('confirm.discard_client'),
-			confirmLabel: t('confirm.discard_action'),
-			cancelLabel: t('confirm.discard_keep'),
-			onConfirm: close
-		});
+		store.dismissForm(true, close, t('confirm.discard_client'));
 	}
 
 	async function save(event: SubmitEvent) {

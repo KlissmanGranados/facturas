@@ -53,6 +53,12 @@
 	// Until the catalog arrives nothing can be judged unknown.
 	const unknown = $derived(variablesLoaded ? unknownInDraft(draft, catalog) : []);
 	const dirty = $derived(saved === null || !sameMailTemplate(draft, saved));
+	/* svelte-ignore state_referenced_locally */
+	const pristine = JSON.stringify($state.snapshot(draft));
+	/** Whether the user changed something (a new template is «dirty» to save from the start, but not to discard). */
+	const touched = $derived(saved === null ? JSON.stringify($state.snapshot(draft)) !== pristine : dirty);
+	/** Escape, the backdrop, the close button, Close and Back ask first when something was typed. */
+	const requestClose = () => store.dismissForm(touched, onclose);
 	const valid = $derived(variablesLoaded && isMailTemplateValid(draft, catalog));
 
 	$effect(() => {
@@ -131,7 +137,7 @@
 	}
 </script>
 
-<Modal title={t(saved ? 'mail_templates.edit_title' : 'mail_templates.new_title')} width={920} {onclose}>
+<Modal title={t(saved ? 'mail_templates.edit_title' : 'mail_templates.new_title')} width={920} onclose={requestClose}>
 	<div class="layout" data-testid="mail-template-editor">
 		<form id={FORM_ID} class="stack main" novalidate onsubmit={save}>
 			<p class="muted note">{t('form.required_hint')}</p>
@@ -196,7 +202,7 @@
 	</div>
 	{#snippet footer()}
 		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={!dirty || !valid || busy}><Icon name="save" /> {t('mail_templates.save')}</button>
-		<button type="button" class="btn" onclick={onclose}>{t('action.close')}</button>
+		<button type="button" class="btn" onclick={requestClose}>{t('action.close')}</button>
 	{/snippet}
 </Modal>
 

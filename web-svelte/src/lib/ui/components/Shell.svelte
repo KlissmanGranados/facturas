@@ -18,6 +18,7 @@
 	const store = app();
 
 	let moreOpen = $state(false);
+	let createOpen = $state(false);
 	let accountOpen = $state(false);
 	let accountRoot: HTMLDivElement | undefined = $state();
 
@@ -45,10 +46,11 @@
 	const adminTabs = $derived(adminLinks());
 	const invoicesHref = $derived(listPath(store.listDirection));
 
-	// Navigating (or leaving a page through any route) closes the sheet and the account menu.
+	// Navigating (or leaving a page through any route) closes the sheets and the account menu.
 	$effect(() => {
 		void pathname;
 		moreOpen = false;
+		createOpen = false;
 		accountOpen = false;
 	});
 
@@ -104,7 +106,6 @@
 
 	const TOAST_GAP = 8;
 	const LAST_CREATE_KEY = 'facturas.lastCreate';
-	let createOpen = $state(false);
 	let lastCreate = $state<CreateOption | null>(null);
 	const createOptions = $derived(createMenuOptions(lastCreate));
 	const desktopCreateOptions = createMenuOptions();

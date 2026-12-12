@@ -62,6 +62,12 @@
 	let busy = $state(false);
 
 	const dirty = $derived(saved === null || !sameMailSender(draft, saved) || password !== '');
+	/* svelte-ignore state_referenced_locally */
+	const pristine = JSON.stringify([$state.snapshot(draft), provider]);
+	/** Whether the user changed something (a new sender is «dirty» to save from the start, but not to discard). */
+	const touched = $derived(saved === null ? password !== '' || JSON.stringify([$state.snapshot(draft), provider]) !== pristine : dirty);
+	/** Escape, the backdrop, the close button, Close and Back ask first when something was typed. */
+	const requestClose = () => store.dismissForm(touched, onclose);
 	const valid = $derived(isMailSenderValid(draft));
 	const isMicrosoft = $derived(provider === 'outlook_personal');
 	/** The saved sender has a connected Microsoft mailbox. */
@@ -253,7 +259,7 @@
 	{/if}
 {/snippet}
 
-<Modal title={t(saved ? 'mail_senders.edit_title' : 'mail_senders.new_title')} width={720} {onclose}>
+<Modal title={t(saved ? 'mail_senders.edit_title' : 'mail_senders.new_title')} width={720} onclose={requestClose}>
 	<form id={FORM_ID} class="stack" novalidate onsubmit={save}>
 		<p class="muted note">{t('form.required_hint')}</p>
 		<TextField label={t('mail_senders.name')} bind:value={draft.name} placeholder={t('mail_senders.name_hint')} required autocomplete="off" />
@@ -364,7 +370,7 @@
 		{#if !isMicrosoft || connected}
 			<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={!dirty || !valid || busy || saveBlocked}><Icon name="save" /> {t('smtp.save')}</button>
 		{/if}
-		<button type="button" class="btn" onclick={onclose}>{t('action.close')}</button>
+		<button type="button" class="btn" onclick={requestClose}>{t('action.close')}</button>
 	{/snippet}
 </Modal>
 

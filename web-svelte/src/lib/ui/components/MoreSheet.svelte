@@ -1,8 +1,11 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import type { Snippet } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import { isLinkActive, type NavGroupDef } from '../nav';
+	import { overlays } from '../overlay-browser.svelte';
+	import type { OverlayEntry } from '../overlay';
+	import { FOCUSABLE_SELECTOR, nextFocusIndex } from './focus';
 
 	interface Props {
 		groups: NavGroupDef[];
@@ -13,21 +16,60 @@
 		account: Snippet;
 	}
 
-	/** The mobile bottom sheet behind "More": grouped links plus the account controls. */
+	/**
+	 * The mobile bottom sheet behind "More": grouped links plus the account controls. Behaves like
+	 * `BottomSheet`: Escape closes it (and only it), focus stays inside while it is open and goes back to
+	 * the button that opened it.
+	 */
 	let { groups, pathname, draft = null, onclose, account }: Props = $props();
 
 	let sheet: HTMLDivElement | undefined = $state();
+	/** Registered with the overlay stack: it owns the order, the Back button and the scroll lock. */
+	let entry: OverlayEntry | undefined;
 
-	$effect(() => {
-		sheet?.focus();
+	function focusables(): HTMLElement[] {
+		if (!sheet) return [];
+		return [...sheet.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter((el) => el.offsetParent !== null || el === document.activeElement);
+	}
+
+	onMount(() => {
+		entry = overlays.open({ layer: 60, canDismiss: () => true, dismiss: () => onclose() });
+		const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		(focusables().find((el) => !el.closest('header')) ?? sheet)?.focus();
+		return () => {
+			entry?.release();
+			// Do not steal focus from a dialog the chosen action just opened.
+			const active = document.activeElement;
+			const free = !active || active === document.body || !active.isConnected || sheet?.contains(active);
+			if (previous?.isConnected && (free || !document.body.contains(active))) previous.focus();
+		};
 	});
 
 	function onkeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape') onclose();
+		if (!entry?.isTop()) return;
+		if (event.key === 'Escape') {
+			// Nothing else reacts to this Escape (the shell closes its account menu on it).
+			event.stopPropagation();
+			onclose();
+			return;
+		}
+		if (event.key !== 'Tab' || !sheet) return;
+		const items = focusables();
+		if (items.length === 0) {
+			event.preventDefault();
+			sheet.focus();
+			return;
+		}
+		const current = items.indexOf(document.activeElement as HTMLElement);
+		const leaving = current < 0 || (event.shiftKey ? current === 0 : current === items.length - 1);
+		if (leaving) {
+			event.preventDefault();
+			items[nextFocusIndex(items.length, current, event.shiftKey)].focus();
+		}
 	}
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window onkeydowncapture={onkeydown} />
 
 <div class="backdrop" role="presentation" onclick={(event) => event.target === event.currentTarget && onclose()}>
 	<div class="sheet" role="dialog" aria-modal="true" aria-label={t('nav.more_title')} tabindex="-1" bind:this={sheet}>
@@ -96,6 +138,8 @@
 
 	.body {
 		overflow-y: auto;
+		/* Scrolling past its end must not move the page behind. */
+		overscroll-behavior: contain;
 		padding: 8px 12px 16px;
 		display: flex;
 		flex-direction: column;

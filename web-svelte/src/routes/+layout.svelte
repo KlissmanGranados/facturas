@@ -7,6 +7,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import { paths } from '#lib/ui/paths';
+	import { afterOverlays, followOverlayHistory, interceptNavigation } from '#lib/ui/overlay-browser.svelte';
 	import { routeGuard } from '#lib/ui/route-guard';
 	import ChangePasswordView from '#lib/ui/views/ChangePasswordView.svelte';
 	import ConfirmDialog from '#lib/ui/components/ConfirmDialog.svelte';
@@ -26,6 +27,8 @@
 	const store = app();
 
 	void store.restore();
+	// The system Back button closes the overlay on top, and a navigation closes every overlay.
+	followOverlayHistory();
 
 	const onLogin = $derived(page.url.pathname === paths.login);
 	const onSetup = $derived(page.url.pathname === paths.setup);
@@ -41,7 +44,8 @@
 	$effect(() => {
 		if (!store.ready) return;
 		if (store.signedIn && (onLogin || onSetup)) {
-			void goto(store.takeLanding(), { replaceState: true });
+			const landing = store.takeLanding();
+			afterOverlays(() => void goto(landing, { replaceState: true }));
 			return;
 		}
 		// A pending password change blocks everything: the blocking screen replaces the app.
@@ -55,12 +59,17 @@
 		});
 		const arrived = page.url.pathname !== guardedPath;
 		guardedPath = page.url.pathname;
-		if (guard.kind === 'redirect') void goto(guard.to, { replaceState: true });
+		if (guard.kind === 'redirect') {
+			const to = guard.to;
+			afterOverlays(() => void goto(to, { replaceState: true }));
+		}
 		else if (guard.kind === 'enter-admin' && arrived) store.switchContext('admin', page.url.pathname);
 	});
 
 	// Leaving the editor with unsaved changes asks first (closing the tab too).
 	beforeNavigate((navigation) => {
+		// Overlays first: they are taken away (history entries included) and the navigation starts again.
+		if (interceptNavigation(navigation, () => store.closeDialogs())) return;
 		const leavingEditor = page.url.pathname === paths.editor && navigation.to?.url.pathname !== paths.editor;
 		if (!store.signedIn || !leavingEditor || !store.editor.isDirty || store.confirmRequest) return;
 		if (navigation.type === 'leave') {
@@ -97,20 +106,19 @@
 	<ChangePasswordView />
 {:else}
 	<Shell>{@render children()}</Shell>
-	{#if !store.confirmRequest}
-		{#if store.clientForm}
-			<ClientFormModal />
-		{:else if store.taxForm}
-			<TaxFormModal />
-		{:else if store.withholdingForm}
-			<WithholdingFormModal />
-		{:else if store.recurringForm}
-			<RecurringFormModal />
-		{:else if store.detail}
-			<InvoiceDetailModal />
-		{:else if store.recurringPanel}
-			<RecurringPanel />
-		{/if}
+	<!-- A confirmation shows on top of whatever is open: what is underneath stays mounted with its state. -->
+	{#if store.clientForm}
+		<ClientFormModal />
+	{:else if store.taxForm}
+		<TaxFormModal />
+	{:else if store.withholdingForm}
+		<WithholdingFormModal />
+	{:else if store.recurringForm}
+		<RecurringFormModal />
+	{:else if store.detail}
+		<InvoiceDetailModal />
+	{:else if store.recurringPanel}
+		<RecurringPanel />
 	{/if}
 {/if}
 

@@ -29,6 +29,10 @@
 	let form = $state<BankAccount>({ ...initial });
 	/* svelte-ignore state_referenced_locally */
 	let choice = $state(KNOWN_BANKS.some((bank) => bank.code === initial.bankCode) ? initial.bankCode : OTHER);
+	/* svelte-ignore state_referenced_locally */
+	const pristine = JSON.stringify([$state.snapshot(form), choice]);
+	/** Escape, the backdrop, the close button, Cancel and Back ask first when something was typed. */
+	const requestClose = () => store.dismissForm(JSON.stringify([$state.snapshot(form), choice]) !== pristine, onclose);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let errors = $state<FieldErrors>({});
@@ -67,7 +71,7 @@
 	}
 </script>
 
-<Modal title={t(editing ? 'banks.account_edit' : 'banks.account_new')} width={560} {onclose}>
+<Modal title={t(editing ? 'banks.account_edit' : 'banks.account_new')} width={560} onclose={requestClose}>
 	<form id={FORM_ID} class="stack" novalidate onsubmit={save}>
 		<div class="grid-2">
 			<div class="field">
@@ -103,7 +107,7 @@
 
 	{#snippet footer()}
 		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy}><Icon name="save" /> {t('banks.account_save')}</button>
-		<button type="button" class="btn" onclick={onclose}>{t('action.cancel')}</button>
+		<button type="button" class="btn" onclick={requestClose}>{t('action.cancel')}</button>
 	{/snippet}
 </Modal>
 

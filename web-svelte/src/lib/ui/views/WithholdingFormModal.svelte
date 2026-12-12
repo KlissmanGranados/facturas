@@ -42,6 +42,12 @@
 		store.withholdingForm = null;
 	}
 
+	/** What the user can change, serialized: the dialog is dirty when it differs from how it opened. */
+	const typed = () => JSON.stringify([$state.snapshot(form.withholding), rate, kind, factor, subtrahend, currencyCode, currencySymbol]);
+	const opened = typed();
+	/** Escape, the backdrop, the close button, Cancel and Back ask first when something was typed. */
+	const requestClose = () => store.dismissForm(typed() !== opened, close);
+
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
 		const account = store.account;
@@ -86,7 +92,7 @@
 	}
 </script>
 
-<Modal title={t(editing ? 'withholdings.edit' : 'withholdings.new')} width={480} onclose={close}>
+<Modal title={t(editing ? 'withholdings.edit' : 'withholdings.new')} width={480} onclose={requestClose}>
 	<form id={FORM_ID} class="stack" novalidate onsubmit={save}>
 		{#if editing}
 			<p class="muted hint">{t('withholdings.edit_hint')}</p>
@@ -171,7 +177,7 @@
 
 	{#snippet footer()}
 		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy}><Icon name="save" /> {t('withholdings.save')}</button>
-		<button type="button" class="btn" onclick={close}>{t('action.cancel')}</button>
+		<button type="button" class="btn" onclick={requestClose}>{t('action.cancel')}</button>
 	{/snippet}
 </Modal>
 

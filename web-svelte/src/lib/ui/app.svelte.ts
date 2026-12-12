@@ -1484,6 +1484,39 @@ export class AppStore {
 		return 'value' in result ? result.value : null;
 	}
 
+	/**
+	 * Closes the dialogs the store keeps open without asking (a navigation took the user elsewhere). A
+	 * confirmation stays: the work it confirmed may be the one that navigated.
+	 */
+	closeDialogs(): void {
+		this.clientForm = null;
+		this.taxForm = null;
+		this.withholdingForm = null;
+		this.recurringPanel = null;
+		this.recurringForm = null;
+		// A detail still loading must not open over the new page.
+		this.detailSeq++;
+		this.detail = null;
+	}
+
+	/**
+	 * Dismisses a form dialog (Escape, the backdrop, the close button, Cancel, the system Back button): at once
+	 * when nothing was typed, after the same discard question the client form asks when something was.
+	 */
+	dismissForm(dirty: boolean, close: () => void, message: string = t('confirm.discard_form')): void {
+		if (!dirty) {
+			close();
+			return;
+		}
+		this.confirm({
+			title: t('confirm.discard_title'),
+			message,
+			confirmLabel: t('confirm.discard_action'),
+			cancelLabel: t('confirm.discard_keep'),
+			onConfirm: close
+		});
+	}
+
 	/** Asks before throwing away the draft; `after` runs once it was discarded. */
 	askDiscard(after: () => void | Promise<void>): void {
 		this.confirm({

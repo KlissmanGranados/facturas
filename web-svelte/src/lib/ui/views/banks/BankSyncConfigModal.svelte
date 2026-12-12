@@ -58,6 +58,8 @@
 	let invalid = $state<{ path: string; message: string } | null>(null);
 
 	const dirty = $derived(saved === null || !sameBankSyncDraft(draft, baseline));
+	/** Escape, the backdrop, the close button, Close and Back ask first when something was typed. */
+	const requestClose = () => store.dismissForm(!loading && !sameBankSyncDraft(draft, baseline), onclose);
 	const reason = $derived(saved?.disabledReason ?? null);
 
 	function show(config: BankSyncConfig | null) {
@@ -150,7 +152,7 @@
 	{#if invalid && invalidAt(path)}<span class="error-text" role="alert">{invalid.message}</span>{/if}
 {/snippet}
 
-<Modal title={t('bank_sync.config_title', { name: bankAccount.alias })} width={680} {onclose}>
+<Modal title={t('bank_sync.config_title', { name: bankAccount.alias })} width={680} onclose={requestClose}>
 	<form id={FORM_ID} class="stack" novalidate onsubmit={save}>
 		<p class="muted note">{t('bank_sync.config_intro')}</p>
 		{#if provider.id === 'binance'}
@@ -299,7 +301,7 @@
 			{#if !loading && !dirty && !busy}<span id="bank-sync-save-hint" class="muted note idle-hint">{t('bank_sync.save_idle_hint')}</span>{/if}
 			<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={loading || !dirty || busy} aria-describedby={!loading && !dirty && !busy ? 'bank-sync-save-hint' : undefined}><Icon name="save" /> {t('bank_sync.save_config')}</button>
 		{/if}
-		<button type="button" class="btn" onclick={onclose}>{t('action.close')}</button>
+		<button type="button" class="btn" onclick={requestClose}>{t('action.close')}</button>
 	{/snippet}
 </Modal>
 

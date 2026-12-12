@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount, tick } from 'svelte';
 	import DateField from '#lib/ui/components/DateField.svelte';
 	import {
 		COMMON_TIMEZONES,
@@ -99,6 +100,14 @@
 		store.recurringForm = null;
 	}
 
+	/** What the user can change, serialized: the dialog is dirty when it differs from how it opened. */
+	const typed = () => JSON.stringify([$state.snapshot(form.recurring), $state.snapshot(form.editor.invoice), $state.snapshot(form.editor.items)]);
+	let opened = typed();
+	// The fields settle (defaults, derived values) in the first tick: that is how the dialog opened.
+	onMount(() => void tick().then(() => (opened = typed())));
+	/** Escape, the backdrop, the close button, Cancel and Back ask first when something was typed. */
+	const requestClose = () => store.dismissForm(typed() !== opened, close);
+
 	function pick(kind: 'currency' | 'rate', code: string) {
 		const option = options.find((item) => item.code === code);
 		if (!option) return;
@@ -145,7 +154,7 @@
 	}
 </script>
 
-<Modal title={t(editing ? 'recurring.form_edit' : 'recurring.form_new')} width={860} onclose={close}>
+<Modal title={t(editing ? 'recurring.form_edit' : 'recurring.form_new')} width={860} onclose={requestClose}>
 	<form id={FORM_ID} class="stack" novalidate onsubmit={save}>
 		<p class="muted hint">{t('form.required_hint')}</p>
 		<section class="card stack">
@@ -308,7 +317,7 @@
 
 	{#snippet footer()}
 		<button type="submit" form={FORM_ID} class="btn btn-primary" disabled={busy || sameBase}><Icon name="save" /> {t('recurring.save')}</button>
-		<button type="button" class="btn" onclick={close}>{t('action.cancel')}</button>
+		<button type="button" class="btn" onclick={requestClose}>{t('action.cancel')}</button>
 	{/snippet}
 </Modal>
 

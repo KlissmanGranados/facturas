@@ -1,12 +1,9 @@
-<script module lang="ts">
-	import Icon from '#lib/ui/components/Icon.svelte';
-	// Open dialogs, topmost last: only the topmost one reacts to the keyboard.
-	const stack: symbol[] = [];
-</script>
-
 <script lang="ts">
+	import Icon from '#lib/ui/components/Icon.svelte';
 	import { onMount, type Snippet } from 'svelte';
 	import { t } from '#lib/i18n/index.svelte';
+	import { overlays } from '../overlay-browser.svelte';
+	import type { OverlayEntry } from '../overlay';
 	import { FOCUSABLE_SELECTOR, nextFocusIndex } from './focus';
 
 	interface Props {
@@ -33,7 +30,8 @@
 
 	let { title, width = 520, onclose, children, footer, header, icon, role = 'dialog', dismissable = true, closeButton, describedby, zIndex = 50 }: Props = $props();
 
-	const id = Symbol('modal');
+	/** Registered with the overlay stack: it owns the order, the Back button and the scroll lock. */
+	let entry: OverlayEntry | undefined;
 	let dialog: HTMLDivElement | undefined = $state();
 
 	function focusables(): HTMLElement[] {
@@ -42,19 +40,19 @@
 	}
 
 	onMount(() => {
-		stack.push(id);
+		entry = overlays.open({ layer: zIndex, canDismiss: () => dismissable, dismiss: () => onclose() });
 		const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		const preferred = dialog?.querySelector<HTMLElement>('[data-autofocus]');
 		const target = preferred ?? focusables().find((el) => !el.closest('header')) ?? focusables()[0] ?? dialog;
 		target?.focus();
 		return () => {
-			stack.splice(stack.indexOf(id), 1);
+			entry?.release();
 			if (previous?.isConnected) previous.focus();
 		};
 	});
 
 	function onkeydown(event: KeyboardEvent) {
-		if (stack[stack.length - 1] !== id) return;
+		if (!entry?.isTop()) return;
 		if (event.key === 'Escape') {
 			if (dismissable) onclose();
 			return;
@@ -141,6 +139,8 @@
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
+		/* Scrolling past its end must not move the page behind. */
+		overscroll-behavior: contain;
 		padding: 8px 20px 16px;
 	}
 

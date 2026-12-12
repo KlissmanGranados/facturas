@@ -114,6 +114,16 @@
 	}
 }
 
+/* An overlay is open (see overlay.ts): the page behind keeps its scroll position and does not scroll. */
+html.overlay-open {
+	overflow: hidden;
+}
+
+/* The page had a classic scrollbar: keep its space so the layout does not move sideways (set by overlay-browser). */
+html.overlay-open.overlay-gutter {
+	scrollbar-gutter: stable;
+}
+
 html,
 body {
 	margin: 0;

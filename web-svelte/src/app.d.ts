@@ -5,7 +5,10 @@ declare global {
 		// interface Error {}
 		// interface Locals {}
 		// interface PageData {}
-		// interface PageState {}
+		/** Shallow-routing state: how many history entries belong to open overlays (see lib/ui/overlay). */
+		interface PageState {
+			overlays?: number;
+		}
 		// interface Platform {}
 	}
 }
