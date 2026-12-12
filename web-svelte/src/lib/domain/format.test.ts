@@ -16,6 +16,9 @@ import {
 describe('format', () => {
 	it('groups thousands in amounts', () => {
 		expect(amount(0)).toBe('0,00');
+		// A negative zero, or a negative amount that rounds to zero, has no sign.
+		expect(amount(-0)).toBe('0,00');
+		expect(amount(-0.001)).toBe('0,00');
 		expect(amount(12.5)).toBe('12,50');
 		expect(amount(1234.567)).toBe('1.234,57');
 		expect(amount(1234567)).toBe('1.234.567,00');

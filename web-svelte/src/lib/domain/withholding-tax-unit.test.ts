@@ -68,3 +68,13 @@ describe('factor validation', () => {
 		for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, null]) expect(validateSubtrahendFactor(bad)).toBe('withholdings.err_factor');
 	});
 });
+
+describe("the order of operations is the server's", () => {
+	// The server stores `ut * (rate / 100) * factor` when a note is saved, and the browser recomputes it on every view.
+	// Another order of the same product (`ut * rate * factor / 100`) gives 2295,20 at version 1 for this input, a cent
+	// away from what the server stored. The exact product is 2295,195: version 2 rounds it up in either order.
+	it('rounds U.T. 156,25, 12 %, factor 122,4104 as the server does at each version', () => {
+		expect(taxUnitSubtrahend(156.25, 12, 122.4104, 1)).toBe(2295.19);
+		expect(taxUnitSubtrahend(156.25, 12, 122.4104, 2)).toBe(2295.2);
+	});
+});
