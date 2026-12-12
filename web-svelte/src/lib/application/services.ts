@@ -232,9 +232,10 @@ export class InvoiceService {
 	search(
 		account: AccountAccess,
 		filter: InvoiceFilter,
-		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
+		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION,
+		signal?: AbortSignal
 	): Promise<Invoice[]> {
-		return this.invoices.searchInvoices(accountId(account), filter, direction);
+		return this.invoices.searchInvoices(accountId(account), filter, direction, signal);
 	}
 
 	get(account: AccountAccess, invoiceId: number): Promise<Invoice> {

@@ -19,10 +19,9 @@
 		const account = store.account;
 		if (!account) return;
 		const iva: Tax = { ...newTax(), name: t('taxes.quick_name'), rate: QUICK_TAX_RATE, isDefault: true };
-		const saved = await store.take(store.taxService.save(account, iva));
+		const saved = await store.take(store.saveTax(account, iva));
 		if (!saved) return;
 		store.toastOk(t('toast.tax_created', { name: saved.name }));
-		await store.reload();
 	}
 
 	const columns: Column<Tax>[] = $derived([
@@ -37,10 +36,9 @@
 		const account = store.account;
 		if (!account) return;
 		const updated: Tax = { ...$state.snapshot(tax), active: !tax.active };
-		const saved = await store.take(store.taxService.save(account, updated));
+		const saved = await store.take(store.saveTax(account, updated));
 		if (!saved) return;
 		store.toastOk(t(updated.active ? 'toast.tax_activated' : 'toast.tax_deactivated', { name: saved.name }));
-		await store.reload();
 	}
 
 	function askDelete(tax: Tax, usage: number) {
@@ -53,10 +51,9 @@
 			onConfirm: async () => {
 				const account = store.account;
 				if (!account) return;
-				const done = await store.take(store.taxService.delete(account, id).then(() => true));
+				const done = await store.take(store.deleteTax(account, id).then(() => true));
 				if (!done) return;
 				store.toastOk(t('toast.tax_deleted'));
-				await store.reload();
 			}
 		});
 	}

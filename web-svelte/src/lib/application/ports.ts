@@ -226,8 +226,8 @@ export interface WithholdingPort {
 }
 
 export interface InvoicePort {
-	/** `direction` defaults to issued, like the server. */
-	searchInvoices(accountId: number, filter: InvoiceFilter, direction?: InvoiceDirection): Promise<Invoice[]>;
+	/** `direction` defaults to issued, like the server. An aborted `signal` rejects with a `cancelled` AppError. */
+	searchInvoices(accountId: number, filter: InvoiceFilter, direction?: InvoiceDirection, signal?: AbortSignal): Promise<Invoice[]>;
 	getInvoice(accountId: number, invoiceId: number): Promise<Invoice>;
 	/** Read-only preview of the next number of an issued note's sequence; received numbers are typed by the user. */
 	nextInvoiceNumber(accountId: number, fiscal?: boolean, direction?: InvoiceDirection): Promise<string>;

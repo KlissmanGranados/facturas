@@ -60,10 +60,9 @@
 		const wasEditing = current.client.id !== null;
 		busy = true;
 		try {
-			const saved = await store.clientService.save(account, $state.snapshot(current.client));
+			const saved = await store.saveClient(account, $state.snapshot(current.client));
 			const fromEditor = current.fromEditor;
 			store.clientForm = null;
-			await store.reload();
 			if (fromEditor && saved.id !== null) store.assignClientFromForm(current, saved.id);
 			store.toastOk(t(wasEditing ? 'toast.client_updated' : 'toast.client_created', { name: saved.name }));
 		} catch (error) {

@@ -74,9 +74,8 @@
 		const wasEditing = current.withholding.id !== null;
 		busy = true;
 		try {
-			const saved = await store.withholdingService.save(account, $state.snapshot(current.withholding));
+			const saved = await store.saveWithholding(account, $state.snapshot(current.withholding));
 			store.withholdingForm = null;
-			await store.reload();
 			store.toastOk(t(wasEditing ? 'toast.withholding_updated' : 'toast.withholding_created', { name: saved.name }));
 		} catch (error) {
 			const text = store.fail(error);

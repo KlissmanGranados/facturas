@@ -203,9 +203,9 @@ export class AuthService {
 		if (isPureAdmin(user) || user.mustChangePassword) {
 			return { session: new Session(user, expiresAt, []), settings: { ...defaultSettings(), locale } };
 		}
-		const session = new Session(user, expiresAt, await this.accounts.accounts());
-		const settings = await this.settings.getSettings(session.user.id);
-		return { session, settings };
+		// The settings only need the user id, so they do not wait for the account list.
+		const [accounts, settings] = await Promise.all([this.accounts.accounts(), this.settings.getSettings(user.id)]);
+		return { session: new Session(user, expiresAt, accounts), settings };
 	}
 
 	/** Sets the own password; the answer is the user without the forced-change flag. */

@@ -5,6 +5,7 @@ import {
 	defaultSettings,
 	displayTotals,
 	emptyFilter,
+	isFilterActive,
 	isoDate,
 	initialContext,
 	isPureAdmin,
@@ -99,6 +100,16 @@ import { applyTemplateEditor, templateEditor } from './views/parts/recurring';
 import { emailRecipientLines } from './views/parts/recipients';
 
 export const PAGE_SIZE = 25;
+
+/** A collection of the account's data that can be fetched again on its own. */
+type DataPart = 'clients' | 'taxes' | 'withholdings' | 'issued' | 'received' | 'numberFiscal' | 'numberNonFiscal' | 'numberPayment';
+const ALL_PARTS: readonly DataPart[] = ['clients', 'issued', 'received', 'taxes', 'withholdings', 'numberFiscal', 'numberNonFiscal', 'numberPayment'];
+
+/** The next-number preview an invoice's sequence feeds: payment notes have their own, issued notes one per fiscal kind. */
+function sequencePart(invoice: Pick<Invoice, 'direction' | 'fiscal'>): DataPart {
+	if (invoice.direction === 'received') return 'numberPayment';
+	return invoice.fiscal ? 'numberFiscal' : 'numberNonFiscal';
+}
 const MAX_TOASTS = 4;
 const TOAST_OK_MS = 4_000;
 const TOAST_ERROR_MS = 7_000;
@@ -321,6 +332,12 @@ export class AppStore {
 	nextNonFiscalNumber = $state('');
 	/** Preview of the next payment-note number (own sequence); the server assigns the final one. */
 	nextPaymentNumber = $state('');
+
+	/** Per-part fetch counter: of two fetches of one part, only the newer one is applied. */
+	private readonly partStamp: Record<DataPart, number> = { clients: 0, taxes: 0, withholdings: 0, issued: 0, received: 0, numberFiscal: 0, numberNonFiscal: 0, numberPayment: 0 };
+	/** The newest history search; an older answer is dropped and its request aborted. */
+	private searchSeq = 0;
+	private searchAbort: AbortController | null = null;
 
 	/** The direction the history list (filters, results, selection, exports) is showing. */
 	listDirection = $state<InvoiceDirection>(DEFAULT_INVOICE_DIRECTION);
@@ -934,6 +951,9 @@ export class AppStore {
 	}
 
 	private clearAccountState(): void {
+		// A search of the account being left must not land on the next one.
+		this.searchSeq++;
+		this.searchAbort?.abort();
 		this.clients = [];
 		this.dataStatus = 'idle';
 		this.invoicesLoaded = false;
@@ -1048,43 +1068,111 @@ export class AppStore {
 
 	/* Account data */
 
-	/** Loads clients, invoices, taxes and the next number of the active account. */
+	/**
+	 * Loads everything of the active account: clients, both invoice lists, the catalogs and the next numbers. This is what a
+	 * session start, an account switch and the retry after an error need; a write refreshes only what it changed (`refresh`).
+	 */
 	async reload(): Promise<void> {
 		const account = this.account;
 		// Administration and a pending password change have no account data to load.
 		if (!account || this.inAdmin || this.mustChangePassword) return;
 		// A later reload keeps the data on screen; only the first load (or a retry after an error) shows the skeleton.
 		if (this.dataStatus !== 'ready') this.dataStatus = 'loading';
+		const ok = await this.loadParts(account, ALL_PARTS);
+		if (!ok || !this.sameAccount(account)) return;
+		this.rebuildBlankEditor();
+	}
+
+	/**
+	 * Refreshes only `parts` of the active account's data after a write. The mapping of each write to its parts lives next
+	 * to it (`saveTax`, `deleteTax`, ..., `refreshAfterInvoiceWrite`). While the data is not loaded yet (first load still
+	 * running or failed) there is nothing to patch, so the full load runs instead.
+	 */
+	async refresh(parts: readonly DataPart[]): Promise<void> {
+		const account = this.account;
+		if (!account || this.inAdmin || this.mustChangePassword) return;
+		if (this.dataStatus !== 'ready') {
+			await this.reload();
+			return;
+		}
+		const ok = await this.loadParts(account, parts);
+		if (!ok || !this.sameAccount(account)) return;
+		this.rebuildBlankEditor();
+	}
+
+	/**
+	 * Fetches `parts` in parallel and applies them together. A part a newer fetch of the same part overtook is dropped, as is
+	 * everything for an account that is no longer the active one. The history list reuses the fetched list of its direction
+	 * when no filter narrows it. Returns false when the fetch failed (already reported; data on screen stays).
+	 */
+	private async loadParts(account: AccountAccess, parts: readonly DataPart[]): Promise<boolean> {
+		const stamps = new Map<DataPart, number>();
+		for (const part of parts) stamps.set(part, ++this.partStamp[part]);
+		const fetched: Partial<Record<'issued' | 'received', Invoice[]>> = {};
+		let appliers: (() => void)[];
 		try {
-			const [clients, invoices, received, taxes, withholdings, next, nextNonFiscal, nextPayment] = await Promise.all([
-				this.clientService.all(account),
-				this.invoiceService.all(account, 'issued'),
-				this.invoiceService.all(account, 'received'),
-				this.taxService.all(account),
-				this.withholdingService.all(account),
-				isWritable(account) ? this.invoiceService.nextInvoiceNumber(account, true) : Promise.resolve(''),
-				isWritable(account) ? this.invoiceService.nextInvoiceNumber(account, false) : Promise.resolve(''),
-				isWritable(account) ? this.invoiceService.nextInvoiceNumber(account, true, 'received') : Promise.resolve('')
-			]);
-			if (!this.sameAccount(account)) return;
-			this.clients = clients;
-			this.invoices = invoices;
-			this.receivedInvoices = received;
-			this.taxes = taxes;
-			this.withholdings = withholdings;
-			this.nextNumber = next;
-			this.nextNonFiscalNumber = nextNonFiscal;
-			this.nextPaymentNumber = nextPayment;
-			this.dataStatus = 'ready';
+			appliers = await Promise.all(parts.map((part) => this.loadPart(account, part, fetched)));
 		} catch (error) {
-			if (!this.sameAccount(account)) return;
+			if (!this.sameAccount(account)) return false;
 			// A failed refresh of data already on screen keeps it; only a first load becomes the error state.
 			if (this.dataStatus !== 'ready') this.dataStatus = 'error';
 			this.invoicesLoaded = true;
 			this.report(error);
-			return;
+			return false;
 		}
-		await this.runInvoiceSearch();
+		if (!this.sameAccount(account)) return false;
+		parts.forEach((part, index) => {
+			if (this.partStamp[part] === stamps.get(part)) appliers[index]();
+		});
+		// Only the full load makes the data ready; a partial refresh of data that is not ready never gets here (see `refresh`).
+		if (parts === ALL_PARTS) this.dataStatus = 'ready';
+		const listPart = this.listDirection === 'received' ? 'received' : 'issued';
+		const list = fetched[listPart];
+		if (list === undefined || this.partStamp[listPart] !== stamps.get(listPart)) return true;
+		if (isFilterActive(this.invoiceFilter)) {
+			// A filtered history is a different request; the lists above are not it.
+			await this.runInvoiceSearch();
+		} else {
+			this.searchSeq++;
+			this.searchAbort?.abort();
+			this.invoiceResults = structuredClone(list);
+			this.invoiceFilterError = null;
+			this.settleSearch();
+		}
+		return true;
+	}
+
+	private loadPart(account: AccountAccess, part: DataPart, fetched: Partial<Record<'issued' | 'received', Invoice[]>>): Promise<() => void> {
+		const next = (fiscal: boolean, direction?: InvoiceDirection): Promise<string> =>
+			isWritable(account) ? this.invoiceService.nextInvoiceNumber(account, fiscal, direction) : Promise.resolve('');
+		switch (part) {
+			case 'clients':
+				return this.clientService.all(account).then((value) => () => void (this.clients = value));
+			case 'taxes':
+				return this.taxService.all(account).then((value) => () => void (this.taxes = value));
+			case 'withholdings':
+				return this.withholdingService.all(account).then((value) => () => void (this.withholdings = value));
+			case 'issued':
+				return this.invoiceService.all(account, 'issued').then((value) => {
+					fetched.issued = value;
+					return () => void (this.invoices = value);
+				});
+			case 'received':
+				return this.invoiceService.all(account, 'received').then((value) => {
+					fetched.received = value;
+					return () => void (this.receivedInvoices = value);
+				});
+			case 'numberFiscal':
+				return next(true).then((value) => () => void (this.nextNumber = value));
+			case 'numberNonFiscal':
+				return next(false).then((value) => () => void (this.nextNonFiscalNumber = value));
+			case 'numberPayment':
+				return next(true, 'received').then((value) => () => void (this.nextPaymentNumber = value));
+		}
+	}
+
+	/** After a load the blank editor is rebuilt with the new catalogs, numbers and settings; an editor in use is left alone. */
+	rebuildBlankEditor(): void {
 		if (this.signedIn && !this.editor.isEditing && !this.editor.isDirty) {
 			this.editor = new EditorState(this.blankInvoice(this.editor.invoice.direction));
 		}
@@ -1095,24 +1183,102 @@ export class AppStore {
 		await this.reload();
 	}
 
+	/*
+	 * Writes and what each one refreshes. Rule: refetch the collections the write can change, nothing else; a collection is
+	 * never patched locally. Everything the views derive (dashboard, totals, usage counts, the client picker, the suggested
+	 * numbers) comes from these collections, so refreshing them is what keeps those views right.
+	 *
+	 *  tax saved           taxes. The default flag can move between rows (same list); invoice rows hold a copy of the tax
+	 *                      (name, rate), so no invoice changes, and no withholding row embeds a tax name.
+	 *  tax deleted         taxes, withholdings, both invoice lists. The server detaches the tax from invoice rows (`taxId`
+	 *                      becomes null, which the usage counts read) and from withholdings based on it (`baseTaxId`).
+	 *  withholding saved   withholdings (the default flag moves inside that list); invoice rows hold a copy.
+	 *  withholding deleted withholdings and both invoice lists (invoice rows lose `withholdingId`, read by the usage counts).
+	 *  client saved/deleted clients. Invoice rows carry only `clientId`; the per-client counts are computed from the lists.
+	 *  settings saved      nothing is fetched: the answer is the complete new settings, and invoices keep their own currency.
+	 *                      Only the blank editor is rebuilt, because its currency and issuer come from them.
+	 *  invoice created     its direction list and the sequence it advanced (fiscal, non-fiscal or payment).
+	 *  invoice updated     its direction list; numbers and direction cannot change.
+	 *  invoice deleted     its direction list and its sequence (a sequence without a stored counter is seeded from the rows).
+	 */
+
+	async saveTax(account: AccountAccess, tax: Tax): Promise<Tax> {
+		const saved = await this.taxService.save(account, tax);
+		await this.refresh(['taxes']);
+		return saved;
+	}
+
+	async deleteTax(account: AccountAccess, id: number): Promise<void> {
+		await this.taxService.delete(account, id);
+		await this.refresh(['taxes', 'withholdings', 'issued', 'received']);
+	}
+
+	async saveWithholding(account: AccountAccess, withholding: Withholding): Promise<Withholding> {
+		const saved = await this.withholdingService.save(account, withholding);
+		await this.refresh(['withholdings']);
+		return saved;
+	}
+
+	async deleteWithholding(account: AccountAccess, id: number): Promise<void> {
+		await this.withholdingService.delete(account, id);
+		await this.refresh(['withholdings', 'issued', 'received']);
+	}
+
+	async saveClient(account: AccountAccess, client: Client): Promise<Client> {
+		const saved = await this.clientService.save(account, client);
+		await this.refresh(['clients']);
+		return saved;
+	}
+
+	/** Saves the settings; the answer replaces them and the blank editor follows. Resolves to false when the save failed. */
+	async saveSettings(account: AccountAccess, settings: AppSettings): Promise<boolean> {
+		const saved = await this.take(this.settingsService.save(account, settings));
+		if (!saved) return false;
+		this.applySavedSettings(saved);
+		this.rebuildBlankEditor();
+		return true;
+	}
+
+	/** The parts an invoice write changed: its direction list, plus its sequence when the write moved it. */
+	private async refreshAfterInvoiceWrite(invoice: Pick<Invoice, 'direction' | 'fiscal'>, sequenceMoved: boolean): Promise<void> {
+		const parts: DataPart[] = [invoice.direction === 'received' ? 'received' : 'issued'];
+		if (sequenceMoved) parts.push(sequencePart(invoice));
+		await this.refresh(parts);
+	}
+
 	/** A new invoice of the direction, starting with the suggested number of its sequence. */
 	blankInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): Invoice {
 		return draftInvoice(direction, this.settings, this.taxes, direction === 'received' ? this.nextPaymentNumber : this.nextNumber, this.withholdings);
 	}
 
+	/**
+	 * Runs the history search for the current filter. Only the latest search is shown: starting one aborts the one still
+	 * running, and an answer that is no longer the latest is dropped. A search this app aborted is not an error.
+	 */
 	async runInvoiceSearch(): Promise<void> {
 		const account = this.account;
 		if (!account) return;
+		const seq = ++this.searchSeq;
+		this.searchAbort?.abort();
+		const controller = new AbortController();
+		this.searchAbort = controller;
 		try {
 			const direction = this.listDirection;
-			const results = await this.invoiceService.search(account, $state.snapshot(this.invoiceFilter), direction);
-			if (!this.sameAccount(account) || this.listDirection !== direction) return;
+			const results = await this.invoiceService.search(account, $state.snapshot(this.invoiceFilter), direction, controller.signal);
+			if (!this.sameAccount(account) || this.listDirection !== direction || seq !== this.searchSeq) return;
 			this.invoiceResults = results;
 			this.invoiceFilterError = null;
 		} catch (error) {
+			// Superseded (or cancelled): the search that replaced it settles the status, and nothing is shown for this one.
+			if (seq !== this.searchSeq || controller.signal.aborted || toAppError(error).isCancelled) return;
 			const text = this.fail(error);
 			if (text) this.invoiceFilterError = text;
 		}
+		this.settleSearch();
+	}
+
+	/** The history list has its answer: the load flag, the selection and the page follow it. */
+	private settleSearch(): void {
 		this.invoicesLoaded = true;
 		this.invoiceSelection.sync(this.invoiceResults.flatMap((invoice) => (invoice.id === null ? [] : [invoice.id])));
 		const pages = Math.max(Math.ceil(this.invoiceResults.length / PAGE_SIZE), 1);
@@ -1230,7 +1396,9 @@ export class AppStore {
 		if (this.detail?.invoice.id === id) this.detail = null;
 		const wasEditingIt = this.editor.invoice.id === id;
 		const deletedDirection = this.editor.invoice.direction;
-		await this.reload();
+		const gone = [...this.invoices, ...this.receivedInvoices].find((invoice) => invoice.id === id);
+		if (gone) await this.refreshAfterInvoiceWrite(gone, true);
+		else await this.refresh(['issued', 'received', 'numberFiscal', 'numberNonFiscal', 'numberPayment']);
 		if (wasEditingIt) {
 			this.resetEditor();
 			if (location.pathname.startsWith(paths.editor)) void goto(listPath(deletedDirection));
@@ -1248,7 +1416,7 @@ export class AppStore {
 				const done = await this.take(this.clientService.delete(account, id).then(() => true));
 				if (done) {
 					this.toastOk(t('toast.client_deleted'));
-					await this.reload();
+					await this.refresh(['clients']);
 				}
 			}
 		});
@@ -1427,7 +1595,7 @@ export class AppStore {
 			};
 		}
 		await this.loadRecurring();
-		if (result.invoice) await this.reload();
+		if (result.invoice) await this.refreshAfterInvoiceWrite(result.invoice, true);
 	}
 
 	/* Editor */
@@ -1501,7 +1669,7 @@ export class AppStore {
 			this.report(new AppError({ kind: 'unauthorized', message: '' }));
 			return 'ended';
 		}
-		await this.reload();
+		await this.refreshAfterInvoiceWrite(invoice, !editing);
 		if (!this.sameAccount(account) || this.editor !== saved) return 'ended';
 		if (failedFiles.length > 0 || failedRemovals.length > 0) {
 			const stored = await this.attempt(this.invoiceService.attachments(account, invoice.id as number));

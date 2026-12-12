@@ -5,7 +5,7 @@ import { AuthService } from './session';
 
 const user = { id: 1, username: 'ana', role: 'user' } as never;
 
-function build(overrides: Partial<AuthPort> = {}) {
+function build(overrides: Partial<AuthPort> = {}, ports: { accounts?: AccountPort; settings?: SettingsPort } = {}) {
 	const tokens: (string | null)[] = [];
 	const log: string[] = [];
 	const connection: ConnectionPort = {
@@ -23,12 +23,36 @@ function build(overrides: Partial<AuthPort> = {}) {
 		recoverMfa: async () => ({ token: 'jwt', expiresAt: '2099-01-01T00:00:00Z', user, mfaReset: true }),
 		...overrides
 	};
-	const accounts = { accounts: async () => [] } as unknown as AccountPort;
-	const settings = { getSettings: async () => ({ locale: 'es' }) } as unknown as SettingsPort;
+	const accounts = ports.accounts ?? ({ accounts: async () => [] } as unknown as AccountPort);
+	const settings = ports.settings ?? ({ getSettings: async () => ({ locale: 'es' }) } as unknown as SettingsPort);
 	return { service: new AuthService(connection, auth, accounts, settings), tokens, log };
 }
 
 describe('AuthService', () => {
+	it('resume asks for the account list and the settings at the same time, once the user is known', async () => {
+		const log: string[] = [];
+		let releaseAccounts!: () => void;
+		const accounts = {
+			accounts: () => {
+				log.push('accounts');
+				return new Promise((done) => (releaseAccounts = () => done([])));
+			}
+		} as unknown as AccountPort;
+		const settings = {
+			getSettings: async (id: number) => {
+				log.push(`settings:${id}`);
+				return { locale: 'es' };
+			}
+		} as unknown as SettingsPort;
+		const { service } = build({ me: async () => (log.push('me'), user) }, { accounts, settings });
+		const pending = service.resume('jwt', '2099-01-01T00:00:00Z', 'es');
+		await new Promise((done) => setTimeout(done, 0));
+		// The account list is still pending, and the settings were already requested.
+		expect(log).toEqual(['me', 'accounts', 'settings:1']);
+		releaseAccounts();
+		expect((await pending).settings).toEqual({ locale: 'es' });
+	});
+
 	it('keeps the expiry after a resume', async () => {
 		const { service } = build();
 		const { session } = await service.resume('jwt', '2099-01-01T00:00:00Z', 'es');

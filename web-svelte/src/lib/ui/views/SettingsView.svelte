@@ -39,11 +39,9 @@
 		if (!account || busy) return;
 		const settings = { ...$state.snapshot(store.settingsDraft), theme: store.ownSettings.theme };
 		busy = true;
-		const saved = await store.take(store.settingsService.save(account, settings));
+		const saved = await store.saveSettings(account, settings);
 		busy = false;
 		if (!saved) return;
-		store.applySavedSettings(saved);
-		await store.reload();
 		store.toastOk(t('toast.settings_saved'));
 	}
 

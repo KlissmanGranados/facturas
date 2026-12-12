@@ -27,10 +27,9 @@
 		const account = store.account;
 		if (!account) return;
 		const updated: Withholding = { ...$state.snapshot(withholding), active: !withholding.active };
-		const saved = await store.take(store.withholdingService.save(account, updated));
+		const saved = await store.take(store.saveWithholding(account, updated));
 		if (!saved) return;
 		store.toastOk(t(updated.active ? 'toast.withholding_activated' : 'toast.withholding_deactivated', { name: saved.name }));
-		await store.reload();
 	}
 
 	function askDelete(withholding: Withholding, usage: number) {
@@ -43,10 +42,9 @@
 			onConfirm: async () => {
 				const account = store.account;
 				if (!account) return;
-				const done = await store.take(store.withholdingService.delete(account, id).then(() => true));
+				const done = await store.take(store.deleteWithholding(account, id).then(() => true));
 				if (!done) return;
 				store.toastOk(t('toast.withholding_deleted'));
-				await store.reload();
 			}
 		});
 	}

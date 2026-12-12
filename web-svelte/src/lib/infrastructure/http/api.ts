@@ -113,7 +113,7 @@ export class HttpApi implements Api {
 		this.locale = locale;
 	}
 
-	private async send(method: string, path: string, init: { query?: Query; body?: unknown; form?: FormData } = {}): Promise<Response> {
+	private async send(method: string, path: string, init: { query?: Query; body?: unknown; form?: FormData; signal?: AbortSignal } = {}): Promise<Response> {
 		const query = init.query && Object.keys(init.query).length > 0 ? `?${new URLSearchParams(init.query)}` : '';
 		const headers: Record<string, string> = { 'Accept-Language': this.locale };
 		if (this.token) headers.Authorization = `Bearer ${this.token}`;
@@ -129,19 +129,23 @@ export class HttpApi implements Api {
 				method,
 				headers,
 				body,
-				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+				// The caller's signal (a superseded search) and the timeout both end the request; only the caller's is a cancellation.
+				signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]) : AbortSignal.timeout(REQUEST_TIMEOUT_MS)
 			});
 		} catch (error) {
+			if (init.signal?.aborted) throw new AppError({ kind: 'cancelled' });
 			throw new AppError({ kind: 'transport', detail: error instanceof Error ? error.message : String(error) });
 		}
 		if (response.ok) return response;
 		throw mapError(response.status, await response.text().catch(() => ''));
 	}
 
-	private async json<T>(response: Response): Promise<T> {
+	private async json<T>(response: Response, signal?: AbortSignal): Promise<T> {
 		try {
 			return (await response.json()) as T;
 		} catch {
+			// Aborted while the body was still arriving.
+			if (signal?.aborted) throw new AppError({ kind: 'cancelled' });
 			throw new AppError({ kind: 'unexpected_response', status: response.status });
 		}
 	}
@@ -154,8 +158,8 @@ export class HttpApi implements Api {
 		}
 	}
 
-	private async get<T>(path: string, query?: Query): Promise<T> {
-		return this.json<T>(await this.send('GET', path, { query }));
+	private async get<T>(path: string, query?: Query, signal?: AbortSignal): Promise<T> {
+		return this.json<T>(await this.send('GET', path, { query, signal }), signal);
 	}
 
 	private async write<T>(method: string, path: string, body: unknown): Promise<T> {
@@ -389,7 +393,8 @@ export class HttpApi implements Api {
 	async searchInvoices(
 		accountId: number,
 		filter: InvoiceFilter,
-		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION
+		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION,
+		signal?: AbortSignal
 	): Promise<Invoice[]> {
 		const query: Query = {};
 		const pairs: [string, string][] = [
@@ -400,7 +405,7 @@ export class HttpApi implements Api {
 		];
 		for (const [name, value] of pairs) if (value.trim()) query[name] = value.trim();
 		Object.assign(query, directionQuery(direction));
-		return (await this.get<dto.InvoiceDto[]>(routes.account(accountId, routes.INVOICES), query)).map(dto.toInvoice);
+		return (await this.get<dto.InvoiceDto[]>(routes.account(accountId, routes.INVOICES), query, signal)).map(dto.toInvoice);
 	}
 
 	async getInvoice(accountId: number, invoiceId: number): Promise<Invoice> {

@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import DateField from '#lib/ui/components/DateField.svelte';
 	import { amount, canMarkPaid, displayDate, emptyMovementFilter, movementDirectionFor, type BankAccount, type BankLinks, type BankMovement, type Invoice } from '#lib/domain';
 	import { bankErrorMessage, isConfirmableLinkError } from '#lib/application/banks';
+	import { latestSearch } from '#lib/application/services-latest';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
 	import { icons } from '../../icons';
@@ -30,7 +32,8 @@
 	/** A movement whose amount did not match, waiting for the user's confirmation. */
 	let mismatch = $state<{ movement: BankMovement; message: string } | null>(null);
 	let busy = $state(false);
-	let generation = 0;
+	/** Typing waits this long for a pause before asking the server. */
+	const DEBOUNCE_MS = 300;
 	let accounts = $state<BankAccount[]>([]);
 	const bankLabel = $derived(new Map(accounts.map((item) => [item.id, item.alias])));
 
@@ -42,9 +45,38 @@
 		{ id: 'amount', label: `${t('col.amount')} (${currencyCode})`, cell: amountCell, align: 'end' }
 	]);
 
-	$effect(() => {
-		void search();
+	// Only the latest answer is shown, and typing waits for a pause (the first load and Enter run at once).
+	// The bank port takes no abort signal yet, so a superseded request is dropped on arrival, not cancelled.
+	const picker = latestSearch<BankMovement[]>({
+		delay: DEBOUNCE_MS,
+		load: () => {
+			const account = store.account;
+			if (!account) return Promise.resolve([]);
+			return store.bankService.candidates(account, invoice.direction, remainingCents, { ...$state.snapshot(filter), limit: 200 });
+		},
+		onStart: () => (loading = true),
+		onResult: (found) => {
+			candidates = found;
+			error = null;
+		},
+		onError: (failure) => {
+			if (store.fail(failure) !== null) error = bankErrorMessage(failure, t);
+		},
+		onSettled: () => (loading = false)
 	});
+	let searched = false;
+
+	$effect(() => {
+		// What the search depends on: any filter field, the invoice's direction, the remaining amount and the account.
+		void $state.snapshot(filter);
+		void invoice.direction;
+		void remainingCents;
+		void store.account;
+		untrack(() => (searched ? picker.schedule() : picker.now()));
+		searched = true;
+	});
+
+	$effect(() => () => picker.cancel());
 
 	$effect(() => {
 		const account = store.account;
@@ -63,30 +95,9 @@
 		};
 	});
 
-	async function search() {
-		const account = store.account;
-		if (!account) return;
-		const mine = ++generation;
-		loading = true;
-		try {
-			const found = await store.bankService.candidates(account, invoice.direction, remainingCents, {
-				...$state.snapshot(filter),
-				limit: 200
-			});
-			if (mine === generation) {
-				candidates = found;
-				error = null;
-			}
-		} catch (failure) {
-			if (mine === generation && store.fail(failure) !== null) error = bankErrorMessage(failure, t);
-		} finally {
-			if (mine === generation) loading = false;
-		}
-	}
-
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
-		void search();
+		picker.now();
 	}
 
 	async function link(movement: BankMovement, confirmed: boolean) {
@@ -108,7 +119,7 @@
 			else {
 				mismatch = null;
 				error = message;
-				void search();
+				picker.now();
 			}
 		} finally {
 			busy = false;

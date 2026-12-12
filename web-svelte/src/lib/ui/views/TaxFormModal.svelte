@@ -42,9 +42,8 @@
 		const wasEditing = current.tax.id !== null;
 		busy = true;
 		try {
-			const saved = await store.taxService.save(account, $state.snapshot(current.tax));
+			const saved = await store.saveTax(account, $state.snapshot(current.tax));
 			store.taxForm = null;
-			await store.reload();
 			store.toastOk(t(wasEditing ? 'toast.tax_updated' : 'toast.tax_created', { name: saved.name }));
 		} catch (error) {
 			const text = store.fail(error);
