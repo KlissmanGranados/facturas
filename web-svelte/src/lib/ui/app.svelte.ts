@@ -19,6 +19,7 @@ import {
 	type BankMovement,
 	type MovementFilter,
 	money,
+	exchangeRateProblem,
 	newClient,
 	newRecurring,
 	newTax,
@@ -1791,6 +1792,17 @@ export class AppStore {
 		if (this.saving || !account) return 'skipped';
 		const target = this.editor;
 		target.error = null;
+		// The same rule the server applies (`invoice.exchange_rate_invalid`): refused here, with the message on the field.
+		const rateProblem = exchangeRateProblem(target.invoice);
+		if (rateProblem) {
+			target.errors.exchangeRate = t(rateProblem);
+			return 'skipped';
+		}
+		// The server computes the U.T. subtrahend itself on save; a preview that left it out is not final, so it is not saved on top of.
+		if (target.taxUnit !== 'idle') {
+			target.error = t(target.taxUnit === 'failed' ? 'editor.err_tax_unit_failed' : 'editor.err_tax_unit_pending');
+			return 'failed';
+		}
 		this.saving = true;
 		try {
 			return await this.runEditorSave(account, target, this.user?.id);

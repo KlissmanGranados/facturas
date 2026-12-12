@@ -41,18 +41,36 @@
 	/** The issue date with no U.T. (422 `tax_unit.unavailable`); empty when there is none missing. */
 	let missingOn = $state('');
 
+	/** Bumped by "Retry lookup" so the effect below asks again for the date that failed. */
+	let attempt = $state(0);
+	/** The date whose lookup failed, shown in the alert; empty when none failed. */
+	let failedOn = $state('');
+
 	$effect(() => {
+		void attempt;
 		const date = editor.invoice.date;
 		const list = editor.invoice.withholdings;
+		const target = editor;
 		// A loaded document keeps the U.T. the server stored while its date is unchanged.
 		const keep = editor.isEditing && date === editor.initialDate;
 		if (given || !needsTaxUnit(list, keep) || parseDate(date) === null) {
 			missingOn = '';
+			failedOn = '';
+			if (!given) target.taxUnit = 'idle';
 			return;
 		}
 		let stale = false;
+		target.taxUnit = 'pending';
+		failedOn = '';
 		void resolver.resolve(date).then((result) => {
-			if (stale || result.status === 'failed') return;
+			if (stale) return;
+			if (result.status === 'failed') {
+				// Not final: the preview leaves the subtrahend out until the lookup answers; saving waits for it (see `saveEditor`).
+				target.taxUnit = 'failed';
+				failedOn = date;
+				return;
+			}
+			target.taxUnit = 'idle';
 			missingOn = result.status === 'unavailable' ? date : '';
 			const next = applyTaxUnit(editor.invoice.withholdings, result.status === 'ok' ? result.value : null, keep, editor.storedTaxUnits);
 			if (next !== editor.invoice.withholdings) editor.invoice.withholdings = next;
@@ -61,6 +79,11 @@
 			stale = true;
 		};
 	});
+
+	const lookupFailed = $derived(!given && editor.taxUnit === 'failed' && failedOn !== '');
+
+	/** Whether this line's amount is a preview that left out its U.T. subtrahend. */
+	const notFinal = (item: { subtrahendKind?: string | null }) => lookupFailed && item.subtrahendKind === 'tax_unit_factor';
 
 	/** Why the last tick was refused (a withholding on a tax the document lacks); empty when none. */
 	let refused = $state('');
@@ -98,7 +121,7 @@
 	title={t('nav.withholdings')}
 	{summary}
 	{collapsible}
-	alert={blocked && alertsShown}
+	alert={(blocked && alertsShown) || lookupFailed}
 	hasContent={(editor.isEditing || editor.isDirty) && editor.invoice.withholdings.length > 0}
 >
 	{#snippet actions()}
@@ -120,7 +143,7 @@
 					title={choice.changed ? t('editor.withholding_rate_changed', { rate: percent(choice.rate), catalog: percent(choice.withholding.rate) }) : undefined}
 				>
 					<input type="checkbox" checked={choice.on} disabled={needsTax} aria-describedby={needsTax ? `withholding-needs-tax-${choice.withholding.id}` : undefined} onchange={(event) => toggle(choice.withholding, event)} />
-					{title(choice.withholding.name, choice.rate, shown, choice.withholding.baseTaxId)}  ·  {amount}
+					{title(choice.withholding.name, choice.rate, shown, choice.withholding.baseTaxId)}  ·  {choice.on && notFinal(shown) ? `${amount} (${t('editor.tax_unit_not_final')})` : amount}
 				</label>
 				{#if needsTax}
 					<p id="withholding-needs-tax-{choice.withholding.id}" class="formula muted" data-testid="withholding-needs-tax">{t('editor.withholding_needs_tax', { tax: taxName(shown, choice.withholding.baseTaxId) })}</p>
@@ -136,7 +159,7 @@
 			{#each choices.extra as choice (choice.index)}
 				<label class="checkbox" title={t('editor.withholding_inactive')}>
 					<input type="checkbox" checked onchange={() => remove(choice.index)} />
-					{title(choice.withholding.name, choice.withholding.rate, choice.withholding)}  ·  {money(withholdingAmount(choice.withholding, base, taxesBase, editor.invoice, lines), symbol)}
+					{title(choice.withholding.name, choice.withholding.rate, choice.withholding)}  ·  {money(withholdingAmount(choice.withholding, base, taxesBase, editor.invoice, lines), symbol)}{notFinal(choice.withholding) ? ` (${t('editor.tax_unit_not_final')})` : ''}
 				</label>
 				{@const formula = taxUnitFormula(choice.withholding, t)}
 				{#if formula}
@@ -147,6 +170,12 @@
 				{/if}
 			{/each}
 		</div>
+		{#if lookupFailed}
+			<p class="alert" role="alert" data-testid="tax-unit-failed">
+				{t('editor.tax_unit_failed', { date: displayDate(failedOn), name: editor.invoice.withholdings.filter((item) => item.subtrahendKind === 'tax_unit_factor').map((item) => item.name).join(', ') })}
+				<button type="button" class="btn" data-testid="tax-unit-retry" onclick={() => attempt++}>{t('editor.tax_unit_retry')}</button>
+			</p>
+		{/if}
 		{#if missingOn}
 			<p class="alert" role="alert">{t('editor.tax_unit_unavailable', { date: displayDate(missingOn), name: editor.invoice.withholdings.filter((item) => item.subtrahendKind === 'tax_unit_factor').map((item) => item.name).join(', ') })}</p>
 		{/if}

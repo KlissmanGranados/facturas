@@ -1,6 +1,6 @@
 <script lang="ts">
 	import DateField from '#lib/ui/components/DateField.svelte';
-	import { RATE_AGE_TICK_MS, displayLocalTimestamp, formatRateAge, needsExchangeRate, rate as formatRate, rateDiffersFromSuggestion, rateExampleLine, rateSourceFromDisplay, switchAmountsIn, baseCurrencyConflict, type AmountsIn } from '#lib/domain';
+	import { RATE_AGE_TICK_MS, displayLocalTimestamp, formatRateAge, needsExchangeRate, rate as formatRate, rateDiffersFromSuggestion, rateExampleLine, rateSourceFromDisplay, exchangeRateProblem, seedBasePrices, switchAmountsIn, baseCurrencyConflict, type AmountsIn } from '#lib/domain';
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
@@ -55,6 +55,11 @@
 		if (!suggestion) return;
 		const wanted = suggestionShown(invoice.exchangeRate, suggestion) ? rateSourceFromDisplay(suggestion.source) : null;
 		if (invoice.exchangeRateSource !== wanted) invoice.exchangeRateSource = wanted;
+	});
+
+	// The message leaves the field as soon as the rate is a valid one.
+	$effect(() => {
+		if (editor.errors.exchangeRate && exchangeRateProblem(invoice) === null) delete editor.errors.exchangeRate;
 	});
 
 	let infoOpen = $state(false);
@@ -131,18 +136,20 @@
 		}
 	}
 
-	/** Switching the mode re-prices the lines: converted prices become unit prices, or base prices are seeded from them. */
+	/**
+	 * Switching the mode never changes what the note is worth in its own currency: converted prices become unit
+	 * prices, or base prices are seeded as unit price / rate. When both currencies are the same there is no rate
+	 * to seed from yet (it is 1): the default base currency brings its own, and the base prices are seeded from it.
+	 */
 	function setAmountsIn(next: AmountsIn) {
 		const target = editor;
 		if (target.invoice.amountsIn === next) return;
-		target.items = switchAmountsIn($state.snapshot(target.items), next, target.invoice.exchangeRate);
+		const code = next === 'base' && sameCurrency(target.invoice.currencyCode, target.invoice.rateCurrencyCode) ? defaultBaseCurrency(target.invoice.currencyCode, options) : null;
+		target.items = switchAmountsIn($state.snapshot(target.items), next, code ? 0 : target.invoice.exchangeRate);
 		for (const key of Object.keys(target.errors)) if (isLineErrorKey(key)) delete target.errors[key];
 		target.invoice.amountsIn = next;
 		// A base note needs a base currency other than its own: start with a different one so no error shows up unprompted.
-		if (next === 'base' && sameCurrency(target.invoice.currencyCode, target.invoice.rateCurrencyCode)) {
-			const code = defaultBaseCurrency(target.invoice.currencyCode, options);
-			if (code) void pickCurrency('rate', code);
-		}
+		if (code) void pickCurrency('rate', code, true);
 	}
 
 	/**
@@ -150,7 +157,7 @@
 	 * cleared and an automatic suggestion fills it unless the user types, picks another
 	 * currency or leaves the editor first. A failed lookup leaves it for manual entry.
 	 */
-	async function pickCurrency(kind: 'currency' | 'rate', code: string) {
+	async function pickCurrency(kind: 'currency' | 'rate', code: string, seedPrices = false) {
 		const option = options.find((item) => item.code === code);
 		const target = editor;
 		const current = kind === 'currency' ? target.invoice.currencyCode : target.invoice.rateCurrencyCode;
@@ -182,6 +189,8 @@
 		}
 		target.invoice.exchangeRate = exchangeRateFor(final, base, result.rate);
 		target.invoice.exchangeRateSource = rateSourceFromDisplay(result.source);
+		// The lines switched to base while there was no rate get the base prices that keep their price at this one.
+		if (seedPrices && target.invoice.amountsIn === 'base') target.items = seedBasePrices($state.snapshot(target.items), target.invoice.exchangeRate);
 		lookup = {
 			editor: target,
 			value: {
@@ -268,9 +277,18 @@
 			<label class="field-label" for="editor-rate">{t('sheet.exchange_rate')}<span class="required" aria-hidden="true">*</span></label>
 			<div class="row">
 				<strong>1 {invoice.rateCurrencyCode} =</strong>
-				<AmountInput id="editor-rate" class="input rate-input num" max={MAX_RATE} step="0.0001" bind:value={invoice.exchangeRate} />
+				<AmountInput
+					id="editor-rate"
+					class="input rate-input num"
+					max={MAX_RATE}
+					step="0.0001"
+					bind:value={invoice.exchangeRate}
+					aria-invalid={editor.errors.exchangeRate ? 'true' : undefined}
+					aria-describedby={editor.errors.exchangeRate ? 'editor-rate-error' : undefined}
+				/>
 				<strong>{invoice.currencyCode}</strong>
 			</div>
+			{#if editor.errors.exchangeRate}<p id="editor-rate-error" class="field-error" data-testid="editor-rate-error">{editor.errors.exchangeRate}</p>{/if}
 			<div class="meta">
 				{#if suggestion}
 					<span class="source" data-testid="editor-rate-source">

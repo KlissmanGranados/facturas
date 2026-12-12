@@ -3,7 +3,7 @@
 	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { amountsInProblem, billableItems, parseInvoiceDirection, pricedInvoice, withholdingsWithUnavailableCurrency } from '#lib/domain';
+	import { amountsInProblem, billableItems, exchangeRateProblem, parseInvoiceDirection, pricedInvoice, withholdingsWithUnavailableCurrency } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
 	import { editorIdFrom, editorPath, listPath, paths } from '#lib/ui/paths';
@@ -157,6 +157,8 @@
 		if (!store.client(target.invoice.clientId)) errors.client = t(target.invoice.direction === 'received' ? 'editor.supplier_required' : 'editor.client_required');
 		if (supplierReferenceMissing(target.invoice)) errors.supplierReference = t('editor.supplier_reference_required');
 		if (billableItems(target.items).length === 0) errors.items = t('editor.items_required');
+		const rateProblem = exchangeRateProblem(target.invoice);
+		if (rateProblem) errors.exchangeRate = t(rateProblem);
 		target.errors = errors;
 		// An unusable withholding currency explains itself next to the save button; it is shown together with the missing fields.
 		if (blockedBySubtrahend) attemptedOn = target;

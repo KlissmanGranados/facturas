@@ -17,6 +17,12 @@ export class EditorState {
 	error = $state<string | null>(null);
 	/** Validation messages of the required fields by name (`client`, `items`, `supplierReference`), set when a save was attempted. */
 	errors = $state<Record<string, string>>({});
+	/**
+	 * State of the U.T. lookup behind the withholding preview: `pending` while it runs, `failed` when it could not be
+	 * answered (the preview then leaves the subtrahend out and is not final), `idle` when nothing is wrong or needed.
+	 * Not part of the draft: it never marks the editor as edited.
+	 */
+	taxUnit = $state<'idle' | 'pending' | 'failed'>('idle');
 	private snapshot = $state('');
 	/** The currency the editor opened with, to tell whether the user changed it. */
 	readonly initialCurrencyCode: string;

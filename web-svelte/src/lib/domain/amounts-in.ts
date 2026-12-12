@@ -1,4 +1,4 @@
-import type { Invoice, InvoiceItem } from './invoice';
+import { needsExchangeRate, type Invoice, type InvoiceItem } from './invoice';
 import { roundMoney } from './money';
 
 /** Whether item prices are in the invoice currency or in a base currency converted at the rate. */
@@ -40,7 +40,20 @@ export function switchAmountsIn(items: InvoiceItem[], to: AmountsIn, rate: numbe
 			baseUnitPrice: null
 		}));
 	}
-	return items.map((item) => ({ ...item, baseUnitPrice: rate > 0 ? roundMoney(item.unitPrice / rate) : null }));
+	return items.map((item) => ({ ...item, baseUnitPrice: rate > 0 ? seededBasePrice(item.unitPrice, rate) : null }));
+}
+
+/** The base price that gives `unitPrice` back at `rate`: unit price / rate, rounded to cents. */
+const seededBasePrice = (unitPrice: number, rate: number): number => roundMoney(unitPrice / rate);
+
+/**
+ * Fills the lines that have no base price from their unit price at `rate`, leaving the others alone:
+ * the base prices of a note switched to base while it had no rate yet (both currencies were the same),
+ * once the rate of the new base currency is known. Returns the same list when nothing changes.
+ */
+export function seedBasePrices(items: InvoiceItem[], rate: number): InvoiceItem[] {
+	if (!(rate > 0) || items.every((item) => item.baseUnitPrice != null)) return items;
+	return items.map((item) => (item.baseUnitPrice == null ? { ...item, baseUnitPrice: seededBasePrice(item.unitPrice, rate) } : item));
 }
 
 export type AmountsInProblem = 'editor.err_base_same' | 'editor.err_base_price';
@@ -50,4 +63,10 @@ export function amountsInProblem(invoice: Invoice, items: InvoiceItem[]): Amount
 	if (baseCurrencyConflict(invoice.amountsIn, invoice.currencyCode, invoice.rateCurrencyCode)) return 'editor.err_base_same';
 	if (invoice.amountsIn === 'base' && items.some((item) => item.description.trim() !== '' && item.baseUnitPrice == null)) return 'editor.err_base_price';
 	return null;
+}
+
+/** i18n key of the exchange-rate problem the server would reject (`invoice.exchange_rate_invalid`: finite and above 0 when the currencies differ), or null. */
+export function exchangeRateProblem(invoice: Invoice): 'editor.err_rate_positive' | null {
+	if (!needsExchangeRate(invoice)) return null;
+	return Number.isFinite(invoice.exchangeRate) && invoice.exchangeRate > 0 ? null : 'editor.err_rate_positive';
 }
