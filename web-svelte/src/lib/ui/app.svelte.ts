@@ -81,10 +81,10 @@ import { BankService } from '#lib/application/banks';
 import { BankSyncAdminService, BankSyncService } from '#lib/application/bank-sync';
 import { RecurringService } from '#lib/application/recurring';
 import { TaxUnitService } from '#lib/application/tax-unit';
-import { AuthService, Session, type Granted } from '#lib/application/session';
+import { AuthService, Session, sameAccess, sameAccountId, type Granted } from '#lib/application/session';
 import { LOGIN_START, afterError, afterPasskeyError, backToCode, challenged, emailSent, entryState, lostFactor, usePassword, type LoginState } from '#lib/application/login-flow';
 import { ExpiryWatcher } from '#lib/application/expiry';
-import { SessionSync, TokenStore, type SessionMessage } from '#lib/application/session-sync';
+import { SessionSync, SessionUserMismatch, TokenStore, tokenOwner, type SessionMessage } from '#lib/application/session-sync';
 import type { DocumentPort } from '#lib/application/ports';
 import { BrowserFiles, pdfFileName } from '#lib/infrastructure/browser/files';
 import { HttpApi } from '#lib/infrastructure/http/api';
@@ -267,11 +267,15 @@ export class AppStore {
 	readonly systemMailService: SystemMailService;
 
 	private session: Session | null = null;
+	/** Counts account switches: a switch whose settings arrive after a newer one started is dropped. */
+	private switchSeq = 0;
 
 	/** True once a stored session was restored or discarded. */
 	ready = $state(false);
 	/** True while a stored session is being resumed: the app frame shows with placeholders instead of a blank splash. */
 	restoring = $state(false);
+	/** Why the stored session could not be resumed although the server was not asked to refuse it (offline, 5xx): the token is kept and the boot screen offers a retry. */
+	restoreError = $state<string | null>(null);
 	user = $state<User | null>(null);
 	accounts = $state<AccountAccess[]>([]);
 	account = $state<AccountAccess | null>(null);
@@ -481,7 +485,9 @@ export class AppStore {
 		const session = this.session;
 		this.user = session?.user ?? null;
 		this.accounts = session ? [...session.accounts] : [];
-		this.account = session?.active ?? null;
+		// An unchanged active account keeps the object views and effects already depend on.
+		const active = session?.active ?? null;
+		if (!sameAccess(this.account, active)) this.account = active;
 	}
 
 	/* Errors and toasts */
@@ -553,17 +559,38 @@ export class AppStore {
 			return;
 		}
 		this.restoring = true;
+		this.restoreError = null;
 		try {
 			const { session, settings } = await this.auth.resume(stored.token, stored.expiresAt, this.loginLocale);
 			this.startSession(session, settings);
 		} catch (error) {
-			this.tokens.clear();
-			if (!toAppError(error).isUnauthorized) this.loginError = errorText(error);
+			if (!toAppError(error).isUnauthorized) {
+				// The server was not able to answer, which says nothing about the token: keep it and offer a retry.
+				this.restoreError = errorText(error);
+				return;
+			}
+			// Only the token that was refused: another tab may have stored a newer one during the request.
+			if (this.tokens.load()?.token === stored.token) this.tokens.clear();
 			await this.checkSetup();
 		} finally {
 			this.restoring = false;
-			this.ready = true;
+			if (this.restoreError === null) this.ready = true;
 		}
+	}
+
+	/** The boot screen's «Reintentar»: the same restore again. */
+	async retryRestore(): Promise<void> {
+		await this.restore();
+	}
+
+	/** The boot screen's «Iniciar sesión»: gives up on the kept token (it must not resume a session later) and opens the login page. */
+	async abandonRestore(): Promise<void> {
+		this.tokens.clear();
+		this.auth.forget();
+		this.restoreError = null;
+		await this.checkSetup();
+		this.ready = true;
+		void goto(paths.login);
 	}
 
 	/** Asks the server whether the first administrator still has to be created (nobody is signed in yet). */
@@ -824,9 +851,13 @@ export class AppStore {
 		if (!session || this.expiryBusy) return;
 		this.expiryBusy = true;
 		try {
-			const grant = await this.sync.refresh(() => this.auth.refresh(), session.expiresAt);
+			const grant = await this.sync.refresh(() => this.auth.refresh(), session.expiresAt, session.user.id);
 			this.adoptGrant(grant.token, grant.expiresAt);
 		} catch (error) {
+			if (error instanceof SessionUserMismatch) {
+				this.endForeignSession();
+				return;
+			}
 			const text = toAppError(error).isUnauthorized ? t('err.session_expired') : errorText(error);
 			this.auth.forget();
 			this.sync.broadcast({ type: 'logout' });
@@ -849,7 +880,9 @@ export class AppStore {
 	private onPeer(message: SessionMessage): void {
 		if (!this.session) return;
 		if (message.type === 'token') {
-			this.adoptGrant(message.token, message.expiresAt);
+			// A token is installed only when it names this tab's user; anything else (or unreadable) ends the session.
+			if (tokenOwner(message.token) === this.session.user.id) this.adoptGrant(message.token, message.expiresAt);
+			else this.endForeignSession();
 			return;
 		}
 		this.auth.forget();
@@ -863,14 +896,25 @@ export class AppStore {
 		void goto(paths.login);
 	}
 
-	private endSession(): void {
+	/**
+	 * Another user's token reached this tab (storage or broadcast): this tab ends its session and goes to the login page.
+	 * The token belongs to the other tab, so it stays stored and nobody is told to sign out.
+	 */
+	private endForeignSession(): void {
+		this.endSession(false);
+		this.loginError = t('err.session_changed');
+		void goto(paths.login);
+	}
+
+	private endSession(clearStored = true): void {
 		this.loginState = this.entryState();
 		this.mfaResetNotice = false;
 		this.passkeyOffer = null;
 		this.passkeyAddRequested = false;
 		this.expiry.stop();
 		this.expiryRemainingMs = null;
-		this.tokens.clear();
+		this.auth.forget();
+		if (clearStored) this.tokens.clearIfOwnedBy(this.session?.user.id ?? null);
 		this.session = null;
 		this.context = 'business';
 		this.syncSession();
@@ -881,7 +925,12 @@ export class AppStore {
 		this.confirmRequest = null;
 		this.replaceEditor(new EditorState(draftInvoice('issued', defaultSettings(), [], '')));
 		this.detailSeq++;
-		this.applyLocale(this.ownSettings.locale);
+		// The next person to sign in must not see these settings: only the device's own choices (login language, stored theme) stay.
+		const device: AppSettings = { ...defaultSettings(), locale: this.ownSettings.locale, theme: storedTheme() ?? defaultSettings().theme };
+		this.ownSettings = device;
+		this.settings = structuredClone(device);
+		this.settingsDraft = structuredClone(device);
+		this.applyLocale(device.locale);
 	}
 
 	private clearAccountState(): void {
@@ -949,7 +998,11 @@ export class AppStore {
 	}
 
 	switchAccount(id: number): void {
-		if (this.account && accountId(this.account) === id) return;
+		if (this.account && accountId(this.account) === id) {
+			// Choosing the account already shown cancels a switch still waiting for its settings.
+			this.switchSeq++;
+			return;
+		}
 		if (this.editor.isDirty) {
 			this.askDiscard(() => this.activateAccount(id));
 			return;
@@ -957,18 +1010,29 @@ export class AppStore {
 		void this.activateAccount(id);
 	}
 
+	/**
+	 * Switches the active account. Nothing changes until what the switch needs (the account's settings) has arrived, so
+	 * a failed or superseded switch leaves the previous account and its data exactly as they were.
+	 */
 	private async activateAccount(id: number): Promise<void> {
 		const session = this.session;
-		if (!session || !session.select(id)) return;
-		this.syncSession();
-		const account = session.active;
-		this.clearAccountState();
-		if (session.isOwnActive) this.settings = structuredClone($state.snapshot(this.ownSettings));
+		const target = session?.accounts.find((item) => accountId(item) === id);
+		if (!session || !target) return;
+		const seq = ++this.switchSeq;
+		let settings: AppSettings;
+		if (accountId(target) === session.user.id) settings = structuredClone($state.snapshot(this.ownSettings));
 		else {
-			const settings = await this.take(this.settingsService.load(account));
-			if (!settings) return;
-			this.settings = settings;
+			const loaded = await this.take(this.settingsService.load(target));
+			// Gone (signed out, another switch started) or failed: the failure was already reported.
+			if (!loaded || this.session !== session || this.switchSeq !== seq) return;
+			settings = loaded;
 		}
+		if (!session.select(id)) return;
+		this.syncSession();
+		this.clearAccountState();
+		this.sharing = { grants: [], username: '', level: 'read', error: null };
+		this.sharingStatus = 'idle';
+		this.settings = settings;
 		this.settingsDraft = structuredClone($state.snapshot(this.settings));
 		this.resetEditor();
 		await this.reload();
@@ -976,9 +1040,10 @@ export class AppStore {
 	}
 
 	async refreshAccounts(): Promise<void> {
-		if (!this.session) return;
-		await this.take(this.auth.refreshAccounts(this.session));
-		this.syncSession();
+		const session = this.session;
+		if (!session) return;
+		await this.take(this.auth.refreshAccounts(session));
+		if (this.session === session) this.syncSession();
 	}
 
 	/* Account data */
@@ -1001,7 +1066,7 @@ export class AppStore {
 				isWritable(account) ? this.invoiceService.nextInvoiceNumber(account, false) : Promise.resolve(''),
 				isWritable(account) ? this.invoiceService.nextInvoiceNumber(account, true, 'received') : Promise.resolve('')
 			]);
-			if (this.account !== account) return;
+			if (!this.sameAccount(account)) return;
 			this.clients = clients;
 			this.invoices = invoices;
 			this.receivedInvoices = received;
@@ -1012,7 +1077,7 @@ export class AppStore {
 			this.nextPaymentNumber = nextPayment;
 			this.dataStatus = 'ready';
 		} catch (error) {
-			if (this.account !== account) return;
+			if (!this.sameAccount(account)) return;
 			// A failed refresh of data already on screen keeps it; only a first load becomes the error state.
 			if (this.dataStatus !== 'ready') this.dataStatus = 'error';
 			this.invoicesLoaded = true;
@@ -1041,7 +1106,7 @@ export class AppStore {
 		try {
 			const direction = this.listDirection;
 			const results = await this.invoiceService.search(account, $state.snapshot(this.invoiceFilter), direction);
-			if (this.account !== account || this.listDirection !== direction) return;
+			if (!this.sameAccount(account) || this.listDirection !== direction) return;
 			this.invoiceResults = results;
 			this.invoiceFilterError = null;
 		} catch (error) {
@@ -1449,8 +1514,9 @@ export class AppStore {
 		return 'saved';
 	}
 
-	private sameAccount(account: AccountAccess): boolean {
-		return this.account !== null && accountId(this.account) === accountId(account);
+	/** Whether `account` is still the active one: accounts are compared by id, never by object. */
+	sameAccount(account: AccountAccess): boolean {
+		return sameAccountId(this.account, account);
 	}
 
 	/** Picks the client saved from the quick-add form, but only in the editor the form was opened from. */
@@ -1803,8 +1869,12 @@ export class AppStore {
 
 	/** Loads who can open the account the Sharing page manages (see `sharingScope`). */
 	async loadSharing(): Promise<void> {
+		const account = this.account;
+		const scope = this.sharingScope;
 		if (this.sharingStatus !== 'ready') this.sharingStatus = 'loading';
-		const grants = await this.take(this.accountService.grants(this.sharingScope));
+		const grants = await this.take(this.accountService.grants(scope));
+		// An answer for an account that is no longer the active one is not this page's (the switch reset its state).
+		if (!account || !this.sameAccount(account) || this.sharingScope !== scope) return;
 		if (grants) {
 			this.sharing.grants = grants;
 			this.sharingStatus = 'ready';

@@ -20,6 +20,23 @@ import type {
 	SettingsPort
 } from './ports';
 
+/** The one place that decides whether two account values are the same account: by id, never by object. */
+export function sameAccountId(a: AccountAccess | null | undefined, b: AccountAccess | null | undefined): boolean {
+	return !!a && !!b && accountId(a) === accountId(b);
+}
+
+/** The same account with the same permission and owner details: nothing a view could show differs. */
+export function sameAccess(a: AccountAccess | null | undefined, b: AccountAccess | null | undefined): boolean {
+	return (
+		!!a &&
+		!!b &&
+		sameAccountId(a, b) &&
+		a.permission === b.permission &&
+		a.owner.username === b.owner.username &&
+		a.owner.displayName === b.owner.displayName
+	);
+}
+
 /** A signed-in session ready to be installed; `mfaReset` is set after an email recovery. */
 export interface Granted {
 	session: Session;
@@ -55,6 +72,8 @@ export class Session {
 			list.unshift({ owner: userSummary(this.user), permission: 'owner' });
 		}
 		if (this.pureAdmin) list = [];
+		// An account that did not change keeps its object, so what depends on it does not run again for nothing.
+		list = list.map((item) => this.accounts.find((previousItem) => sameAccess(previousItem, item)) ?? item);
 		this.accounts = list;
 		const kept = previous === null ? -1 : list.findIndex((a) => accountId(a) === previous);
 		this.activeIndex = kept >= 0 ? kept : this.ownIndex();
@@ -211,11 +230,9 @@ export class AuthService {
 		this.connection.setLocale(locale);
 	}
 
-	/** Renews the token and installs it for the next requests. */
-	async refresh(): Promise<SessionGrant> {
-		const grant = await this.auth.refresh();
-		this.connection.setToken(grant.token);
-		return grant;
+	/** Asks for a renewed token without installing it: the caller checks whose it is, then `adopt`s it. */
+	refresh(): Promise<SessionGrant> {
+		return this.auth.refresh();
 	}
 
 	/** Installs a token another tab renewed. */

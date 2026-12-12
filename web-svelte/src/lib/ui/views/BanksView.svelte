@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { providerFor, type BankAccount, type BankSyncAccountInfo, type StatementImport } from '#lib/domain';
+	import { accountId, providerFor, type BankAccount, type BankSyncAccountInfo, type StatementImport } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { replaceState } from '$app/navigation';
@@ -55,7 +55,8 @@
 	const selected = $derived(accounts.find((item) => item.id === selectedId) ?? null);
 
 	$effect(() => {
-		void store.account;
+		// Depends on which account is active, not on the object: a refreshed account list must not reload the page.
+		void (store.account && accountId(store.account));
 		untrack(() => void loadAccounts());
 	});
 
@@ -63,7 +64,7 @@
 		const account = store.account;
 		if (!account) return;
 		const loaded = await store.take(store.bankService.accounts(account));
-		if (!loaded) return;
+		if (!loaded || !store.sameAccount(account)) return;
 		accounts = loaded;
 		if (saved?.id != null) selectedId = saved.id;
 		else if (!loaded.some((item) => item.id === selectedId)) selectedId = loaded[0]?.id ?? null;
@@ -80,7 +81,7 @@
 			store.attempt(store.bankSyncService.configs(account)),
 			Promise.all(accounts.map((item) => (item.id === null ? null : store.attempt(store.bankSyncService.offer(account, item.id)))))
 		]);
-		if (account !== store.account) return;
+		if (!store.sameAccount(account)) return;
 		const summaries = 'value' in configs ? configs.value : [];
 		const next: Record<number, BankSyncAccountInfo> = {};
 		accounts.forEach((item, index) => {
@@ -117,7 +118,7 @@
 			return;
 		}
 		const loaded = await store.take(store.bankService.statements(account, id));
-		if (id === selectedId && loaded) statements = loaded;
+		if (id === selectedId && loaded && store.sameAccount(account)) statements = loaded;
 	}
 
 	function select(id: number) {

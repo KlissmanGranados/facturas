@@ -80,6 +80,15 @@
 
 {#if !store.ready && store.restoring}
 	<PageSkeleton />
+{:else if !store.ready && store.restoreError}
+	<div class="boot" role="alert">
+		<p>{t('app.restore_failed')}</p>
+		<p class="muted">{store.restoreError}</p>
+		<div class="boot-actions">
+			<button type="button" class="btn btn-primary" onclick={() => void store.retryRestore()}>{t('action.retry')}</button>
+			<button type="button" class="btn" onclick={() => void store.abandonRestore()}>{t('app.restore_signin')}</button>
+		</div>
+	</div>
 {:else if !store.ready}
 	<div class="boot muted">{t('app.name')}…</div>
 {:else if onLogin || onSetup || !store.signedIn}
@@ -118,5 +127,20 @@
 		align-items: center;
 		justify-content: center;
 		min-height: 100vh;
+		flex-direction: column;
+		gap: 0.75rem;
+		padding: 1rem;
+		text-align: center;
+	}
+
+	.boot p {
+		margin: 0;
+	}
+
+	.boot-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		justify-content: center;
 	}
 </style>

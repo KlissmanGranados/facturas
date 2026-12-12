@@ -8,6 +8,37 @@ export interface StoredToken {
 	expiresAt: string;
 }
 
+/** The token another tab stored (or renewed) is not this tab's user's: it must not be adopted. */
+export class SessionUserMismatch extends Error {
+	constructor() {
+		super('The stored session belongs to another user');
+		this.name = 'SessionUserMismatch';
+	}
+}
+
+/**
+ * The user id a JWT access token names (its `sub` claim), or null for anything else. This couples the client to the
+ * token's shape on purpose: the server stays the authority on who a token belongs to, but a tab must never send a
+ * request with a token that is not its own user's, so it reads the owner from the token itself instead of trusting
+ * bookkeeping a tab on older code would not keep. Every unknown case (not three segments, bad base64 or JSON, a
+ * missing or non-numeric `sub`) answers null, and null always counts as «not this user».
+ */
+export function tokenOwner(token: string): number | null {
+	try {
+		const parts = token.split('.');
+		if (parts.length !== 3) return null;
+		const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+		const bytes = Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')), (c) => c.charCodeAt(0));
+		const claims: unknown = JSON.parse(new TextDecoder().decode(bytes));
+		const sub = typeof claims === 'object' && claims !== null ? (claims as Record<string, unknown>).sub : undefined;
+		if (typeof sub !== 'string' || !/^[1-9][0-9]*$/.test(sub)) return null;
+		const id = Number(sub);
+		return Number.isSafeInteger(id) ? id : null;
+	} catch {
+		return null;
+	}
+}
+
 /** The JWT and its expiry kept in localStorage (the refresh token lives in an HttpOnly cookie). */
 export class TokenStore {
 	constructor(
@@ -56,6 +87,13 @@ export class TokenStore {
 		} catch {
 			/* storage unavailable */
 		}
+	}
+
+	/** Forgets the stored token only while it is this user's: a token that names anyone else (or no one) is not ours to remove. */
+	clearIfOwnedBy(userId: number | null): void {
+		const stored = this.load();
+		if (userId !== null && stored && tokenOwner(stored.token) !== userId) return;
+		this.clear();
 	}
 }
 
@@ -120,15 +158,22 @@ export class SessionSync {
 	/**
 	 * Refreshes once across tabs: the backend revokes a session on a refresh-token
 	 * mismatch, so under the lock a token another tab already renewed is reused
-	 * instead of calling the API again.
+	 * instead of calling the API again. A token is only ever reused, stored or broadcast when it names this tab's user
+	 * (`tokenOwner`): a newer stored token of anyone else, or a grant that names another user (the shared refresh cookie
+	 * may already be theirs), raises `SessionUserMismatch` and nothing is stored or sent; the caller ends its session.
 	 */
-	async refresh(call: () => Promise<StoredToken>, currentExpiresAt: string): Promise<StoredToken> {
+	async refresh(call: () => Promise<{ token: string; expiresAt: string }>, currentExpiresAt: string, userId: number): Promise<StoredToken> {
 		const run = async (): Promise<StoredToken> => {
 			const stored = this.store.load();
 			if (stored && stored.expiresAt !== currentExpiresAt && Date.parse(stored.expiresAt) > Date.parse(currentExpiresAt || '0')) {
+				if (tokenOwner(stored.token) !== userId) throw new SessionUserMismatch();
 				return stored;
 			}
+			// Not newer, yet someone else's: refreshing would overwrite a token their tab still needs.
+			const owner = stored ? tokenOwner(stored.token) : null;
+			if (owner !== null && owner !== userId) throw new SessionUserMismatch();
 			const grant = await call();
+			if (tokenOwner(grant.token) !== userId) throw new SessionUserMismatch();
 			this.store.save(grant.token, grant.expiresAt);
 			this.broadcast({ type: 'token', token: grant.token, expiresAt: grant.expiresAt });
 			return { token: grant.token, expiresAt: grant.expiresAt };

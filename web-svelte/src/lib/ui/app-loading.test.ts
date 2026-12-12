@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { AppError } from '#lib/application/errors';
 import type { AccountAccess } from '#lib/domain';
 import { AppStore } from './app.svelte';
 
@@ -93,7 +94,9 @@ describe('session restore flags', () => {
 
 	it('a stored token shows the app frame (restoring) while the session loads', async () => {
 		const gate = deferred<unknown>();
-		const store = restoring({ token: 't', expiresAt: '2999-01-01T00:00:00Z' }, gate.promise);
+		// The server refuses the token (401): the stored session is discarded and login takes over.
+		const refused = gate.promise.then(() => Promise.reject(new AppError({ kind: 'unauthorized', message: 'refused' })));
+		const store = restoring({ token: 't', expiresAt: '2999-01-01T00:00:00Z' }, refused);
 		const pending = store.restore();
 		expect(store.restoring).toBe(true);
 		expect(store.ready).toBe(false);

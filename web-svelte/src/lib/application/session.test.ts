@@ -74,9 +74,12 @@ describe('AuthService', () => {
 		expect(tokens.at(-1)).toBeNull();
 	});
 
-	it('refresh installs the new token', async () => {
+	it('refresh answers the new token without installing it, adopt installs it', async () => {
 		const { service, tokens } = build();
+		const before = tokens.length;
 		expect(await service.refresh()).toEqual({ token: 'new', expiresAt: '2099-02-01T00:00:00Z' });
+		expect(tokens.length).toBe(before);
+		service.adopt('new');
 		expect(tokens.at(-1)).toBe('new');
 	});
 
