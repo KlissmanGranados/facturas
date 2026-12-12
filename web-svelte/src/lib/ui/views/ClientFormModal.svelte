@@ -64,7 +64,7 @@
 			const fromEditor = current.fromEditor;
 			store.clientForm = null;
 			await store.reload();
-			if (fromEditor && saved.id !== null) store.editor.invoice.clientId = saved.id;
+			if (fromEditor && saved.id !== null) store.assignClientFromForm(current, saved.id);
 			store.toastOk(t(wasEditing ? 'toast.client_updated' : 'toast.client_created', { name: saved.name }));
 		} catch (error) {
 			const text = store.fail(error);

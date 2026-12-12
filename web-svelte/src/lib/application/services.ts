@@ -212,6 +212,10 @@ export interface SaveOutcome {
 	invoice: Invoice;
 	/** Attachment uploads or removals that failed after the invoice was saved. */
 	problems: AppError[];
+	/** The new files whose upload failed: they were not stored, so they stay pending. */
+	failedFiles: File[];
+	/** The attachments whose removal failed: they are still stored, so their removal stays pending. */
+	failedRemovals: Attachment[];
 }
 
 export class InvoiceService {
@@ -280,11 +284,15 @@ export class InvoiceService {
 				: await this.invoices.createInvoice(id, document);
 		if (saved.id === null) throw new AppError({ kind: 'unexpected_response', status: 0 });
 		const problems: AppError[] = [];
+		const failedFiles: File[] = [];
+		const failedRemovals: Attachment[] = [];
 		if (newFiles.length > 0) {
 			try {
 				await this.attachmentsPort.uploadAttachments(id, saved.id, newFiles);
 			} catch (error) {
 				problems.push(toAppError(error));
+				// One request carries every file: a failure leaves none of them stored.
+				failedFiles.push(...newFiles);
 			}
 		}
 		for (const attachment of removed) {
@@ -292,9 +300,10 @@ export class InvoiceService {
 				await this.attachmentsPort.deleteAttachment(id, saved.id, attachment.id);
 			} catch (error) {
 				problems.push(toAppError(error));
+				failedRemovals.push(attachment);
 			}
 		}
-		return { invoice: saved, problems };
+		return { invoice: saved, problems, failedFiles, failedRemovals };
 	}
 
 	/** Downloads the server-rendered PDF; read-only accounts can download too. */

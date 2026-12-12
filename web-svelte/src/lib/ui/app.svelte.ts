@@ -148,11 +148,16 @@ export interface ConfirmSelect {
 	hints?: Record<number, string>;
 }
 
+/** How a save ended: `skipped` did nothing, `failed` kept the draft with its error, `kept` saved but left uploads pending, `ended` lost the session. */
+export type EditorSaveResult = 'saved' | 'kept' | 'failed' | 'skipped' | 'ended';
+
 export interface ClientFormState {
 	client: Client;
 	error: string | null;
 	/** Opened from the editor's quick-add: the new client is picked on save. */
 	fromEditor: boolean;
+	/** The editor generation the quick-add was opened from: the new client is picked only while that editor is still the open one. */
+	editorEpoch: number;
 	/** The client as it opened, serialized: the dialog is unmounted while a confirmation shows, so the baseline lives here. */
 	opened: string;
 }
@@ -328,6 +333,12 @@ export class AppStore {
 	clientPage = $state(0);
 
 	editor = $state(new EditorState(draftInvoice('issued', defaultSettings(), [], '')));
+	/** True from the invoice write until the save has settled (refetch, reset, navigation): the editor is locked meanwhile. */
+	saving = $state(false);
+	/** Counts the deliberate changes of the open editor (reset, a load applied or started), so late answers and forms can tell it moved on. */
+	private editorEpoch = 0;
+	/** Counts the detail loads: only the latest one is shown. */
+	private detailSeq = 0;
 	editorPane = $state<EditorPane>('edit');
 
 	clientForm = $state<ClientFormState | null>(null);
@@ -868,7 +879,8 @@ export class AppStore {
 		this.sharingStatus = 'idle';
 		this.users = { list: [], form: newUser(), error: null };
 		this.confirmRequest = null;
-		this.editor = new EditorState(draftInvoice('issued', defaultSettings(), [], ''));
+		this.replaceEditor(new EditorState(draftInvoice('issued', defaultSettings(), [], '')));
+		this.detailSeq++;
 		this.applyLocale(this.ownSettings.locale);
 	}
 
@@ -1180,7 +1192,7 @@ export class AppStore {
 	openClientForm(client: Client | null, fromEditor = false): void {
 		if (!this.canWrite) return;
 		const draft = structuredClone(client ? $state.snapshot(client) : newClient());
-		this.clientForm = { client: draft, error: null, fromEditor, opened: JSON.stringify(draft) };
+		this.clientForm = { client: draft, error: null, fromEditor, editorEpoch: this.editorEpoch, opened: JSON.stringify(draft) };
 	}
 
 	openTaxForm(tax: Tax | null): void {
@@ -1356,8 +1368,95 @@ export class AppStore {
 	/* Editor */
 
 	resetEditor(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): void {
-		this.editor = new EditorState(this.blankInvoice(direction));
+		this.replaceEditor(new EditorState(this.blankInvoice(direction)));
 		this.editorPane = 'edit';
+	}
+
+	/** Installs another editor; answers still on their way for the previous one are no longer wanted. */
+	private replaceEditor(editor: EditorState): void {
+		this.editor = editor;
+		this.editorEpoch++;
+	}
+
+	/**
+	 * Saves the draft with its attachment changes; one save at a time, held until the whole flow settles. The editor takes
+	 * the saved id the moment the invoice is written, so whatever happens next a save of this draft updates that invoice.
+	 * Uploads that failed stay pending on the saved invoice, which stays open; otherwise the editor starts over and the
+	 * saved invoice opens in the list.
+	 */
+	async saveEditor(): Promise<EditorSaveResult> {
+		const account = this.account;
+		if (this.saving || !account) return 'skipped';
+		const target = this.editor;
+		target.error = null;
+		this.saving = true;
+		try {
+			return await this.runEditorSave(account, target, this.user?.id);
+		} finally {
+			this.saving = false;
+		}
+	}
+
+	private async runEditorSave(account: AccountAccess, target: EditorState, userId: number | undefined): Promise<EditorSaveResult> {
+		const editing = target.isEditing;
+		let outcome;
+		try {
+			outcome = await this.invoiceService.save(
+				account,
+				$state.snapshot(target.invoice),
+				$state.snapshot(target.items),
+				[...target.pendingFiles],
+				$state.snapshot(target.removedAttachments)
+			);
+		} catch (error) {
+			const text = this.fail(error);
+			if (text) target.error = text;
+			return text ? 'failed' : 'ended';
+		}
+		const { invoice, problems, failedFiles, failedRemovals } = outcome;
+		this.toastOk(t(editing ? 'toast.invoice_updated' : 'toast.invoice_created', { number: invoice.invoiceNumber }));
+		// The world may have moved on while the write was in flight (sign-out, another account, another editor): then it is saved, nothing more.
+		const sameWorld = () => this.editor === target && this.user !== null && this.user.id === userId && this.sameAccount(account);
+		if (!sameWorld()) return 'ended';
+		// What was stored is no longer pending; what failed stays, with the saved id. Removals that went through leave the list.
+		const stillStored = target.attachments.filter(
+			(attachment) => !target.removedAttachments.some((gone) => gone.id === attachment.id) || failedRemovals.some((stuck) => stuck.id === attachment.id)
+		);
+		const saved = this.editorFor(invoice, stillStored);
+		saved.pendingFiles = failedFiles;
+		saved.removedAttachments = failedRemovals;
+		this.replaceEditor(saved);
+		let expired = false;
+		for (const problem of problems) {
+			if (problem.isUnauthorized) expired = true;
+			else this.toastError(errorText(problem));
+		}
+		if (expired) {
+			// The session end wipes the editor like any sign-out; the saved invoice waits in the list for the next sign-in.
+			this.report(new AppError({ kind: 'unauthorized', message: '' }));
+			return 'ended';
+		}
+		await this.reload();
+		if (!this.sameAccount(account) || this.editor !== saved) return 'ended';
+		if (failedFiles.length > 0 || failedRemovals.length > 0) {
+			const stored = await this.attempt(this.invoiceService.attachments(account, invoice.id as number));
+			if ('value' in stored && this.editor === saved) saved.attachments = stored.value;
+			return 'kept';
+		}
+		this.resetEditor();
+		await goto(listPath(invoice.direction));
+		if (invoice.id !== null) await this.openDetail(invoice.id);
+		return 'saved';
+	}
+
+	private sameAccount(account: AccountAccess): boolean {
+		return this.account !== null && accountId(this.account) === accountId(account);
+	}
+
+	/** Picks the client saved from the quick-add form, but only in the editor the form was opened from. */
+	assignClientFromForm(form: ClientFormState, clientId: number): void {
+		if (!form.fromEditor || form.editorEpoch !== this.editorEpoch || this.saving) return;
+		this.editor.invoice.clientId = clientId;
 	}
 
 	/** Opens a blank editor: Cobrar (issued, the default) or Pagar (received). */
@@ -1391,13 +1490,50 @@ export class AppStore {
 	private async openEditorFor(id: number): Promise<void> {
 		const account = this.account;
 		if (!account) return;
-		const invoice = await this.take(this.invoiceService.get(account, id));
-		if (!invoice) return;
-		const attachments = (await this.take(this.invoiceService.attachments(account, id))) ?? [];
-		if (!this.signedIn) return;
-		this.editor = this.editorFor(invoice, attachments);
+		const loaded = await this.loadInvoiceWithAttachments(account, id, this.editorWanted(account));
+		if (loaded.status !== 'ok') return;
+		this.replaceEditor(this.editorFor(loaded.invoice, loaded.attachments));
 		this.detail = null;
-		void goto(editorPath(invoice.direction, id));
+		void goto(editorPath(loaded.invoice.direction, id));
+	}
+
+	/**
+	 * Fetches the invoice and its attachments together. The answer counts only while `wanted` still holds once it arrives
+	 * (a newer request, an editor changed meanwhile, another user or account make it `dropped`); a failure is reported once.
+	 */
+	private async loadInvoiceWithAttachments(
+		account: AccountAccess,
+		id: number,
+		wanted: () => boolean
+	): Promise<{ status: 'ok'; invoice: Invoice; attachments: Attachment[] } | { status: 'failed' } | { status: 'dropped' }> {
+		const settle = <T>(work: Promise<T>) => work.then((value) => ({ value }), (error: unknown) => ({ error }));
+		const [found, listed] = await Promise.all([
+			settle(this.invoiceService.get(account, id)),
+			settle(this.invoiceService.attachments(account, id))
+		]);
+		if (!wanted()) return { status: 'dropped' };
+		if (!('value' in found)) {
+			this.report(found.error);
+			return { status: 'failed' };
+		}
+		let attachments: Attachment[] = [];
+		if ('value' in listed) attachments = listed.value;
+		else this.report(listed.error);
+		if (!this.signedIn) return { status: 'dropped' };
+		return { status: 'ok', invoice: found.value, attachments };
+	}
+
+	/** Starts an editor load: it supersedes the previous ones and stays wanted until the editor changes, is edited, or the user or account change. */
+	private editorWanted(account: AccountAccess): () => boolean {
+		const epoch = ++this.editorEpoch;
+		const userId = this.user?.id;
+		return () =>
+			this.editorEpoch === epoch &&
+			this.user !== null &&
+			this.user.id === userId &&
+			this.sameAccount(account) &&
+			!this.editor.isDirty &&
+			!this.saving;
 	}
 
 	private editorFor(invoice: Invoice, attachments: Attachment[]): EditorState {
@@ -1411,11 +1547,10 @@ export class AppStore {
 	async openEditorFromAddress(id: number): Promise<boolean> {
 		const account = this.account;
 		if (!account) return false;
-		const found = await this.attempt(this.invoiceService.get(account, id));
-		if (!('value' in found)) return false;
-		const attachments = (await this.take(this.invoiceService.attachments(account, id))) ?? [];
-		if (!this.signedIn) return false;
-		this.editor = this.editorFor(found.value, attachments);
+		const loaded = await this.loadInvoiceWithAttachments(account, id, this.editorWanted(account));
+		if (loaded.status === 'failed') return false;
+		// An answer that is no longer wanted is not a missing note: the view has nothing to report.
+		if (loaded.status === 'ok') this.replaceEditor(this.editorFor(loaded.invoice, loaded.attachments));
 		return true;
 	}
 
@@ -1424,10 +1559,14 @@ export class AppStore {
 	async openDetail(id: number): Promise<void> {
 		const account = this.account;
 		if (!account) return;
-		const invoice = await this.take(this.invoiceService.get(account, id));
-		if (!invoice) return;
-		const attachments = (await this.take(this.invoiceService.attachments(account, id))) ?? [];
-		if (this.signedIn) this.detail = { invoice, attachments };
+		const seq = ++this.detailSeq;
+		const userId = this.user?.id;
+		const loaded = await this.loadInvoiceWithAttachments(
+			account,
+			id,
+			() => this.detailSeq === seq && this.user !== null && this.user.id === userId && this.sameAccount(account)
+		);
+		if (loaded.status === 'ok') this.detail = { invoice: loaded.invoice, attachments: loaded.attachments };
 	}
 
 	async openAttachment(attachment: Attachment): Promise<void> {

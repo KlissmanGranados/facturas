@@ -4,9 +4,8 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { amountsInProblem, billableItems, parseInvoiceDirection, pricedInvoice, withholdingsWithUnavailableCurrency } from '#lib/domain';
-	import { AppError } from '#lib/application/errors';
 	import { t } from '#lib/i18n/index.svelte';
-	import { app, errorText } from '#lib/ui/app.svelte';
+	import { app } from '#lib/ui/app.svelte';
 	import { editorIdFrom, editorPath, listPath, paths } from '#lib/ui/paths';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
 	import ErrorState from '#lib/ui/components/ErrorState.svelte';
@@ -66,11 +65,10 @@
 	}
 
 	const blockedBySubtrahend = $derived(withholdingsWithUnavailableCurrency(editor.invoice).length > 0);
-	let saving = $state(false);
 	let errorBanner: HTMLDivElement | undefined = $state();
 	let actionBar: HTMLDivElement | undefined = $state();
 	let actionBarHeight = $state(0);
-	const rawReason = $derived(saveBlockedReason(editor.invoice, saving));
+	const rawReason = $derived(saveBlockedReason(editor.invoice, store.saving));
 	// A save attempted on this very editor; a fresh editor (after saving or discarding) starts quiet again.
 	let attemptedOn = $state<unknown>(null);
 	const touched = $derived(editor.isDirty || subtrahendAlertVisible(editor.items, editor.invoice.currencyCode, editor.initialCurrencyCode));
@@ -140,20 +138,17 @@
 	function onkeydown(event: KeyboardEvent) {
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
 			event.preventDefault();
-			void save();
+			if (!store.saving) void save();
 		}
 	}
 
 	/**
-	 * Saves the draft with its attachment changes. Attachment failures are
-	 * reported apart because the invoice itself was saved; then the editor
-	 * starts over and the saved invoice opens in the invoices list.
+	 * Checks the draft and hands it to the store, which saves it (one save at a time, the form locked meanwhile);
+	 * a failed save shows its error in the banner.
 	 */
 	async function save() {
-		const account = store.account;
-		if (saving || !account) return;
+		if (store.saving || !store.account) return;
 		const target = editor;
-		const editing = target.isEditing;
 		// Number fields already flagged while typing stay flagged; a billed line must also have a quantity above zero.
 		const errors: Record<string, string> = standingLineErrors(target.errors);
 		for (const item of billableItems(target.items)) {
@@ -181,41 +176,10 @@
 			attemptedOn = target;
 			return;
 		}
-		target.error = null;
-		saving = true;
-		let outcome;
-		try {
-			outcome = await store.invoiceService.save(
-				account,
-				$state.snapshot(target.invoice),
-				$state.snapshot(target.items),
-				[...target.pendingFiles],
-				$state.snapshot(target.removedAttachments)
-			);
-		} catch (error) {
-			const text = store.fail(error);
-			if (text) await showError(target, text);
-			return;
-		} finally {
-			saving = false;
+		if ((await store.saveEditor()) === 'failed') {
+			await tick();
+			errorBanner?.scrollIntoView({ block: 'nearest' });
 		}
-		const { invoice, problems } = outcome;
-		store.toastOk(t(editing ? 'toast.invoice_updated' : 'toast.invoice_created', { number: invoice.invoiceNumber }));
-		let expired = false;
-		for (const problem of problems) {
-			if (problem.isUnauthorized) expired = true;
-			else store.toastError(errorText(problem));
-		}
-		if (expired) {
-			store.report(new AppError({ kind: 'unauthorized', message: '' }));
-			return;
-		}
-		target.pendingFiles = [];
-		target.removedAttachments = [];
-		await store.reload();
-		store.resetEditor();
-		await goto(listPath(invoice.direction));
-		if (invoice.id !== null) await store.openDetail(invoice.id);
 	}
 
 	/** Shows a save error once, in the banner under the header (not also as a toast), scrolled into view. */
@@ -240,7 +204,7 @@
 		type="button"
 		class="btn btn-primary"
 		title={blockedReason ? t(blockedReason) : t('editor.save_shortcut')}
-		disabled={saving || (blockedBySubtrahend && blockedReason !== null)}
+		disabled={store.saving || (blockedBySubtrahend && blockedReason !== null)}
 		aria-describedby={blockedReason ? `save-blocked-${where}` : undefined}
 		onclick={save}
 		>{t('editor.save')}{#if where === 'bar' && editor.isDirty}<span class="dirty-dot" data-testid="save-unsaved-dot" role="img" aria-label={t('editor.unsaved_dot')}></span>{/if}</button
@@ -273,7 +237,7 @@
 		{#snippet badge()}<EditorStatusBadge status={editor.status} direction={editor.invoice.direction} />{/snippet}
 		{#snippet actions()}
 			<span class="header-save">{@render saveButton('header')}{@render blockedNote('header')}</span>
-			<button type="button" class="btn" onclick={cancel}>{t('action.cancel')}</button>
+			<button type="button" class="btn" disabled={store.saving} onclick={cancel}>{t('action.cancel')}</button>
 			{#if previewScaled && !previewCollapsed}
 				<button type="button" class="btn btn-icon header-expand" aria-label={t('editor.preview_expand')} title={t('editor.preview_expand')} onclick={() => (previewExpanded = true)}>
 					<Icon name="expand" />
@@ -298,7 +262,8 @@
 	{/if}
 
 	<div class="panes" data-pane={store.editorPane} data-collapsed={previewCollapsed}>
-		<div class="stack form">
+		<!-- One mechanism for the whole form: a disabled fieldset locks every control inside while a save is in flight. -->
+		<fieldset class="stack form" disabled={store.saving} aria-busy={store.saving}>
 			<section class="card">
 				<div class="head">
 					<h2 id="editor-party-heading" class="section-title">{received ? t('counterparty.supplier') : t('sheet.bill_to')}</h2>
@@ -319,7 +284,7 @@
 			<EditorTaxesCard collapsible />
 			<EditorWithholdingsCard collapsible attempted={attemptedOn === editor} />
 			<EditorExtras />
-		</div>
+		</fieldset>
 		<div class="preview" id="editor-preview" role="region" aria-label={t('editor.pane_preview')}>
 			<SheetFit bind:scaled={previewScaled}>
 				<InvoiceSheet invoice={draft} client={picked} settings={store.settings} />
@@ -354,6 +319,9 @@
 
 	.form {
 		min-width: 0;
+		margin: 0;
+		padding: 0;
+		border: 0;
 	}
 
 	/* The paper sits directly on the page: no card, caption or padding around it, so the sheet gets the whole column. */
