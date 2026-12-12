@@ -200,7 +200,7 @@ fn ids(answer: &Value) -> Vec<i64> {
 }
 
 #[tokio::test]
-async fn each_order_works_both_ways_and_ties_break_by_id_in_the_same_direction() {
+async fn each_order_works_both_ways_and_a_tie_is_newest_first_in_both() {
     let Some(s) = seed().await else { return };
     let by = |sort: &'static str| {
         let s = &s;
@@ -208,12 +208,14 @@ async fn each_order_works_both_ways_and_ties_break_by_id_in_the_same_direction()
     };
     // The fixture: dates 1:01-15, 2 and 3:02-10, 4:03-31, 5:11-30, 6 and 7:12-01.
     assert_eq!(by("date_desc").await, vec![7, 6, 5, 4, 3, 2, 1]);
-    assert_eq!(by("date_asc").await, vec![1, 2, 3, 4, 5, 6, 7]);
+    // Notes 2 and 3 share a date, and 6 and 7: the id is descending in both orders.
+    assert_eq!(by("date_asc").await, vec![1, 3, 2, 4, 5, 7, 6]);
     // Numbers 000001 to 000006, then NF-000001 (note 7).
     assert_eq!(by("number_asc").await, vec![1, 2, 3, 4, 5, 6, 7]);
     assert_eq!(by("number_desc").await, vec![7, 6, 5, 4, 3, 2, 1]);
     // Acme owns 1, 3, 5, 7 and Beta Corp 2, 4, 6.
-    assert_eq!(by("client_asc").await, vec![1, 3, 5, 7, 2, 4, 6]);
+    // Within a client, newest first whatever the direction.
+    assert_eq!(by("client_asc").await, vec![7, 5, 3, 1, 6, 4, 2]);
     assert_eq!(by("client_desc").await, vec![6, 4, 2, 7, 5, 3, 1]);
     // Totals before withholdings: 4:3.04 7:10 2:100 3:115.88 1:124.51 6:1432.09 5:3481.74.
     assert_eq!(by("total_asc").await, vec![4, 7, 2, 3, 1, 6, 5]);
@@ -226,7 +228,7 @@ async fn each_order_works_both_ways_and_ties_break_by_id_in_the_same_direction()
     assert_eq!(ordered["ids"], json!([4, 7, 2, 3, 1, 6, 5]));
     assert_eq!(ids(&ordered), vec![3, 1, 6]);
     let received = s.get_ok("/page?direction=received&sort=date_asc").await;
-    assert_eq!(ids(&received), vec![8, 9, 10]);
+    assert_eq!(ids(&received), vec![8, 10, 9]);
     s.finish().await;
 }
 
@@ -501,5 +503,112 @@ async fn the_full_view_never_runs_for_a_page_beyond_the_end() {
     let Some(s) = seed().await else { return };
     let statements = statements_of(&s, "/page?page=50").await;
     assert!(statements.iter().all(|st| !is_view(st)), "{statements:?}");
+    s.finish().await;
+}
+
+/// Notes that tie on a column come out newest first (date descending, then
+/// id descending) in both directions, as the browser's stable sort left them.
+#[tokio::test]
+async fn a_tie_comes_out_newest_first_for_the_date_client_and_total_orders_both_ways() {
+    let Some(s) = seed().await else { return };
+    let tied = |date: &str| {
+        note(
+            date,
+            s.beta,
+            "USD",
+            "$",
+            1.0,
+            "USD",
+            json!([line("Same", 1.0, 777.0)]),
+            json!([]),
+            json!([]),
+        )
+    };
+    // Three notes of one client with one total; two share a date.
+    let a = s.post(tied("2031-05-01")).await["id"].as_i64().unwrap();
+    let b = s.post(tied("2031-05-03")).await["id"].as_i64().unwrap();
+    let c = s.post(tied("2031-05-03")).await["id"].as_i64().unwrap();
+    let window = "date_from=2031-05-01&date_to=2031-05-31";
+    for sort in ["client_asc", "client_desc", "total_asc", "total_desc"] {
+        let answer = s.get_ok(&format!("/page?{window}&sort={sort}")).await;
+        assert_eq!(ids(&answer), vec![c, b, a], "{sort}");
+        assert_eq!(answer["ids"], json!([c, b, a]), "{sort}");
+    }
+    let asc = s.get_ok(&format!("/page?{window}&sort=date_asc")).await;
+    assert_eq!(ids(&asc), vec![a, c, b]);
+    let desc = s.get_ok(&format!("/page?{window}&sort=date_desc")).await;
+    assert_eq!(ids(&desc), vec![c, b, a]);
+    s.finish().await;
+}
+
+#[tokio::test]
+async fn a_page_or_size_beyond_the_integer_range_is_refused() {
+    let Some(s) = seed().await else { return };
+    for bad in ["page_size=99999999999", "page=99999999999"] {
+        let reply = s.get(&format!("/page?{bad}")).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{bad}");
+        assert_eq!(reply.code(), "request.invalid_query", "{bad}");
+    }
+    s.finish().await;
+}
+
+#[tokio::test]
+async fn names_that_differ_only_by_case_or_accent_page_without_repeating() {
+    let Some(s) = seed().await else { return };
+    let mut clients = Vec::new();
+    // Created out of alphabetical order, with different documents.
+    for (position, name) in ["ALVARO", "Álvaro", "alvaro"].into_iter().enumerate() {
+        let reply = s
+            .app
+            .send(
+                Method::POST,
+                &format!("/accounts/{}/clients", s.owner_id),
+                Some(&s.token),
+                None,
+                Some(crate::client_body(name, &format!("J-77{position}"))),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        clients.push(reply.json()["id"].as_i64().unwrap());
+    }
+    for (round, client) in clients.iter().cycle().take(6).enumerate() {
+        s.post(note(
+            &format!("2032-03-{:02}", 1 + round / 2),
+            *client,
+            "USD",
+            "$",
+            1.0,
+            "USD",
+            json!([line("x", 1.0, 5.0)]),
+            json!([]),
+            json!([]),
+        ))
+        .await;
+    }
+    for sort in ["client_asc", "client_desc"] {
+        let window = format!("date_from=2032-03-01&date_to=2032-03-31&sort={sort}");
+        let whole = s.get_ok(&format!("/page?{window}&page_size=100")).await;
+        let expected = ids_of(&json!(
+            whole["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| json!({ "id": id }))
+                .collect::<Vec<_>>()
+        ));
+        assert_eq!(expected.len(), 6);
+        let mut walked = Vec::new();
+        for page in 1..=7 {
+            let answer = s
+                .get_ok(&format!("/page?{window}&page_size=1&page={page}"))
+                .await;
+            walked.extend(ids(&answer));
+        }
+        assert_eq!(walked, expected, "{sort}");
+        let mut unique = walked.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), 6, "{sort}: a note repeated or was skipped");
+    }
     s.finish().await;
 }

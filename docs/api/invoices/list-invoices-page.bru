@@ -33,9 +33,9 @@ docs {
   One page of the invoice list, with the count, the display totals and the ids of the whole filtered set. Same guards as `GET /accounts/{id}/invoices` (readers allowed); that endpoint is unchanged.
 
   - Filters: the same as the full list (`direction`, `number`, `client_document`, `date_from`, `date_to`, with the same errors).
-  - `page`: starts at 1 (default 1). A page past the end answers an empty `invoices`. `0`, a negative or a non-numeric value: `400 request.invalid_query`.
-  - `page_size`: default 25, at most 100 (a larger value is cut to 100). `0` or a non-numeric value: `400 request.invalid_query`.
-  - `sort`: `date_desc` (default: date, then id, newest first, the order of the full list), `date_asc`, `number_asc`, `number_desc`, `client_asc`, `client_desc`, `total_asc`, `total_desc`. Ties break by id in the same direction, so a page boundary never moves. `number` and `client` compare without case or accents and digit runs by value; `total` is the total before withholdings in the note's own currency. Any other value: `400 request.invalid_query`.
+  - `page`: starts at 1 (default 1). A page past the end answers an empty `invoices`. A `page` that is not a positive integer in range (`0`, negative, decimal, non-numeric or beyond 4294967295) is refused with `400 request.invalid_query`.
+  - `page_size`: default 25; a value above 100 is cut to 100. A `page_size` that is not a positive integer in range is refused with `400 request.invalid_query`.
+  - `sort`: `date_desc` (default: date, then id, newest first, the order of the full list), `date_asc`, `number_asc`, `number_desc`, `client_asc`, `client_desc`, `total_asc`, `total_desc`. Notes that tie on the column come out newest first whatever the direction (date descending, then id descending, as the browser's stable sort left them), so the order is total and a page boundary never moves. `number` and `client` compare without case or accents and digit runs by value; `total` is the total before withholdings in the note's own currency. Any other value: `400 request.invalid_query`.
   - `200 { invoices, page, page_size, count, totals, ids, ids_limit, ids_truncated }`:
     - `invoices`: the notes of this page only, each exactly as the full list answers it (`amounts_version`, `payment`, `email_unconfirmed`...).
     - `count`: how many notes the filters match, whatever the page.

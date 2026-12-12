@@ -142,12 +142,16 @@ pub fn arrange(
             Column::Client => natural_cmp(&left.client_name, &right.client_name),
             Column::Total => totals[a].total_cmp(&totals[b]),
         };
-        let ordering = by_column.then(left.invoice.id.cmp(&right.invoice.id));
-        if descending {
-            ordering.reverse()
+        let by_column = if descending {
+            by_column.reverse()
         } else {
-            ordering
-        }
+            by_column
+        };
+        // A tie is newest first whatever the column and the direction, as the
+        // browser's stable sort left it over the list's own order.
+        by_column
+            .then(right.invoice.date.cmp(&left.invoice.date))
+            .then(right.invoice.id.cmp(&left.invoice.id))
     });
     let ids_truncated = order.len() > MAX_PAGE_IDS;
     let ids = order
@@ -723,6 +727,39 @@ mod tests {
         );
     }
 
+    /// The browser's rules for a `today` that is a leap day and for notes the
+    /// date of which is after it: a note of a later month is in no month of
+    /// the window (the window ends with the month of `today`) and not in the
+    /// month's count, but it is in `total` (every counted note is), because
+    /// the browser only tests the `YYYY-MM` prefix and never compares a date
+    /// with `today`.
+    #[test]
+    fn a_leap_day_and_notes_dated_after_today() {
+        let list = [
+            note("2028-02-29", 10.0),
+            note("2028-03-01", 20.0),
+            note("2027-09-01", 40.0),
+            with_status(note("2028-02-29", 80.0), InvoiceStatus::Voided),
+        ];
+        let summary = summary_of(&list, &[], "2028-02-29").issued;
+        assert_eq!(summary.month_count, 1);
+        assert_eq!(summary.month.converted, 10.0);
+        assert_eq!(summary.total.converted, 70.0);
+        assert_eq!(
+            months(&summary),
+            vec![
+                (2027, 9),
+                (2027, 10),
+                (2027, 11),
+                (2027, 12),
+                (2028, 1),
+                (2028, 2)
+            ]
+        );
+        assert_eq!(series(&summary), vec![40.0, 0.0, 0.0, 0.0, 0.0, 10.0]);
+        assert_eq!(summary.count, 4);
+    }
+
     // The list header and the page
 
     fn entry(id: i64, date: &str, number: &str, client: &str, price: f64) -> InvoiceEntry {
@@ -762,25 +799,66 @@ mod tests {
     fn the_default_order_is_date_then_id_newest_first() {
         assert_eq!(InvoiceSort::default(), InvoiceSort::DateDesc);
         assert_eq!(ids(InvoiceSort::DateDesc), vec![5, 4, 3, 2, 1]);
-        assert_eq!(ids(InvoiceSort::DateAsc), vec![1, 2, 3, 4, 5]);
     }
 
     #[test]
-    fn numbers_sort_naturally_and_ties_break_by_id_in_the_same_direction() {
+    fn a_tie_is_newest_first_in_both_directions_of_the_date_order() {
+        // Notes 1 and 2 share a date, 3 and 4 too: the id is descending either way.
+        assert_eq!(ids(InvoiceSort::DateAsc), vec![2, 1, 4, 3, 5]);
+        assert_eq!(ids(InvoiceSort::DateDesc), vec![5, 4, 3, 2, 1]);
+    }
+
+    #[test]
+    fn numbers_sort_naturally_and_a_tie_is_newest_first_in_both_directions() {
         assert_eq!(ids(InvoiceSort::NumberAsc), vec![1, 3, 4, 5, 2]);
         assert_eq!(ids(InvoiceSort::NumberDesc), vec![2, 5, 4, 3, 1]);
+        let mut tied = entries();
+        for entry in &mut tied {
+            entry.invoice.invoice_number = "7".into();
+        }
+        // Every number ties: the order is the date descending, then id descending.
+        for sort in [InvoiceSort::NumberAsc, InvoiceSort::NumberDesc] {
+            assert_eq!(
+                arrange(&tied, &request(sort, 1, 100), "USD").ids,
+                vec![5, 4, 3, 2, 1]
+            );
+        }
     }
 
     #[test]
-    fn clients_sort_ignoring_case_and_accents() {
-        assert_eq!(ids(InvoiceSort::ClientAsc), vec![1, 3, 4, 5, 2]);
+    fn clients_sort_ignoring_case_and_accents_and_a_tie_is_newest_first() {
+        // Notes 4 and 3 are one client: 4 comes first whichever way.
+        assert_eq!(ids(InvoiceSort::ClientAsc), vec![1, 4, 3, 5, 2]);
         assert_eq!(ids(InvoiceSort::ClientDesc), vec![2, 5, 4, 3, 1]);
     }
 
     #[test]
-    fn totals_sort_by_the_total_of_the_note_with_ties_by_id() {
-        assert_eq!(ids(InvoiceSort::TotalAsc), vec![1, 3, 4, 5, 2]);
+    fn totals_sort_by_the_total_of_the_note_and_a_tie_is_newest_first() {
+        // Notes 1, 3 and 4 total 5: by date descending, then id descending.
+        assert_eq!(ids(InvoiceSort::TotalAsc), vec![4, 3, 1, 5, 2]);
         assert_eq!(ids(InvoiceSort::TotalDesc), vec![2, 5, 4, 3, 1]);
+    }
+
+    #[test]
+    fn a_tie_on_the_same_date_falls_to_the_id_descending() {
+        let mut same = entries();
+        for entry in &mut same {
+            entry.invoice.date = day("2026-01-01");
+            entry.client_name = "x".into();
+            entry.invoice.items = vec![InvoiceItem::new("x", 1.0, 1.0)];
+        }
+        for sort in [
+            InvoiceSort::ClientAsc,
+            InvoiceSort::ClientDesc,
+            InvoiceSort::TotalAsc,
+            InvoiceSort::TotalDesc,
+        ] {
+            assert_eq!(
+                arrange(&same, &request(sort, 1, 100), "USD").ids,
+                vec![5, 4, 3, 2, 1],
+                "{sort:?}"
+            );
+        }
     }
 
     #[test]
@@ -854,7 +932,11 @@ mod tests {
         assert_eq!(slice.count, MAX_PAGE_IDS + 3);
         assert_eq!(slice.ids.len(), MAX_PAGE_IDS);
         assert!(slice.ids_truncated);
-        assert_eq!(slice.ids[0], 1);
+        assert_eq!(
+            slice.ids[0],
+            MAX_PAGE_IDS as i64 + 3,
+            "all one date: newest id first"
+        );
         assert_eq!(slice.totals.converted, (MAX_PAGE_IDS + 3) as f64);
         let exact = arrange(
             &many[..MAX_PAGE_IDS],

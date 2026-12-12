@@ -610,3 +610,115 @@ async fn taxes_and_withholdings_say_how_many_invoices_use_them() {
     assert_eq!(updated.json()["invoice_count"], 1);
     s.finish().await;
 }
+
+#[tokio::test]
+async fn the_summary_refuses_a_today_that_is_not_a_day() {
+    let Some(s) = seed().await else { return };
+    for today in ["2026-02-30", "2026-12-12T10:00", "abc"] {
+        let reply = s
+            .get(&format!("/summary?display_currency=USD&today={today}"))
+            .await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{today}");
+        assert_eq!(reply.code(), "request.invalid_query", "{today}");
+    }
+    s.finish().await;
+}
+
+#[tokio::test]
+async fn another_account_never_leaks_into_a_page_or_a_summary() {
+    let Some(s) = seed().await else { return };
+    let before_page = s.get_ok("/page?page_size=100").await;
+    let before_received = s.get_ok("/page?direction=received").await;
+    let before_summary = summary(&s, "USD", "2026-12-12").await;
+    let before_taxes = counts(&s, "taxes").await;
+
+    // A second owner with a client, a tax and notes that use it.
+    let (other_id, other_token) = s.app.user(&s.admin_token, "other").await;
+    let post = |path: String, body: Value| {
+        let (s, token) = (&s, other_token.clone());
+        async move {
+            let reply = s
+                .app
+                .send(Method::POST, &path, Some(&token), None, Some(body))
+                .await;
+            assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+            reply.json()
+        }
+    };
+    let client = post(
+        format!("/accounts/{other_id}/clients"),
+        json!({ "name": "Zzz Other", "document_type": "RIF", "document_number": "J-999",
+                "email": "", "phone": "", "address": "", "city": "" }),
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    let other_tax = post(
+        format!("/accounts/{other_id}/taxes"),
+        json!({ "name": "Other tax", "rate": 9.0 }),
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    let mut other_ids = Vec::new();
+    for (day, direction) in [("2026-12-10", "issued"), ("2026-12-11", "received")] {
+        let mut body = note(
+            day,
+            client,
+            "USD",
+            "$",
+            1.0,
+            "USD",
+            json!([line("Secret", 1.0, 99999.0)]),
+            json!([{ "tax_id": other_tax, "name": "Other tax", "rate": 9.0 }]),
+            json!([]),
+        );
+        body["direction"] = json!(direction);
+        body["supplier_reference"] = json!("OTHER-1");
+        other_ids.push(
+            post(format!("/accounts/{other_id}/invoices"), body).await["id"]
+                .as_i64()
+                .unwrap(),
+        );
+    }
+
+    // The first owner's figures are exactly what they were.
+    assert_eq!(s.get_ok("/page?page_size=100").await, before_page);
+    assert_eq!(s.get_ok("/page?direction=received").await, before_received);
+    assert_eq!(summary(&s, "USD", "2026-12-12").await, before_summary);
+    assert_eq!(counts(&s, "taxes").await, before_taxes);
+    let answer = s.get_ok("/page?page_size=100").await;
+    let seen = serde_json::to_string(&answer).unwrap();
+    for id in &other_ids {
+        assert!(!answer["ids"].as_array().unwrap().iter().any(|i| i == id));
+    }
+    assert!(!seen.contains("Secret") && !seen.contains("Zzz Other"));
+    let summary_text = serde_json::to_string(&summary(&s, "USD", "2026-12-12").await).unwrap();
+    assert!(!summary_text.contains("Secret") && !summary_text.contains("Zzz Other"));
+    s.finish().await;
+}
+
+#[tokio::test]
+async fn the_same_tax_twice_on_a_note_counts_the_note_once() {
+    let Some(s) = seed().await else { return };
+    let iva = catalog(&s, "taxes", json!({ "name": "Twice", "rate": 5.0 })).await["id"]
+        .as_i64()
+        .unwrap();
+    s.post(note(
+        "2026-12-02",
+        s.acme,
+        "USD",
+        "$",
+        1.0,
+        "USD",
+        json!([line("x", 1.0, 10.0)]),
+        json!([
+            { "tax_id": iva, "name": "Twice", "rate": 5.0 },
+            { "tax_id": iva, "name": "Twice again", "rate": 5.0 }
+        ]),
+        json!([]),
+    ))
+    .await;
+    assert_eq!(counts(&s, "taxes").await, vec![(iva, 1)]);
+    s.finish().await;
+}
