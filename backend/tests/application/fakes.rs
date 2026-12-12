@@ -807,6 +807,8 @@ struct State {
     mailer_off: bool,
     /// Failures for the next mail sends.
     mail_failures: Vec<Failure>,
+    /// Messages sent through `send_with_known_outcome`.
+    checked_mails: usize,
     emails: HashMap<(i64, i64), InvoiceEmail>,
     /// How many `record_email` calls still fail with an internal error.
     record_email_failures: usize,
@@ -1174,6 +1176,12 @@ impl Memory {
             .find(|run| run.len() == 6)
             .unwrap_or_default()
             .to_string()
+    }
+
+    /// How many messages asked for the session check
+    /// (`Mailer::send_with_known_outcome`).
+    pub fn checked_mails(&self) -> usize {
+        self.state.lock().unwrap().checked_mails
     }
 
     pub fn fail_next_mails(&self, failures: Vec<Failure>) {
@@ -3002,6 +3010,11 @@ impl Mailer for Memory {
         }
         state.mails.push(message);
         Ok(())
+    }
+
+    async fn send_with_known_outcome(&self, message: EmailMessage) -> DomainResult<()> {
+        self.state.lock().unwrap().checked_mails += 1;
+        self.send(message).await
     }
 }
 

@@ -573,6 +573,42 @@ async fn a_refused_delivery_leaves_no_marker_and_the_retry_needs_no_confirmation
 }
 
 #[tokio::test]
+async fn an_unknown_outcome_answers_like_a_refusal_but_leaves_the_invoice_unconfirmed() {
+    let Some(app) = app().await else { return };
+    let s = setup(&app).await;
+    set_billing(&app, &s, BILLING).await;
+    let invoice = create_invoice(&app, &s).await;
+    // The refusal of the other test answers 503 `email.send_failed`; so does
+    // a connection lost after the body, with nothing of the distinction.
+    app.mailer
+        .fail_with_unknown_outcome("network error: connection reset");
+    let failed = post_email(&app, &s, &invoice, None).await;
+    assert_eq!(failed.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(failed.code(), "email.send_failed");
+    let body = failed.json().to_string();
+    assert!(
+        !body.contains("unknown") && !body.contains("unconfirmed"),
+        "{body}"
+    );
+    // The stored text is the one of any failed attempt.
+    let stored = read_invoice(&app, &s, &invoice).await;
+    assert_eq!(stored["email_error"], "network error: connection reset");
+    assert_eq!(stored["email_unconfirmed"], true);
+    assert!(marker_column(&app, &invoice).await.is_some());
+    assert_eq!(claim_column(&app, &invoice).await, None);
+    // Without a confirmation nothing goes out, even once the transport works.
+    app.mailer.recover();
+    let refused = post_email(&app, &s, &invoice, None).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(refused.code(), "invoice.email_unconfirmed");
+    assert_eq!(app.mailer.count(), 0);
+    let sent = post_email(&app, &s, &invoice, Some(json!({ "confirm_resend": true }))).await;
+    assert_eq!(sent.status, StatusCode::OK, "{:?}", sent.json());
+    assert_eq!(app.mailer.count(), 1);
+    assert_eq!(marker_column(&app, &invoice).await, None);
+}
+
+#[tokio::test]
 async fn the_claim_record_and_release_statements_keep_the_marker_as_designed() {
     use facturas_backend::application::ports::InvoiceRepository;
     use facturas_backend::domain::invoice::InvoiceEmail;

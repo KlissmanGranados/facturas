@@ -291,7 +291,9 @@ impl InvoiceMailService {
             self.smtp.deliver(account_id, sender_id, message),
         )
         .await;
-        // Past the deadline the message may have left: unknown outcome.
+        // Past the deadline the message may have left: unknown outcome. The
+        // transport reports the same for a connection lost after the body
+        // or a reply it could not read (`Failure::outcome_unknown`).
         let timed_out = delivery.is_err();
         let delivery = delivery.unwrap_or_else(|_| Err(ErrorCode::EmailSendFailed.into()));
         match delivery {
@@ -314,13 +316,18 @@ impl InvoiceMailService {
                 )
             }
             Err(failure) => {
+                // Only a failure that says so, or the deadline, leaves the
+                // outcome unknown; any other failure is a refusal.
+                let may_have_left = timed_out || failure.outcome_unknown;
                 if failure.code != ErrorCode::SmtpNotConfigured {
                     // The failure and its text are stored either way. A refusal
                     // the server answered is definite, so the attempt marker
-                    // goes with it. After the deadline the message may have
-                    // left: the marker stays, and with the claim freed by
-                    // this very statement the invoice is unconfirmed at once
-                    // (no second claim is needed to hold off a resend).
+                    // goes with it. When the message may have left (the
+                    // deadline, a connection lost after the body, a reply
+                    // that could not be read) the marker stays, and with the
+                    // claim freed by this very statement the invoice is
+                    // unconfirmed at once (no second claim is needed to hold
+                    // off a resend).
                     let recorded = self
                         .record(
                             account_id,
@@ -329,14 +336,14 @@ impl InvoiceMailService {
                                 error: Some(describe(&failure)),
                                 ..InvoiceEmail::default()
                             },
-                            timed_out,
+                            may_have_left,
                         )
                         .await;
                     if let Err(record_failure) = recorded {
-                        return (Err(record_failure), timed_out);
+                        return (Err(record_failure), may_have_left);
                     }
                 }
-                (Err(failure), timed_out)
+                (Err(failure), may_have_left)
             }
         }
     }

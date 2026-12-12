@@ -695,6 +695,53 @@ async fn a_failed_email_keeps_the_invoice_and_is_recorded_on_the_run() {
 }
 
 #[tokio::test]
+async fn an_automatic_send_with_an_unknown_outcome_leaves_the_invoice_unconfirmed_and_is_not_resent()
+ {
+    let f = fixture(utc(2026, 12, 7, 9)).await;
+    f.set_auto_send(true);
+    f.w.memory.fail_next_mails(vec![
+        Failure::new(ErrorCode::EmailSendFailed)
+            .with(ErrorParam::Reason, "network error: connection reset")
+            .with_unknown_outcome(),
+    ]);
+    f.generator.run_once(f.now).await.unwrap();
+    let run = &f.recurring.runs()[0];
+    assert_eq!(run.status, RunStatus::Created);
+    assert_eq!(run.email_status.as_deref(), Some("failed"));
+    assert_eq!(
+        run.error.as_deref(),
+        Some("network error: connection reset")
+    );
+    let invoice_id = run.invoice_id.unwrap();
+    let state =
+        f.w.services
+            .invoices
+            .get(&f.w.owner, f.w.owner.id, invoice_id)
+            .await
+            .unwrap()
+            .email;
+    assert!(state.attempt_started_at.is_some(), "{state:?}");
+    assert!(state.is_unconfirmed(Utc::now()), "{state:?}");
+    // A later cycle over the same period (the schedule is made due again)
+    // does not send it: the run now says why.
+    {
+        let mut store = f.recurring.store.lock().unwrap();
+        store.templates[0].next_run_at = Some(utc(2026, 12, 7, 8));
+        store.leases.clear();
+    }
+    f.generator.run_once(f.now).await.unwrap();
+    f.generator
+        .run_once(f.now + Duration::days(1))
+        .await
+        .unwrap();
+    assert!(f.w.memory.mails().is_empty());
+    let run = &f.recurring.runs()[0];
+    assert_eq!(run.email_status.as_deref(), Some("failed"));
+    assert_eq!(run.error.as_deref(), Some("invoice.email_unconfirmed"));
+    assert_eq!(f.recurring.runs().len(), 1);
+}
+
+#[tokio::test]
 async fn a_billing_email_removed_since_saving_fails_the_email_not_the_invoice() {
     let f = fixture(utc(2026, 12, 7, 9)).await;
     f.set_auto_send(true);

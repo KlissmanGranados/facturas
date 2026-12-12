@@ -83,6 +83,13 @@ impl Mailer for SystemMailer {
             None => Err(ErrorCode::MfaEmailUnavailable.into()),
         }
     }
+
+    async fn send_with_known_outcome(&self, message: EmailMessage) -> DomainResult<()> {
+        match self.current() {
+            Some(mailer) => mailer.send_with_known_outcome(message).await,
+            None => Err(ErrorCode::MfaEmailUnavailable.into()),
+        }
+    }
 }
 
 fn open_password(

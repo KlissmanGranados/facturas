@@ -815,6 +815,12 @@ pub struct Failure {
     pub code: ErrorCode,
     pub params: Vec<(ErrorParam, String)>,
     pub detail: Option<String>,
+    /// Set by a mail transport when the message may have been accepted
+    /// although the call failed (a connection lost after the body was sent,
+    /// a reply that could not be read). Internal: it never reaches a client,
+    /// and only the invoice send reads it. Unset means the send is known not
+    /// to have happened, or the failure is not a mail failure at all.
+    pub outcome_unknown: bool,
 }
 
 impl Failure {
@@ -823,7 +829,15 @@ impl Failure {
             code,
             params: Vec::new(),
             detail: None,
+            outcome_unknown: false,
         }
+    }
+
+    /// Marks the failure as one whose outcome is unknown (see
+    /// [`Failure::outcome_unknown`]).
+    pub fn with_unknown_outcome(mut self) -> Self {
+        self.outcome_unknown = true;
+        self
     }
 
     pub fn internal(detail: impl fmt::Display) -> Self {
@@ -831,6 +845,7 @@ impl Failure {
             code: ErrorCode::InternalUnexpected,
             params: Vec::new(),
             detail: Some(detail.to_string()),
+            outcome_unknown: false,
         }
     }
 

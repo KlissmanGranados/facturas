@@ -338,13 +338,20 @@ impl SmtpService {
             return Err(ErrorCode::SmtpNotConfigured.into());
         }
         mailer
-            .send(message)
+            .send_with_known_outcome(message)
             .await
             .map_err(|failure| match failure.code {
                 ErrorCode::EmailSendFailed => {
                     let reason = failure.param(ErrorParam::Reason).unwrap_or_default();
-                    Failure::new(ErrorCode::EmailSendFailed)
-                        .with(ErrorParam::Reason, redact(reason, password.as_deref()))
+                    let redacted = Failure::new(ErrorCode::EmailSendFailed)
+                        .with(ErrorParam::Reason, redact(reason, password.as_deref()));
+                    // The invoice send needs to know whether the message may
+                    // have left; the rewrite must not lose it.
+                    if failure.outcome_unknown {
+                        redacted.with_unknown_outcome()
+                    } else {
+                        redacted
+                    }
                 }
                 _ => failure,
             })?;

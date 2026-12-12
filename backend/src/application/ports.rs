@@ -859,7 +859,19 @@ pub trait InvoiceRenderer: Send + Sync {
 pub trait Mailer: Send + Sync {
     /// False when no SMTP server is configured.
     fn available(&self) -> bool;
+    /// Sends one message. A failure is `email.send_failed`; whether the
+    /// message may nevertheless have been accepted is in
+    /// `Failure::outcome_unknown` for the errors of the send itself.
     async fn send(&self, message: EmailMessage) -> DomainResult<()>;
+    /// Sends one message after establishing and checking a session first, so
+    /// that every failure to reach, enter or authenticate at the server is a
+    /// definite "not sent" and only a failure of the send itself can be an
+    /// unknown outcome. It costs one more session per message, so only a
+    /// delivery that acts on the distinction (the invoice email) asks for
+    /// it. A mailer with no session to check just sends.
+    async fn send_with_known_outcome(&self, message: EmailMessage) -> DomainResult<()> {
+        self.send(message).await
+    }
 }
 
 /// Seals secrets (such as an SMTP password) with the server's key.

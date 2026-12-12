@@ -90,7 +90,8 @@ pub const MFA_KEY: [u8; 32] = [42; 32];
 pub struct FakeMailer {
     available: bool,
     sent: Mutex<Vec<EmailMessage>>,
-    failure: Mutex<Option<String>>,
+    /// The reason, and whether the outcome of the failed send is unknown.
+    failure: Mutex<Option<(String, bool)>>,
     /// While `false`, a send waits (the mail host does not answer).
     gate: tokio::sync::watch::Sender<bool>,
 }
@@ -163,7 +164,13 @@ impl FakeMailer {
 
     /// Makes every later send fail the way an SMTP server refusal does.
     pub fn fail_with(&self, reason: &str) {
-        *self.failure.lock().unwrap() = Some(reason.to_string());
+        *self.failure.lock().unwrap() = Some((reason.to_string(), false));
+    }
+
+    /// Makes every later send fail the way a connection lost after the body
+    /// does: the message may have been accepted.
+    pub fn fail_with_unknown_outcome(&self, reason: &str) {
+        *self.failure.lock().unwrap() = Some((reason.to_string(), true));
     }
 
     /// Stops failing: later sends succeed again.
@@ -212,8 +219,13 @@ impl Mailer for FakeMailer {
     async fn send(&self, message: EmailMessage) -> DomainResult<()> {
         let mut gate = self.gate.subscribe();
         let _ = gate.wait_for(|open| *open).await;
-        if let Some(reason) = self.failure.lock().unwrap().clone() {
-            return Err(Failure::new(ErrorCode::EmailSendFailed).with(ErrorParam::Reason, reason));
+        if let Some((reason, unknown)) = self.failure.lock().unwrap().clone() {
+            let failure = Failure::new(ErrorCode::EmailSendFailed).with(ErrorParam::Reason, reason);
+            return Err(if unknown {
+                failure.with_unknown_outcome()
+            } else {
+                failure
+            });
         }
         self.sent.lock().unwrap().push(message);
         Ok(())

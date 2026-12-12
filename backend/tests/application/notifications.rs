@@ -341,3 +341,32 @@ async fn a_silent_mail_host_is_bounded_by_each_caller() {
         "the freed slot served the next notice"
     );
 }
+
+#[tokio::test]
+async fn a_notice_failing_with_an_unknown_outcome_is_dropped_like_any_other_failure() {
+    for failure in [
+        Failure::new(ErrorCode::EmailSendFailed),
+        Failure::new(ErrorCode::EmailSendFailed).with_unknown_outcome(),
+    ] {
+        let memory = Memory::default();
+        let services = memory.services();
+        let admin = memory.add_admin_granted_user("boss");
+        let user = memory.add_user("ana", Role::User);
+        services
+            .mfa
+            .set_email(&user, "ana@example.com")
+            .await
+            .unwrap();
+        let code = memory.last_code();
+        let verified = services.mfa.verify_email(&user, &code).await.unwrap();
+        memory.fail_next_mails(vec![failure]);
+        let changed = tokio::time::timeout(
+            Duration::from_secs(5),
+            services.users.set_disabled(&admin, verified.id, true),
+        )
+        .await
+        .expect("the action must not wait for the notice");
+        assert!(changed.unwrap().is_disabled());
+        services.users.notifier().settled().await;
+    }
+}

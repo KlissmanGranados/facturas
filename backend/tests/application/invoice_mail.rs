@@ -1701,3 +1701,335 @@ async fn the_unconfirmed_state_shows_only_when_an_attempt_may_have_been_delivere
 
 // `a_delivery_the_server_refused_releases_its_claim` is pinned by the
 // existing `a_failed_attempt_is_stored_and_can_be_retried`.
+
+/// A failure of the mail transport whose outcome is unknown: the connection
+/// was lost after the body, or the reply could not be read.
+fn unknown_outcome(reason: &str) -> Failure {
+    Failure::new(ErrorCode::EmailSendFailed)
+        .with(ErrorParam::Reason, reason)
+        .with_unknown_outcome()
+}
+
+#[tokio::test]
+async fn a_delivery_with_an_unknown_outcome_is_recorded_and_left_unconfirmed() {
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    w.memory
+        .fail_next_mails(vec![unknown_outcome("network error: connection reset")]);
+    let failure = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap_err();
+    // The user still gets the same answer, and nothing of the distinction.
+    assert_eq!(failure.code, ErrorCode::EmailSendFailed);
+    // The failure and its text are stored as for any other failure.
+    let stored = w.memory.invoice_email(w.owner.id, id);
+    assert_eq!(
+        stored.error.as_deref(),
+        Some("network error: connection reset")
+    );
+    // The marker stays, no claim is held: unconfirmed at once.
+    let state = email_state(&w.services, &w.owner, id).await;
+    assert!(state.attempt_started_at.is_some(), "{state:?}");
+    assert_eq!(state.claim_until, None);
+    assert!(state.is_unconfirmed(chrono::Utc::now()), "{state:?}");
+    // Neither send goes out without a person's confirmation.
+    for automatic in [false, true] {
+        let retry = if automatic {
+            w.services.invoice_mail.send_automatic(w.owner.id, id).await
+        } else {
+            w.services
+                .invoice_mail
+                .send(&w.owner, w.owner.id, id, None)
+                .await
+        };
+        assert_eq!(code(retry), ErrorCode::InvoiceEmailUnconfirmed);
+    }
+    assert_eq!(w.memory.mails().len(), 0);
+    // A confirmed resend sends once and records it.
+    let sent = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, confirmed())
+        .await
+        .unwrap();
+    assert!(sent.email.emailed_at.is_some());
+    assert_eq!(sent.email.attempt_started_at, None);
+    assert_eq!(w.memory.mails().len(), 1);
+}
+
+#[tokio::test]
+async fn a_definite_refusal_clears_the_marker_whatever_text_it_carries() {
+    // The reason of an unknown outcome and of a refusal can read alike: only
+    // the flag decides, never the text.
+    let w = shared_world().await;
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    w.memory.fail_next_mails(vec![
+        Failure::new(ErrorCode::EmailSendFailed)
+            .with(ErrorParam::Reason, "network error: connection reset"),
+    ]);
+    let failure = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::EmailSendFailed);
+    let state = email_state(&w.services, &w.owner, id).await;
+    assert_eq!(state.attempt_started_at, None);
+    assert!(!state.is_unconfirmed(chrono::Utc::now()));
+    assert!(
+        w.services
+            .invoice_mail
+            .send(&w.owner, w.owner.id, id, None)
+            .await
+            .is_ok()
+    );
+    assert_eq!(w.memory.mails().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unknown_outcome_after_a_confirmed_resend_is_unconfirmed_again() {
+    let w = shared_world().await;
+    let id = unconfirmed_invoice(&w).await;
+    w.memory
+        .fail_next_mails(vec![unknown_outcome("incomplete response")]);
+    let failure = w
+        .services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, confirmed())
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::EmailSendFailed);
+    let state = email_state(&w.services, &w.owner, id).await;
+    assert!(state.is_unconfirmed(chrono::Utc::now()), "{state:?}");
+}
+
+/// Both kinds of transport failure, with the same reason text.
+fn both_kinds_of_failure() -> [Failure; 2] {
+    [
+        Failure::new(ErrorCode::EmailSendFailed).with(ErrorParam::Reason, "connection lost"),
+        unknown_outcome("connection lost"),
+    ]
+}
+
+/// A sender whose mailer fails every send with the given failure.
+struct FailingFactory(Failure);
+
+struct FailingMailer(Failure);
+
+#[async_trait]
+impl Mailer for FailingMailer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    async fn send(&self, _message: EmailMessage) -> DomainResult<()> {
+        Err(self.0.clone())
+    }
+}
+
+impl MailerFactory for FailingFactory {
+    fn build(&self, _smtp: &AccountSmtp, _password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
+        Ok(Arc::new(FailingMailer(self.0.clone())))
+    }
+}
+
+#[tokio::test]
+async fn a_test_send_fails_the_same_way_for_a_refusal_and_for_an_unknown_outcome() {
+    use facturas_backend::application::smtp::TestEmailRequest;
+    for failure in both_kinds_of_failure() {
+        let (_memory, services, owner, _id) =
+            world_with_factory(Arc::new(FailingFactory(failure))).await;
+        let sender = services
+            .smtp
+            .list(&owner, owner.id)
+            .await
+            .unwrap()
+            .remove(0);
+        let request = TestEmailRequest {
+            to: Some("dest@example.com"),
+            ..TestEmailRequest::default()
+        };
+        let failure = services
+            .smtp
+            .send_test(&owner, owner.id, sender.id, &request)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, ErrorCode::SmtpTestFailed);
+        assert_eq!(failure.param(ErrorParam::Reason), Some("connection lost"));
+        assert!(!failure.outcome_unknown, "{failure:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_code_email_fails_the_same_way_for_a_refusal_and_for_an_unknown_outcome() {
+    for failure in both_kinds_of_failure() {
+        let w = shared_world().await;
+        w.memory.fail_next_mails(vec![failure]);
+        let failed = w
+            .services
+            .mfa
+            .set_email(&w.owner, "ana@example.com")
+            .await
+            .unwrap_err();
+        assert_eq!(failed.code, ErrorCode::EmailSendFailed);
+        assert_eq!(failed.param(ErrorParam::Reason), Some("connection lost"));
+    }
+}
+
+#[tokio::test]
+async fn a_delivery_through_an_account_sender_keeps_the_flag_and_redacts_the_reason() {
+    // The invoice path goes through the sender's mailer: its refusal clears
+    // the marker, its unknown outcome keeps it, and the password never shows.
+    for unconfirmed in [false, true] {
+        let reason = format!("rejected {PASSWORD}");
+        let failure =
+            Failure::new(ErrorCode::EmailSendFailed).with(ErrorParam::Reason, reason.as_str());
+        let failure = if unconfirmed {
+            failure.with_unknown_outcome()
+        } else {
+            failure
+        };
+        let (memory, services, owner, id) =
+            world_with_factory(Arc::new(FailingFactory(failure))).await;
+        let failed = services
+            .invoice_mail
+            .send(&owner, owner.id, id, None)
+            .await
+            .unwrap_err();
+        assert_eq!(failed.code, ErrorCode::EmailSendFailed);
+        let stored = memory.invoice_email(owner.id, id).error.unwrap();
+        assert!(!stored.contains(PASSWORD), "{stored}");
+        let state = email_state(&services, &owner, id).await;
+        assert_eq!(state.is_unconfirmed(chrono::Utc::now()), unconfirmed);
+    }
+}
+
+#[tokio::test]
+async fn an_unreachable_mail_server_is_a_plain_failure_that_can_be_retried_at_once() {
+    use facturas_backend::infrastructure::mail::TimedSmtpMailerFactory;
+    // The real mailer against a host that does not resolve: no session is
+    // ever established, so the invoice is not left unconfirmed.
+    let factory = TimedSmtpMailerFactory::new(std::time::Duration::from_millis(300));
+    let (_memory, services, owner, id) = world_with_factory(Arc::new(factory)).await;
+    for _ in 0..2 {
+        let failure = services
+            .invoice_mail
+            .send(&owner, owner.id, id, None)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, ErrorCode::EmailSendFailed);
+        let state = email_state(&services, &owner, id).await;
+        assert_eq!(state.attempt_started_at, None, "{state:?}");
+        assert!(!state.is_unconfirmed(chrono::Utc::now()));
+        assert!(state.error.is_some());
+    }
+}
+
+#[tokio::test]
+async fn a_notice_a_code_email_and_a_test_do_not_ask_for_the_session_check_but_the_invoice_does() {
+    let w = shared_world().await;
+    // A code email (the server's mailer) and a notice.
+    w.services
+        .mfa
+        .set_email(&w.owner, "ana@example.com")
+        .await
+        .unwrap();
+    let code = w.memory.last_code();
+    w.services.mfa.verify_email(&w.owner, &code).await.unwrap();
+    let admin = w.memory.add_admin_granted_user("boss");
+    w.services
+        .users
+        .set_disabled(&admin, w.owner.id, true)
+        .await
+        .unwrap();
+    w.services.users.notifier().settled().await;
+    assert!(!w.memory.mails().is_empty());
+    assert_eq!(w.memory.checked_mails(), 0);
+    // An invoice delivery asks for it, once.
+    let id = issued_invoice(&w, "billing@acme.test").await;
+    w.services
+        .invoice_mail
+        .send(&w.owner, w.owner.id, id, None)
+        .await
+        .unwrap();
+    assert_eq!(w.memory.checked_mails(), 1);
+}
+
+/// Counts which way a message was sent through an account sender's mailer.
+#[derive(Default)]
+struct SpyCounts {
+    plain: std::sync::atomic::AtomicUsize,
+    checked: std::sync::atomic::AtomicUsize,
+}
+
+struct SpyFactory(Arc<SpyCounts>);
+
+struct SpyMailer(Arc<SpyCounts>);
+
+#[async_trait]
+impl Mailer for SpyMailer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    async fn send(&self, _message: EmailMessage) -> DomainResult<()> {
+        self.0
+            .plain
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn send_with_known_outcome(&self, _message: EmailMessage) -> DomainResult<()> {
+        self.0
+            .checked
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+impl MailerFactory for SpyFactory {
+    fn build(&self, _smtp: &AccountSmtp, _password: Option<&str>) -> DomainResult<Arc<dyn Mailer>> {
+        Ok(Arc::new(SpyMailer(self.0.clone())))
+    }
+}
+
+#[tokio::test]
+async fn a_test_send_does_not_ask_for_the_session_check_and_the_invoice_delivery_does() {
+    use facturas_backend::application::smtp::TestEmailRequest;
+    use std::sync::atomic::Ordering::SeqCst;
+    let counts = Arc::new(SpyCounts::default());
+    let (_memory, services, owner, id) =
+        world_with_factory(Arc::new(SpyFactory(counts.clone()))).await;
+    let sender = services
+        .smtp
+        .list(&owner, owner.id)
+        .await
+        .unwrap()
+        .remove(0);
+    let request = TestEmailRequest {
+        to: Some("dest@example.com"),
+        ..TestEmailRequest::default()
+    };
+    services
+        .smtp
+        .send_test(&owner, owner.id, sender.id, &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        (counts.plain.load(SeqCst), counts.checked.load(SeqCst)),
+        (1, 0)
+    );
+    services
+        .invoice_mail
+        .send(&owner, owner.id, id, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (counts.plain.load(SeqCst), counts.checked.load(SeqCst)),
+        (1, 1)
+    );
+}
