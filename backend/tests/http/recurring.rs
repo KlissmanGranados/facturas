@@ -1,7 +1,11 @@
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use super::support::{TestApp, app};
+use std::sync::Arc;
+
+use facturas_backend::infrastructure::microsoft::UnavailableMicrosoft;
+
+use super::support::{AppOptions, ScratchDatabase, TestApp, app, app_on_pool};
 use crate::{client_body, invoice_body, owner_with_client};
 
 pub(super) struct Setup {
@@ -501,6 +505,22 @@ async fn existing_invoice_endpoints_behave_as_before_with_a_null_recurring_id() 
     assert_eq!(list.json()[0], created);
 }
 
+/// An app on a database of its own. A worker cycle claims due templates of
+/// every account (`claim_due` is not scoped to an owner), so a test that
+/// asserts on leases, claims or run and invoice counts must not share the
+/// database with other tests' (or earlier runs') templates.
+async fn scratch_app() -> Option<(ScratchDatabase, TestApp)> {
+    let (scratch, pool) = ScratchDatabase::create().await?;
+    let app = app_on_pool(pool, AppOptions::default(), Arc::new(UnavailableMicrosoft)).await;
+    Some((scratch, app))
+}
+
+async fn finish_scratch(scratch: ScratchDatabase, app: TestApp) {
+    let pool = app.pool.clone();
+    app.cleanup().await;
+    scratch.drop(pool).await;
+}
+
 // ---- generator and "generate now" -------------------------------------
 
 use facturas_backend::domain::exchange_rate::RateError;
@@ -570,8 +590,9 @@ pub(super) async fn invoices_of(app: &TestApp, s: &Setup) -> Vec<Value> {
 
 #[tokio::test]
 async fn the_worker_generates_a_pending_invoice_with_the_rate_and_advances() {
-    let Some(app) = app().await else { return };
-    let _guard = GENERATOR.lock().await;
+    let Some((scratch, app)) = scratch_app().await else {
+        return;
+    };
     let s = setup(&app).await;
     app.bcv.answer(Ok(42.0));
     let created = create(&app, &s, generated_body(s.client_id, "QQA")).await;
@@ -624,12 +645,14 @@ async fn the_worker_generates_a_pending_invoice_with_the_rate_and_advances() {
     // Nothing is due any more.
     drain(&app).await;
     assert_eq!(invoices_of(&app, &s).await.len(), 1);
+    finish_scratch(scratch, app).await;
 }
 
 #[tokio::test]
 async fn two_workers_on_the_same_due_template_produce_one_invoice() {
-    let Some(app) = app().await else { return };
-    let _guard = GENERATOR.lock().await;
+    let Some((scratch, app)) = scratch_app().await else {
+        return;
+    };
     let s = setup(&app).await;
     app.bcv.answer(Ok(43.0));
     let created = create(&app, &s, generated_body(s.client_id, "QQB")).await;
@@ -638,6 +661,7 @@ async fn two_workers_on_the_same_due_template_produce_one_invoice() {
     tokio::join!(drain(&app), drain(&app), drain(&app));
     assert_eq!(invoices_of(&app, &s).await.len(), 1);
     assert_eq!(runs_of(&app, &s, id).await.len(), 1);
+    finish_scratch(scratch, app).await;
 }
 
 async fn next_run_of(app: &TestApp, s: &Setup, id: i64) -> String {
@@ -691,8 +715,9 @@ async fn lease_of(app: &TestApp, id: i64) -> Option<chrono::DateTime<chrono::Utc
 
 #[tokio::test]
 async fn a_missing_rate_fails_the_run_keeps_the_schedule_and_the_period_is_generated_later() {
-    let Some(app) = app().await else { return };
-    let _guard = GENERATOR.lock().await;
+    let Some((scratch, app)) = scratch_app().await else {
+        return;
+    };
     let s = setup(&app).await;
     // Nobody answers this fresh pair: the BCV fake is unavailable by default.
     // (The code is random because the rate stored later outlives the run.)
@@ -726,12 +751,14 @@ async fn a_missing_rate_fails_the_run_keeps_the_schedule_and_the_period_is_gener
     assert_eq!(invoices.len(), 1);
     assert_eq!(invoices[0]["id"], after[0]["invoice_id"]);
     assert!(next_run_of(&app, &s, id).await > due);
+    finish_scratch(scratch, app).await;
 }
 
 #[tokio::test]
 async fn a_permanently_failing_template_shows_a_failed_run_and_is_left_alone_for_a_while() {
-    let Some(app) = app().await else { return };
-    let _guard = GENERATOR.lock().await;
+    let Some((scratch, app)) = scratch_app().await else {
+        return;
+    };
     let s = setup(&app).await;
     app.bcv.answer(Ok(46.0));
     // A hand-made note takes the number the generator would use next.
@@ -794,12 +821,14 @@ async fn a_permanently_failing_template_shows_a_failed_run_and_is_left_alone_for
     assert_eq!(after[0]["error"], Value::Null);
     assert_eq!(invoices_of(&app, &s).await.len(), 2);
     assert!(next_run_of(&app, &s, id).await > due);
+    finish_scratch(scratch, app).await;
 }
 
 #[tokio::test]
 async fn reaching_a_period_that_already_has_its_invoice_creates_no_second_one() {
-    let Some(app) = app().await else { return };
-    let _guard = GENERATOR.lock().await;
+    let Some((scratch, app)) = scratch_app().await else {
+        return;
+    };
     let s = setup(&app).await;
     app.bcv.answer(Ok(47.0));
     let created = create(&app, &s, generated_body(s.client_id, "QQR")).await;
@@ -821,6 +850,7 @@ async fn reaching_a_period_that_already_has_its_invoice_creates_no_second_one() 
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0]["status"], "created");
     assert_eq!(invoices_of(&app, &s).await.len(), 1);
+    finish_scratch(scratch, app).await;
 }
 
 // ---- the repository's guarded statements, against PostgreSQL -----------
@@ -874,8 +904,9 @@ mod sql {
 
     #[tokio::test]
     async fn postpone_after_advance_does_not_delay_the_next_run() {
-        let Some(app) = app().await else { return };
-        let _guard = GENERATOR.lock().await;
+        let Some((scratch, app)) = scratch_app().await else {
+            return;
+        };
         let (_, id) = setup_template(&app, "QQS").await;
         let repo = PgRecurringInvoiceRepository::new(app.pool.clone());
         make_due(&app, id).await;
@@ -903,11 +934,14 @@ mod sql {
             lease_of(&app, id).await.unwrap().timestamp_micros(),
             until.timestamp_micros()
         );
+        finish_scratch(scratch, app).await;
     }
 
     #[tokio::test]
     async fn takeover_never_overwrites_a_created_run() {
-        let Some(app) = app().await else { return };
+        let Some((scratch, app)) = scratch_app().await else {
+            return;
+        };
         let (s, id) = setup_template(&app, "QQT").await;
         let repo = PgRecurringInvoiceRepository::new(app.pool.clone());
         let run = period_run(id, RunStatus::Created, None);
@@ -926,11 +960,14 @@ mod sql {
             first
         );
         assert_eq!(invoices_of(&app, &s).await.len(), 1);
+        finish_scratch(scratch, app).await;
     }
 
     #[tokio::test]
     async fn takeover_skips_a_failed_run_that_has_an_invoice() {
-        let Some(app) = app().await else { return };
+        let Some((scratch, app)) = scratch_app().await else {
+            return;
+        };
         let (s, id) = setup_template(&app, "QQU").await;
         let repo = PgRecurringInvoiceRepository::new(app.pool.clone());
         let run = period_run(id, RunStatus::Created, None);
@@ -958,11 +995,14 @@ mod sql {
                 .await
                 .unwrap()
         );
+        finish_scratch(scratch, app).await;
     }
 
     #[tokio::test]
     async fn concurrent_takeover_creates_one_invoice() {
-        let Some(app) = app().await else { return };
+        let Some((scratch, app)) = scratch_app().await else {
+            return;
+        };
         let (s, id) = setup_template(&app, "QQV").await;
         let repo = PgRecurringInvoiceRepository::new(app.pool.clone());
         repo.record_run(&period_run(
@@ -990,13 +1030,15 @@ mod sql {
         let stored = repo.find_run(id, "2026-12-07").await.unwrap().unwrap();
         assert_eq!(stored.status, RunStatus::Created);
         assert!(stored.invoice_id.is_some());
+        finish_scratch(scratch, app).await;
     }
 }
 
 #[tokio::test]
 async fn auto_send_emails_the_generated_invoice() {
-    let Some(app) = app().await else { return };
-    let _guard = GENERATOR.lock().await;
+    let Some((scratch, app)) = scratch_app().await else {
+        return;
+    };
     let s = setup(&app).await;
     set_billing(&app, &s, "billing@acme.test").await;
     app.bcv.answer(Ok(44.0));
@@ -1017,6 +1059,7 @@ async fn auto_send_emails_the_generated_invoice() {
     assert_eq!(sent.len(), 1);
     let invoices = invoices_of(&app, &s).await;
     assert_eq!(invoices[0]["email_mode"], "automatic");
+    finish_scratch(scratch, app).await;
 }
 
 #[tokio::test]
@@ -1335,8 +1378,9 @@ async fn a_deleted_template_or_a_hand_made_invoice_is_emailed_without_cc_or_bcc(
 
 #[tokio::test]
 async fn auto_send_carries_the_template_cc_and_bcc() {
-    let Some(app) = app().await else { return };
-    let _guard = GENERATOR.lock().await;
+    let Some((scratch, app)) = scratch_app().await else {
+        return;
+    };
     let s = setup(&app).await;
     set_billing(&app, &s, "billing@acme.test").await;
     app.bcv.answer(Ok(48.0));
@@ -1361,6 +1405,7 @@ async fn auto_send_carries_the_template_cc_and_bcc() {
     // The invoice list carries them too (no per-row lookups).
     let listed = invoices_of(&app, &s).await;
     assert_eq!(listed[0]["email_cc"], json!(["boss@acme.test"]));
+    finish_scratch(scratch, app).await;
 }
 
 #[tokio::test]
@@ -1444,8 +1489,9 @@ fn base_generated_body(client_id: i64, code: &str) -> Value {
 
 #[tokio::test]
 async fn the_worker_converts_base_amounts_and_the_run_exposes_the_rate() {
-    let Some(app) = app().await else { return };
-    let _guard = GENERATOR.lock().await;
+    let Some((scratch, app)) = scratch_app().await else {
+        return;
+    };
     let s = setup(&app).await;
     app.frankfurter.answer(Ok(40.0));
     let created = create(&app, &s, base_generated_body(s.client_id, "QQB")).await;
@@ -1464,6 +1510,7 @@ async fn the_worker_converts_base_amounts_and_the_run_exposes_the_rate() {
     assert_eq!(invoice["rate_currency_code"], "USD");
     assert_eq!(invoice["exchange_rate"], 40.0);
     assert_eq!(invoice["items"][0]["unit_price"], 48000.0);
+    finish_scratch(scratch, app).await;
 }
 
 #[tokio::test]
