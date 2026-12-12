@@ -46,3 +46,18 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
 		headless: env.HEADLESS !== 'false'
 	};
 }
+
+/** Queue and shutdown limits; kept apart from `Config` so its shape stays as is. */
+export interface RuntimeLimits {
+	/** A pending job delivered more often than this is moved to the dead-letter stream. */
+	maxDeliveries: number;
+	/** On SIGTERM: how long running exports get to log out and release their lock before the process exits. */
+	shutdownGraceMs: number;
+}
+
+export function loadRuntimeLimits(env: NodeJS.ProcessEnv): RuntimeLimits {
+	return {
+		maxDeliveries: positiveInt(env, 'MAX_DELIVERIES', 5),
+		shutdownGraceMs: positiveInt(env, 'SHUTDOWN_GRACE_MS', 25_000)
+	};
+}

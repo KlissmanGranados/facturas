@@ -41,6 +41,11 @@ class FakeStore implements RunStore {
 	claims = new Set<string>();
 	results = new Map<string, string>();
 	failNext: string | undefined;
+	released: string[] = [];
+	async release(runId: string, attempt: number): Promise<void> {
+		this.claims.delete(`${runId}:${attempt}`);
+		this.released.push(`${runId}:${attempt}`);
+	}
 	async claim(runId: string, attempt: number): Promise<boolean> {
 		this.#maybeFail('claim');
 		const key = `${runId}:${attempt}`;
@@ -70,7 +75,10 @@ class FakePublisher implements ResultPublisher {
 	}
 }
 
-function setup(execute: (request: ExportRequest, signal?: AbortSignal, owner?: string) => Promise<ExportSuccess>) {
+function setup(
+	execute: (request: ExportRequest, signal?: AbortSignal, owner?: string) => Promise<ExportSuccess>,
+	extra: Partial<ConstructorParameters<typeof ProcessJob>[0]> = {}
+) {
 	const store = new FakeStore();
 	const publisher = new FakePublisher();
 	const logs: string[] = [];
@@ -87,7 +95,8 @@ function setup(execute: (request: ExportRequest, signal?: AbortSignal, owner?: s
 		publisher,
 		log: (message) => logs.push(message),
 		processingTtlSec: 270,
-		retry: { attempts: 3, delayMs: 0 }
+		retry: { attempts: 3, delayMs: 0 },
+		...extra
 	});
 	return { useCase, store, publisher, logs, calls };
 }
@@ -118,12 +127,91 @@ test('a duplicate delivery never calls the gateway again and republishes the cac
 	assert.equal(publisher.published[1].payload, publisher.published[0].payload);
 });
 
-test('a job another consumer is processing is acknowledged without work or output', async () => {
+test('a redelivery whose claim is alive and has no result is deferred: no work, no output, never acknowledged', async () => {
 	const { useCase, store, publisher, calls } = setup(async () => success);
 	store.claims.add(`${RUN}:1`);
-	assert.equal(await useCase.handle(jobMessage()), 'duplicate');
+	assert.equal(await useCase.handle(jobMessage()), 'deferred');
 	assert.equal(calls.length, 0);
 	assert.equal(publisher.published.length, 0);
+	assert.equal(store.results.size, 0);
+	assert.ok(store.claims.has(`${RUN}:1`), 'the other owner keeps its marker');
+});
+
+test('a deferred job runs on the next redelivery once the stale marker has expired', async () => {
+	const { useCase, store, publisher, calls } = setup(async () => success);
+	store.claims.add(`${RUN}:1`);
+	assert.equal(await useCase.handle(jobMessage()), 'deferred');
+	store.claims.delete(`${RUN}:1`); // the dead owner's marker reached its TTL
+	assert.equal(await useCase.handle(jobMessage()), 'processed');
+	assert.equal(calls.length, 1);
+	assert.equal(publisher.published.length, 1);
+	assert.equal(store.results.size, 1);
+});
+
+test('a shutdown during the export unwinds it, publishes nothing, frees the marker and defers the job', async () => {
+	const shutdown = new AbortController();
+	let finished = false;
+	const { useCase, store, publisher } = setup(
+		(_request, signal) =>
+			new Promise((_resolve, reject) => {
+				signal!.addEventListener('abort', () => {
+					finished = true; // the use case's finally blocks (logout, lock release) run here
+					reject(new SyncError('TIMEOUT', 'Export cancelled by the caller'));
+				});
+				queueMicrotask(() => shutdown.abort());
+			}),
+		{ shutdown: shutdown.signal }
+	);
+	assert.equal(await useCase.handle(jobMessage()), 'deferred');
+	assert.equal(finished, true);
+	assert.equal(publisher.published.length, 0);
+	assert.equal(store.results.size, 0);
+	assert.deepEqual(store.released, [`${RUN}:1`]);
+	assert.equal(store.claims.size, 0);
+});
+
+test('a shutdown abort where the exporter fails for another reason publishes the failure and keeps the claim marker', async () => {
+	const shutdown = new AbortController();
+	const { useCase, store, publisher } = setup(
+		async () => {
+			shutdown.abort();
+			throw new SyncError('LOGIN_REJECTED', 'The bank rejected the login');
+		},
+		{ shutdown: shutdown.signal }
+	);
+	assert.equal(await useCase.handle(jobMessage()), 'processed');
+	assert.equal(publisher.published.length, 1);
+	assert.equal((decryptResult(publisher.published[0]).error as { code: string }).code, 'LOGIN_REJECTED');
+	assert.deepEqual(store.released, []);
+	assert.ok(store.claims.has(`${RUN}:1`));
+});
+
+test('a shutdown already in progress takes no new job', async () => {
+	const shutdown = new AbortController();
+	shutdown.abort();
+	const { useCase, store, calls } = setup(async () => success, { shutdown: shutdown.signal });
+	assert.equal(await useCase.handle(jobMessage()), 'deferred');
+	assert.equal(calls.length, 0);
+	assert.equal(store.claims.size, 0);
+});
+
+test('retry delays are jittered between half and the whole exponential delay', async () => {
+	for (const [random, expected] of [[0, [50, 100]], [1, [100, 200]]] as const) {
+		const sleeps: number[] = [];
+		const { useCase, store } = setup(async () => success, {
+			retry: { attempts: 3, delayMs: 100 },
+			random: () => random,
+			sleep: async (ms) => void sleeps.push(ms)
+		});
+		let failures = 2;
+		const claim = store.claim.bind(store);
+		store.claim = async (runId, attempt) => {
+			if (failures-- > 0) throw new Error('redis down');
+			return claim(runId, attempt);
+		};
+		assert.equal(await useCase.handle(jobMessage()), 'processed');
+		assert.deepEqual(sleeps, expected);
+	}
 });
 
 test('a new attempt of the same run is a new job', async () => {

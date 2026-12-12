@@ -3,11 +3,16 @@
 // durable (or it can never be processed), so a crash or an outage leaves it
 // pending and XAUTOCLAIM hands it to a live consumer later.
 
+import { jitter } from '../../application/jitter.ts';
 import type { JobMessage, ProcessJob } from '../../application/process-job.ts';
 import type { RedisClient } from './redis-client.ts';
 
 export const JOBS_STREAM = 'bank-sync:jobs';
 export const JOBS_GROUP = 'bank-sync';
+/** Entries delivered more often than the cap are moved here (the original is acknowledged). */
+export const DEAD_LETTER_STREAM = 'bank-sync:jobs:dead';
+const DEAD_LETTER_MAXLEN = 1_000;
+export const DEFAULT_MAX_DELIVERIES = 5;
 
 const BLOCK_MS = 5_000;
 const RECLAIM_EVERY_MS = 30_000;
@@ -29,6 +34,12 @@ export interface StreamConsumerOptions {
 	group?: string;
 	blockMs?: number;
 	reclaimEveryMs?: number;
+	/** A pending entry delivered more than this many times is dead-lettered instead of reclaimed again. */
+	maxDeliveries?: number;
+	deadLetterStream?: string;
+	/** Test seams for the loop backoff. */
+	random?: () => number;
+	sleep?: (ms: number) => Promise<void>;
 }
 
 const errorName = (error: unknown): string => (error instanceof Error ? error.name : typeof error);
@@ -39,6 +50,7 @@ export class StreamConsumer {
 	readonly #o: StreamConsumerOptions;
 	readonly #stream: string;
 	readonly #group: string;
+	readonly #sleep: (ms: number) => Promise<void>;
 	readonly #running = new Set<Promise<void>>();
 	#reader?: RedisClient;
 	#loop?: Promise<void>;
@@ -49,6 +61,7 @@ export class StreamConsumer {
 		this.#o = options;
 		this.#stream = options.stream ?? JOBS_STREAM;
 		this.#group = options.group ?? JOBS_GROUP;
+		this.#sleep = options.sleep ?? sleep;
 	}
 
 	/** Connects the clients and starts the loop; resolves once reading has begun. */
@@ -141,7 +154,7 @@ export class StreamConsumer {
 					groupReady = false;
 				}
 				this.#o.log(`consumer loop error (${errorName(error)}); retrying in ${backoff} ms`);
-				await sleep(backoff);
+				await this.#sleep(jitter(backoff, this.#o.random));
 				backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
 			}
 		}
@@ -160,6 +173,9 @@ export class StreamConsumer {
 		let count = 0;
 		for (const entry of claimed.messages) {
 			if (entry) {
+				if (await this.#deadLetterIfExhausted(entry.id, entry.message)) {
+					continue;
+				}
 				this.#dispatch(entry.id, entry.message);
 				count++;
 			}
@@ -170,6 +186,41 @@ export class StreamConsumer {
 		return count;
 	}
 
+	/**
+	 * A poison message must not be reclaimed forever. XAUTOCLAIM counts each
+	 * delivery; past the cap the entry is copied to the dead-letter stream and
+	 * acknowledged. The log line names the entry id and the count, never the payload.
+	 */
+	async #deadLetterIfExhausted(id: string, fields: Record<string, string>): Promise<boolean> {
+		const max = this.#o.maxDeliveries ?? DEFAULT_MAX_DELIVERIES;
+		let deliveries: number;
+		try {
+			const [pending] = await this.#o.redis.xPendingRange(this.#stream, this.#group, id, id, 1);
+			deliveries = pending?.deliveriesCounter ?? 0;
+		} catch (error) {
+			this.#o.log(`could not read the delivery count of ${id} (${errorName(error)})`);
+			return false;
+		}
+		if (deliveries <= max) {
+			return false;
+		}
+		try {
+			await this.#o.redis.xAdd(
+				this.#o.deadLetterStream ?? DEAD_LETTER_STREAM,
+				'*',
+				{ ...fields, deliveries: String(deliveries), originalId: id },
+				{ TRIM: { strategy: 'MAXLEN', strategyModifier: '~', threshold: DEAD_LETTER_MAXLEN } }
+			);
+			await this.#o.redis.xAck(this.#stream, this.#group, id);
+		} catch (error) {
+			// Not moved: stay pending and try again at the next reclaim.
+			this.#o.log(`could not dead-letter ${id} (${errorName(error)})`);
+			return true;
+		}
+		this.#o.log(`dead-letter: entry ${id} (run ${fields.runId ?? '?'}) moved after ${deliveries} deliveries`);
+		return true;
+	}
+
 	#dispatch(id: string, fields: Record<string, string>): void {
 		const message: JobMessage = { v: fields.v, runId: fields.runId, attempt: fields.attempt, payload: fields.payload };
 		const task: Promise<void> = this.#process(id, message).finally(() => this.#running.delete(task));
@@ -178,7 +229,12 @@ export class StreamConsumer {
 
 	async #process(id: string, message: JobMessage): Promise<void> {
 		try {
-			await this.#o.handler.handle(message);
+			if ((await this.#o.handler.handle(message)) === 'deferred') {
+				// No result and not run here (claimed by someone else, or shutting down):
+				// acknowledging would lose the job. A later reclaim picks it up.
+				this.#o.log(`job ${message.runId ?? '?'} deferred, left pending`);
+				return;
+			}
 		} catch (error) {
 			// The result is not durable: leave the entry pending for XAUTOCLAIM.
 			this.#o.log(`job ${message.runId ?? '?'} not acknowledged (${errorName(error)})`);

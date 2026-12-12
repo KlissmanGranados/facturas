@@ -25,6 +25,10 @@ export class RedisRunStore implements RunStore {
 		return reply === 'OK';
 	}
 
+	async release(runId: string, attempt: number): Promise<void> {
+		await this.#redis.del(runKey(runId, attempt));
+	}
+
 	async cachedResult(runId: string, attempt: number): Promise<string | undefined> {
 		return (await this.#redis.get(resultKey(runId, attempt))) ?? undefined;
 	}

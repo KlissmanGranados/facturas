@@ -22,7 +22,7 @@ Summary:
 
 - C1: group `bank-sync` reads `bank-sync:jobs` (created with `MKSTREAM`);
   stale pending jobs are taken over with `XAUTOCLAIM` after
-  `EXPORT_TIMEOUT_MS + 60 s`; streams are trimmed to about 10000 entries.
+  `EXPORT_TIMEOUT_MS + 125 s`; streams are trimmed to about 10000 entries.
 - C2: messages carry `v=1`, `runId`, `attempt`, `payload` =
   base64(nonce12 || AES-256-GCM ciphertext || tag16), AAD `job:{runId}:{attempt}`
   or `result:{runId}:{attempt}`. Unknown version, bad base64, wrong key or AAD:
@@ -40,8 +40,9 @@ Summary:
   answer).
 - C4: before working, `SET bank-sync:run:{runId}:{attempt} processing NX EX
   <timeout+120>`. A duplicate delivery never logs into the bank again: with a
-  cached result it republishes it, without one it acknowledges and leaves the
-  job to its owner. A result is cached (`bank-sync:result:...`, 7 days), then
+  cached result it republishes it, without one it does NOT acknowledge it: the
+  claim may belong to a consumer that died, so the entry stays pending and a
+  later reclaim (once the claim expired) runs the job. A result is cached (`bank-sync:result:...`, 7 days), then
   published, then the job is acknowledged; if Redis is down the job stays
   pending. One bank session per user across replicas:
   `bank-sync:lock:{bank}:{sha256(username)}` (owner-checked release).
@@ -71,6 +72,35 @@ the only HTTP route; Docker's `HEALTHCHECK` uses it.
 | `STEP_TIMEOUT_MS` | `20000` | Per page step |
 | `EXPORT_TIMEOUT_MS` | `150000` | Whole export, login included |
 | `HEADLESS` | `true` | |
+| `MAX_DELIVERIES` | `5` | A pending job delivered more often than this is moved to the dead-letter stream `bank-sync:jobs:dead` (original acknowledged, log line without payload). The backend's watchdog fails the run. |
+| `SHUTDOWN_GRACE_MS` | `25000` | On SIGTERM/SIGINT: how long running exports get to unwind (browser closed, session lock released) before the process exits. The container's stop timeout (`stop_grace_period`) must exceed it. |
+
+### Retries, deadline and shutdown
+
+- Retry delays (Redis steps and the consumer loop's backoff) carry random
+  jitter: between half and the whole exponential delay.
+- `EXPORT_TIMEOUT_MS` also bounds profile preparation and browser launch. A
+  browser that finishes launching after the deadline is closed and its profile
+  state scrubbed.
+- On SIGTERM/SIGINT the service stops reading, aborts the running exports and
+  waits up to `SHUTDOWN_GRACE_MS` for them to unwind. An aborted export (shutdown,
+  deadline or caller gone) closes its browser context WITHOUT logging out of the
+  bank, and releases its session lock. The interrupted job publishes no result,
+  its claim marker is deleted and the entry stays pending, so another replica (or
+  this one after restart) reclaims and runs it. A bank logout on shutdown is not
+  done (it cannot be validated without the real banks).
+- The grace period of the container runtime must exceed `SHUTDOWN_GRACE_MS`
+  (`docker-compose.yml` sets `stop_grace_period: 30s`), or the process is killed
+  half way through the shutdown.
+- Clocks, in one place (`src/application/timing.ts`): export deadline <
+  session lock TTL (`EXPORT_TIMEOUT_MS + 60 s`) < claim marker TTL
+  (`+ 120 s`) < reclaim idle (`+ 125 s`). The first redelivery of a job whose
+  consumer died therefore finds the claim expired and runs it at once; a marker
+  still alive (a slow but live consumer) leaves the entry pending.
+- Mercantil: after a full batch of movements a silent wait (no response, no new
+  rows) is not the end: it scrolls and waits up to two more times, then takes the
+  list as complete and logs a warning. It never fails the export for that.
+- Error details and logs never carry a page URL's query string or fragment.
 
 Keep the `bank-profiles` volume: it lets the bank recognize the device and skip
 the security questions. Losing it only means questions come back.

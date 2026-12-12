@@ -3,8 +3,9 @@
 import { hostname } from 'node:os';
 
 import { ProcessJob } from './application/process-job.ts';
+import { claimTimings } from './application/timing.ts';
 import { buildExporter } from './composition.ts';
-import { loadConfig } from './config.ts';
+import { loadConfig, loadRuntimeLimits } from './config.ts';
 import { AesGcmCipher } from './infrastructure/crypto/aes-gcm-cipher.ts';
 import { createHealthServer } from './infrastructure/http/health-server.ts';
 import { RedisKeyedLock } from './infrastructure/locking/redis-lock.ts';
@@ -17,9 +18,11 @@ const log = (message: string): void => {
 };
 
 let config;
+let limits;
 let cipher;
 try {
 	config = loadConfig(process.env);
+	limits = loadRuntimeLimits(process.env);
 	cipher = new AesGcmCipher(config.payloadKey);
 } catch (error) {
 	process.stderr.write(`bank-sync: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -32,12 +35,15 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const exportTimeoutSec = Math.ceil(config.exportTimeoutMs / 1000);
+const timings = claimTimings(exportTimeoutSec);
 const redis = createRedisClient(config.redisUrl, log);
 const exporter = buildExporter({
 	...config,
 	log,
-	sessions: new RedisKeyedLock(redis, exportTimeoutSec + 60)
+	sessions: new RedisKeyedLock(redis, timings.sessionLockTtlSec)
 });
+// Aborted on SIGTERM: running exports unwind (logout, lock release) and their jobs stay pending.
+const shutdown = new AbortController();
 const consumer = new StreamConsumer({
 	redis,
 	handler: new ProcessJob({
@@ -46,11 +52,13 @@ const consumer = new StreamConsumer({
 		store: new RedisRunStore(redis),
 		publisher: new RedisResultPublisher(redis),
 		log,
-		processingTtlSec: exportTimeoutSec + 120
+		processingTtlSec: timings.processingTtlSec,
+		shutdown: shutdown.signal
 	}),
 	maxJobs: config.maxBrowsers,
 	consumerName: `${hostname()}-${process.pid}`,
-	reclaimIdleMs: (exportTimeoutSec + 60) * 1000,
+	reclaimIdleMs: timings.reclaimIdleMs,
+	maxDeliveries: limits.maxDeliveries,
 	log
 });
 const server = createHealthServer({ banks: () => exporter.banks(), healthy: () => consumer.healthy() });
@@ -75,7 +83,12 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 		closing = true;
 		log(`${signal} received, closing`);
 		server.close();
-		// Stop reading, let running jobs finish for a few seconds; the rest stays pending.
-		consumer.stop(10_000).finally(() => process.exit(0));
+		// Stop reading first (no new job starts), then abort the running exports and wait,
+		// bounded, for them to unwind: each closes its browser context (WITHOUT logging out of
+		// the bank, as for a deadline; see decision D8) and releases the session lock.
+		// Interrupted jobs are not answered: their claim marker is deleted and they stay pending.
+		const stopped = consumer.stop(limits.shutdownGraceMs);
+		shutdown.abort(new Error('shutdown'));
+		stopped.finally(() => process.exit(0));
 	});
 }

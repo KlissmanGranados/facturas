@@ -87,6 +87,8 @@ services:
     # Chromium needs more shared memory than Docker's 64 MB default.
     shm_size: 1gb
     init: true
+    # Longer than SHUTDOWN_GRACE_MS (25 s) so running exports can unwind before SIGKILL.
+    stop_grace_period: 30s
     restart: unless-stopped
 
   web:

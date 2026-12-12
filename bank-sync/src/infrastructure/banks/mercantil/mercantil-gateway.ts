@@ -20,6 +20,8 @@
 
 import { chromium, errors, type BrowserContext, type Locator, type Page } from 'playwright';
 
+import { launchWithin } from '../../../application/abortable.ts';
+import { safePageUrl } from '../../../application/page-url.ts';
 import type { BankGateway } from '../../../application/ports.ts';
 import { SyncError } from '../../../domain/errors.ts';
 import type { ExportRequest } from '../../../domain/export-request.ts';
@@ -377,6 +379,26 @@ async function waitForRowsHydrated(page: Page, expectedMonthSuffix: string, minR
 		.catch(() => false);
 }
 
+/** After a full batch, how many more times to scroll and wait before taking a silent list as complete. */
+export const MAX_EMPTY_WAITS = 2;
+
+/**
+ * Decision after waiting for the next batch following a FULL batch.
+ * `timeouts` counts the consecutive waits that ended with no response and no
+ * new row, this one included. A timeout is not an error: the site may send
+ * nothing once the list is exhausted (e.g. an exact multiple of the batch
+ * size), so the list is taken as complete after the retries.
+ */
+export function nextBatchStep(
+	outcome: { responded: boolean; rowsGrew: boolean },
+	timeouts: number
+): 'continue' | 'retry' | 'complete' {
+	if (outcome.responded || outcome.rowsGrew) {
+		return 'continue';
+	}
+	return timeouts <= MAX_EMPTY_WAITS ? 'retry' : 'complete';
+}
+
 async function collectCurrentMonth(
 	page: Page,
 	monthOption: ResolvedMonthOption,
@@ -395,6 +417,7 @@ async function collectCurrentMonth(
 	}
 
 	let previousCount = 0;
+	let timeouts = 0;
 	for (let batch = 0; ; batch++) {
 		const rawRows = await readVisibleRows(page);
 		const realRows = rawRows.filter((row) => !isSyntheticSummaryRow(row.reference, row.description));
@@ -407,15 +430,19 @@ async function collectCurrentMonth(
 		const lastDate = lastReal ? parseMercantilDate(lastReal.date) : undefined;
 		const passedFrom = lastDate !== undefined && lastDate < request.from;
 
-		const delta = rawRows.length - previousCount;
-		const fullBatchLoaded = delta >= BATCH_SIZE;
-		if (!fullBatchLoaded || hitLastReference || passedFrom) {
+		const finish = (): { rows: MercantilRow[]; hitLastReference: boolean } => {
 			const filtered = realRows.filter((row) => {
 				const bookedOn = parseMercantilDate(row.date);
 				// Keep unparseable dates so MercantilOnlineParser fails cleanly with PARSE_FAILED.
 				return bookedOn === undefined || (bookedOn >= request.from && bookedOn <= request.to);
 			});
 			return { rows: filtered, hitLastReference };
+		};
+		const delta = rawRows.length - previousCount;
+		const fullBatchLoaded = delta >= BATCH_SIZE;
+		// While retrying a silent wait there is no new batch yet: that is not a short batch.
+		if ((!fullBatchLoaded && timeouts === 0) || hitLastReference || passedFrom) {
+			return finish();
 		}
 		if (batch === MAX_SCROLL_BATCHES) {
 			throw new SyncError(
@@ -432,7 +459,8 @@ async function collectCurrentMonth(
 				(response) => response.url().includes('/accounts/movements') && response.request().method() === 'POST',
 				{ timeout: waitTimeout }
 			)
-			.catch(() => undefined);
+			.then(() => true)
+			.catch(() => false);
 
 		const lastRowLocator = page.locator(MOVEMENT_ROWS).last();
 		await lastRowLocator.scrollIntoViewIfNeeded().catch(() => undefined);
@@ -447,8 +475,17 @@ async function collectCurrentMonth(
 			})
 			.catch(() => undefined);
 
-		await nextBatchResponse;
-		await waitForRowsHydrated(page, expectedSuffix, previousCount + 1, 4_000);
+		const responded = await nextBatchResponse;
+		const rowsGrew = await waitForRowsHydrated(page, expectedSuffix, previousCount + 1, 4_000);
+		const step = nextBatchStep({ responded, rowsGrew }, responded || rowsGrew ? 0 : timeouts + 1);
+		if (step === 'complete') {
+			// Never account data here: only the month and a count.
+			options.log(
+				`movements: warning: ${expectedSuffix.slice(1)} ended after ${MAX_EMPTY_WAITS + 1} silent waits following a full batch (${rawRows.length} rows)`
+			);
+			return finish();
+		}
+		timeouts = step === 'retry' ? timeouts + 1 : 0;
 	}
 }
 
@@ -555,15 +592,30 @@ export class MercantilGateway implements BankGateway {
 	async exportMovements(request: ExportRequest, signal: AbortSignal): Promise<StatementFile> {
 		const { profiles, headless, stepTimeoutMs, log } = this.#options;
 		signal.throwIfAborted();
-		const profileDir = await profiles.prepare(this.bank, request.credentials.username);
-		const context = await chromium.launchPersistentContext(profileDir, {
-			channel: 'chromium',
-			headless,
-			locale: 'es-VE',
-			timezoneId: 'America/Caracas',
-			viewport: { width: 1280, height: 800 },
-			serviceWorkers: 'block'
-		});
+		const profileDir = await launchWithin(
+			() => profiles.prepare(this.bank, request.credentials.username),
+			signal,
+			async () => undefined
+		);
+		const context = await launchWithin(
+			() =>
+				chromium.launchPersistentContext(profileDir, {
+					channel: 'chromium',
+					headless,
+					locale: 'es-VE',
+					timezoneId: 'America/Caracas',
+					viewport: { width: 1280, height: 800 },
+					serviceWorkers: 'block'
+				}),
+			signal,
+			async (late) => {
+				// Launched after the deadline: close it and drop the session state it wrote.
+				await late.close().catch(() => undefined);
+				await profiles.scrub(profileDir).catch(() => undefined);
+			}
+		);
+		// An abort (deadline, caller gone or process shutdown) closes the context WITHOUT logging out of
+		// the bank: the `finally` below skips the logout when the signal is aborted (decision D8).
 		const stop = (): void => {
 			log('aborted: closing browser');
 			context.close().catch(() => undefined);
@@ -587,7 +639,7 @@ export class MercantilGateway implements BankGateway {
 			};
 		} catch (error) {
 			if (error instanceof errors.TimeoutError && !signal.aborted) {
-				throw new SyncError('BANK_UNAVAILABLE', 'The bank site did not respond as expected', page?.url());
+				throw new SyncError('BANK_UNAVAILABLE', 'The bank site did not respond as expected', safePageUrl(page?.url()));
 			}
 			if (!signal.aborted && !(error instanceof SyncError) && page?.isClosed()) {
 				throw new SyncError(

@@ -229,4 +229,111 @@ describe('redis adapters', { skip: url === undefined ? 'REDIS_TEST_URL is not se
 			await consumer.stop(1_000);
 		}
 	});
+	test('a job whose consumer died with its claim alive is deferred, then run by the next reclaim once the marker is gone', async () => {
+		const stream = `bank-sync:test:jobs:${randomUUID()}`;
+		const out = `bank-sync:test:results:${randomUUID()}`;
+		const runId = randomUUID();
+		cleanup.push(stream, out, runKey(runId, 1), resultKey(runId, 1));
+		await redis.xGroupCreate(stream, 'bank-sync', '0', { MKSTREAM: true });
+		await redis.xAdd(stream, '*', {
+			v: '1',
+			runId,
+			attempt: '1',
+			payload: cipher.encrypt(
+				JSON.stringify({
+					bank: 'banesco',
+					credentials: { username: 'u', password: 'p', securityAnswers: [] },
+					accountSuffix: '4508',
+					from: '2026-11-24',
+					to: '2026-11-27'
+				}),
+				`job:${runId}:1`
+			)
+		});
+		// The dead consumer read the job and left its claim marker behind.
+		await redis.xReadGroup('bank-sync', 'dead-1', { key: stream, id: '>' }, { COUNT: 1 });
+		const store = new RedisRunStore(redis);
+		assert.equal(await store.claim(runId, 1, 270), true);
+		let runs = 0;
+		const logs: string[] = [];
+		const consumer = new StreamConsumer({
+			redis: createRedisClient(url as string, () => undefined),
+			handler: new ProcessJob({
+				exporter: {
+					execute: async () => {
+						runs++;
+						return { format: 'F', fileName: 'f', period: { from: 'a', to: 'b' }, movements: [], rawText: '' };
+					}
+				},
+				cipher,
+				store,
+				publisher: new RedisResultPublisher(redis, out),
+				log: () => undefined,
+				processingTtlSec: 270
+			}),
+			maxJobs: 1,
+			consumerName: 'test-3',
+			reclaimIdleMs: 100,
+			maxDeliveries: 100,
+			log: (message) => logs.push(message),
+			stream,
+			blockMs: 100,
+			reclaimEveryMs: 50
+		});
+		await sleep(150);
+		await consumer.start();
+		try {
+			await until(async () => logs.some((line) => line.includes('deferred')), 'deferral');
+			assert.equal(runs, 0);
+			assert.equal(await redis.xLen(out), 0);
+			assert.equal((await redis.xPending(stream, 'bank-sync')).pending, 1, 'not acknowledged');
+			await redis.del(runKey(runId, 1)); // the dead owner's marker reached its TTL
+			await until(async () => (await redis.xLen(out)) === 1, 'result after the marker expired');
+			await until(async () => (await redis.xPending(stream, 'bank-sync')).pending === 0, 'acknowledgement');
+			assert.equal(runs, 1);
+		} finally {
+			await consumer.stop(1_000);
+		}
+	});
+
+	test('with maxDeliveries 3 an entry that keeps failing is handled three times and dead-lettered on the fourth delivery', async () => {
+		const stream = `bank-sync:test:jobs:${randomUUID()}`;
+		const dead = `bank-sync:test:dead:${randomUUID()}`;
+		cleanup.push(stream, dead);
+		await redis.xGroupCreate(stream, 'bank-sync', '0', { MKSTREAM: true });
+		const id = await redis.xAdd(stream, '*', { v: '1', runId: randomUUID(), attempt: '1', payload: 'SEALED' });
+		let handled = 0;
+		const logs: string[] = [];
+		const consumer = new StreamConsumer({
+			redis: createRedisClient(url as string, () => undefined),
+			handler: {
+				handle: async () => {
+					handled++;
+					throw new Error('redis down');
+				}
+			},
+			maxJobs: 1,
+			consumerName: 'test-4',
+			reclaimIdleMs: 50,
+			maxDeliveries: 3,
+			deadLetterStream: dead,
+			log: (message) => logs.push(message),
+			stream,
+			blockMs: 50,
+			reclaimEveryMs: 20
+		});
+		await consumer.start();
+		try {
+			await until(async () => (await redis.xLen(dead)) === 1, 'dead-letter');
+			await until(async () => (await redis.xPending(stream, 'bank-sync')).pending === 0, 'original acknowledged');
+			assert.equal(handled, 3);
+			const entry = (await redis.xRange(dead, '-', '+'))![0];
+			assert.equal(entry.message.deliveries, '4');
+			assert.equal(entry.message.originalId, id);
+			assert.equal(entry.message.payload, 'SEALED');
+			assert.ok(logs.every((line) => !line.includes('SEALED')));
+		} finally {
+			await consumer.stop(1_000);
+		}
+	});
 });

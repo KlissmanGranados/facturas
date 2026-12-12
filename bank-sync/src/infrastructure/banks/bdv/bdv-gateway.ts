@@ -15,6 +15,8 @@
 
 import { chromium, errors, type BrowserContext, type Locator, type Page } from 'playwright';
 
+import { launchWithin } from '../../../application/abortable.ts';
+import { safePageUrl } from '../../../application/page-url.ts';
 import type { BankGateway } from '../../../application/ports.ts';
 import { SyncError } from '../../../domain/errors.ts';
 import type { ExportRequest } from '../../../domain/export-request.ts';
@@ -313,16 +315,31 @@ export class BdvGateway implements BankGateway {
 	async exportMovements(request: ExportRequest, signal: AbortSignal): Promise<StatementFile> {
 		const { profiles, headless, stepTimeoutMs, log } = this.#options;
 		signal.throwIfAborted();
-		const profileDir = await profiles.prepare(this.bank, request.credentials.username);
-		const context = await chromium.launchPersistentContext(profileDir, {
-			// Full Chromium in new headless mode, as for the other banks.
-			channel: 'chromium',
-			headless,
-			locale: 'es-VE',
-			timezoneId: 'America/Caracas',
-			// Routes do not see service-worker requests; the app registers one.
-			serviceWorkers: 'block'
-		});
+		const profileDir = await launchWithin(
+			() => profiles.prepare(this.bank, request.credentials.username),
+			signal,
+			async () => undefined
+		);
+		const context = await launchWithin(
+			() =>
+				chromium.launchPersistentContext(profileDir, {
+					// Full Chromium in new headless mode, as for the other banks.
+					channel: 'chromium',
+					headless,
+					locale: 'es-VE',
+					timezoneId: 'America/Caracas',
+					// Routes do not see service-worker requests; the app registers one.
+					serviceWorkers: 'block'
+				}),
+			signal,
+			async (late) => {
+				// Launched after the deadline: close it and drop the session state it wrote.
+				await late.close().catch(() => undefined);
+				await profiles.scrub(profileDir).catch(() => undefined);
+			}
+		);
+		// An abort (deadline, caller gone or process shutdown) closes the context WITHOUT logging out of
+		// the bank: the `finally` below skips the logout when the signal is aborted (decision D8).
 		const stop = (): void => {
 			log('aborted: closing browser');
 			context.close().catch(() => undefined);
@@ -347,7 +364,7 @@ export class BdvGateway implements BankGateway {
 			};
 		} catch (error) {
 			if (error instanceof errors.TimeoutError && !signal.aborted) {
-				throw new SyncError('BANK_UNAVAILABLE', 'The bank site did not respond as expected', page?.url());
+				throw new SyncError('BANK_UNAVAILABLE', 'The bank site did not respond as expected', safePageUrl(page?.url()));
 			}
 			if (!signal.aborted && !(error instanceof SyncError) && page?.isClosed()) {
 				throw new SyncError('BANK_UNAVAILABLE', 'The bank site closed the browser window', signedIn ? 'after login' : 'during login');
