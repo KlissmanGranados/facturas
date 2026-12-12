@@ -77,7 +77,7 @@ impl SetupService {
             role: Role::Admin.as_str().to_string(),
             ..input.clone()
         };
-        let record = prepare_record(self.users.as_ref(), self.hasher.as_ref(), &input).await?;
+        let record = prepare_record(self.users.as_ref(), &self.hasher, &input).await?;
         let user = self
             .users
             .create_first_admin(record)

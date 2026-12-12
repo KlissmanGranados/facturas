@@ -12,9 +12,10 @@ use crate::domain::user::User;
 use crate::domain::withholding::SubtrahendKind;
 
 use super::access::AccessService;
+use super::blocking;
 use super::ports::{
-    ClientRepository, FileStorage, InvoiceRepository, InvoiceView, SettingsRepository,
-    TaxRepository, WithholdingRepository,
+    ClientRepository, FileStorage, InvoiceRenderer, InvoiceRepository, InvoiceView,
+    RenderedInvoice, SettingsRepository, TaxRepository, WithholdingRepository,
 };
 use super::tax_units::TaxUnitService;
 
@@ -34,6 +35,7 @@ pub struct InvoiceService {
     withholdings: Arc<dyn WithholdingRepository>,
     settings: Arc<dyn SettingsRepository>,
     storage: Arc<dyn FileStorage>,
+    renderer: Arc<dyn InvoiceRenderer>,
     tax_units: TaxUnitService,
 }
 
@@ -47,6 +49,7 @@ impl InvoiceService {
         withholdings: Arc<dyn WithholdingRepository>,
         settings: Arc<dyn SettingsRepository>,
         storage: Arc<dyn FileStorage>,
+        renderer: Arc<dyn InvoiceRenderer>,
         tax_units: TaxUnitService,
     ) -> Self {
         Self {
@@ -57,6 +60,7 @@ impl InvoiceService {
             withholdings,
             settings,
             storage,
+            renderer,
             tax_units,
         }
     }
@@ -124,6 +128,18 @@ impl InvoiceService {
     ) -> DomainResult<InvoiceDocument> {
         self.access.require_read(actor, account_id).await?;
         self.load_document(account_id, id).await
+    }
+
+    /// The invoice rendered as a file (the PDF the download serves).
+    pub async fn render_pdf(
+        &self,
+        actor: &User,
+        account_id: i64,
+        id: i64,
+    ) -> DomainResult<RenderedInvoice> {
+        let document = self.document(actor, account_id, id).await?;
+        let renderer = self.renderer.clone();
+        blocking::render(move || renderer.render(&document)).await
     }
 
     /// The same document without an actor: for work done on the account's

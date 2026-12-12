@@ -10,6 +10,7 @@ use crate::domain::settings::Language;
 use crate::domain::user::User;
 
 use super::auth::{constant_time_eq, rate_limited, reject_disabled};
+use super::blocking;
 use super::notifications::{Notice, compose};
 use super::ports::{
     EmailCodeRepository, Mailer, NewEmailCode, PasswordHasher, RateLimiter, RateScope,
@@ -321,8 +322,13 @@ impl MfaService {
 
     async fn check_password(&self, actor: &User, password: &str, key: &str) -> DomainResult<()> {
         let credentials = self.users.find_credentials(&actor.username).await?;
-        let password_ok = credentials
-            .is_some_and(|credentials| self.hasher.verify(password, &credentials.password_hash));
+        let password_ok = match credentials {
+            Some(credentials) => {
+                blocking::verify_password(&self.hasher, password, &credentials.password_hash)
+                    .await?
+            }
+            None => false,
+        };
         if password_ok {
             Ok(())
         } else {

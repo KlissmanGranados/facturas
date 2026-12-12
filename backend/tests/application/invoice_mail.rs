@@ -369,9 +369,9 @@ impl Mailer for SlowMailer {
     }
 
     async fn send(&self, _message: EmailMessage) -> DomainResult<()> {
-        for _ in 0..5 {
-            tokio::task::yield_now().await;
-        }
+        // Real time, not task yields: composing the message hops through the
+        // blocking pool, so the second send reaches its claim a moment later.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }

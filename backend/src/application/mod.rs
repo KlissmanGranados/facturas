@@ -2,6 +2,7 @@ pub mod access;
 pub mod attachments;
 pub mod auth;
 pub mod backups;
+pub mod blocking;
 pub mod bank_accounts;
 pub mod bank_movements;
 pub mod bank_sync;
@@ -223,6 +224,7 @@ impl Services {
             ports.withholdings.clone(),
             ports.settings.clone(),
             ports.storage.clone(),
+            ports.invoice_renderer.clone(),
             TaxUnitService::new(ports.tax_units.clone()),
         ));
         let microsoft_smtp = Arc::new(MicrosoftSmtp::new(

@@ -11,6 +11,7 @@ use crate::domain::passkey::{
 use crate::domain::user::User;
 
 use super::auth::{AuthService, ClientContext, Session, rate_limited};
+use super::blocking;
 use super::ports::{
     Clock, NewChallenge, NewPasskey, PasskeyEngine, PasskeyRepository, PasswordHasher, RateLimiter,
     RateScope, StoredPasskey, UserRepository, WebauthnChallengeStore,
@@ -264,8 +265,13 @@ impl PasskeyService {
             .check(RateScope::MfaVerify, &key)
             .map_err(rate_limited)?;
         let credentials = self.users.find_credentials(&actor.username).await?;
-        let password_ok = credentials
-            .is_some_and(|credentials| self.hasher.verify(password, &credentials.password_hash));
+        let password_ok = match credentials {
+            Some(credentials) => {
+                blocking::verify_password(&self.hasher, password, &credentials.password_hash)
+                    .await?
+            }
+            None => false,
+        };
         if password_ok {
             self.limiter.reset(RateScope::MfaVerify, &key);
             Ok(())

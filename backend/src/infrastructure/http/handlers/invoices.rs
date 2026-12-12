@@ -17,7 +17,6 @@ use crate::infrastructure::http::error::ApiError;
 use crate::infrastructure::http::extractors::{ApiJson, ApiPath, ApiQuery, CurrentUser};
 use crate::infrastructure::http::headers::content_disposition;
 use crate::infrastructure::http::state::AppState;
-use crate::infrastructure::pdf;
 
 const NOSNIFF: &str = "nosniff";
 const NO_STORE: &str = "no-store";
@@ -94,23 +93,22 @@ pub async fn pdf(
     CurrentUser(actor): CurrentUser,
     ApiPath(path): ApiPath<ResourcePath>,
 ) -> Result<Response, ApiError> {
-    let document = state
+    let rendered = state
         .services
         .invoices
-        .document(&actor, path.account_id, path.id)
+        .render_pdf(&actor, path.account_id, path.id)
         .await?;
-    let bytes = pdf::invoice::render(&document);
-    let disposition =
-        HeaderValue::from_str(&content_disposition(&pdf::invoice::file_name(&document)))
-            .map_err(Failure::internal)?;
+    let disposition = HeaderValue::from_str(&content_disposition(&rendered.file_name))
+        .map_err(Failure::internal)?;
+    let content_type = HeaderValue::from_str(&rendered.content_type).map_err(Failure::internal)?;
     Ok((
         [
-            (CONTENT_TYPE, HeaderValue::from_static(pdf::CONTENT_TYPE)),
+            (CONTENT_TYPE, content_type),
             (CONTENT_DISPOSITION, disposition),
             (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static(NOSNIFF)),
             (CACHE_CONTROL, HeaderValue::from_static(NO_STORE)),
         ],
-        bytes,
+        rendered.bytes,
     )
         .into_response())
 }

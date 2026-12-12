@@ -9,15 +9,15 @@ use facturas_backend::application::ports::{
     BackupRepository, BankAccountRepository, BankSyncConfigRepository, BankSyncCycleRepository,
     BankSyncRunRepository, BankSyncSettingsRepository, ClientRepository, Clock,
     EmailCodeRepository, EmailMessage, ExchangeRateRepository, ExportArchiver, ExportBundle,
-    ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRepository,
-    InvoiceView, IssuedToken, LinkCheck, MailSenderRepository, Mailer, MailerFactory,
-    MfaTokenClaims, MicrosoftConnection, MicrosoftOAuth, MovementExportWriter, NewEmailCode,
-    NewSession, NewUserRecord, OAuthSession, OAuthTokenLock, PasswordHasher, PdfTextExtractor,
-    RateProvider, ReconciliationRepository, RecurringInvoiceRepository, SecretSealer,
-    SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository, SmtpOAuthRepository,
-    StatementRepository, StoredEmailCode, StoredSession, SystemMailSettingsRepository,
-    TaxRepository, TaxUnitRepository, TokenClaims, TokenService, UploadSource, UserCredentials,
-    UserRepository, WithholdingRepository,
+    ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRenderer,
+    InvoiceRepository, InvoiceView, IssuedToken, LinkCheck, MailSenderRepository, Mailer,
+    MailerFactory, MfaTokenClaims, MicrosoftConnection, MicrosoftOAuth, MovementExportWriter,
+    NewEmailCode, NewSession, NewUserRecord, OAuthSession, OAuthTokenLock, PasswordHasher,
+    PdfTextExtractor, RateProvider, ReconciliationRepository, RecurringInvoiceRepository,
+    SecretSealer, SecurityRecord, SecurityRepository, SessionRepository, SettingsRepository,
+    SmtpOAuthRepository, StatementRepository, StoredEmailCode, StoredSession,
+    SystemMailSettingsRepository, TaxRepository, TaxUnitRepository, TokenClaims, TokenService,
+    UploadSource, UserCredentials, UserRepository, WithholdingRepository,
 };
 use facturas_backend::application::ports::{
     MailTemplateRepository, SenderDeletion, TemplateDeletion,
@@ -863,6 +863,54 @@ impl Memory {
         microsoft: MicrosoftParts,
     ) -> Services {
         let shared = Arc::new(self.clone());
+        self.services_assembled(
+            mail_senders,
+            secrets,
+            mailer_factory,
+            host_resolver,
+            allow_private_smtp_hosts,
+            microsoft,
+            shared.clone(),
+            Arc::new(PdfInvoiceRenderer),
+        )
+    }
+
+    /// The default services with a custom password hasher and invoice
+    /// renderer, to observe where the CPU-heavy work runs.
+    pub fn services_with_cpu_work(
+        &self,
+        hasher: Arc<dyn PasswordHasher>,
+        renderer: Arc<dyn InvoiceRenderer>,
+    ) -> Services {
+        self.services_assembled(
+            Arc::new(MemSenders::default()),
+            Arc::new(SecretCipher::new(None)),
+            Arc::new(SmtpMailerFactory),
+            Arc::new(FakeResolver::default()),
+            false,
+            MicrosoftParts {
+                repository: Arc::new(NoOAuth),
+                oauth: Arc::new(UnavailableMicrosoft),
+                clock: Arc::new(SystemClock),
+            },
+            hasher,
+            renderer,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn services_assembled(
+        &self,
+        mail_senders: Arc<dyn MailSenderRepository>,
+        secrets: Arc<dyn SecretSealer>,
+        mailer_factory: Arc<dyn MailerFactory>,
+        host_resolver: Arc<dyn HostResolver>,
+        allow_private_smtp_hosts: bool,
+        microsoft: MicrosoftParts,
+        hasher: Arc<dyn PasswordHasher>,
+        renderer: Arc<dyn InvoiceRenderer>,
+    ) -> Services {
+        let shared = Arc::new(self.clone());
         let bank = Arc::new(MemoryBank::with_memory(self.clone()));
         let backups = FakeBackups::default();
         let sync = FakeBankSync::default();
@@ -889,7 +937,7 @@ impl Memory {
             mailer_factory,
             host_resolver,
             allow_private_smtp_hosts,
-            invoice_renderer: Arc::new(PdfInvoiceRenderer),
+            invoice_renderer: renderer,
             storage: shared.clone(),
             exports: shared.clone(),
             archiver: shared.clone(),
@@ -917,7 +965,7 @@ impl Memory {
             frankfurter_rates: Arc::new(NoRates),
             binance_p2p_rates: Arc::new(NoRates),
             clock: microsoft.clock,
-            hasher: shared.clone(),
+            hasher,
             tokens: shared.clone(),
             sessions: shared.clone(),
             security: shared.clone(),

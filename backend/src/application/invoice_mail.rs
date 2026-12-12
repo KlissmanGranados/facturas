@@ -8,6 +8,7 @@ use crate::domain::settings::Language;
 use crate::domain::user::User;
 
 use super::access::AccessService;
+use super::blocking;
 use super::invoices::{InvoiceDocument, InvoiceService};
 use super::ports::{
     AttachmentRepository, Clock, EmailAttachment, EmailMessage, FileStorage, InvoiceRenderer,
@@ -400,7 +401,6 @@ impl InvoiceMailService {
         template: Option<&MailTemplate>,
         sender_id: Option<i64>,
     ) -> DomainResult<EmailMessage> {
-        let rendered = self.renderer.render(document);
         let flagged: Vec<_> = self
             .attachments
             .list_stored(account_id, invoice_id)
@@ -409,10 +409,17 @@ impl InvoiceMailService {
             .filter(|stored| stored.attachment.send_by_email)
             .collect();
         let attach_pdf = document.view.invoice.attach_pdf;
-        let pdf_bytes = if attach_pdf {
-            u64::try_from(rendered.bytes.len()).map_err(Failure::internal)?
+        // Rendering is costly: only done when the PDF goes with the email.
+        let rendered = if attach_pdf {
+            let renderer = self.renderer.clone();
+            let document = document.clone();
+            Some(blocking::render(move || renderer.render(&document)).await?)
         } else {
-            0
+            None
+        };
+        let pdf_bytes = match &rendered {
+            Some(rendered) => u64::try_from(rendered.bytes.len()).map_err(Failure::internal)?,
+            None => 0,
         };
         let total = flagged.iter().fold(pdf_bytes, |sum, stored| {
             sum.saturating_add(u64::try_from(stored.attachment.size_bytes).unwrap_or_default())
@@ -423,7 +430,7 @@ impl InvoiceMailService {
                 .with(ErrorParam::Max, megabytes(MAX_EMAIL_ATTACHMENT_BYTES)));
         }
         let mut attachments = Vec::new();
-        if attach_pdf {
+        if let Some(rendered) = rendered {
             attachments.push(EmailAttachment {
                 file_name: rendered.file_name,
                 content_type: rendered.content_type,

@@ -6,6 +6,7 @@ use crate::domain::error::{DomainResult, ErrorCode, Failure};
 use crate::domain::user::{AdminChange, User, UserInput, validate_password};
 
 use super::auth::rate_limited;
+use super::blocking;
 use super::notifications::{Notice, notify_account};
 use super::ports::{
     Mailer, NewUserRecord, PasswordHasher, RateLimiter, RateScope, SessionRepository,
@@ -76,7 +77,7 @@ impl UserService {
     ) -> DomainResult<User> {
         actor.require_admin()?;
         validate_password(password)?;
-        let password_hash = self.hasher.hash(password)?;
+        let password_hash = blocking::hash_password(&self.hasher, password).await?;
         self.change(
             actor,
             target_id,
@@ -120,15 +121,19 @@ impl UserService {
             .check(RateScope::PasswordChange, &key)
             .map_err(rate_limited)?;
         let credentials = self.users.find_credentials(&actor.username).await?;
-        let current_ok = credentials
-            .is_some_and(|credentials| self.hasher.verify(current, &credentials.password_hash));
+        let current_ok = match credentials {
+            Some(credentials) => {
+                blocking::verify_password(&self.hasher, current, &credentials.password_hash).await?
+            }
+            None => false,
+        };
         if !current_ok {
             self.limiter.record_failure(RateScope::PasswordChange, &key);
             return Err(ErrorCode::UserCurrentPasswordInvalid.into());
         }
         self.limiter.reset(RateScope::PasswordChange, &key);
         validate_password(new)?;
-        let password_hash = self.hasher.hash(new)?;
+        let password_hash = blocking::hash_password(&self.hasher, new).await?;
         self.users
             .change_own_password(actor.id, &password_hash)
             .await?;
@@ -168,7 +173,7 @@ impl UserService {
     }
 
     async fn store(&self, input: &UserInput) -> DomainResult<User> {
-        let record = prepare_record(self.users.as_ref(), self.hasher.as_ref(), input).await?;
+        let record = prepare_record(self.users.as_ref(), &self.hasher, input).await?;
         self.users.create(record).await
     }
 }
@@ -176,14 +181,14 @@ impl UserService {
 /// Validates `input`, checks the username is free and hashes the password.
 pub(super) async fn prepare_record(
     users: &dyn UserRepository,
-    hasher: &dyn PasswordHasher,
+    hasher: &Arc<dyn PasswordHasher>,
     input: &UserInput,
 ) -> DomainResult<NewUserRecord> {
     let new_user = input.prepare()?;
     if users.find_by_username(&new_user.username).await?.is_some() {
         return Err(ErrorCode::UserUsernameTaken.into());
     }
-    let password_hash = hasher.hash(&new_user.password)?;
+    let password_hash = blocking::hash_password(hasher, &new_user.password).await?;
     Ok(NewUserRecord {
         username: new_user.username,
         display_name: new_user.display_name,

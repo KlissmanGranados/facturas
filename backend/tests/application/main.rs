@@ -1,6 +1,7 @@
 mod backups;
 mod bank_sync;
 mod bank_sync_service;
+mod blocking;
 mod fakes;
 mod grant_levels;
 mod invoice_mail;

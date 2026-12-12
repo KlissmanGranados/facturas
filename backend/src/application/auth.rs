@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use crate::domain::error::{DomainResult, ErrorCode, ErrorParam, Failure};
 use crate::domain::user::{User, normalize_username};
 
+use super::blocking;
 use super::mfa::{MfaService, RecoveryNotice};
 use super::ports::{
     IssuedToken, NewSession, PasswordHasher, RateLimiter, RateScope, SessionRepository,
@@ -64,7 +65,7 @@ pub struct AuthService {
     limiter: Arc<dyn RateLimiter>,
     mfa: Arc<MfaService>,
     session_lifetime: chrono::Duration,
-    decoy_hash: OnceLock<Option<String>>,
+    decoy_hash: tokio::sync::OnceCell<String>,
 }
 
 pub(super) fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -108,7 +109,7 @@ impl AuthService {
             limiter,
             mfa,
             session_lifetime,
-            decoy_hash: OnceLock::new(),
+            decoy_hash: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -262,10 +263,10 @@ impl AuthService {
         password: &str,
     ) -> DomainResult<UserCredentials> {
         let Some(credentials) = self.users.find_credentials(normalized_username).await? else {
-            self.spend_decoy_verification(password);
+            self.spend_decoy_verification(password).await;
             return Err(ErrorCode::AuthInvalidCredentials.into());
         };
-        if !self.hasher.verify(password, &credentials.password_hash) {
+        if !blocking::verify_password(&self.hasher, password, &credentials.password_hash).await? {
             return Err(ErrorCode::AuthInvalidCredentials.into());
         }
         Ok(credentials)
@@ -311,12 +312,19 @@ impl AuthService {
             .ok_or(Failure::new(ErrorCode::AuthTokenInvalid))
     }
 
-    fn spend_decoy_verification(&self, password: &str) {
+    /// Spends the time of one verification so an unknown username answers as
+    /// slowly as a known one. The outcome is discarded: a failure here must
+    /// not change the response.
+    async fn spend_decoy_verification(&self, password: &str) {
+        // A failed hash is not cached: the next unknown user tries again, so
+        // the decoy is never disabled for good.
         let decoy = self
             .decoy_hash
-            .get_or_init(|| self.hasher.hash(TIMING_DECOY_PASSWORD).ok());
+            .get_or_try_init(|| blocking::hash_password(&self.hasher, TIMING_DECOY_PASSWORD))
+            .await
+            .ok();
         if let Some(hash) = decoy {
-            let _ = self.hasher.verify(password, hash);
+            let _ = blocking::verify_password(&self.hasher, password, hash).await;
         }
     }
 }
