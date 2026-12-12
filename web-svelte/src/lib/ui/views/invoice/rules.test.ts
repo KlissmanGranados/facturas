@@ -466,17 +466,17 @@ describe('taxUnitFormula', () => {
 	const base = { name: 'ISLR', rate: 3, base: 'subtotal' as const, subtrahendKind: 'tax_unit_factor' as const, subtrahendFactor: 83.3334, taxUnitValue: 43 };
 
 	it('spells out U.T. 43,00 × 3 % × 83,3334 = 107,50', () => {
-		expect(taxUnitFormula(base, t)).toBe('editor.subtrahend_tax_unit|43,00|3 %|83,3334|107,50');
+		expect(taxUnitFormula(base, 1, t)).toBe('editor.subtrahend_tax_unit|43,00|3 %|83,3334|107,50');
 	});
 
 	it('is absent for the other kinds and while the U.T. is unknown', () => {
-		expect(taxUnitFormula({ ...base, subtrahendKind: 'fixed', subtrahend: 5, subtrahendCurrencyCode: 'USD' }, t)).toBeNull();
-		expect(taxUnitFormula({ ...base, taxUnitValue: null }, t)).toBeNull();
+		expect(taxUnitFormula({ ...base, subtrahendKind: 'fixed', subtrahend: 5, subtrahendCurrencyCode: 'USD' }, 1, t)).toBeNull();
+		expect(taxUnitFormula({ ...base, taxUnitValue: null }, 1, t)).toBeNull();
 	});
 
 	it('labels the row with the computed subtrahend in bolivares', () => {
 		const tt = (key: string, params?: Record<string, string | number>) => `${key}|${params?.subtrahend}`;
-		expect(withholdingLabel(base, tt, { currencyCode: 'VES', currencySymbol: 'Bs', rateCurrencyCode: 'USD', exchangeRate: 40 })).toBe('totals.withholding_subtrahend|Bs 107,50');
+		expect(withholdingLabel(base, tt, { amountsVersion: 1, currencyCode: 'VES', currencySymbol: 'Bs', rateCurrencyCode: 'USD', exchangeRate: 40 })).toBe('totals.withholding_subtrahend|Bs 107,50');
 	});
 });
 
@@ -511,11 +511,11 @@ describe('lineAmounts', () => {
 	const item = { ...newInvoiceItem(), quantity: 2, unitPrice: 500, baseUnitPrice: 10 };
 
 	it('keeps the note-currency display: the amount alone in the editing symbol', () => {
-		expect(lineAmounts(item, { noteBase: false, symbol: 'Bs', noteSymbol: 'Bs', exchangeRate: 100 })).toEqual({ primary: 'Bs 1.000,00', secondary: null });
+		expect(lineAmounts(item, { amountsVersion: 1, noteBase: false, symbol: 'Bs', noteSymbol: 'Bs', exchangeRate: 100 })).toEqual({ primary: 'Bs 1.000,00', secondary: null });
 	});
 
 	it('shows the base amount first and the converted note amount below it', () => {
-		expect(lineAmounts(item, { noteBase: true, symbol: 'USDT', noteSymbol: 'Bs', exchangeRate: 100 })).toEqual({ primary: 'USDT 20,00', secondary: '≈ Bs 2.000,00' });
+		expect(lineAmounts(item, { amountsVersion: 1, noteBase: true, symbol: 'USDT', noteSymbol: 'Bs', exchangeRate: 100 })).toEqual({ primary: 'USDT 20,00', secondary: '≈ Bs 2.000,00' });
 	});
 });
 

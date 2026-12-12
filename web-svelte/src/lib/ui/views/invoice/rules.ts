@@ -5,6 +5,7 @@ import {
 	hasSubtrahend,
 	rate as formatRate,
 	money,
+	CURRENT_AMOUNTS_VERSION,
 	convertedUnitPrice,
 	itemSubtotal,
 	needsExchangeRate,
@@ -20,6 +21,7 @@ import {
 	withholdingsWithUnavailableCurrency,
 	toInvoiceWithholding,
 	withholdingApplicable,
+	type AmountsVersion,
 	type AppSettings,
 	type Client,
 	type Invoice,
@@ -147,9 +149,9 @@ export function supplierReferenceMissing(invoice: Invoice): boolean {
 	return invoice.direction === 'received' && invoice.supplierReference.trim() === '';
 }
 
-/** The draft as it would be saved: only the lines with a description. */
+/** The draft as it would be saved: only the lines with a description, and the current rounding version, which saving stores. */
 export function editorDocument(invoice: Invoice, items: InvoiceItem[]): Invoice {
-	return { ...invoice, items: billableItems(items) };
+	return { ...invoice, amountsVersion: CURRENT_AMOUNTS_VERSION, items: billableItems(items) };
 }
 
 export function sameCurrency(a: string, b: string): boolean {
@@ -368,8 +370,8 @@ export function withholdingLabel(
 	const kind = onTax ? 'tax' : taxes ? 'taxes' : '';
 	const key = (stem: string) => (kind ? `${stem}_${kind}` : stem);
 	const params = onTax ? { ...common, tax: baseTaxName(withholding, taxLines, [], t('totals.base_tax_generic')) } : common;
-	if (!invoice || !hasSubtrahend(withholding)) return t(key('totals.withholding'), params);
-	const effective = effectiveSubtrahend(withholding);
+	if (!invoice || !hasSubtrahend(withholding, invoice.amountsVersion)) return t(key('totals.withholding'), params);
+	const effective = effectiveSubtrahend(withholding, invoice.amountsVersion);
 	let subtrahend = money(effective.subtrahend as number, effective.symbol ?? effective.code ?? '');
 	if (!sameCurrency(effective.code ?? '', invoice.currencyCode)) {
 		const converted = subtrahendConverted(withholding, invoice);
@@ -382,9 +384,9 @@ export function withholdingLabel(
  * `Sustraendo: U.T. 43,00 × 3 % × 83,3334 = 107,50` for a subtrahend from the U.T.; null for any other
  * kind or while the U.T. is not known.
  */
-export function taxUnitFormula(withholding: Parameters<typeof withholdingLabel>[0], t: (key: string, params?: Params) => string): string | null {
+export function taxUnitFormula(withholding: Parameters<typeof withholdingLabel>[0], version: AmountsVersion, t: (key: string, params?: Params) => string): string | null {
 	if (withholding.subtrahendKind !== 'tax_unit_factor') return null;
-	const { subtrahend } = effectiveSubtrahend(withholding);
+	const { subtrahend } = effectiveSubtrahend(withholding, version);
 	if (subtrahend === null || withholding.taxUnitValue == null || withholding.subtrahendFactor == null) return null;
 	return t('editor.subtrahend_tax_unit', {
 		unit: amount(withholding.taxUnitValue),
@@ -430,11 +432,12 @@ export function liveTotalText(invoice: Invoice, label: string): string {
 /** The amount shown at the end of an item line: in a base note the base amount first and the converted note amount below it. */
 export function lineAmounts(
 	item: InvoiceItem,
-	options: { noteBase: boolean; symbol: string; noteSymbol: string; exchangeRate: number }
+	options: { amountsVersion: AmountsVersion; noteBase: boolean; symbol: string; noteSymbol: string; exchangeRate: number }
 ): { primary: string; secondary: string | null } {
-	if (!options.noteBase) return { primary: money(itemSubtotal(item), options.symbol), secondary: null };
-	const converted = itemSubtotal({ ...item, unitPrice: convertedUnitPrice(item.baseUnitPrice ?? 0, options.exchangeRate) });
-	return { primary: money(itemSubtotal({ ...item, unitPrice: item.baseUnitPrice ?? 0 }), options.symbol), secondary: `≈ ${money(converted, options.noteSymbol)}` };
+	const version = options.amountsVersion;
+	if (!options.noteBase) return { primary: money(itemSubtotal(item, version), options.symbol), secondary: null };
+	const converted = itemSubtotal({ ...item, unitPrice: convertedUnitPrice(item.baseUnitPrice ?? 0, options.exchangeRate, version) }, version);
+	return { primary: money(itemSubtotal({ ...item, unitPrice: item.baseUnitPrice ?? 0 }, version), options.symbol), secondary: `≈ ${money(converted, options.noteSymbol)}` };
 }
 
 /** The collapsed one-line summary of a section that applies a list of items (taxes, withholdings). */

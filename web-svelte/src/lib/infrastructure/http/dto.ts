@@ -2,6 +2,8 @@ import {
 	parseRateSource,
 	parseAmountsIn,
 	convertedUnitPrice,
+	parseAmountsVersion,
+	CURRENT_AMOUNTS_VERSION,
 	parseBackupFrequency,
 	parseBackupKind,
 	parseBackupStatus,
@@ -255,6 +257,8 @@ export interface InvoiceDto {
 	rate_currency_symbol?: string;
 	exchange_rate_source?: string | null;
 	amounts_in?: string;
+	/** The rounding rule the server computed this invoice with (1 or 2); absent on an older server, which reads as 1. Read only: it is never sent. */
+	amounts_version?: number;
 	attach_pdf?: boolean;
 	items?: { id?: number | null; description: string; quantity: number; unit_price: number; base_unit_price?: number | null }[];
 	taxes?: { id?: number | null; tax_id?: number | null; key?: string; name: string; rate: number }[];
@@ -556,12 +560,12 @@ export const toInvoiceWithholdings = (list: WithholdingLineDto[] | undefined): I
 export const fromInvoiceItems = (items: InvoiceItem[]) =>
 	items.map((item) => ({ description: item.description, quantity: item.quantity, unit_price: item.unitPrice }));
 
-/** A note's lines: a base note sends each base price with its converted unit price (the server recomputes it). */
+/** A note's lines: a base note sends each base price with its converted unit price (the server recomputes it, with the current version, as saving always does). */
 const fromInvoiceNoteItems = (invoice: Invoice) =>
 	invoice.items.map((item) => ({
 		description: item.description,
 		quantity: item.quantity,
-		unit_price: invoice.amountsIn === 'base' ? convertedUnitPrice(item.baseUnitPrice ?? 0, invoice.exchangeRate) : item.unitPrice,
+		unit_price: invoice.amountsIn === 'base' ? convertedUnitPrice(item.baseUnitPrice ?? 0, invoice.exchangeRate, CURRENT_AMOUNTS_VERSION) : item.unitPrice,
 		base_unit_price: invoice.amountsIn === 'base' ? (item.baseUnitPrice ?? null) : null
 	}));
 
@@ -599,6 +603,7 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 	rateCurrencySymbol: dto.rate_currency_symbol ?? '',
 	exchangeRateSource: parseRateSource(dto.exchange_rate_source),
 	amountsIn: parseAmountsIn(dto.amounts_in),
+	amountsVersion: parseAmountsVersion(dto.amounts_version),
 	attachPdf: dto.attach_pdf ?? true,
 	items: toInvoiceItems(dto.items, dto.id),
 	taxes: toInvoiceTaxes(dto.taxes),

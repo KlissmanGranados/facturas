@@ -23,7 +23,7 @@
 	const inputInBase = $derived(pricesInBase || noteBase);
 	const symbol = $derived(inputInBase ? editor.invoice.rateCurrencySymbol : editor.invoice.currencySymbol);
 	const noteSymbol = $derived(editor.invoice.currencySymbol);
-	const converted = (item: (typeof editor.items)[number]) => convertedUnitPrice(item.baseUnitPrice ?? 0, editor.invoice.exchangeRate);
+	const converted = (item: (typeof editor.items)[number]) => convertedUnitPrice(item.baseUnitPrice ?? 0, editor.invoice.exchangeRate, editor.invoice.amountsVersion);
 	const draft = $derived.by(() => {
 		const document = pricedInvoice(editorDocument(editor.invoice, editor.items));
 		return pricesInBase
@@ -72,7 +72,7 @@
 		{#each editor.items as item, i (i)}
 			{@const quantityKey = lineErrorKey(item, 'quantity')}
 			{@const priceKey = lineErrorKey(item, 'price')}
-			{@const amounts = lineAmounts(item, { noteBase, symbol, noteSymbol, exchangeRate: editor.invoice.exchangeRate })}
+			{@const amounts = lineAmounts(item, { amountsVersion: editor.invoice.amountsVersion, noteBase, symbol, noteSymbol, exchangeRate: editor.invoice.exchangeRate })}
 			<div class="line">
 				<input
 					class="input"

@@ -1,4 +1,4 @@
-import { roundMoney } from './money';
+import { roundMoney, type AmountsVersion } from './money';
 
 export interface Tax {
 	id: number | null;
@@ -35,11 +35,11 @@ export function toInvoiceTax(tax: Tax, existing: Pick<InvoiceTax, 'key'>[] = [])
 	return { id: null, taxId: tax.id, key: nextTaxKey(existing), name: tax.name, rate: tax.rate };
 }
 
-export function taxAmount(tax: InvoiceTax, base: number): number {
-	return roundMoney((base * tax.rate) / 100);
+export function taxAmount(tax: InvoiceTax, base: number, version: AmountsVersion): number {
+	return roundMoney(version, (base * tax.rate) / 100);
 }
 
 /** Rounded amount of each tax line by key, on the subtotal `base`. */
-export function taxAmountsByKey(taxes: InvoiceTax[], base: number): Map<string, number> {
-	return new Map(taxes.map((tax) => [tax.key, taxAmount(tax, base)]));
+export function taxAmountsByKey(taxes: InvoiceTax[], base: number, version: AmountsVersion): Map<string, number> {
+	return new Map(taxes.map((tax) => [tax.key, taxAmount(tax, base, version)]));
 }

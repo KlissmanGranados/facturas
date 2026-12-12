@@ -24,7 +24,7 @@
 	const cash = (value: number) => money(value, invoice.currencySymbol);
 	const base = $derived(subtotal(invoice));
 	const taxesBase = $derived(taxesTotal(invoice));
-	const taxLines = $derived(taxAmountsByKey(invoice.taxes, base));
+	const taxLines = $derived(taxAmountsByKey(invoice.taxes, base, invoice.amountsVersion));
 	const withheld = $derived(invoice.withholdings.length > 0);
 </script>
 
@@ -36,7 +36,7 @@
 	{#each invoice.taxes as tax, i (i)}
 		<div class="line">
 			<span class="muted">{tax.name} ({percent(tax.rate)})</span>
-			<span class="num">{cash(taxAmount(tax, base))}</span>
+			<span class="num">{cash(taxAmount(tax, base, invoice.amountsVersion))}</span>
 		</div>
 	{/each}
 	<div class="line" class:grand={!withheld}>

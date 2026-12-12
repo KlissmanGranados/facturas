@@ -1,4 +1,4 @@
-import { roundMoney } from './money';
+import { roundMoney, roundMoneyNear, type AmountsVersion } from './money';
 import type { InvoiceTax } from './tax';
 
 /** What a withholding is computed on; the wire values are the backend contract. */
@@ -29,9 +29,9 @@ export function validateSubtrahendFactor(factor: number | null | undefined): str
 	return factor != null && Number.isFinite(factor) && factor > 0 ? null : 'withholdings.err_factor';
 }
 
-/** `round_money(U.T. × rate / 100 × factor)`, in bolivares: the same formula as the server. */
-export function taxUnitSubtrahend(taxUnitValue: number, rate: number, factor: number): number {
-	return roundMoney((taxUnitValue * rate * factor) / 100);
+/** `round(U.T. × (rate / 100) × factor)`, in bolivares: the same operations, in the same order, as the server. */
+export function taxUnitSubtrahend(taxUnitValue: number, rate: number, factor: number, version: AmountsVersion): number {
+	return roundMoney(version, taxUnitValue * (rate / 100) * factor);
 }
 
 export interface Withholding {
@@ -114,6 +114,8 @@ export function toInvoiceWithholding(withholding: Withholding, taxes: InvoiceTax
 
 /** The invoice currencies that decide how a subtrahend converts. */
 export interface RateContext {
+	/** The rounding rule of the invoice the amounts belong to. */
+	amountsVersion: AmountsVersion;
 	currencyCode: string;
 	rateCurrencyCode: string;
 	/** Invoice-currency units per 1 rate-currency unit. */
@@ -129,11 +131,11 @@ export const TAX_UNIT_SUBTRAHEND_CURRENCY = DEFAULT_SUBTRAHEND_CURRENCY;
  * The subtrahend a line effectively has: one from the U.T. is computed from its `taxUnitValue` (none
  * while that is unknown), any other kind uses its own amount and currency.
  */
-export function effectiveSubtrahend(withholding: SubtrahendFields): { subtrahend: number | null; code: string | null; symbol: string | null } {
+export function effectiveSubtrahend(withholding: SubtrahendFields, version: AmountsVersion): { subtrahend: number | null; code: string | null; symbol: string | null } {
 	if (withholding.subtrahendKind === 'tax_unit_factor') {
 		const { taxUnitValue: value, subtrahendFactor: factor } = withholding;
 		if (value == null || factor == null || !Number.isFinite(value) || !Number.isFinite(factor)) return { subtrahend: null, code: null, symbol: null };
-		return { subtrahend: taxUnitSubtrahend(value, withholding.rate, factor), code: TAX_UNIT_SUBTRAHEND_CURRENCY[0], symbol: TAX_UNIT_SUBTRAHEND_CURRENCY[1] };
+		return { subtrahend: taxUnitSubtrahend(value, withholding.rate, factor, version), code: TAX_UNIT_SUBTRAHEND_CURRENCY[0], symbol: TAX_UNIT_SUBTRAHEND_CURRENCY[1] };
 	}
 	if (withholding.subtrahendKind === 'none') return { subtrahend: null, code: null, symbol: null };
 	return { subtrahend: withholding.subtrahend ?? null, code: withholding.subtrahendCurrencyCode ?? null, symbol: withholding.subtrahendCurrencySymbol ?? null };
@@ -141,20 +143,20 @@ export function effectiveSubtrahend(withholding: SubtrahendFields): { subtrahend
 
 const sameCode = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
 
-export function hasSubtrahend(withholding: SubtrahendFields): boolean {
-	return (effectiveSubtrahend(withholding).subtrahend ?? 0) > 0;
+export function hasSubtrahend(withholding: SubtrahendFields, version: AmountsVersion): boolean {
+	return (effectiveSubtrahend(withholding, version).subtrahend ?? 0) > 0;
 }
 
 /** The subtrahend is in the invoice currency or in its rate currency, so it converts. */
 export function subtrahendConvertible(withholding: SubtrahendFields, context: RateContext): boolean {
-	const code = effectiveSubtrahend(withholding).code ?? '';
+	const code = effectiveSubtrahend(withholding, context.amountsVersion).code ?? '';
 	return code.trim() !== '' && (sameCode(code, context.currencyCode) || sameCode(code, context.rateCurrencyCode));
 }
 
 /** The subtrahend in the invoice currency, unrounded; null when there is none or it cannot be converted. */
 export function subtrahendConvertedRaw(withholding: SubtrahendFields, context: RateContext): number | null {
-	if (!hasSubtrahend(withholding) || !subtrahendConvertible(withholding, context)) return null;
-	const { subtrahend, code: currency } = effectiveSubtrahend(withholding);
+	if (!hasSubtrahend(withholding, context.amountsVersion) || !subtrahendConvertible(withholding, context)) return null;
+	const { subtrahend, code: currency } = effectiveSubtrahend(withholding, context.amountsVersion);
 	const value = subtrahend as number;
 	const code = currency as string;
 	return sameCode(code, context.currencyCode) ? value : value * context.exchangeRate;
@@ -163,27 +165,34 @@ export function subtrahendConvertedRaw(withholding: SubtrahendFields, context: R
 /** As `subtrahendConvertedRaw`, rounded to cents (what is shown). */
 export function subtrahendConverted(withholding: SubtrahendFields, context: RateContext): number | null {
 	const raw = subtrahendConvertedRaw(withholding, context);
-	return raw === null ? null : roundMoney(raw);
+	return raw === null ? null : roundMoney(context.amountsVersion, raw);
 }
 
 /**
  * `subtotalBase` and `taxesBase` are the invoice subtotal and taxes total; `taxAmounts` holds the
  * rounded amount of each tax line by key (base `tax`; a missing key counts as 0).
- * With a `context`, the converted subtrahend is subtracted (floor 0), rounding once at the end.
+ * The converted subtrahend is subtracted (floor 0), rounding once at the end, with the rule of the `context`'s invoice.
  */
 export function withholdingAmount(
 	withholding: InvoiceWithholding,
 	subtotalBase: number,
 	taxesBase: number,
-	context?: RateContext,
+	context: RateContext,
 	taxAmounts?: ReadonlyMap<string, number>
 ): number {
 	const base =
 		withholding.base === 'tax'
-			? roundMoney(taxAmounts?.get(withholding.baseTaxKey ?? '') ?? 0)
+			? roundMoney(context.amountsVersion, taxAmounts?.get(withholding.baseTaxKey ?? '') ?? 0)
 			: withholding.base === 'taxes'
 				? taxesBase
 				: subtotalBase;
-	const converted = context ? (subtrahendConvertedRaw(withholding, context) ?? 0) : 0;
-	return Math.max(0, roundMoney((base * withholding.rate) / 100 - converted));
+	const gross = (base * withholding.rate) / 100;
+	const deduction = subtrahendConvertedRaw(withholding, context);
+	if (deduction === null) return Math.max(0, roundMoney(context.amountsVersion, gross));
+	// Like the server's `InvoiceWithholding::amount`: the net is clamped at 0 and then rounded, and version 2 rounds it with
+	// the larger of the two operands as its magnitude (an explicit comparison, not Math.max).
+	const net = gross - deduction;
+	const clamped = net > 0 ? net : 0;
+	const magnitude = Math.abs(deduction) > Math.abs(gross) ? Math.abs(deduction) : Math.abs(gross);
+	return roundMoneyNear(context.amountsVersion, clamped, magnitude);
 }

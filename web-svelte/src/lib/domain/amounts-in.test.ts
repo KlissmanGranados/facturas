@@ -39,8 +39,8 @@ describe('shared helpers', () => {
 
 describe('conversion in base mode', () => {
 	it('prices a line at round(base x rate): 10 at 40 is 400', () => {
-		expect(convertedUnitPrice(10, 40)).toBe(400);
-		expect(convertedUnitPrice(0.333, 40)).toBe(13.32);
+		expect(convertedUnitPrice(10, 40, 1)).toBe(400);
+		expect(convertedUnitPrice(0.333, 40, 1)).toBe(13.32);
 	});
 
 	it('computes the totals from the converted prices', () => {

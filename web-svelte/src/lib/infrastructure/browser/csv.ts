@@ -68,7 +68,7 @@ export function invoicesCsv(
 		const client = byId.get(invoice.clientId);
 		const base = subtotal(invoice);
 		const taxes = invoice.taxes
-			.map((tax) => `${tax.name} ${tax.rate}%: ${fixed2(taxAmount(tax, base))}`)
+			.map((tax) => `${tax.name} ${tax.rate}%: ${fixed2(taxAmount(tax, base, invoice.amountsVersion))}`)
 			.join(TAX_SEPARATOR);
 		const converted = totalIn(invoice, displayCode);
 		const invoiceColumns = [
@@ -90,7 +90,7 @@ export function invoicesCsv(
 						item.description,
 						String(item.quantity),
 						fixed2(item.unitPrice),
-						fixed2(itemSubtotal(item))
+						fixed2(itemSubtotal(item, invoice.amountsVersion))
 					]);
 		for (const line of lines) {
 			rows.push([

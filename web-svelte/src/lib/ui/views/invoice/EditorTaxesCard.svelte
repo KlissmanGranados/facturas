@@ -14,7 +14,8 @@
 	const store = app();
 	const editor = $derived(given ?? store.editor);
 	const symbol = $derived(editor.invoice.currencySymbol);
-	const base = $derived(subtotal(editorDocument(editor.invoice, editor.items)));
+	const draft = $derived(editorDocument(editor.invoice, editor.items));
+	const base = $derived(subtotal(draft));
 	const choices = $derived(taxChoices(store.taxes, editor.invoice.taxes));
 	const empty = $derived(choices.catalog.length === 0 && editor.invoice.taxes.length === 0);
 
@@ -51,7 +52,7 @@
 		<p class="hint muted">{t('editor.taxes_hint')}</p>
 		<div class="chips">
 			{#each choices.catalog as choice (choice.tax.id)}
-				{@const amount = money(taxAmount({ ...toInvoiceTax(choice.tax, editor.invoice.taxes), rate: choice.rate }, base), symbol)}
+				{@const amount = money(taxAmount({ ...toInvoiceTax(choice.tax, editor.invoice.taxes), rate: choice.rate }, base, draft.amountsVersion), symbol)}
 				<label
 					class="checkbox"
 					title={choice.changed ? t('editor.tax_rate_changed', { rate: percent(choice.rate), catalog: percent(choice.tax.rate) }) : undefined}
@@ -63,7 +64,7 @@
 			{#each choices.extra as choice (choice.index)}
 				<label class="checkbox" title={t('editor.tax_inactive')}>
 					<input type="checkbox" checked onchange={() => remove(choice.index)} />
-					{choice.tax.name} ({percent(choice.tax.rate)})  ·  {money(taxAmount(choice.tax, base), symbol)}
+					{choice.tax.name} ({percent(choice.tax.rate)})  ·  {money(taxAmount(choice.tax, base, draft.amountsVersion), symbol)}
 				</label>
 			{/each}
 		</div>

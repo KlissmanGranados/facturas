@@ -21,7 +21,7 @@
 	const draft = $derived(editorDocument(editor.invoice, editor.items));
 	const base = $derived(subtotal(draft));
 	const taxesBase = $derived(taxesTotal(draft));
-	const lines = $derived(taxAmountsByKey(editor.invoice.taxes, base));
+	const lines = $derived(taxAmountsByKey(editor.invoice.taxes, base, draft.amountsVersion));
 	const choices = $derived(withholdingChoices(store.withholdings, editor.invoice.withholdings));
 	const alertsShown = $derived(attempted || subtrahendAlertVisible(editor.items, editor.invoice.currencyCode, editor.initialCurrencyCode));
 	const empty = $derived(choices.catalog.length === 0 && editor.invoice.withholdings.length === 0);
@@ -135,7 +135,7 @@
 			{#each choices.catalog as choice (choice.withholding.id)}
 				{@const applied = editor.invoice.withholdings.find((item) => item.withholdingId === choice.withholding.id)}
 				{@const shown = applied ?? toInvoiceWithholding(choice.withholding, editor.invoice.taxes)}
-				{@const amount = money(withholdingAmount({ ...shown, rate: choice.rate }, base, taxesBase, editor.invoice, lines), symbol)}
+				{@const amount = money(withholdingAmount({ ...shown, rate: choice.rate }, base, taxesBase, draft, lines), symbol)}
 				{@const needsTax = !choice.on && !withholdingApplicable(choice.withholding, editor.invoice.taxes)}
 				<label
 					class="checkbox"
@@ -148,24 +148,24 @@
 				{#if needsTax}
 					<p id="withholding-needs-tax-{choice.withholding.id}" class="formula muted" data-testid="withholding-needs-tax">{t('editor.withholding_needs_tax', { tax: taxName(shown, choice.withholding.baseTaxId) })}</p>
 				{/if}
-				{@const formula = taxUnitFormula(shown, t)}
+				{@const formula = taxUnitFormula(shown, draft.amountsVersion, t)}
 				{#if formula && choice.on}
 					<p class="formula muted">{formula}</p>
 				{/if}
-				{#if alertsShown && applied && hasSubtrahend(applied) && !subtrahendConvertible(applied, editor.invoice)}
+				{#if alertsShown && applied && hasSubtrahend(applied, draft.amountsVersion) && !subtrahendConvertible(applied, draft)}
 					<p class="alert" role="alert">{t('editor.subtrahend_currency_unavailable', { name: choice.withholding.name, currency: applied.subtrahendCurrencyCode ?? '' })}</p>
 				{/if}
 			{/each}
 			{#each choices.extra as choice (choice.index)}
 				<label class="checkbox" title={t('editor.withholding_inactive')}>
 					<input type="checkbox" checked onchange={() => remove(choice.index)} />
-					{title(choice.withholding.name, choice.withholding.rate, choice.withholding)}  ·  {money(withholdingAmount(choice.withholding, base, taxesBase, editor.invoice, lines), symbol)}{notFinal(choice.withholding) ? ` (${t('editor.tax_unit_not_final')})` : ''}
+					{title(choice.withholding.name, choice.withholding.rate, choice.withholding)}  ·  {money(withholdingAmount(choice.withholding, base, taxesBase, draft, lines), symbol)}{notFinal(choice.withholding) ? ` (${t('editor.tax_unit_not_final')})` : ''}
 				</label>
-				{@const formula = taxUnitFormula(choice.withholding, t)}
+				{@const formula = taxUnitFormula(choice.withholding, draft.amountsVersion, t)}
 				{#if formula}
 					<p class="formula muted">{formula}</p>
 				{/if}
-				{#if alertsShown && hasSubtrahend(choice.withholding) && !subtrahendConvertible(choice.withholding, editor.invoice)}
+				{#if alertsShown && hasSubtrahend(choice.withholding, draft.amountsVersion) && !subtrahendConvertible(choice.withholding, draft)}
 					<p class="alert" role="alert">{t('editor.subtrahend_currency_unavailable', { name: choice.withholding.name, currency: choice.withholding.subtrahendCurrencyCode ?? '' })}</p>
 				{/if}
 			{/each}

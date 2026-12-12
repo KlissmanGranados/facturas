@@ -13,7 +13,7 @@ const json = (route: Route, body: unknown, status = 200) =>
 const EMPTY = Symbol('empty');
 
 /** Resolves a GET against the fixtures; `null` means "no such endpoint". */
-function resolve(path: string, params: URLSearchParams): unknown {
+function resolve(path: string, params: URLSearchParams, invoices: readonly { id: number; direction?: string }[]): unknown {
 	const own = path.replace(/^\/api\/v1/, '');
 	const table: Record<string, unknown> = {
 		'/me': data.USER,
@@ -72,13 +72,13 @@ function resolve(path: string, params: URLSearchParams): unknown {
 		case 'invoices': {
 			if (id && sub === 'bank-links') return { currency_code: 'VES', links: [], applied: 0, applied_cents: 0 };
 			if (id && sub === 'attachments') return Number(id) === 1 ? [data.ATTACHMENT] : [];
-			if (id) return data.INVOICES.find((invoice) => invoice.id === Number(id)) ?? null;
+			if (id) return invoices.find((invoice) => invoice.id === Number(id)) ?? null;
 			if (sub === 'next-number') {
 				if (params.get('direction') === 'received') return { invoice_number: '000005' };
 				return { invoice_number: params.get('fiscal') === 'false' ? 'NF-000002' : 'F-000009' };
 			}
 			const direction = params.get('direction') ?? 'issued';
-			return data.INVOICES.filter((invoice) => invoice.direction === direction);
+			return invoices.filter((invoice) => invoice.direction === direction);
 		}
 		default:
 			return null;
@@ -99,8 +99,8 @@ function previewResponse(body: { subject: string; body: string }): { status: num
 	return { status: 200, body: rendered };
 }
 
-/** Serves every API call from the fixtures; unless `signedIn` is false it also installs a valid stored session (otherwise the login page shows and `POST /auth/login` succeeds). */
-export async function mockApi(page: Page, { signedIn = true }: { signedIn?: boolean } = {}): Promise<void> {
+/** Serves every API call from the fixtures; unless `signedIn` is false it also installs a valid stored session (otherwise the login page shows and `POST /auth/login` succeeds). `invoices` replaces the invoices it serves. */
+export async function mockApi(page: Page, { signedIn = true, invoices = data.INVOICES }: { signedIn?: boolean; invoices?: readonly { id: number; direction?: string }[] } = {}): Promise<void> {
 	if (signedIn) {
 		await page.addInitScript(
 			([tokenKey, expiresKey]) => {
@@ -114,7 +114,7 @@ export async function mockApi(page: Page, { signedIn = true }: { signedIn?: bool
 		const request = route.request();
 		const url = new URL(request.url());
 		if (request.method() === 'GET') {
-			const body = resolve(url.pathname, url.searchParams);
+			const body = resolve(url.pathname, url.searchParams, invoices);
 			if (body === EMPTY) return json(route, null);
 			return body === null ? json(route, { error: { code: 'not_found', message: 'not found' } }, 404) : json(route, body);
 		}

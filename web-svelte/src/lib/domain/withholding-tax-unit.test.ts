@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { newInvoice, withholdingsTotal, type Invoice, type InvoiceWithholding } from '.';
 import { DEFAULT_TAX_UNIT_FACTOR, hasSubtrahend, subtrahendConvertible, taxUnitSubtrahend, validateSubtrahendFactor, withholdingAmount } from './withholding';
 
-const ves = { currencyCode: 'VES', rateCurrencyCode: 'USD', exchangeRate: 40 };
+const ves = { amountsVersion: 1 as const, currencyCode: 'VES', rateCurrencyCode: 'USD', exchangeRate: 40 };
 const islr = (overrides: Partial<InvoiceWithholding> = {}): InvoiceWithholding => ({
 	id: null,
 	withholdingId: 1,
@@ -27,7 +27,7 @@ const document = (withholdings: InvoiceWithholding[], price: number, currencyCod
 describe('subtrahend from the tax unit', () => {
 	it('computes U.T. 43, 3 %, factor 83,3334 as 107,50 and the withholding on 10.000 Bs as 192,50', () => {
 		expect(DEFAULT_TAX_UNIT_FACTOR).toBe(83.3334);
-		expect(taxUnitSubtrahend(43, 3, 83.3334)).toBe(107.5);
+		expect(taxUnitSubtrahend(43, 3, 83.3334, 1)).toBe(107.5);
 		expect(withholdingAmount(islr(), 10000, 0, ves)).toBe(192.5);
 		expect(withholdingsTotal(document([islr()], 10000))).toBe(192.5);
 	});
@@ -38,18 +38,18 @@ describe('subtrahend from the tax unit', () => {
 
 	it('has no subtrahend until the U.T. is known', () => {
 		const pending = islr({ taxUnitValue: null });
-		expect(hasSubtrahend(pending)).toBe(false);
+		expect(hasSubtrahend(pending, 1)).toBe(false);
 		expect(withholdingAmount(pending, 10000, 0, ves)).toBe(300);
 	});
 
 	it('is in bolivares: it cannot convert on a note that is neither in VES nor rated in VES', () => {
 		expect(subtrahendConvertible(islr(), ves)).toBe(true);
-		expect(subtrahendConvertible(islr(), { currencyCode: 'USD', rateCurrencyCode: 'VES', exchangeRate: 40 })).toBe(true);
-		expect(subtrahendConvertible(islr(), { currencyCode: 'USD', rateCurrencyCode: 'EUR', exchangeRate: 1.1 })).toBe(false);
+		expect(subtrahendConvertible(islr(), { ...ves, currencyCode: 'USD', rateCurrencyCode: 'VES', exchangeRate: 40 })).toBe(true);
+		expect(subtrahendConvertible(islr(), { ...ves, currencyCode: 'USD', rateCurrencyCode: 'EUR', exchangeRate: 1.1 })).toBe(false);
 	});
 
 	it('converts with the rate when the rate currency is VES (107,50 Bs at 0,025 USD per Bs = 2,69 USD)', () => {
-		expect(withholdingAmount(islr(), 10000, 0, { currencyCode: 'USD', rateCurrencyCode: 'VES', exchangeRate: 0.025 })).toBe(297.31);
+		expect(withholdingAmount(islr(), 10000, 0, { ...ves, currencyCode: 'USD', rateCurrencyCode: 'VES', exchangeRate: 0.025 })).toBe(297.31);
 	});
 });
 

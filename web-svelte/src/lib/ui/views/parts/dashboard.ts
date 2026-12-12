@@ -1,4 +1,4 @@
-import { amountDueIn, displayTotals, isoDate, roundMoney, type DisplayTotals, type Invoice } from '#lib/domain';
+import { amountDueIn, displayTotals, isoDate, roundSum, type DisplayTotals, type Invoice } from '#lib/domain';
 
 export interface ChartMonth {
 	year: number;
@@ -41,7 +41,7 @@ export function monthlyTotals(invoices: Invoice[], months: ChartMonth[], code: s
 			.filter(countsOnDashboard)
 			.reduce((acc, invoice) => {
 				const value = amountDueIn(invoice, code);
-				return value === null ? acc : roundMoney(acc + value);
+				return value === null ? acc : roundSum(acc + value);
 			}, 0)
 	);
 }
@@ -78,7 +78,7 @@ export function summarizeDirection(invoices: Invoice[], monthPrefixOf: string, c
 
 /** Consolidated balance in the display currency: receivable minus payable. */
 export function netBalance(receivable: DisplayTotals, payable: DisplayTotals): number {
-	return roundMoney(receivable.converted - payable.converted);
+	return roundSum(receivable.converted - payable.converted);
 }
 
 /** Smallest visible height, in px, of a bar with a non-zero value. */

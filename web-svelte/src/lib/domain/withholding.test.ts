@@ -4,7 +4,9 @@ import { baseTaxKeyFor, newWithholding, toInvoiceWithholding, withholdingAmount,
 
 const iva: InvoiceTax = { id: null, taxId: 1, key: 't1', name: 'IVA', rate: 16 };
 const line = (overrides: Partial<InvoiceWithholding>): InvoiceWithholding => ({ id: null, withholdingId: 1, name: 'Ret. IVA', rate: 75, base: 'tax', baseTaxKey: 't1', ...overrides });
-const ves = { currencyCode: 'VES', rateCurrencyCode: 'USD', exchangeRate: 40 };
+const ves = { amountsVersion: 1 as const, currencyCode: 'VES', rateCurrencyCode: 'USD', exchangeRate: 40 };
+/** A context with no subtrahend to convert: these cases never had one. */
+const plain = { ...ves, currencyCode: 'USD', rateCurrencyCode: 'USD', exchangeRate: 1 };
 const document = (withholdings: InvoiceWithholding[]): Invoice => ({
 	...newInvoice(),
 	items: [{ id: null, invoiceId: null, description: 'x', quantity: 1, unitPrice: 1000 }],
@@ -13,16 +15,16 @@ const document = (withholdings: InvoiceWithholding[]): Invoice => ({
 });
 
 describe('withholding on one specific tax', () => {
-	const amounts = taxAmountsByKey([iva], 1000);
+	const amounts = taxAmountsByKey([iva], 1000, 1);
 
 	it('takes the rate of the tax line amount (IVA 16 % on 1000: 75 % gives 120, 100 % gives 160)', () => {
-		expect(withholdingAmount(line({ rate: 75 }), 1000, 160, undefined, amounts)).toBe(120);
-		expect(withholdingAmount(line({ rate: 100 }), 1000, 160, undefined, amounts)).toBe(160);
+		expect(withholdingAmount(line({ rate: 75 }), 1000, 160, plain, amounts)).toBe(120);
+		expect(withholdingAmount(line({ rate: 100 }), 1000, 160, plain, amounts)).toBe(160);
 		expect(withholdingsTotal(document([line({ rate: 100 })]))).toBe(160);
 	});
 
 	it('rounds the tax line to cents before applying the rate', () => {
-		expect(withholdingAmount(line({ rate: 50 }), 0, 0, undefined, new Map([['t1', 10.005]]))).toBe(5.01);
+		expect(withholdingAmount(line({ rate: 50 }), 0, 0, plain, new Map([['t1', 10.005]]))).toBe(5.01);
 	});
 
 	it('clamps the amount to 0 when the subtrahend is larger', () => {
@@ -32,8 +34,8 @@ describe('withholding on one specific tax', () => {
 	});
 
 	it('counts as 0 when its tax line is not on the document', () => {
-		expect(withholdingAmount(line({ baseTaxKey: 't9' }), 1000, 160, undefined, amounts)).toBe(0);
-		expect(withholdingAmount(line({ baseTaxKey: null }), 1000, 160)).toBe(0);
+		expect(withholdingAmount(line({ baseTaxKey: 't9' }), 1000, 160, plain, amounts)).toBe(0);
+		expect(withholdingAmount(line({ baseTaxKey: null }), 1000, 160, plain)).toBe(0);
 	});
 
 	it('follows the rate of the tax line the key points to, not the first line', () => {
@@ -46,8 +48,8 @@ describe('withholding on one specific tax', () => {
 describe('the other bases are unchanged', () => {
 	it('subtotal and taxes ignore the tax key and the per-tax amounts', () => {
 		const amounts = new Map([['t1', 999]]);
-		expect(withholdingAmount(line({ base: 'subtotal', rate: 2, baseTaxKey: 't1' }), 1000, 160, undefined, amounts)).toBe(20);
-		expect(withholdingAmount(line({ base: 'taxes', rate: 75, baseTaxKey: null }), 1000, 160, undefined, amounts)).toBe(120);
+		expect(withholdingAmount(line({ base: 'subtotal', rate: 2, baseTaxKey: 't1' }), 1000, 160, plain, amounts)).toBe(20);
+		expect(withholdingAmount(line({ base: 'taxes', rate: 75, baseTaxKey: null }), 1000, 160, plain, amounts)).toBe(120);
 		expect(withholdingAmount(line({ base: 'taxes', rate: 75, subtrahend: 20, subtrahendCurrencyCode: 'VES' }), 1000, 160, ves)).toBe(100);
 		const invoice = document([line({ base: 'taxes', baseTaxKey: null }), line({ base: 'subtotal', rate: 2, baseTaxKey: null })]);
 		expect(subtotal(invoice)).toBe(1000);

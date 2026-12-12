@@ -173,7 +173,7 @@ describe('invoice', () => {
 		]);
 		const fx = [priced(['USD', '$'], 1 / 36.555, 'VES', 1.01), priced(['USD', '$'], 1 / 36.555, 'VES', 1.01)];
 		const listed = fx.reduce((sum, invoice) => sum + (totalIn(invoice, 'VES') ?? 0), 0);
-		expect(displayTotals(fx, 'VES').converted).toBe(roundMoney(listed));
+		expect(displayTotals(fx, 'VES').converted).toBe(roundMoney(1, listed));
 	});
 
 	it('bills only lines with a description, trimmed', () => {

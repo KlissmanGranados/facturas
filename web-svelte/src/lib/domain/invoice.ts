@@ -1,7 +1,7 @@
 import { DEFAULT_CURRENCY_CODE, DEFAULT_CURRENCY_SYMBOL, type ExchangeRateSource } from './currency';
 import type { AmountsIn } from './amounts-in';
 import { isoDate } from './format';
-import { roundMoney } from './money';
+import { CURRENT_AMOUNTS_VERSION, roundMoney, roundSum, type AmountsVersion } from './money';
 import { taxAmount, taxAmountsByKey, type InvoiceTax } from './tax';
 import { hasSubtrahend, subtrahendConvertible, withholdingAmount, type InvoiceWithholding } from './withholding';
 
@@ -44,8 +44,8 @@ export function newInvoiceItem(): InvoiceItem {
 	return { id: null, invoiceId: null, description: '', quantity: 1, unitPrice: 0, baseUnitPrice: null };
 }
 
-export function itemSubtotal(item: InvoiceItem): number {
-	return roundMoney(item.quantity * item.unitPrice);
+export function itemSubtotal(item: InvoiceItem, version: AmountsVersion): number {
+	return roundMoney(version, item.quantity * item.unitPrice);
 }
 
 /** Date and reference of the bank movement that paid a note. */
@@ -79,6 +79,11 @@ export interface Invoice {
 	exchangeRateSource: ExchangeRateSource | null;
 	/** `invoice`: prices are in the note currency. `base`: prices are fixed in the rate (base) currency and converted at `exchangeRate`. */
 	amountsIn: AmountsIn;
+	/**
+	 * The rounding rule every amount of this invoice is computed with (the server's `amounts_version`): a saved invoice keeps
+	 * the one it was created or last edited with. A new invoice, and the editor's copy of any invoice, carry the current one.
+	 */
+	amountsVersion: AmountsVersion;
 	/** Whether the note PDF goes in the email besides the flagged attachments. */
 	attachPdf: boolean;
 	items: InvoiceItem[];
@@ -171,6 +176,7 @@ export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTI
 		rateCurrencySymbol: DEFAULT_CURRENCY_SYMBOL,
 		exchangeRateSource: null,
 		amountsIn: 'invoice',
+		amountsVersion: CURRENT_AMOUNTS_VERSION,
 		attachPdf: true,
 		items: [],
 		taxes: [],
@@ -192,41 +198,43 @@ export function billableItems(items: InvoiceItem[]): InvoiceItem[] {
 }
 
 export function subtotal(invoice: Invoice): number {
-	return roundMoney(invoice.items.reduce((acc, item) => acc + itemSubtotal(item), 0));
+	const version = invoice.amountsVersion;
+	return roundMoney(version, invoice.items.reduce((acc, item) => acc + itemSubtotal(item, version), 0));
 }
 
 export function taxesTotal(invoice: Invoice): number {
 	const base = subtotal(invoice);
-	return roundMoney(invoice.taxes.reduce((acc, tax) => acc + taxAmount(tax, base), 0));
+	const version = invoice.amountsVersion;
+	return roundMoney(version, invoice.taxes.reduce((acc, tax) => acc + taxAmount(tax, base, version), 0));
 }
 
 export function total(invoice: Invoice): number {
-	return roundMoney(subtotal(invoice) + taxesTotal(invoice));
+	return roundMoney(invoice.amountsVersion, subtotal(invoice) + taxesTotal(invoice));
 }
 
 export function totalInRateCurrency(invoice: Invoice): number {
-	return invoice.exchangeRate > 0 ? roundMoney(total(invoice) / invoice.exchangeRate) : 0;
+	return invoice.exchangeRate > 0 ? roundMoney(invoice.amountsVersion, total(invoice) / invoice.exchangeRate) : 0;
 }
 
 export function withholdingsTotal(invoice: Invoice): number {
 	const base = subtotal(invoice);
 	const taxes = taxesTotal(invoice);
-	const lines = taxAmountsByKey(invoice.taxes, base);
-	return roundMoney(invoice.withholdings.reduce((acc, item) => acc + withholdingAmount(item, base, taxes, invoice, lines), 0));
+	const lines = taxAmountsByKey(invoice.taxes, base, invoice.amountsVersion);
+	return roundMoney(invoice.amountsVersion, invoice.withholdings.reduce((acc, item) => acc + withholdingAmount(item, base, taxes, invoice, lines), 0));
 }
 
 /** Withholdings with a subtrahend in a currency that is neither the invoice's nor its rate currency. */
 export function withholdingsWithUnavailableCurrency(invoice: Invoice): InvoiceWithholding[] {
-	return invoice.withholdings.filter((item) => hasSubtrahend(item) && !subtrahendConvertible(item, invoice));
+	return invoice.withholdings.filter((item) => hasSubtrahend(item, invoice.amountsVersion) && !subtrahendConvertible(item, invoice));
 }
 
 /** What is actually owed: the total minus the withholdings. */
 export function amountDue(invoice: Invoice): number {
-	return roundMoney(total(invoice) - withholdingsTotal(invoice));
+	return roundMoney(invoice.amountsVersion, total(invoice) - withholdingsTotal(invoice));
 }
 
 export function amountDueInRateCurrency(invoice: Invoice): number {
-	return invoice.exchangeRate > 0 ? roundMoney(amountDue(invoice) / invoice.exchangeRate) : 0;
+	return invoice.exchangeRate > 0 ? roundMoney(invoice.amountsVersion, amountDue(invoice) / invoice.exchangeRate) : 0;
 }
 
 const sameCode = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
@@ -265,12 +273,12 @@ export function displayTotals(invoices: Iterable<Invoice>, code: string): Displa
 	for (const invoice of invoices) {
 		const known = amountDueIn(invoice, code);
 		if (known !== null) {
-			totals.converted = roundMoney(totals.converted + known);
+			totals.converted = roundSum(totals.converted + known);
 			continue;
 		}
 		const key = invoice.currencyCode.trim().toUpperCase();
 		const other = totals.others.find((o) => o.code === key);
-		if (other) other.amount = roundMoney(other.amount + amountDue(invoice));
+		if (other) other.amount = roundSum(other.amount + amountDue(invoice));
 		else totals.others.push({ code: key, symbol: invoice.currencySymbol, amount: amountDue(invoice) });
 	}
 	totals.others.sort((a, b) => a.code.localeCompare(b.code));

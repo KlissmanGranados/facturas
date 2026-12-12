@@ -1,4 +1,4 @@
-import { newInvoiceItem, type Attachment, type Invoice, type InvoiceItem, type InvoiceStatus } from '#lib/domain';
+import { CURRENT_AMOUNTS_VERSION, newInvoiceItem, type Attachment, type Invoice, type InvoiceItem, type InvoiceStatus } from '#lib/domain';
 
 const snapshotOf = (invoice: Invoice, items: InvoiceItem[]) => JSON.stringify([invoice, items]);
 
@@ -33,7 +33,9 @@ export class EditorState {
 
 	constructor(invoice: Invoice, attachments: Attachment[] = [], suggestedNumber?: string) {
 		const items = invoice.id === null || invoice.items.length === 0 ? [newInvoiceItem()] : structuredClone($state.snapshot(invoice.items));
-		this.invoice = structuredClone($state.snapshot(invoice));
+		// The editor always previews with the current rounding version, whatever version the invoice was saved with, because
+		// saving stores the current one: the user sees the figures the save will produce. Read-only views use the invoice's own.
+		this.invoice = { ...structuredClone($state.snapshot(invoice)), amountsVersion: CURRENT_AMOUNTS_VERSION };
 		this.items = items;
 		this.attachments = attachments;
 		this.suggestedNumber = suggestedNumber ?? invoice.invoiceNumber;

@@ -1,5 +1,5 @@
 import { needsExchangeRate, type Invoice, type InvoiceItem } from './invoice';
-import { roundMoney } from './money';
+import { CURRENT_AMOUNTS_VERSION, roundMoney, type AmountsVersion } from './money';
 
 /** Whether item prices are in the invoice currency or in a base currency converted at the rate. */
 export const AMOUNTS_IN = ['invoice', 'base'] as const;
@@ -16,35 +16,36 @@ const sameCode = (a: string, b: string): boolean => a.trim().toUpperCase() === b
 export const baseCurrencyConflict = (amountsIn: AmountsIn, currencyCode: string, rateCurrencyCode: string): boolean =>
 	amountsIn === 'base' && sameCode(currencyCode, rateCurrencyCode);
 
-/** The unit price in the invoice currency of a base price, rounded to cents like the server. */
-export const convertedUnitPrice = (base: number, rate: number): number => roundMoney(base * rate);
+/** The unit price in the invoice currency of a base price, rounded to cents with `version` like the server. */
+export const convertedUnitPrice = (base: number, rate: number, version: AmountsVersion): number => roundMoney(version, base * rate);
 
 /** The invoice with its lines priced as the server prices them: a base note converts every base price. */
 export function pricedInvoice(invoice: Invoice): Invoice {
 	if (invoice.amountsIn !== 'base') return invoice;
 	return {
 		...invoice,
-		items: invoice.items.map((item) => ({ ...item, unitPrice: convertedUnitPrice(item.baseUnitPrice ?? 0, invoice.exchangeRate) }))
+		items: invoice.items.map((item) => ({ ...item, unitPrice: convertedUnitPrice(item.baseUnitPrice ?? 0, invoice.exchangeRate, invoice.amountsVersion) }))
 	};
 }
 
 /**
  * The lines after switching the mode at `rate`. To `invoice`, the converted prices become the unit
- * prices. To `base`, each base price is seeded as `unit price / rate` (empty while there is no rate).
+ * prices. To `base`, each base price is seeded as `unit price / rate` (empty while there is no rate). Preparing a note
+ * stores the current version's rounding, so that is the one used here.
  */
 export function switchAmountsIn(items: InvoiceItem[], to: AmountsIn, rate: number): InvoiceItem[] {
 	if (to === 'invoice') {
 		return items.map((item) => ({
 			...item,
-			unitPrice: item.baseUnitPrice == null ? item.unitPrice : convertedUnitPrice(item.baseUnitPrice, rate),
+			unitPrice: item.baseUnitPrice == null ? item.unitPrice : convertedUnitPrice(item.baseUnitPrice, rate, CURRENT_AMOUNTS_VERSION),
 			baseUnitPrice: null
 		}));
 	}
 	return items.map((item) => ({ ...item, baseUnitPrice: rate > 0 ? seededBasePrice(item.unitPrice, rate) : null }));
 }
 
-/** The base price that gives `unitPrice` back at `rate`: unit price / rate, rounded to cents. */
-const seededBasePrice = (unitPrice: number, rate: number): number => roundMoney(unitPrice / rate);
+/** The base price that gives `unitPrice` back at `rate`: unit price / rate, rounded to cents (the current version; the server has no such step). */
+const seededBasePrice = (unitPrice: number, rate: number): number => roundMoney(CURRENT_AMOUNTS_VERSION, unitPrice / rate);
 
 /**
  * Fills the lines that have no base price from their unit price at `rate`, leaving the others alone:

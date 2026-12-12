@@ -34,7 +34,7 @@ describe('characterization: a note priced in base at a rate', () => {
 	it('converts every base price at round(base x rate) and totals from those', () => {
 		const invoice = note({ amountsIn: 'base', exchangeRate: 36.4567 }, [line({ quantity: 2, baseUnitPrice: 2.74 }), line({ quantity: 1, baseUnitPrice: 10.5 })]);
 		const priced = pricedInvoice(invoice);
-		expect(priced.items.map((item) => item.unitPrice)).toEqual([convertedUnitPrice(2.74, 36.4567), convertedUnitPrice(10.5, 36.4567)]);
+		expect(priced.items.map((item) => item.unitPrice)).toEqual([convertedUnitPrice(2.74, 36.4567, 1), convertedUnitPrice(10.5, 36.4567, 1)]);
 		expect(priced.items.map((item) => item.unitPrice)).toEqual([99.89, 382.8]);
 		expect(subtotal(priced)).toBe(582.58);
 		expect(total(priced)).toBe(675.79);

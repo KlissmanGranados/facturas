@@ -1,6 +1,6 @@
 import { DEFAULT_BACKUP_TIMEZONE, type Weekday } from './backup';
 import { billableItems, newInvoice, total, type Invoice } from './invoice';
-import { roundMoney } from './money';
+import { CURRENT_AMOUNTS_VERSION, roundMoney } from './money';
 import { parseDate } from './format';
 import { recipientsValid } from './recipients';
 
@@ -142,11 +142,12 @@ export const baseCurrencySame = (recurring: RecurringInvoice): boolean =>
 
 /**
  * Total in the final currency of a base-currency template at `rate`, converting
- * each unit price (rounded to cents) before the line totals, like the server.
+ * each unit price (rounded to cents) before the line totals, like the server. The
+ * notes a template generates are created now, so they take the current version.
  */
 export function previewConvertedTotal(template: Invoice, rate: number): number {
-	const items = template.items.map((item) => ({ ...item, unitPrice: roundMoney(item.unitPrice * rate) }));
-	return total({ ...template, items });
+	const items = template.items.map((item) => ({ ...item, unitPrice: roundMoney(CURRENT_AMOUNTS_VERSION, item.unitPrice * rate) }));
+	return total({ ...template, items, amountsVersion: CURRENT_AMOUNTS_VERSION });
 }
 
 /** i18n key of the first problem the server would reject, or null. */
