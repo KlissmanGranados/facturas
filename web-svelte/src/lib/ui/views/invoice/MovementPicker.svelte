@@ -46,13 +46,13 @@
 	]);
 
 	// Only the latest answer is shown, and typing waits for a pause (the first load and Enter run at once).
-	// The bank port takes no abort signal yet, so a superseded request is dropped on arrival, not cancelled.
+	// A superseded request is aborted, and its cancellation is not an error to show.
 	const picker = latestSearch<BankMovement[]>({
 		delay: DEBOUNCE_MS,
-		load: () => {
+		load: (signal) => {
 			const account = store.account;
 			if (!account) return Promise.resolve([]);
-			return store.bankService.candidates(account, invoice.direction, remainingCents, { ...$state.snapshot(filter), limit: 200 });
+			return store.bankService.candidates(account, invoice.direction, remainingCents, { ...$state.snapshot(filter), limit: 200 }, signal);
 		},
 		onStart: () => (loading = true),
 		onResult: (found) => {

@@ -82,20 +82,20 @@ export class BankService {
 
 	/**
 	 * Free movements an invoice of `direction` can take, the closest amount to
-	 * `remainingCents` first. The status and direction are always forced.
+	 * `remainingCents` first. The status and direction are always forced. An aborted `signal` rejects with a cancellation.
 	 */
 	async candidates(
 		account: AccountAccess,
 		direction: InvoiceDirection,
 		remainingCents: number | null,
-		filter: MovementFilter
+		filter: MovementFilter,
+		signal?: AbortSignal
 	): Promise<BankMovement[]> {
 		const forced = candidateFilter(direction);
-		const found = await this.port.listBankMovements(accountId(account), {
-			...filter,
-			status: forced.status,
-			direction: forced.direction
-		});
+		const request = { ...filter, status: forced.status, direction: forced.direction };
+		const found = signal
+			? await this.port.listBankMovements(accountId(account), request, signal)
+			: await this.port.listBankMovements(accountId(account), request);
 		return rankCandidates(found, remainingCents);
 	}
 

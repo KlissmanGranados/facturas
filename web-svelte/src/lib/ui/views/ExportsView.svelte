@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import {
 		accountId,
 		displayLocalTimestamp,
@@ -11,6 +11,7 @@
 		type Export
 	} from '#lib/domain';
 	import { toAppError } from '#lib/application/errors';
+	import { createPoller } from '#lib/application/polling';
 	import { t } from '#lib/i18n/index.svelte';
 	import { goto } from '$app/navigation';
 	import { app } from '../app.svelte';
@@ -22,6 +23,8 @@
 	import { availableUntil, exportRecordCount, exportStatusTone, exportTypeLabel, reloadExports, sizeText } from './parts/exports';
 
 	const store = app();
+	/** Whether the last list request worked: the poller backs off after failures. */
+	let lastReloadOk = true;
 
 	/** Reloads the exports of the active account; answers for another account are dropped. */
 	function reload(userInitiated: boolean): Promise<void> {
@@ -31,7 +34,16 @@
 			{
 				state: store.exports,
 				outage: store.exportsOutage,
-				load: () => store.exportService.all(account),
+				load: async () => {
+					try {
+						const list = await store.exportService.all(account);
+						lastReloadOk = true;
+						return list;
+					} catch (error) {
+						lastReloadOk = false;
+						throw error;
+					}
+				},
 				isCurrent: () => store.account !== null && accountId(store.account) === accountId(account),
 				report: (error) => store.report(error),
 				fail: (error) => void store.fail(error),
@@ -58,15 +70,24 @@
 		});
 	});
 
-	// While an export is processing, reloads every few seconds; automatic
-	// failures are reported once per outage.
+	// While an export is processing, reloads every few seconds; automatic failures are reported once per outage. The
+	// poller asks nothing while the tab is hidden, waits longer after failures and stops with the view.
+	const poller = createPoller({
+		run: async () => {
+			await reload(false);
+			return lastReloadOk;
+		},
+		interval: () => {
+			const loadedAt = store.exports.loadedAt;
+			return loadedAt === null ? null : nextReloadIn(store.exports.list, Date.now() - loadedAt);
+		}
+	});
+	onDestroy(poller.stop);
+
 	$effect(() => {
-		const loadedAt = store.exports.loadedAt;
-		if (loadedAt === null) return;
-		const wait = nextReloadIn(store.exports.list, Date.now() - loadedAt);
-		if (wait === null) return;
-		const timer = setTimeout(() => void reload(false), wait);
-		return () => clearTimeout(timer);
+		void store.exports.loadedAt;
+		void store.exports.list;
+		untrack(() => poller.schedule());
 	});
 
 	/** Checks the export is still finished, then downloads it. */

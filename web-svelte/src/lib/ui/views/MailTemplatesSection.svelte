@@ -23,7 +23,7 @@
 	]);
 
 	async function reload() {
-		const next = await store.loadMailTemplates();
+		const next = await store.loadMailTemplates(true);
 		if (next) list = next;
 	}
 
@@ -34,7 +34,7 @@
 			return;
 		}
 		let current = true;
-		void store.loadMailTemplates().then((next) => {
+		void store.loadMailTemplates(true).then((next) => {
 			if (current && next) list = next;
 		});
 		return () => {

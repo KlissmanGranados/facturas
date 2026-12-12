@@ -3,8 +3,9 @@
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
+		accountId,
 		activeMovementFilterCount,
-	amount,
+		amount,
 		displayDate,
 		emptyMovementFilter,
 		MOVEMENT_PAGE_SIZE,
@@ -23,7 +24,7 @@
 
 	interface Props {
 		accounts: BankAccount[];
-		/** Changes when imports or accounts changed, so the list reloads. */
+		/** Changes when the accounts or their imports really changed, so the list reloads. */
 		refreshKey: number;
 	}
 
@@ -57,7 +58,8 @@
 
 	$effect(() => {
 		void refreshKey;
-		void store.account;
+		// The search depends on which account is active, not on the object: a refreshed account list must not search again.
+		void (store.account && accountId(store.account));
 		untrack(() => void search(false));
 	});
 

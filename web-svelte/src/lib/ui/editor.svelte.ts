@@ -41,12 +41,12 @@ export class EditorState {
 		return this.invoice.id !== null;
 	}
 
+	/** The invoice and its items as they are now, serialised once per change and not once per read. */
+	private readonly current = $derived(snapshotOf($state.snapshot(this.invoice), $state.snapshot(this.items)));
+	private readonly dirty = $derived(this.current !== this.snapshot || this.pendingFiles.length > 0 || this.removedAttachments.length > 0);
+
 	get isDirty(): boolean {
-		return (
-			snapshotOf($state.snapshot(this.invoice), $state.snapshot(this.items)) !== this.snapshot ||
-			this.pendingFiles.length > 0 ||
-			this.removedAttachments.length > 0
-		);
+		return this.dirty;
 	}
 
 	get status(): EditorStatus {
@@ -59,7 +59,7 @@ export class EditorState {
 		if (this.invoice.id !== invoiceId) return;
 		const wasDirty = this.isDirty;
 		this.invoice.status = status;
-		if (!wasDirty) this.snapshot = snapshotOf($state.snapshot(this.invoice), $state.snapshot(this.items));
+		if (!wasDirty) this.snapshot = this.current;
 		else {
 			const [savedInvoice, savedItems] = JSON.parse(this.snapshot) as [Invoice, InvoiceItem[]];
 			this.snapshot = snapshotOf({ ...savedInvoice, status }, savedItems);

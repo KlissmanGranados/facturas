@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import {
 		BACKUP_FREQUENCIES,
 		BACKUP_VALIDATION_CODES,
@@ -20,6 +20,7 @@
 		type Weekday
 	} from '#lib/domain';
 	import { toAppError } from '#lib/application/errors';
+	import { createPoller } from '#lib/application/polling';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
@@ -42,6 +43,8 @@
 	/** Flips when the view is left so late answers are dropped. */
 	let alive = true;
 	let reported = false;
+	/** Whether the last history request worked: the poller backs off after failures. */
+	let lastReloadOk = true;
 
 	const active = $derived(hasActiveBackup(list));
 
@@ -71,8 +74,10 @@
 			if (!alive) return;
 			list = fresh;
 			reported = false;
+			lastReloadOk = true;
 		} catch (error) {
 			if (!alive) return;
+			lastReloadOk = false;
 			if (userInitiated || !reported) store.report(error);
 			else void store.fail(error);
 			reported = true;
@@ -80,14 +85,21 @@
 		if (alive) loadedAt = Date.now();
 	}
 
-	// While a backup is pending or running, reload every few seconds; the timer
-	// stops by itself once none is active and when the view is left.
+	// While a backup is pending or running, reload every few seconds; the poller idles once none is active, asks nothing
+	// while the tab is hidden, waits longer after failures and stops when the view is left.
+	const poller = createPoller({
+		run: async () => {
+			await reload(false);
+			return lastReloadOk;
+		},
+		interval: () => (loadedAt === null ? null : nextBackupReloadIn(list, Date.now() - loadedAt))
+	});
+	onDestroy(poller.stop);
+
 	$effect(() => {
-		if (loadedAt === null) return;
-		const wait = nextBackupReloadIn(list, Date.now() - loadedAt);
-		if (wait === null) return;
-		const timer = setTimeout(() => void reload(false), wait);
-		return () => clearTimeout(timer);
+		void loadedAt;
+		void list;
+		untrack(() => poller.schedule());
 	});
 
 	const weekdayNames = $derived.by(() => {

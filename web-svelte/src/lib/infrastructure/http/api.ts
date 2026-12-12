@@ -569,9 +569,9 @@ export class HttpApi implements Api {
 		return bank.toStatementImport(await this.json<bank.StatementImportDto>(response));
 	}
 
-	async listBankMovements(accountId: number, filter: MovementFilter): Promise<BankMovement[]> {
+	async listBankMovements(accountId: number, filter: MovementFilter, signal?: AbortSignal): Promise<BankMovement[]> {
 		const path = routes.account(accountId, routes.BANK_MOVEMENTS);
-		return (await this.get<bank.BankMovementDto[]>(path, bank.movementQuery(filter))).map(bank.toBankMovement);
+		return (await this.get<bank.BankMovementDto[]>(path, bank.movementQuery(filter), signal)).map(bank.toBankMovement);
 	}
 
 	async listBankLinks(accountId: number, invoiceId: number): Promise<BankLinks> {

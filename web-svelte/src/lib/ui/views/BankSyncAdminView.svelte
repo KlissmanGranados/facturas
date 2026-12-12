@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import {
 		BACKUP_FREQUENCIES,
 		BANK_SYNC_PAGE_SIZE,
@@ -21,8 +21,9 @@
 		type BankSyncSettings,
 		type Weekday
 	} from '#lib/domain';
-	import { bankSyncErrorMessage } from '#lib/application/bank-sync';
+	import { activeCycleChanged, bankSyncErrorMessage } from '#lib/application/bank-sync';
 	import { toAppError } from '#lib/application/errors';
+	import { createPoller } from '#lib/application/polling';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../app.svelte';
 	import { icons } from '../icons';
@@ -101,30 +102,48 @@
 		}
 	}
 
-	/** Reloads the active cycle and the history; an outage while polling is reported once. */
-	async function refresh(userInitiated: boolean): Promise<void> {
+	/** Reloads the active cycle; true when the request worked. An outage while polling is reported once. */
+	async function loadActive(userInitiated: boolean): Promise<boolean> {
 		try {
 			const fresh = await store.bankSyncAdminService.active();
-			if (!alive) return;
-			active = fresh;
+			if (alive) active = fresh;
+			return true;
 		} catch (error) {
-			if (!alive) return;
+			if (!alive) return true;
 			if (userInitiated || !reported) store.report(error);
 			else void store.fail(error);
 			reported = true;
+			return false;
 		}
-		await loadCycles(userInitiated);
+	}
+
+	/** Reloads the active cycle and the history, the two requests together. */
+	async function refresh(userInitiated: boolean): Promise<void> {
+		await Promise.all([loadActive(userInitiated), loadCycles(userInitiated)]);
 		if (alive) activeLoadedAt = Date.now();
 	}
 
-	// While a cycle is queued or running, reload every few seconds; the timer
-	// stops by itself once none is active and when the view is left.
+	/** One poll: the active cycle alone, and the history only when the cycle changed in a way it shows. */
+	async function pollActive(): Promise<boolean> {
+		const before = active;
+		const ok = await loadActive(false);
+		if (ok && alive && activeCycleChanged(before, active)) await loadCycles(false);
+		if (alive) activeLoadedAt = Date.now();
+		return ok;
+	}
+
+	// While a cycle is queued or running, poll every few seconds: nothing is asked while the tab is hidden, the wait grows
+	// after failures, it idles once no cycle is active, and it stops when the view is left.
+	const poller = createPoller({
+		run: pollActive,
+		interval: () => (activeLoadedAt === null ? null : nextCycleReloadIn(active, Date.now() - activeLoadedAt))
+	});
+	onDestroy(poller.stop);
+
 	$effect(() => {
-		if (activeLoadedAt === null) return;
-		const wait = nextCycleReloadIn(active, Date.now() - activeLoadedAt);
-		if (wait === null) return;
-		const timer = setTimeout(() => void refresh(false), wait);
-		return () => clearTimeout(timer);
+		void activeLoadedAt;
+		void active;
+		untrack(() => poller.schedule());
 	});
 
 	const weekdayNames = $derived.by(() => {

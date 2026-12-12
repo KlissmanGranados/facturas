@@ -306,7 +306,8 @@ export interface BankPort {
 	/** Dry run: parses and validates the file, stores nothing. */
 	previewStatement(accountId: number, bankAccountId: number, file: File): Promise<StatementPreview>;
 	importStatement(accountId: number, bankAccountId: number, file: File): Promise<StatementImport>;
-	listBankMovements(accountId: number, filter: MovementFilter): Promise<BankMovement[]>;
+	/** An aborted `signal` rejects with a `cancelled` AppError. */
+	listBankMovements(accountId: number, filter: MovementFilter, signal?: AbortSignal): Promise<BankMovement[]>;
 	listBankLinks(accountId: number, invoiceId: number): Promise<BankLinks>;
 	linkBankMovement(accountId: number, invoiceId: number, request: LinkRequest): Promise<BankLinks>;
 	unlinkBankMovement(accountId: number, invoiceId: number, movementId: number): Promise<void>;

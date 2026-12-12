@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyFilter } from '#lib/domain';
+import { emptyFilter, emptyMovementFilter } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
 import { HttpApi } from './api';
 
@@ -44,6 +44,16 @@ describe('HttpApi cancellation', () => {
 		const controller = new AbortController();
 		controller.abort();
 		const error = await api.searchInvoices(1, emptyFilter(), 'issued', controller.signal).catch((failure: unknown) => failure);
+		expect((error as AppError).isCancelled).toBe(true);
+		expect(seen[0].aborted).toBe(true);
+	});
+
+	it('aborts a bank movements request and surfaces it as a cancellation', async () => {
+		const { api, seen } = hangingFetch();
+		const controller = new AbortController();
+		const pending = api.listBankMovements(1, emptyMovementFilter(), controller.signal);
+		controller.abort();
+		const error = await pending.catch((failure: unknown) => failure);
 		expect((error as AppError).isCancelled).toBe(true);
 		expect(seen[0].aborted).toBe(true);
 	});

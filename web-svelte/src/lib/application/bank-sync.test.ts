@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { text } from '#lib/i18n/catalog';
-import type { AccountAccess, BankSyncReason } from '#lib/domain';
+import type { AccountAccess, BankSyncCycle, BankSyncReason } from '#lib/domain';
 import { AppError } from './errors';
 import type { BankSyncPort } from './ports';
-import { bankSyncErrorMessage, bankSyncFieldLabel, bankSyncReasonText, BankSyncService } from './bank-sync';
+import { activeCycleChanged, bankSyncErrorMessage, bankSyncFieldLabel, bankSyncReasonText, BankSyncService } from './bank-sync';
 
 const es = (key: string, params?: Record<string, string | number>) => text('es', key, params);
 const en = (key: string, params?: Record<string, string | number>) => text('en', key, params);
@@ -97,5 +97,35 @@ describe('Binance sync texts', () => {
 		expect(bankSyncReasonText(reason('bank_sync.run.binance_key_rejected', { detail: 'enableWithdrawals' }), en)).toContain('enableWithdrawals');
 		expect(bankSyncFieldLabel('apiKey', en)).toBe('API key');
 		expect(bankSyncFieldLabel('apiSecret', es)).toBe('API secret');
+	});
+});
+
+describe('activeCycleChanged', () => {
+	const cycle = (patch: Partial<BankSyncCycle> = {}): BankSyncCycle => ({
+		id: 'c1',
+		trigger: 'manual',
+		triggeredBy: 1,
+		status: 'running',
+		createdAt: '',
+		startedAt: null,
+		finishedAt: null,
+		runsTotal: 3,
+		runsSucceeded: 1,
+		runsFailed: 0,
+		...patch
+	});
+
+	it('is false while nothing the history shows has changed', () => {
+		expect(activeCycleChanged(null, null)).toBe(false);
+		expect(activeCycleChanged(cycle(), cycle())).toBe(false);
+	});
+
+	it('is true when a cycle starts, ends, changes status or finishes another run', () => {
+		expect(activeCycleChanged(null, cycle())).toBe(true);
+		expect(activeCycleChanged(cycle(), null)).toBe(true);
+		expect(activeCycleChanged(cycle(), cycle({ status: 'queued' }))).toBe(true);
+		expect(activeCycleChanged(cycle(), cycle({ runsSucceeded: 2 }))).toBe(true);
+		expect(activeCycleChanged(cycle(), cycle({ runsFailed: 1 }))).toBe(true);
+		expect(activeCycleChanged(cycle(), cycle({ id: 'c2' }))).toBe(true);
 	});
 });

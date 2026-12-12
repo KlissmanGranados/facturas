@@ -90,7 +90,12 @@
 		codeCopied = false;
 	}
 
-	onDestroy(stopPairing);
+	/** Set when the editor is gone: an await that finishes afterwards must not start timers nothing would stop. */
+	let destroyed = false;
+	onDestroy(() => {
+		destroyed = true;
+		stopPairing();
+	});
 
 	function endPairing(message: string) {
 		stopPairing();
@@ -112,6 +117,7 @@
 	}
 
 	function schedulePoll(account: number, id: number, session: MicrosoftConnectSession) {
+		if (destroyed) return;
 		pollTimer = setTimeout(() => void pollOnce(account, id, session), microsoftPollDelayMs(session.interval));
 	}
 
@@ -153,10 +159,12 @@
 			show(created.value);
 			id = created.value.id;
 			onchange();
+			if (destroyed) return;
 		}
 		const result = await store.attempt(store.api.connectMicrosoftSender(account, id));
 		connecting = false;
-		if ('error' in result) return;
+		// Closed while the request was in flight: no countdown and no polling for a pairing nobody watches.
+		if (destroyed || 'error' in result) return;
 		const session = result.value;
 		pairing = { session, left: secondsLeft(session.expiresAt, Date.now()) };
 		tickTimer = setInterval(() => {

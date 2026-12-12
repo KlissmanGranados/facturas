@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { emptyMovementFilter, newBankAccount, type AccountAccess, type BankMovement } from '#lib/domain';
 import { AppError } from './errors';
+import { latestSearch } from './services-latest';
 import { BankService, bankErrorMessage, isConfirmableLinkError } from './banks';
 import type { BankPort } from './ports';
 
@@ -77,6 +78,44 @@ describe('BankService', () => {
 			expect.objectContaining({ status: 'UNMATCHED', direction: 'debit', q: '123' })
 		);
 		expect(ranked.map((m) => m.id)).toEqual([2, 1]);
+	});
+});
+
+describe('bank candidates cancellation', () => {
+	it('hands the abort signal to the movements request, and only then', async () => {
+		const listBankMovements = vi.fn().mockResolvedValue([]);
+		const service = new BankService({ listBankMovements } as unknown as BankPort);
+		const controller = new AbortController();
+		await service.candidates(owner, 'received', null, emptyMovementFilter(), controller.signal);
+		expect(listBankMovements).toHaveBeenLastCalledWith(1, expect.anything(), controller.signal);
+		await service.candidates(owner, 'received', null, emptyMovementFilter());
+		expect(listBankMovements).toHaveBeenLastCalledWith(1, expect.anything());
+	});
+});
+
+describe('a superseded candidates search', () => {
+	it('is aborted when the next one starts, the way the movement picker wires it', async () => {
+		const signals: AbortSignal[] = [];
+		const listBankMovements = vi.fn((_account: number, _filter: unknown, signal?: AbortSignal) => {
+			signals.push(signal!);
+			return new Promise<BankMovement[]>(() => {});
+		});
+		const service = new BankService({ listBankMovements } as unknown as BankPort);
+		const search = latestSearch<BankMovement[]>({
+			delay: 0,
+			load: (signal) => service.candidates(owner, 'received', null, emptyMovementFilter(), signal),
+			onStart: () => {},
+			onResult: () => {},
+			onError: () => {},
+			onSettled: () => {}
+		});
+		search.now();
+		search.now();
+		expect(signals).toHaveLength(2);
+		expect(signals[0].aborted).toBe(true);
+		expect(signals[1].aborted).toBe(false);
+		search.cancel();
+		expect(signals[1].aborted).toBe(true);
 	});
 });
 

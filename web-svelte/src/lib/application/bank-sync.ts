@@ -184,3 +184,18 @@ export function bankSyncErrorMessage(error: unknown, translate: Translate): stri
 	const [fallback, params] = appError.messageKey();
 	return translate(fallback, params);
 }
+
+/**
+ * Whether the active cycle changed in a way the history list shows (it started, ended, changed status or finished
+ * another run). While it has not, polling the active cycle alone is enough and the history is left alone.
+ */
+export function activeCycleChanged(before: BankSyncCycle | null, after: BankSyncCycle | null): boolean {
+	if (before === null || after === null) return before !== after;
+	return (
+		before.id !== after.id ||
+		before.status !== after.status ||
+		before.runsTotal !== after.runsTotal ||
+		before.runsSucceeded !== after.runsSucceeded ||
+		before.runsFailed !== after.runsFailed
+	);
+}

@@ -80,6 +80,7 @@ import {
 } from '#lib/application/services';
 import { BankService } from '#lib/application/banks';
 import { BankSyncAdminService, BankSyncService } from '#lib/application/bank-sync';
+import { cacheLists, type ListCache } from '#lib/application/cache';
 import { RecurringService } from '#lib/application/recurring';
 import { TaxUnitService } from '#lib/application/tax-unit';
 import { AuthService, Session, sameAccess, sameAccountId, type Granted } from '#lib/application/session';
@@ -245,6 +246,36 @@ export function errorText(error: unknown): string {
 	return t(key, params);
 }
 
+/** Lists reused for a short time; the account id is their first argument. */
+const CACHED_LIST_READS = ['listBankAccounts', 'getBankSyncOffer', 'listMailSenders', 'listMailTemplates'] as const satisfies readonly (keyof HttpApi)[];
+
+/**
+ * Every call of the app that changes what a cached list holds, with the lists it drops. The account id is part of every
+ * key, and an account switch or a sign-out drops everything.
+ */
+const CACHED_LIST_WRITES = {
+	// What the server offers for a bank account follows its bank code and account mask (the backend derives the default
+	// suffix from the mask), so only a bank account change drops it. A sync configuration is not part of any cached list.
+	createBankAccount: ['listBankAccounts', 'getBankSyncOffer'],
+	updateBankAccount: ['listBankAccounts', 'getBankSyncOffer'],
+	deleteBankAccount: ['listBankAccounts', 'getBankSyncOffer'],
+	// An import changes the movement count the account list shows.
+	importStatement: ['listBankAccounts'],
+	// The Microsoft pairing changes the sender it is paired to.
+	createMailSender: ['listMailSenders'],
+	updateMailSender: ['listMailSenders'],
+	deleteMailSender: ['listMailSenders'],
+	setDefaultMailSender: ['listMailSenders'],
+	sendMailSenderTest: ['listMailSenders'],
+	connectMicrosoftSender: ['listMailSenders'],
+	pollMicrosoftSender: ['listMailSenders'],
+	disconnectMicrosoftSender: ['listMailSenders'],
+	createMailTemplate: ['listMailTemplates'],
+	updateMailTemplate: ['listMailTemplates'],
+	deleteMailTemplate: ['listMailTemplates'],
+	setDefaultMailTemplate: ['listMailTemplates']
+} as const satisfies Partial<Record<keyof HttpApi, readonly (keyof HttpApi)[]>>;
+
 /**
  * Application state and use cases of the signed-in user, the web port of the
  * desktop `FacturadorApp`: session and active account, the account data
@@ -252,6 +283,8 @@ export function errorText(error: unknown): string {
  */
 export class AppStore {
 	readonly api: HttpApi;
+	/** Short-lived copies of the lists several screens open with (bank accounts, mail senders and templates, sync offers). */
+	private readonly lists: ListCache<HttpApi>;
 	readonly passkeys: PasskeyService;
 	readonly passkeyHint: PasskeyHintStore;
 	readonly documents: DocumentPort;
@@ -394,10 +427,13 @@ export class AppStore {
 	);
 
 	constructor(
-		api = new HttpApi(import.meta.env.VITE_API_URL ?? ''),
+		httpApi = new HttpApi(import.meta.env.VITE_API_URL ?? ''),
 		documents: DocumentPort = new BrowserFiles(),
 		authenticator: PasskeyAuthenticator = new BrowserPasskeys()
 	) {
+		// Every call of the app goes through this one object, so the writes that drop the cached lists cannot be bypassed.
+		this.lists = cacheLists(httpApi, { reads: CACHED_LIST_READS, writes: CACHED_LIST_WRITES });
+		const api = this.lists.api;
 		this.api = api;
 		this.passkeys = new PasskeyService(api, authenticator);
 		// The hint lives on the device (localStorage); a refused passkey only for the tab (sessionStorage).
@@ -470,9 +506,15 @@ export class AppStore {
 		return this.sharingStatus === 'ready';
 	}
 
+	/**
+	 * Kept as a derived value so what reads it (the admin views reload when it turns true) reacts to the capability
+	 * changing, not to the user object being replaced with the same capability.
+	 */
+	private readonly adminCapability = $derived(this.user?.canAdmin === true);
+
 	/** May use the system administration (pure administrator or granted): capability, not the current context. */
 	get isAdmin(): boolean {
-		return this.user?.canAdmin === true;
+		return this.adminCapability;
 	}
 
 	/** The Administration context is open. */
@@ -951,6 +993,8 @@ export class AppStore {
 	}
 
 	private clearAccountState(): void {
+		// What was cached belongs to the account being left.
+		this.lists.clear();
 		// A search of the account being left must not land on the next one.
 		this.searchSeq++;
 		this.searchAbort?.abort();
@@ -1342,19 +1386,29 @@ export class AppStore {
 		if (accepted && request) await request.onConfirm(request.select?.value, request.extraSelect?.value);
 	}
 
-	/** The account's mail senders; null when they cannot be read (callers fall back to the default). */
-	async loadMailSenders(): Promise<MailSenderList | null> {
+	/**
+	 * Reads a cached list from the server and replaces the cached answer. For the views that manage a list: the server
+	 * changes lists with no write from this tab, and a managing view must not show them stale.
+	 */
+	freshly<T>(read: () => Promise<T>): Promise<T> {
+		return this.lists.fresh(read);
+	}
+
+	/** The account's mail senders (`fresh`: skip the cache, for the section that manages them); null when they cannot be read (callers fall back to the default). */
+	async loadMailSenders(fresh = false): Promise<MailSenderList | null> {
 		const account = this.account;
 		if (!account) return null;
-		const result = await this.attempt(this.api.listMailSenders(accountId(account)));
+		const request = () => this.api.listMailSenders(accountId(account));
+		const result = await this.attempt(fresh ? this.freshly(request) : request());
 		return 'value' in result ? result.value : null;
 	}
 
-	/** The account's mail templates; null when they cannot be read (callers fall back to the generic text). */
-	async loadMailTemplates(): Promise<MailTemplate[] | null> {
+	/** The account's mail templates (`fresh`: skip the cache, for the section that manages them); null when they cannot be read (callers fall back to the generic text). */
+	async loadMailTemplates(fresh = false): Promise<MailTemplate[] | null> {
 		const account = this.account;
 		if (!account) return null;
-		const result = await this.attempt(this.api.listMailTemplates(accountId(account)));
+		const request = () => this.api.listMailTemplates(accountId(account));
+		const result = await this.attempt(fresh ? this.freshly(request) : request());
 		return 'value' in result ? result.value : null;
 	}
 
@@ -1852,13 +1906,28 @@ export class AppStore {
 			this.toastError(t('invoice_email.nothing_to_send'));
 			return;
 		}
-		// A failed lookup falls back to the server's own choice of sender.
-		const loaded = await this.attempt(this.api.listMailSenders(accountId(account)));
+		// The two lists do not depend on one another. A failed lookup falls back to the server's own choice of sender, and
+		// without templates (or when unreadable) the server sends its generic text.
+		const [loaded, templates] = await Promise.all([
+			this.attempt(this.api.listMailSenders(accountId(account))),
+			this.attempt(this.api.listMailTemplates(accountId(account)))
+		]);
+		if (!this.sameAccount(account)) return;
 		const choice = senderChoice('value' in loaded ? loaded.value.senders : [], invoice);
-		// Same for templates: without them (or when unreadable) the server sends its generic text.
-		const templates = await this.attempt(this.api.listMailTemplates(accountId(account)));
 		const templateOptions = templateChoice('value' in templates ? templates.value : [], invoice);
-		const subjects = await this.renderedSubjects(account, id, templateOptions.options);
+		// Only the template that is shown is rendered; another one is when it gets selected, and once.
+		const subjects = $state<Record<number, string>>({});
+		const requested = new Set<number>();
+		const showSubject = async (templateId: number): Promise<void> => {
+			const item = templateOptions.options.find((candidate) => candidate.id === templateId);
+			if (!item || requested.has(templateId)) return;
+			requested.add(templateId);
+			const result = await this.attempt(this.api.previewMailTemplate(accountId(account), item, id));
+			if (!('value' in result)) requested.delete(templateId);
+			else if (this.sameAccount(account)) subjects[templateId] = result.value.subject;
+		};
+		if (templateOptions.templateId !== null) await showSubject(templateOptions.templateId);
+		if (!this.sameAccount(account)) return;
 		const summary = emailSendSummary(attachments);
 		const lines = [t('invoice_email.confirm_message', { number: invoice.invoiceNumber, email: recipient })];
 		lines.push(...emailRecipientLines(invoice.emailCc, invoice.emailBcc, t));
@@ -1870,14 +1939,23 @@ export class AppStore {
 		if (templateOptions.mode === 'single' && templateId !== null && subjects[templateId]) {
 			lines.push(t('invoice_email.confirm_subject', { subject: subjects[templateId] }));
 		}
+		let picked = $state(templateId ?? 0);
 		const extraSelect: ConfirmSelect | undefined =
 			templateOptions.mode === 'choose' && templateId !== null
 				? {
 						label: t('invoice_email.template'),
 						options: templateOptions.options.map((item) => ({ value: item.id, label: item.isDefault ? t('mail_templates.option_default', { name: item.name }) : item.name })),
-						value: templateId,
+						get value() {
+							return picked;
+						},
+						set value(next: number) {
+							picked = next;
+							void showSubject(next);
+						},
 						testId: 'confirm-select-template',
-						hints: Object.fromEntries(Object.entries(subjects).map(([key, subject]) => [key, t('invoice_email.confirm_subject', { subject })]))
+						get hints() {
+							return Object.fromEntries(Object.entries(subjects).map(([key, subject]) => [key, t('invoice_email.confirm_subject', { subject })]));
+						}
 					}
 				: undefined;
 		const select: ConfirmSelect | undefined =
@@ -1896,17 +1974,6 @@ export class AppStore {
 			extraSelect,
 			onConfirm: (picked, pickedTemplate) => this.sendInvoiceEmail(id, picked ?? choice.senderId ?? undefined, pickedTemplate ?? templateId ?? undefined)
 		});
-	}
-
-	/** Each template's subject rendered with the invoice's data, by template id; failures are left out. */
-	private async renderedSubjects(account: AccountAccess, invoiceId: number, templates: readonly MailTemplate[]): Promise<Record<number, string>> {
-		const entries = await Promise.all(
-			templates.map(async (item) => {
-				const result = await this.attempt(this.api.previewMailTemplate(accountId(account), item, invoiceId));
-				return 'value' in result ? ([item.id, result.value.subject] as const) : null;
-			})
-		);
-		return Object.fromEntries(entries.filter((entry) => entry !== null));
 	}
 
 	/** Emails the invoice; on failure the server keeps the reason, so the fresh copy shows it and allows a retry. */

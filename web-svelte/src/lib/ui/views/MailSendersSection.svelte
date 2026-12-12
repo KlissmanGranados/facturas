@@ -39,7 +39,7 @@
 	]);
 
 	async function reload() {
-		const next = await store.loadMailSenders();
+		const next = await store.loadMailSenders(true);
 		if (next) list = next;
 	}
 
@@ -50,7 +50,7 @@
 			return;
 		}
 		let current = true;
-		void store.loadMailSenders().then((next) => {
+		void store.loadMailSenders(true).then((next) => {
 			if (current && next) list = next;
 		});
 		return () => {
