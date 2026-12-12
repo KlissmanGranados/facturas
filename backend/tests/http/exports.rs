@@ -25,8 +25,25 @@ use facturas_backend::infrastructure::postgres::invoices::PgInvoiceRepository;
 use facturas_backend::infrastructure::postgres::settings::PgSettingsRepository;
 use facturas_backend::infrastructure::postgres::statements::PgStatementRepository;
 
-use crate::support::{EXPORT_QUEUE, TestApp, app};
+use facturas_backend::infrastructure::microsoft::UnavailableMicrosoft;
+
+use crate::support::{AppOptions, ScratchDatabase, TestApp, app, app_on_pool};
 use crate::{invoice_body, owner_with_client};
+
+/// The export worker claims queued jobs of every account, and other tests'
+/// workers (the shared `process_until_done`) claim this test's job too: tests
+/// that run a worker or leave a job queued get a database of their own.
+async fn scratch_app() -> Option<(ScratchDatabase, TestApp)> {
+    let (scratch, pool) = ScratchDatabase::create().await?;
+    let app = app_on_pool(pool, AppOptions::default(), Arc::new(UnavailableMicrosoft)).await;
+    Some((scratch, app))
+}
+
+async fn finish_scratch(scratch: ScratchDatabase, app: TestApp) {
+    let pool = app.pool.clone();
+    app.cleanup().await;
+    scratch.drop(pool).await;
+}
 
 async fn create_invoice(app: &TestApp, owner: i64, token: &str, number: &str, client: i64) -> i64 {
     let created = app
@@ -63,7 +80,9 @@ async fn request_export(
 
 #[tokio::test]
 async fn export_validation_answers_do_not_change() {
-    let Some(app) = app().await else { return };
+    let Some((scratch, app)) = scratch_app().await else {
+        return;
+    };
     let (_, admin_token) = app.admin().await;
     let (owner, token, client) = owner_with_client(&app, &admin_token, "exp-val").await;
     let (other, other_token, other_client) =
@@ -106,7 +125,7 @@ async fn export_validation_answers_do_not_change() {
     )
     .await;
     assert_eq!(wrong_direction.1, "invoice.not_found", "direction check");
-    app.cleanup().await;
+    finish_scratch(scratch, app).await;
 }
 
 #[tokio::test]
@@ -325,8 +344,9 @@ impl MovementExportWriter for HookedWriter {
 
 #[tokio::test]
 async fn a_filtered_movement_export_reads_each_movement_once_while_rows_are_inserted() {
-    let Some(app) = app().await else { return };
-    let _queue = EXPORT_QUEUE.lock().await;
+    let Some((scratch, app)) = scratch_app().await else {
+        return;
+    };
     let (_, admin_token) = app.admin().await;
     let (owner, token, _) = owner_with_client(&app, &admin_token, "keyset").await;
     let account = bank_account(&app, owner, &token).await;
@@ -389,7 +409,7 @@ async fn a_filtered_movement_export_reads_each_movement_once_while_rows_are_inse
         .collect();
     assert_eq!(
         kept, originals,
-        "every movement present at the start, once and in order"
+        "every movement present at the start, once and in order: written={written:?} originals={originals:?}"
     );
-    app.cleanup().await;
+    finish_scratch(scratch, app).await;
 }
