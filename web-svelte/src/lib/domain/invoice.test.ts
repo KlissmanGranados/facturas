@@ -4,6 +4,8 @@ import {
 	billableItems,
 	emailAction,
 	isUnsent,
+	isEmailUnconfirmed,
+	noEmail,
 	displayTotals,
 	needsExchangeRate,
 	newInvoice,
@@ -56,9 +58,20 @@ describe('emailAction', () => {
 	});
 
 	it('shows the outcome once sent, even to readers, and keeps offering a retry after a failure', () => {
-		const sent = issued({ email: { sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'automatic', error: null, emailedVia: null, emailedTemplate: null } });
+		const sent = issued({ email: { sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'automatic', error: null, emailedVia: null, emailedTemplate: null, unconfirmed: false } });
 		expect(emailAction(sent, '', false)).toBe('sent');
-		expect(emailAction(issued({ email: { sentAt: null, sentTo: null, mode: null, error: 'boom', emailedVia: null, emailedTemplate: null } }), 'a@b.co', true)).toBe('ready');
+		expect(emailAction(issued({ email: { sentAt: null, sentTo: null, mode: null, error: 'boom', emailedVia: null, emailedTemplate: null, unconfirmed: false } }), 'a@b.co', true)).toBe('ready');
+	});
+
+	it('answers unconfirmed for an unsent invoice whose earlier attempt may have been delivered', () => {
+		const unconfirmed = issued({ email: { ...noEmail(), unconfirmed: true } });
+		expect(emailAction(unconfirmed, 'a@b.co', true)).toBe('unconfirmed');
+		// A failed attempt without the flag stays a plain retry, and the other answers do not change.
+		expect(emailAction(issued({ email: { ...noEmail(), error: 'boom' } }), 'a@b.co', true)).toBe('ready');
+		expect(emailAction(unconfirmed, '  ', true)).toBe('no_billing_email');
+		expect(emailAction(unconfirmed, 'a@b.co', false)).toBe('hidden');
+		expect(emailAction({ ...unconfirmed, status: 'ANULADA' }, 'a@b.co', true)).toBe('hidden');
+		expect(emailAction({ ...unconfirmed, email: { ...unconfirmed.email, sentAt: '2026-11-26T10:00:00Z' } }, 'a@b.co', true)).toBe('sent');
 	});
 
 	it('reads unknown modes as none', () => {
@@ -282,6 +295,15 @@ describe('isUnsent', () => {
 		expect(isUnsent({ ...base, status: 'PAGADA' })).toBe(false);
 		expect(isUnsent({ ...base, status: 'ANULADA' })).toBe(false);
 		expect(isUnsent({ ...base, email: { ...base.email, sentAt: '2026-01-01T00:00:00Z' } })).toBe(false);
+	});
+	it('is false for an invoice with an unconfirmed earlier attempt, which has its own state', () => {
+		const unconfirmed = { ...base, email: { ...base.email, unconfirmed: true } };
+		expect(isUnsent(unconfirmed)).toBe(false);
+		expect(isEmailUnconfirmed(unconfirmed)).toBe(true);
+		expect(isEmailUnconfirmed(base)).toBe(false);
+		expect(isEmailUnconfirmed({ ...unconfirmed, status: 'PAGADA' })).toBe(true);
+		expect(isEmailUnconfirmed({ ...unconfirmed, status: 'ANULADA' })).toBe(false);
+		expect(isEmailUnconfirmed({ ...unconfirmed, email: { ...unconfirmed.email, sentAt: '2026-01-01T00:00:00Z' } })).toBe(false);
 	});
 	it('is false for an unsaved invoice', () => {
 		expect(isUnsent({ ...base, id: null })).toBe(false);

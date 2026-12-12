@@ -30,6 +30,7 @@ import {
 	DEFAULT_LOCALE,
 	EMAIL_ATTACHMENTS_LIMIT_BYTES,
 	emailSendSummary,
+	isEmailUnconfirmed,
 	hasSomethingToSend,
 	type MailSenderList,
 	type MailTemplate,
@@ -2055,7 +2056,9 @@ export class AppStore {
 		if (templateOptions.templateId !== null) await showSubject(templateOptions.templateId);
 		if (!this.sameAccount(account)) return;
 		const summary = emailSendSummary(attachments);
-		const lines = [t('invoice_email.confirm_message', { number: invoice.invoiceNumber, email: recipient })];
+		// An unconfirmed earlier attempt may have reached the client: the dialog says so and confirming sends again knowingly.
+		const resend = isEmailUnconfirmed(invoice);
+		const lines = [t(resend ? 'invoice_email.resend_message' : 'invoice_email.confirm_message', { number: invoice.invoiceNumber, email: recipient })];
 		lines.push(...emailRecipientLines(invoice.emailCc, invoice.emailBcc, t));
 		lines.push(t(invoice.attachPdf ? 'invoice_email.confirm_pdf' : 'invoice_email.confirm_no_pdf'));
 		for (const file of summary.files) lines.push(`• ${file.fileName} (${fileSize(file.sizeBytes, this.locale)})`);
@@ -2093,20 +2096,28 @@ export class AppStore {
 					}
 				: undefined;
 		this.confirm({
-			title: t('invoice_email.confirm_title'),
+			title: t(resend ? 'invoice_email.resend_title' : 'invoice_email.confirm_title'),
 			message: lines.join('\n'),
-			confirmLabel: t('invoice_email.send'),
+			confirmLabel: t(resend ? 'invoice_email.resend' : 'invoice_email.send'),
 			select,
 			extraSelect,
-			onConfirm: (picked, pickedTemplate) => this.sendInvoiceEmail(id, picked ?? choice.senderId ?? undefined, pickedTemplate ?? templateId ?? undefined)
+			onConfirm: (picked, pickedTemplate) => this.sendInvoiceEmail(id, picked ?? choice.senderId ?? undefined, pickedTemplate ?? templateId ?? undefined, resend)
 		});
 	}
 
-	/** Emails the invoice; on failure the server keeps the reason, so the fresh copy shows it and allows a retry. */
-	private async sendInvoiceEmail(invoiceId: number, senderId?: number, mailTemplateId?: number): Promise<void> {
+	/**
+	 * Emails the invoice; on failure the server keeps the reason, so the fresh copy shows it and allows a retry. A server that
+	 * answers `invoice.email_unconfirmed` to a send believed to be a first one takes the same path: the message is shown, the
+	 * refetch brings the unconfirmed state, and nothing is sent again until the user confirms it there.
+	 * `resend` is true only for the one send the user confirmed as a resend; it is never kept for a later send.
+	 */
+	private async sendInvoiceEmail(invoiceId: number, senderId?: number, mailTemplateId?: number, resend = false): Promise<void> {
 		const account = this.account;
 		if (!account) return;
-		const sent = await this.take(this.invoiceService.sendEmail(account, invoiceId, senderId, mailTemplateId));
+		const sending = resend
+			? this.invoiceService.sendEmail(account, invoiceId, senderId, mailTemplateId, true)
+			: this.invoiceService.sendEmail(account, invoiceId, senderId, mailTemplateId);
+		const sent = await this.take(sending);
 		if (sent) {
 			this.applyInvoiceEmail(invoiceId, sent.email);
 			this.toastOk(t('invoice_email.sent_toast', { number: sent.invoiceNumber, email: sent.email.sentTo ?? '' }));

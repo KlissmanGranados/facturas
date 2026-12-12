@@ -237,8 +237,11 @@ export interface InvoicePort {
 	/** The invoice rendered by the server as a PDF file. */
 	downloadInvoicePdf(accountId: number, invoiceId: number): Promise<Blob>;
 	updateInvoiceStatus(accountId: number, invoiceId: number, status: InvoiceStatus): Promise<Invoice>;
-	/** Emails the invoice PDF to the client's billing address (the server allows one manual send). */
-	sendInvoiceEmail(accountId: number, invoiceId: number, senderId?: number, mailTemplateId?: number): Promise<Invoice>;
+	/**
+	 * Emails the invoice PDF to the client's billing address (the server allows one manual send). `confirmResend` is true only
+	 * when the user confirmed sending again an invoice whose earlier attempt is unconfirmed.
+	 */
+	sendInvoiceEmail(accountId: number, invoiceId: number, senderId?: number, mailTemplateId?: number, confirmResend?: boolean): Promise<Invoice>;
 }
 
 /** Suggested exchange rates; a failure is an unavailable suggestion, never an error. */

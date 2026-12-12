@@ -320,8 +320,9 @@ export class InvoiceService {
 	}
 
 	/** Emails the invoice to the client's billing address. Owner only. */
-	sendEmail(account: AccountAccess, invoiceId: number, senderId?: number, mailTemplateId?: number): Promise<Invoice> {
+	sendEmail(account: AccountAccess, invoiceId: number, senderId?: number, mailTemplateId?: number, confirmResend?: boolean): Promise<Invoice> {
 		ensureWritable(account);
+		if (confirmResend === true) return this.invoices.sendInvoiceEmail(accountId(account), invoiceId, senderId, mailTemplateId, true);
 		return this.invoices.sendInvoiceEmail(accountId(account), invoiceId, senderId, mailTemplateId);
 	}
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { displayDate, emptyFilter, isFilterActive, isUnsent, total, type Invoice, type InvoiceDirection } from '#lib/domain';
+	import { displayDate, emptyFilter, isEmailUnconfirmed, isFilterActive, isUnsent, total, type Invoice, type InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, PAGE_SIZE, pendingKey } from '#lib/ui/app.svelte';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
@@ -96,6 +96,8 @@
 		{/if}
 		{#if isUnsent(invoice)}
 			<span class="badge" data-testid="invoice-unsent-badge">{t('invoice_email.unsent')}</span>
+		{:else if isEmailUnconfirmed(invoice)}
+			<span class="badge" title={t('invoice_email.unconfirmed_title')} data-testid="invoice-unconfirmed-badge">{t('invoice_email.unconfirmed')}</span>
 		{/if}
 		{#if rowStatus(invoice, store.editor) === 'unsaved'}
 			<EditorStatusBadge status="unsaved" {direction} />

@@ -159,6 +159,19 @@ describe('toInvoice template', () => {
 	});
 });
 
+describe('toInvoice unconfirmed email', () => {
+	const invoice = { id: 1, invoice_number: '1', date: '2026-01-01', client_id: 1, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
+
+	it('reads email_unconfirmed', () => {
+		expect(toInvoice({ ...invoice, email_unconfirmed: true }).email.unconfirmed).toBe(true);
+		expect(toInvoice({ ...invoice, email_unconfirmed: false }).email.unconfirmed).toBe(false);
+	});
+
+	it('defaults to not unconfirmed when the field is absent (an older server)', () => {
+		expect(toInvoice(invoice).email.unconfirmed).toBe(false);
+	});
+});
+
 describe('mail templates', () => {
 	const templateDto = { id: 3, name: 'Mensual', subject: '{{client_name}} Factura {{invoice_number}}', body: 'Hola', is_default: true };
 

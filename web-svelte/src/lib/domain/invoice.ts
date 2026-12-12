@@ -112,9 +112,11 @@ export interface InvoiceEmail {
 	emailedVia: string | null;
 	/** Name of the mail template used; null when unsent, generic text, or the template was deleted. */
 	emailedTemplate: string | null;
+	/** An earlier attempt may have reached the client but its outcome was never stored; sending again needs confirmation. */
+	unconfirmed: boolean;
 }
 
-export const noEmail = (): InvoiceEmail => ({ sentAt: null, sentTo: null, mode: null, error: null, emailedVia: null, emailedTemplate: null });
+export const noEmail = (): InvoiceEmail => ({ sentAt: null, sentTo: null, mode: null, error: null, emailedVia: null, emailedTemplate: null, unconfirmed: false });
 
 export function parseEmailMode(value: string | null | undefined): EmailMode | null {
 	return value === 'manual' || value === 'automatic' ? value : null;
@@ -123,21 +125,32 @@ export function parseEmailMode(value: string | null | undefined): EmailMode | nu
 /**
  * What the invoice detail offers for emailing: nothing (`hidden`: received,
  * voided, or the user cannot write and it was never sent), the outcome
- * (`sent`), a disabled button because the client has no billing email, or the
- * button (`ready`, which also covers retrying after a failure).
+ * (`sent`), a disabled button because the client has no billing email, the
+ * button (`ready`, which also covers retrying after a failure), or the button
+ * that sends again knowingly (`unconfirmed`: an earlier attempt may have
+ * reached the client and its outcome is unknown).
  */
-export type EmailAction = 'hidden' | 'sent' | 'no_billing_email' | 'ready';
+export type EmailAction = 'hidden' | 'sent' | 'no_billing_email' | 'ready' | 'unconfirmed';
 
 export function emailAction(invoice: Invoice, billingEmail: string, canWrite: boolean): EmailAction {
 	if (invoice.direction !== 'issued' || invoice.id === null) return 'hidden';
 	if (invoice.email.sentAt) return 'sent';
 	if (!canWrite || invoice.status === 'ANULADA') return 'hidden';
-	return billingEmail.trim() === '' ? 'no_billing_email' : 'ready';
+	if (billingEmail.trim() === '') return 'no_billing_email';
+	return invoice.email.unconfirmed ? 'unconfirmed' : 'ready';
 }
 
-/** Issued, still pending and never emailed: shown with a "not sent" badge. */
+/** Issued, still pending and never emailed: shown with a "not sent" badge. An unconfirmed attempt has its own state. */
 export function isUnsent(invoice: Invoice): boolean {
-	return invoice.direction === 'issued' && invoice.id !== null && invoice.status === 'PENDIENTE' && !invoice.email.sentAt;
+	return invoice.direction === 'issued' && invoice.id !== null && invoice.status === 'PENDIENTE' && !invoice.email.sentAt && !invoice.email.unconfirmed;
+}
+
+/**
+ * Issued, not voided, not recorded as sent, and an earlier attempt may have reached the client: shown with its own badge. Unlike
+ * the "not sent" badge it does not depend on the payment status: a paid note can still be emailed twice.
+ */
+export function isEmailUnconfirmed(invoice: Invoice): boolean {
+	return invoice.direction === 'issued' && invoice.id !== null && invoice.status !== 'ANULADA' && !invoice.email.sentAt && invoice.email.unconfirmed;
 }
 
 export function newInvoice(direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): Invoice {

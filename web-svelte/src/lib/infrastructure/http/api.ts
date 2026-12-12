@@ -455,8 +455,13 @@ export class HttpApi implements Api {
 		return dto.toInvoice(await this.write<dto.InvoiceDto>('PUT', path, { status }));
 	}
 
-	async sendInvoiceEmail(accountId: number, invoiceId: number, senderId?: number, mailTemplateId?: number): Promise<Invoice> {
-		const choices = { ...(senderId === undefined ? {} : { sender_id: senderId }), ...(mailTemplateId === undefined ? {} : { mail_template_id: mailTemplateId }) };
+	async sendInvoiceEmail(accountId: number, invoiceId: number, senderId?: number, mailTemplateId?: number, confirmResend?: boolean): Promise<Invoice> {
+		const choices = {
+			...(senderId === undefined ? {} : { sender_id: senderId }),
+			...(mailTemplateId === undefined ? {} : { mail_template_id: mailTemplateId }),
+			// Only an explicit confirmation of this one send; it is never a default.
+			...(confirmResend === true ? { confirm_resend: true } : {})
+		};
 		const body = Object.keys(choices).length === 0 ? undefined : choices;
 		return dto.toInvoice(await this.write<dto.InvoiceDto>('POST', routes.invoiceEmail(accountId, invoiceId), body));
 	}

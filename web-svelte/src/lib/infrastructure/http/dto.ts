@@ -271,6 +271,7 @@ export interface InvoiceDto {
 	emailed_via?: string | null;
 	email_template_id?: number | null;
 	emailed_template?: string | null;
+	email_unconfirmed?: boolean;
 }
 
 export interface ExportDto {
@@ -610,7 +611,8 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 		mode: parseEmailMode(dto.email_mode),
 		error: dto.email_error ?? null,
 		emailedVia: dto.emailed_via ?? null,
-		emailedTemplate: dto.emailed_template ?? null
+		emailedTemplate: dto.emailed_template ?? null,
+		unconfirmed: dto.email_unconfirmed ?? false
 	},
 	emailSenderId: dto.email_sender_id ?? null,
 	emailTemplateId: dto.email_template_id ?? null,

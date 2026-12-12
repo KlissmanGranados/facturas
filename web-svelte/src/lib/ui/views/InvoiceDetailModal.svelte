@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
-	import { displayLocalTimestamp, emailAction, fileSize, hasSomethingToSend, isUnsent } from '#lib/domain';
+	import { displayLocalTimestamp, emailAction, fileSize, hasSomethingToSend, isEmailUnconfirmed, isUnsent } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, pendingKey } from '#lib/ui/app.svelte';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
@@ -41,6 +41,8 @@
 			{/if}
 			{#if isUnsent(invoice)}
 				<span class="badge" data-testid="invoice-unsent-badge">{t('invoice_email.unsent')}</span>
+			{:else if isEmailUnconfirmed(invoice)}
+				<span class="badge" title={t('invoice_email.unconfirmed_title')} data-testid="invoice-unconfirmed-badge">{t('invoice_email.unconfirmed')}</span>
 			{/if}
 			{#if rowStatus(invoice, store.editor) === 'unsaved'}
 				<EditorStatusBadge status="unsaved" />
@@ -85,7 +87,10 @@
 		{:else if emailing === 'no_billing_email'}
 			<p class="email-note" data-testid="invoice-email-missing">{t('invoice_email.no_billing_email')}</p>
 		{/if}
-		{#if emailing === 'ready' || emailing === 'no_billing_email'}
+		{#if isEmailUnconfirmed(invoice)}
+			<p class="email-note email-warning" role="alert" data-testid="invoice-email-unconfirmed">{t('invoice_email.unconfirmed_note')}</p>
+		{/if}
+		{#if emailing === 'ready' || emailing === 'no_billing_email' || emailing === 'unconfirmed'}
 			<div class="row email-actions">
 				<button
 					type="button"
@@ -96,14 +101,14 @@
 					title={emailing === 'no_billing_email' ? t('invoice_email.no_billing_email') : !sendable ? t('invoice_email.nothing_to_send_hint') : undefined}
 					onclick={() => store.askSendInvoiceEmail(invoice, billingEmail, attachments)}
 				>
-					{invoice.email.error ? t('invoice_email.retry') : t('invoice_email.send')}
+					{emailing === 'unconfirmed' ? t('invoice_email.resend') : invoice.email.error ? t('invoice_email.retry') : t('invoice_email.send')}
 				</button>
 			</div>
 			<p class="email-note" data-testid="invoice-pdf-state">{t(invoice.attachPdf ? 'invoice_email.pdf_included' : 'invoice_email.pdf_excluded')}</p>
-			{#if !sendable && emailing === 'ready'}
+			{#if !sendable && (emailing === 'ready' || emailing === 'unconfirmed')}
 				<p class="email-note email-error" data-testid="invoice-nothing-to-send">{t('invoice_email.nothing_to_send_hint')}</p>
 			{/if}
-			{#if invoice.email.error}
+			{#if invoice.email.error && emailing !== 'unconfirmed'}
 				<p class="email-note email-error" role="alert" data-testid="invoice-email-error">{t('invoice_email.failed', { error: invoice.email.error })}</p>
 			{/if}
 		{/if}
@@ -167,6 +172,15 @@
 		margin: 0 0 var(--space-sm, 8px);
 		font-size: 13px;
 		color: var(--text-muted);
+	}
+
+	/* A warning, not an error: it carries its own border and the word "warning" in its text, so it never relies on color alone. */
+	.email-warning {
+		padding: 6px 10px;
+		border: 1px solid var(--warning, #b7791f);
+		border-left-width: 4px;
+		border-radius: var(--radius-sm, 6px);
+		color: var(--text);
 	}
 
 	.email-error {

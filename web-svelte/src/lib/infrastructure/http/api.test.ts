@@ -153,11 +153,11 @@ describe('HttpApi', () => {
 		const sent = fakeServer(200, { ...base, emailed_at: '2026-11-26T10:00:00Z', emailed_to: 'a@b.co', email_mode: 'manual', email_error: null });
 		const invoice = await sent.api.sendInvoiceEmail(2, 1);
 		expect(sent.calls[0]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/invoices/1/email', method: 'POST' });
-		expect(invoice.email).toEqual({ sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'manual', error: null, emailedVia: null, emailedTemplate: null });
+		expect(invoice.email).toEqual({ sentAt: '2026-11-26T10:00:00Z', sentTo: 'a@b.co', mode: 'manual', error: null, emailedVia: null, emailedTemplate: null, unconfirmed: false });
 		const never = fakeServer(200, base);
-		expect((await never.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: null, emailedVia: null, emailedTemplate: null });
+		expect((await never.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: null, emailedVia: null, emailedTemplate: null, unconfirmed: false });
 		const failed = fakeServer(200, { ...base, email_error: '550 refused', email_mode: 'bogus' });
-		expect((await failed.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: '550 refused', emailedVia: null, emailedTemplate: null });
+		expect((await failed.api.getInvoice(2, 1)).email).toEqual({ sentAt: null, sentTo: null, mode: null, error: '550 refused', emailedVia: null, emailedTemplate: null, unconfirmed: false });
 	});
 
 	it('turns error envelopes into server errors and 401 into unauthorized', async () => {
@@ -643,6 +643,22 @@ describe('HttpApi mail senders', () => {
 		await api.sendInvoiceEmail(7, 1, 5, 8);
 		expect(calls[0].body).toEqual({ mail_template_id: 8 });
 		expect(calls[1].body).toEqual({ sender_id: 5, mail_template_id: 8 });
+	});
+});
+
+describe('HttpApi confirmed resend', () => {
+	const invoice = { id: 1, invoice_number: '1', date: '2026-01-01', client_id: 1, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
+
+	it('sends confirm_resend only when it was asked for, alone or with the choices', async () => {
+		const { calls, api } = fakeServer(200, invoice);
+		await api.sendInvoiceEmail(7, 1, undefined, undefined, true);
+		await api.sendInvoiceEmail(7, 1, 5, 8, true);
+		await api.sendInvoiceEmail(7, 1, 5, 8, false);
+		await api.sendInvoiceEmail(7, 1, 5);
+		expect(calls[0].body).toEqual({ confirm_resend: true });
+		expect(calls[1].body).toEqual({ sender_id: 5, mail_template_id: 8, confirm_resend: true });
+		expect(calls[2].body).toEqual({ sender_id: 5, mail_template_id: 8 });
+		expect(calls[3].body).toEqual({ sender_id: 5 });
 	});
 });
 
