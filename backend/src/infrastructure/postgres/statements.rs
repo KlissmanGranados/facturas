@@ -42,9 +42,10 @@ impl PgStatementRepository {
     }
 
     /// The filtered movements in list order. With a cursor the page starts
-    /// strictly after it (keyset: `ORDER BY` is the full key, served by an
-    /// index on `(owner_id, booked_on DESC, import_id DESC, line_no DESC,
-    /// id DESC)`), so concurrent inserts cannot shift it.
+    /// strictly after it (keyset: `ORDER BY` is the full key, served by
+    /// `bank_movements_keyset_idx` on `(owner_id, booked_on DESC, import_id
+    /// DESC, line_no DESC, id DESC)`, created by migration 0049), so
+    /// concurrent inserts cannot shift it.
     async fn movements_page(
         &self,
         owner_id: i64,

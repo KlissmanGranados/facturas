@@ -1,11 +1,21 @@
 //! Server-assigned numbering of collection notes (issued invoices): fiscal
 //! and non-fiscal sequences are independent and seeded from legacy data.
 
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use axum::http::{Method, StatusCode};
+use chrono::NaiveDate;
+use facturas_backend::application::ports::InvoiceRepository;
+use facturas_backend::domain::amounts_in::AmountsIn;
+use facturas_backend::domain::invoice::{InvoiceDirection, InvoiceDraft, InvoiceItem};
+use facturas_backend::infrastructure::microsoft::UnavailableMicrosoft;
+use facturas_backend::infrastructure::postgres::invoices::PgInvoiceRepository;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
+use sqlx::{Connection, PgConnection};
 
-use super::support::{Reply, TestApp, app};
+use super::support::{AppOptions, Reply, ScratchDatabase, TestApp, app, app_on_pool};
 use crate::{invoice_body, owner_with_client};
 
 struct Account {
@@ -699,5 +709,447 @@ async fn supplier_reference_updates_are_validated_and_numbers_never_change() {
         .await
         .json();
     assert_eq!(g["payment"], json!({"date":"2026-11-18","reference":null}));
+    app.cleanup().await;
+}
+
+/// Stores a note of `account` with exactly this number, as if it had been
+/// numbered by hand or imported before the counters existed, and forgets the
+/// counters (the next creation of that sequence seeds from what is stored).
+async fn stored(
+    app: &TestApp,
+    account: &Account,
+    direction: &str,
+    fiscal: bool,
+    number: &str,
+    reference: &str,
+) {
+    let id = if direction == "received" {
+        let reply = create_received(app, account, account.client_id, reference).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        reply.json()["id"].as_i64().unwrap()
+    } else {
+        create(app, account, json!({ "fiscal": fiscal })).await["id"]
+            .as_i64()
+            .unwrap()
+    };
+    sqlx::query("UPDATE invoices SET invoice_number = $2 WHERE id = $1")
+        .bind(id)
+        .bind(number)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM invoice_number_sequences WHERE owner_id = $1")
+        .bind(account.id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}
+
+/// Characterizes the seed of a sequence that has no counter row yet: the
+/// highest trailing digit run (at most 18 digits, trailing blanks allowed)
+/// among the notes of that owner, direction and fiscal kind; numbers with no
+/// trailing digits count for nothing; the other sequences are never read.
+#[tokio::test]
+async fn the_seed_is_the_highest_trailing_digit_run_of_the_notes_of_that_sequence() {
+    let Some(app) = app().await else { return };
+    let a = account(&app, "owner").await;
+    stored(&app, &a, "issued", true, "A-12 ", "").await;
+    stored(&app, &a, "issued", true, "F-5", "").await;
+    stored(&app, &a, "issued", true, "7B", "").await;
+    stored(&app, &a, "issued", true, "NO-DIGITS", "").await;
+    stored(&app, &a, "issued", false, "NF-000007", "").await;
+    stored(&app, &a, "issued", false, "NF-000003", "").await;
+    stored(&app, &a, "received", true, "000030", "R-1").await;
+    stored(&app, &a, "received", true, "000020", "R-2").await;
+    // The three sequences, each created for the first time.
+    assert_eq!(
+        create(&app, &a, json!({ "fiscal": false })).await["invoice_number"],
+        "NF-000008"
+    );
+    assert_eq!(
+        create(&app, &a, json!({})).await["invoice_number"],
+        "000013"
+    );
+    let received = create_received(&app, &a, a.client_id, "R-3").await.json();
+    assert_eq!(received["invoice_number"], "000031");
+    // Then they simply continue.
+    assert_eq!(
+        create(&app, &a, json!({})).await["invoice_number"],
+        "000014"
+    );
+    assert_eq!(
+        create(&app, &a, json!({ "fiscal": false })).await["invoice_number"],
+        "NF-000009"
+    );
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_seed_keeps_only_the_last_eighteen_digits_of_a_longer_run() {
+    let Some(app) = app().await else { return };
+    let a = account(&app, "owner").await;
+    stored(&app, &a, "issued", true, "1234567890123456789", "").await;
+    let note = create(&app, &a, json!({})).await;
+    assert_eq!(note["invoice_number"], "234567890123456790");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_counter_that_exists_is_never_seeded_again() {
+    let Some(app) = app().await else { return };
+    let a = account(&app, "owner").await;
+    let first = create(&app, &a, json!({})).await;
+    assert_eq!(first["invoice_number"], "000001");
+    // A higher number stored by hand afterwards is ignored: the counter decides.
+    sqlx::query("UPDATE invoices SET invoice_number = 'HAND-900' WHERE id = $1")
+        .bind(first["id"].as_i64().unwrap())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        create(&app, &a, json!({})).await["invoice_number"],
+        "000002"
+    );
+    assert_eq!(preview(&app, &a, "").await, "000003");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_creation_that_fails_after_taking_its_number_leaves_no_gap() {
+    let Some(app) = app().await else { return };
+    let a = account(&app, "owner").await;
+    let first = create_received(&app, &a, a.client_id, "SUP-1").await;
+    assert_eq!(first.json()["invoice_number"], "000001");
+    // The number is taken, then the insert is refused: the counter rolls back.
+    assert_eq!(
+        create_received(&app, &a, a.client_id, "SUP-1").await.code(),
+        "invoice.supplier_reference_duplicated"
+    );
+    let second = create_received(&app, &a, a.client_id, "SUP-2").await;
+    assert_eq!(second.json()["invoice_number"], "000002");
+    let counter: i64 = sqlx::query_scalar(
+        "SELECT last_value FROM invoice_number_sequences \
+         WHERE owner_id = $1 AND direction = 'received'",
+    )
+    .bind(a.id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(counter, 2);
+    app.cleanup().await;
+}
+
+/// A connection of its own to the database of `app`, outside its pool.
+async fn side_connection(app: &TestApp) -> PgConnection {
+    let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+    let (base, _) = url.rsplit_once('/').expect("database url");
+    let name: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    PgConnection::connect(&format!("{base}/{name}"))
+        .await
+        .expect("side connection")
+}
+
+/// The text of every statement of the database that is waiting for a lock.
+async fn lock_waiters(side: &mut PgConnection) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT query FROM pg_stat_activity WHERE datname = current_database() \
+         AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'",
+    )
+    .fetch_all(side)
+    .await
+    .unwrap()
+}
+
+/// Waits (no fixed sleep: it polls, up to a deadline) until `count`
+/// statements wait for a lock, and returns their text.
+async fn wait_for_lock_waiters(side: &mut PgConnection, count: usize) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let waiting = lock_waiters(side).await;
+        if waiting.len() >= count {
+            return waiting;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{count} statements never waited for a lock, saw {waiting:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A note as the repository takes it, with no number (the repository numbers it).
+fn draft(client_id: i64) -> InvoiceDraft {
+    InvoiceDraft {
+        direction: InvoiceDirection::Issued,
+        invoice_number: String::new(),
+        supplier_reference: None,
+        fiscal: true,
+        amounts_in: AmountsIn::default(),
+        attach_pdf: false,
+        date: NaiveDate::from_ymd_opt(2026, 11, 20).unwrap(),
+        client_id,
+        notes: String::new(),
+        currency_code: "USD".into(),
+        currency_symbol: "$".into(),
+        exchange_rate: 1.0,
+        exchange_rate_source: None,
+        rate_currency_code: "VES".into(),
+        rate_currency_symbol: "Bs".into(),
+        items: vec![InvoiceItem::new("Service", 1.0, 10.0)],
+        taxes: Vec::new(),
+        withholdings: Vec::new(),
+        recurring_invoice_id: None,
+    }
+}
+
+/// Puts a probe between the repository and the notes: `invoices` becomes a
+/// view over the renamed table whose filter logs every row that is read
+/// through it. Inserts go straight to the table (an auto-updatable view), so
+/// only reads, such as the seed scan, leave a trace.
+async fn watch_reads_of_the_notes(pool: &sqlx::PgPool) {
+    sqlx::raw_sql(
+        "CREATE TABLE note_reads (at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp());
+         CREATE FUNCTION note_was_read() RETURNS BOOLEAN LANGUAGE sql VOLATILE AS
+           $$ WITH logged AS (INSERT INTO note_reads DEFAULT VALUES RETURNING 1)
+              SELECT true $$;
+         ALTER TABLE invoices RENAME TO invoices_table;
+         CREATE VIEW invoices AS SELECT * FROM invoices_table WHERE note_was_read();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn note_reads(pool: &sqlx::PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM note_reads")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The seed is read from the notes only when the counter row is missing.
+/// Observed without timing: every read of the notes table is logged by a
+/// probe, so a creation whose counter row exists must leave no trace, while
+/// one whose counter row is missing (a control) must leave one.
+#[tokio::test]
+async fn an_existing_counter_row_means_the_notes_are_not_read_for_a_seed() {
+    let Some((scratch, pool)) = ScratchDatabase::create().await else {
+        return;
+    };
+    let app = app_on_pool(pool, AppOptions::default(), Arc::new(UnavailableMicrosoft)).await;
+    let a = account(&app, "owner").await;
+    let repository = PgInvoiceRepository::new(app.pool.clone());
+    // The first creation seeds the counter row (and has a note to read).
+    repository.create(a.id, &draft(a.client_id)).await.unwrap();
+    watch_reads_of_the_notes(&app.pool).await;
+
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        ids.push(repository.create(a.id, &draft(a.client_id)).await.unwrap());
+    }
+    assert_eq!(
+        note_reads(&app.pool).await,
+        0,
+        "the notes were read although the counter row exists"
+    );
+    let numbers: Vec<String> = sqlx::query_scalar(
+        "SELECT invoice_number FROM invoices_table WHERE id = ANY($1) ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(numbers, ["000002", "000003", "000004"]);
+
+    // Control: without the counter row the seed does read the notes.
+    sqlx::query("DELETE FROM invoice_number_sequences WHERE owner_id = $1")
+        .bind(a.id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let id = repository.create(a.id, &draft(a.client_id)).await.unwrap();
+    assert!(
+        note_reads(&app.pool).await > 0,
+        "the probe saw no seed scan"
+    );
+    let number: String =
+        sqlx::query_scalar("SELECT invoice_number FROM invoices_table WHERE id = $1")
+            .bind(id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(number, "000005");
+    scratch.drop(app.pool.clone()).await;
+    app.cleanup().await;
+}
+
+/// Two replicas create the first note of an owner at the same moment, with no
+/// counter row. Both counter statements are held at the door of the counters
+/// table and released together, so both find no row and both try to insert
+/// it: the unique key decides, the loser takes the update path.
+#[tokio::test]
+async fn two_first_creations_at_the_same_moment_get_consecutive_numbers_and_one_counter_row() {
+    let Some((scratch, pool)) = ScratchDatabase::create().await else {
+        return;
+    };
+    let app = app_on_pool(pool, AppOptions::default(), Arc::new(UnavailableMicrosoft)).await;
+    let mut holder = side_connection(&app).await;
+    let mut side = side_connection(&app).await;
+    let (_, admin_token) = app.admin().await;
+    for round in 0..6 {
+        let (id, token, client_id) =
+            owner_with_client(&app, &admin_token, &format!("racer{round}")).await;
+        let a = Account {
+            id,
+            token,
+            client_id,
+        };
+        let mut lock = holder.begin().await.unwrap();
+        sqlx::query("LOCK TABLE invoice_number_sequences IN SHARE ROW EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let url = path(&a);
+        let send = || {
+            app.send(
+                Method::POST,
+                &url,
+                Some(&a.token),
+                None,
+                Some(invoice_body("", "2026-11-20", a.client_id)),
+            )
+        };
+        let observe = async {
+            let waiting = wait_for_lock_waiters(&mut side, 2).await;
+            lock.rollback().await.unwrap();
+            waiting
+        };
+        let (first, second, waiting) = tokio::join!(send(), send(), observe);
+        assert!(
+            waiting
+                .iter()
+                .all(|query| query.contains("invoice_number_sequences")),
+            "{waiting:?}"
+        );
+        let mut numbers = Vec::new();
+        for reply in [&first, &second] {
+            assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+            numbers.push(reply.json()["invoice_number"].as_str().unwrap().to_string());
+        }
+        numbers.sort();
+        assert_eq!(numbers, ["000001", "000002"], "round {round}");
+        let rows: Vec<i64> = sqlx::query_scalar(
+            "SELECT last_value FROM invoice_number_sequences WHERE owner_id = $1",
+        )
+        .bind(a.id)
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(rows, [2], "round {round}");
+    }
+    drop((holder, side));
+    scratch.drop(app.pool.clone()).await;
+    app.cleanup().await;
+}
+
+/// The numbering statement of the repository, run by hand on a connection so
+/// a test can hold it open inside a transaction.
+const NUMBERING: &str = "INSERT INTO invoice_number_sequences (owner_id, fiscal, direction, last_value) \
+     VALUES ($1, $2, $3, COALESCE((SELECT last_value FROM invoice_number_sequences \
+     WHERE owner_id = $1 AND fiscal = $2 AND direction = $3), \
+     COALESCE((SELECT max(substring(invoice_number from '([0-9]{1,18})\\s*$')::BIGINT) \
+     FROM invoices WHERE owner_id = $1 AND direction = $3 AND fiscal = $2), 0)) + 1) \
+     ON CONFLICT (owner_id, direction, fiscal) DO UPDATE \
+     SET last_value = invoice_number_sequences.last_value + 1 RETURNING last_value";
+
+async fn take_number(connection: &mut PgConnection, owner_id: i64) -> i64 {
+    sqlx::query_scalar(NUMBERING)
+        .bind(owner_id)
+        .bind(true)
+        .bind("issued")
+        .fetch_one(connection)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_stale_counter_read_does_not_change_the_number() {
+    let Some((scratch, pool)) = ScratchDatabase::create().await else {
+        return;
+    };
+    let app = app_on_pool(pool, AppOptions::default(), Arc::new(UnavailableMicrosoft)).await;
+    let a = account(&app, "owner").await;
+    create(&app, &a, json!({})).await;
+    sqlx::query("UPDATE invoice_number_sequences SET last_value = 5 WHERE owner_id = $1")
+        .bind(a.id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let mut first = side_connection(&app).await;
+    let mut second = side_connection(&app).await;
+    let mut side = side_connection(&app).await;
+    let mut held = first.begin().await.unwrap();
+    assert_eq!(take_number(&mut held, a.id).await, 6);
+    let mut waiting = second.begin().await.unwrap();
+    let wait = async {
+        let number = take_number(&mut waiting, a.id).await;
+        waiting.commit().await.unwrap();
+        number
+    };
+    let release = async {
+        wait_for_lock_waiters(&mut side, 1).await;
+        held.commit().await.unwrap();
+    };
+    let (number, ()) = tokio::join!(wait, release);
+    assert_eq!(number, 7);
+    let counter: i64 =
+        sqlx::query_scalar("SELECT last_value FROM invoice_number_sequences WHERE owner_id = $1")
+            .bind(a.id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(counter, 7);
+    drop((first, second, side));
+    scratch.drop(app.pool.clone()).await;
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_first_creation_that_waits_for_a_rolled_back_first_creation_takes_the_seed() {
+    let Some((scratch, pool)) = ScratchDatabase::create().await else {
+        return;
+    };
+    let app = app_on_pool(pool, AppOptions::default(), Arc::new(UnavailableMicrosoft)).await;
+    let a = account(&app, "owner").await;
+    stored(&app, &a, "issued", true, "000003", "").await;
+    let mut first = side_connection(&app).await;
+    let mut second = side_connection(&app).await;
+    let mut side = side_connection(&app).await;
+    let mut held = first.begin().await.unwrap();
+    assert_eq!(take_number(&mut held, a.id).await, 4);
+    let mut waiting = second.begin().await.unwrap();
+    let wait = async {
+        let number = take_number(&mut waiting, a.id).await;
+        waiting.commit().await.unwrap();
+        number
+    };
+    let release = async {
+        wait_for_lock_waiters(&mut side, 1).await;
+        held.rollback().await.unwrap();
+    };
+    let (number, ()) = tokio::join!(wait, release);
+    assert_eq!(number, 4);
+    let rows: Vec<i64> =
+        sqlx::query_scalar("SELECT last_value FROM invoice_number_sequences WHERE owner_id = $1")
+            .bind(a.id)
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, [4]);
+    drop((first, second, side));
+    scratch.drop(app.pool.clone()).await;
     app.cleanup().await;
 }

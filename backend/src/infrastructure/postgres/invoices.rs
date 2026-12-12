@@ -282,6 +282,13 @@ macro_rules! sequence_seed {
 /// Takes the next number of the account's sequence inside `transaction`. The
 /// counter row stays locked until the transaction ends, so concurrent
 /// creations queue up and never share a number.
+///
+/// The seed scan of the notes runs only when the counter row is missing:
+/// `COALESCE` stops at the stored counter, so the seed's subquery is never
+/// evaluated otherwise. The value computed in `VALUES` is only used for an
+/// insert; when the row exists (or a concurrent first creation inserts it
+/// first, the unique key making this insert wait for that transaction and
+/// then take the conflict path) `DO UPDATE` advances the locked row.
 async fn assign_number(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: i64,
@@ -290,9 +297,10 @@ async fn assign_number(
 ) -> DomainResult<String> {
     let value: i64 = sqlx::query_scalar(concat!(
         "INSERT INTO invoice_number_sequences (owner_id, fiscal, direction, last_value) \
-         VALUES ($1, $2, $3, ",
+         VALUES ($1, $2, $3, COALESCE((SELECT last_value FROM invoice_number_sequences \
+         WHERE owner_id = $1 AND fiscal = $2 AND direction = $3), ",
         sequence_seed!(),
-        " + 1) ON CONFLICT (owner_id, direction, fiscal) DO UPDATE \
+        ") + 1) ON CONFLICT (owner_id, direction, fiscal) DO UPDATE \
          SET last_value = invoice_number_sequences.last_value + 1 RETURNING last_value"
     ))
     .bind(owner_id)

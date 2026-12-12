@@ -36,9 +36,10 @@ impl PgMaintenanceStore {
 /// Sessions: a row is dead when it was revoked, or when `expires_at` (the
 /// absolute lifetime, fixed at login and never extended by a refresh) passed,
 /// and that was before `cutoff`. A refresh needs `revoked_at IS NULL AND
-/// expires_at > now`, so such a row can never be refreshed again. No index
-/// serves `revoked_at` / `expires_at` on `auth_sessions` (only the primary
-/// key and `user_id`), so each batch scans the table.
+/// expires_at > now`, so such a row can never be refreshed again. Migration
+/// 0049 added `auth_sessions_expires_idx` and the partial
+/// `auth_sessions_revoked_idx`, so a batch reads the dead rows through a
+/// bitmap OR of the two instead of scanning the table.
 ///
 /// Challenges: `expires_at < cutoff`, served by
 /// `webauthn_challenges_expires_idx`.

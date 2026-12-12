@@ -6,6 +6,7 @@ mod banks;
 mod exchange_rates;
 mod exports;
 mod grant_levels;
+mod indexes;
 mod invoice_email;
 mod mail_senders;
 mod mail_templates;
