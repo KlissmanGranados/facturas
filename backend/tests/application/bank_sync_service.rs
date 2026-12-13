@@ -1429,7 +1429,8 @@ async fn redis_queue_publishes_encrypted_jobs_and_consumes_results() {
     let _serial = REDIS_LOCK.lock().await;
     use facturas_backend::infrastructure::bank_sync::crypto::{PayloadCipher, PayloadKind, aad};
     use facturas_backend::infrastructure::bank_sync::redis_queue::{
-        self, JOBS_STREAM, RESULTS_GROUP, RESULTS_STREAM, RedisBankSyncPublisher, ResultConsumer,
+        self, JOBS_STREAM, RESULTS_DEAD_STREAM, RESULTS_STREAM, RedisBankSyncPublisher,
+        ResultConsumer,
     };
     use redis::AsyncCommands;
     use redis::streams::{StreamPendingReply, StreamReadOptions, StreamReadReply};
@@ -1440,7 +1441,17 @@ async fn redis_queue_publishes_encrypted_jobs_and_consumes_results() {
     };
     let cipher = PayloadCipher::new(&[0x42; 32]);
     let (client, mut conn) = redis_queue::connect(&url).await.unwrap();
-    let _: () = redis::cmd("FLUSHALL").query_async(&mut conn).await.unwrap();
+    // The consumer reads streams of its own, unique to this test; only the
+    // publisher's fixed jobs stream is shared, emptied before and after.
+    let unique = Uuid::new_v4().simple().to_string();
+    let results = format!("bank-sync:test:{unique}:results");
+    let group = format!("test-{unique}");
+    let dead_stream = format!("bank-sync:test:{unique}:dead");
+    let _: () = conn.del(JOBS_STREAM).await.unwrap();
+    let _: () = conn
+        .xgroup_create_mkstream(&results, &group, "0")
+        .await
+        .unwrap();
     redis_queue::ensure_groups(&mut conn).await.unwrap();
     // Creating the groups again (BUSYGROUP) is fine.
     redis_queue::ensure_groups(&mut conn).await.unwrap();
@@ -1483,6 +1494,7 @@ async fn redis_queue_publishes_encrypted_jobs_and_consumes_results() {
             s.engine.clone(),
             name.into(),
         )
+        .with_streams(&results, &group, &dead_stream)
         .with_timing(0, 200)
     };
     let send = |version: &str, id: Uuid, attempt: i32, aad_attempt: i32, body: &Value| {
@@ -1494,10 +1506,11 @@ async fn redis_queue_publishes_encrypted_jobs_and_consumes_results() {
             .unwrap();
         let mut conn = shared.clone();
         let version = version.to_string();
+        let results = results.clone();
         async move {
             let _: Option<String> = conn
                 .xadd(
-                    RESULTS_STREAM,
+                    &results,
                     "*",
                     &[
                         ("v", version),
@@ -1510,11 +1523,14 @@ async fn redis_queue_publishes_encrypted_jobs_and_consumes_results() {
                 .unwrap();
         }
     };
-    let pending = |mut conn: redis::aio::ConnectionManager| async move {
-        let reply: StreamPendingReply = conn.xpending(RESULTS_STREAM, RESULTS_GROUP).await.unwrap();
-        match reply {
-            StreamPendingReply::Data(data) => data.count,
-            _ => 0,
+    let pending = |mut conn: redis::aio::ConnectionManager| {
+        let (results, group) = (results.clone(), group.clone());
+        async move {
+            let reply: StreamPendingReply = conn.xpending(&results, &group).await.unwrap();
+            match reply {
+                StreamPendingReply::Data(data) => data.count,
+                _ => 0,
+            }
         }
     };
     // Bad messages are acknowledged and drop without touching the run.
@@ -1536,11 +1552,9 @@ async fn redis_queue_publishes_encrypted_jobs_and_consumes_results() {
     let run = s.run().await;
     let late = failure_body("ACCOUNT_NOT_FOUND", Some("x"));
     send("1", run.id, 1, 1, &late).await;
-    let options = StreamReadOptions::default()
-        .group(RESULTS_GROUP, "dead")
-        .count(5);
+    let options = StreamReadOptions::default().group(&group, "dead").count(5);
     let taken: StreamReadReply = conn
-        .xread_options(&[RESULTS_STREAM], &[">"], &options)
+        .xread_options(&[results.as_str()], &[">"], &options)
         .await
         .unwrap();
     assert_eq!(taken.keys[0].ids.len(), 1);
@@ -1548,6 +1562,16 @@ async fn redis_queue_publishes_encrypted_jobs_and_consumes_results() {
     assert_eq!(consumer("c2").poll_once().await.unwrap(), 1);
     assert_eq!(pending(conn.clone()).await, 0);
     assert_eq!(s.run().await.status, RunStatus::Failed);
+    let _: () = conn
+        .del(&[
+            JOBS_STREAM,
+            RESULTS_STREAM,
+            RESULTS_DEAD_STREAM,
+            results.as_str(),
+            dead_stream.as_str(),
+        ])
+        .await
+        .unwrap();
 }
 
 /// An empty results stream must not make a blocking read fail, and the
@@ -1556,9 +1580,7 @@ async fn redis_queue_publishes_encrypted_jobs_and_consumes_results() {
 #[tokio::test]
 async fn redis_result_consumer_blocks_on_an_empty_stream_without_errors() {
     use facturas_backend::infrastructure::bank_sync::crypto::{PayloadCipher, PayloadKind, aad};
-    use facturas_backend::infrastructure::bank_sync::redis_queue::{
-        self, RESULTS_STREAM, ResultConsumer,
-    };
+    use facturas_backend::infrastructure::bank_sync::redis_queue::{self, ResultConsumer};
     use redis::AsyncCommands;
 
     let _serial = REDIS_LOCK.lock().await;
@@ -1568,8 +1590,14 @@ async fn redis_result_consumer_blocks_on_an_empty_stream_without_errors() {
     };
     let cipher = PayloadCipher::new(&[0x42; 32]);
     let (client, mut conn) = redis_queue::connect(&url).await.unwrap();
-    let _: () = redis::cmd("FLUSHALL").query_async(&mut conn).await.unwrap();
-    redis_queue::ensure_groups(&mut conn).await.unwrap();
+    let unique = Uuid::new_v4().simple().to_string();
+    let results = format!("bank-sync:test:{unique}:results");
+    let group = format!("test-{unique}");
+    let dead_stream = format!("bank-sync:test:{unique}:dead");
+    let _: () = conn
+        .xgroup_create_mkstream(&results, &group, "0")
+        .await
+        .unwrap();
 
     let s = sync().await;
     s.configure().await;
@@ -1583,6 +1611,7 @@ async fn redis_result_consumer_blocks_on_an_empty_stream_without_errors() {
             s.engine.clone(),
             "c1".into(),
         )
+        .with_streams(&results, &group, &dead_stream)
         .with_timing(0, 1_500),
     );
 
@@ -1597,7 +1626,7 @@ async fn redis_result_consumer_blocks_on_an_empty_stream_without_errors() {
     // While it blocks, the shared connection keeps answering promptly.
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let started = std::time::Instant::now();
-    let _: Option<String> = conn.xadd(RESULTS_STREAM, "*", &[("v", "2")]).await.unwrap();
+    let _: Option<String> = conn.xadd(&results, "*", &[("v", "2")]).await.unwrap();
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
     let (outcome, elapsed) = blocked.await.unwrap();
     assert_eq!(outcome.unwrap(), 1, "the unknown-version entry is dropped");
@@ -1618,7 +1647,7 @@ async fn redis_result_consumer_blocks_on_an_empty_stream_without_errors() {
         .unwrap();
     let _: Option<String> = conn
         .xadd(
-            RESULTS_STREAM,
+            &results,
             "*",
             &[
                 ("v", "1".to_string()),
@@ -1631,6 +1660,10 @@ async fn redis_result_consumer_blocks_on_an_empty_stream_without_errors() {
         .unwrap();
     assert_eq!(consumer.poll_once().await.unwrap(), 1);
     assert_eq!(s.run().await.status, RunStatus::Succeeded);
+    let _: () = conn
+        .del(&[results.as_str(), dead_stream.as_str()])
+        .await
+        .unwrap();
 }
 
 fn bdv_input(password: Option<&str>) -> ConfigInput {
@@ -2546,6 +2579,84 @@ mod poison {
             s.run().await.error_code.as_deref(),
             Some("WORKER_UNRESPONSIVE")
         );
+        case.clean().await;
+    }
+
+    #[tokio::test]
+    async fn a_result_at_the_cap_whose_run_cannot_be_failed_is_parked_once_and_the_consumer_goes_on()
+     {
+        let _serial = REDIS_LOCK.lock().await;
+        let Some(case) = case().await else { return };
+        let s = sync().await;
+        s.client
+            .save_config(
+                &s.w.owner,
+                s.w.owner.id,
+                OTHER_BANK_ACCOUNT,
+                config_input(Some("p4ssw0rd"), Some("azul")),
+            )
+            .await
+            .unwrap();
+        started(&s).await;
+        let runs = s.cycle_runs().await;
+        let poisoned = runs
+            .iter()
+            .find(|run| run.bank_account_id == OTHER_BANK_ACCOUNT)
+            .unwrap();
+        let good = runs
+            .iter()
+            .find(|run| run.bank_account_id == ACCOUNT)
+            .unwrap();
+        // The database is down for the whole story: applying the result
+        // fails, and so does failing its run when the cap is reached.
+        *s.flaky.lookups.lock().unwrap() = Lookups::Fail;
+        case.send(
+            "1",
+            poisoned.id,
+            "1",
+            1,
+            &failure_body("ACCOUNT_NOT_FOUND", None),
+        )
+        .await;
+        let consumer = case.consumer(&s, "c1", 0);
+        for _ in 0..MAX_RESULT_DELIVERIES {
+            assert_eq!(consumer.poll_once().await.unwrap(), 1);
+        }
+        assert!(case.dead_entries().await.is_empty());
+        // The next message arrives behind the exhausted one.
+        case.send("1", good.id, "1", 1, &success_body(RAW, movements()))
+            .await;
+        assert_eq!(consumer.poll_once().await.unwrap(), 2);
+        let dead = case.dead_entries().await;
+        assert_eq!(dead.len(), 1, "parked once");
+        assert_eq!(
+            dead[0].get::<String>("runId"),
+            Some(poisoned.id.to_string())
+        );
+        assert_eq!(case.pending().await.0, 0, "acknowledged");
+        let runs = s.cycle_runs().await;
+        let status_of = |account: i64| {
+            runs.iter()
+                .find(|run| run.bank_account_id == account)
+                .unwrap()
+                .status
+        };
+        assert_eq!(
+            status_of(OTHER_BANK_ACCOUNT),
+            RunStatus::Running,
+            "left to the watchdog"
+        );
+        assert_eq!(
+            status_of(ACCOUNT),
+            RunStatus::Succeeded,
+            "the next message was applied"
+        );
+        assert_eq!(
+            consumer.poll_once().await.unwrap(),
+            0,
+            "nothing is parked twice"
+        );
+        assert_eq!(case.dead_entries().await.len(), 1);
         case.clean().await;
     }
 

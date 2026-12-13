@@ -468,6 +468,22 @@ pub async fn app_on_pool(
     options: AppOptions,
     microsoft: Arc<dyn MicrosoftOAuth>,
 ) -> TestApp {
+    app_on_pool_with_binance(
+        pool,
+        options,
+        microsoft,
+        Arc::new(facturas_backend::infrastructure::binance::UnavailableBinanceClient),
+    )
+    .await
+}
+
+/// Like `app_on_pool`, with the client Binance runs and key checks use.
+pub async fn app_on_pool_with_binance(
+    pool: PgPool,
+    options: AppOptions,
+    microsoft: Arc<dyn MicrosoftOAuth>,
+    binance: Arc<dyn facturas_backend::application::ports::BinanceAccountClient>,
+) -> TestApp {
     let trust_proxy_headers = options.trust_proxy_headers;
     let mailer = Arc::new(FakeMailer::new(options.mailer));
     let account_mailer = Arc::new(FakeMailer::new(true));
@@ -520,9 +536,7 @@ pub async fn app_on_pool(
             JWT_TTL_MINUTES,
             SESSION_MAX_DAYS,
             SecurityOptions {
-                binance: Arc::new(
-                    facturas_backend::infrastructure::binance::UnavailableBinanceClient,
-                ),
+                binance,
                 mailer: (!options.system_mailer).then(|| mailer.clone() as Arc<dyn Mailer>),
                 mfa_key: options.mfa_key.then_some(MFA_KEY),
                 mailer_factory: factory.clone(),

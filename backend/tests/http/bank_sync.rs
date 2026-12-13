@@ -1493,3 +1493,328 @@ mod settings_claim {
         scratch.drop(pool).await;
     }
 }
+
+// ---------------------------------------------------------------------------
+// Binance runs against the real repositories: late success, two dispatchers
+// ---------------------------------------------------------------------------
+
+mod binance_races {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use async_trait::async_trait;
+    use axum::http::{Method, StatusCode};
+    use chrono::{DateTime, Duration, NaiveDate, Utc};
+    use facturas_backend::application::ports::{
+        BankSyncCycleRepository, BankSyncRunRepository, BinanceAccountClient,
+    };
+    use facturas_backend::domain::bank_sync::{RunImport, RunStatus};
+    use facturas_backend::domain::binance::{
+        BinanceError, BinanceKey, BinanceMovement, BinanceMovementKind, BinanceRestrictions,
+    };
+    use facturas_backend::infrastructure::microsoft::UnavailableMicrosoft;
+    use facturas_backend::infrastructure::postgres::bank_sync::PgBankSyncRepository;
+    use serde_json::json;
+    use sqlx::PgPool;
+
+    use super::{Owner, owner, send, sync_path};
+    use crate::support::{AppOptions, ScratchDatabase, TestApp, app_on_pool_with_binance};
+
+    struct Gate {
+        entered: tokio::sync::mpsc::UnboundedSender<()>,
+        release: tokio::sync::Notify,
+    }
+
+    /// Counts the reads; while a gate is set, a read waits to be released.
+    #[derive(Default)]
+    struct FakeBinance {
+        reads: AtomicUsize,
+        gate: std::sync::Mutex<Option<Arc<Gate>>>,
+    }
+
+    #[async_trait]
+    impl BinanceAccountClient for FakeBinance {
+        async fn api_restrictions(
+            &self,
+            _: &BinanceKey,
+        ) -> Result<BinanceRestrictions, BinanceError> {
+            Ok(BinanceRestrictions::default())
+        }
+
+        async fn usdt_movements(
+            &self,
+            _: &BinanceKey,
+            _: DateTime<Utc>,
+            to: DateTime<Utc>,
+        ) -> Result<Vec<BinanceMovement>, BinanceError> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let held = self.gate.lock().unwrap().clone();
+            if let Some(held) = held {
+                let _ = held.entered.send(());
+                held.release.notified().await;
+            }
+            Ok(vec![BinanceMovement {
+                kind: BinanceMovementKind::Deposit,
+                reference: "tx-1".into(),
+                booked_at: to - Duration::hours(1),
+                amount_cents: 10_000,
+                description: "deposit".into(),
+            }])
+        }
+    }
+
+    async fn app_on(pool: PgPool, binance: Arc<FakeBinance>) -> TestApp {
+        app_on_pool_with_binance(
+            pool,
+            AppOptions {
+                bank_sync_queue: true,
+                ..AppOptions::default()
+            },
+            Arc::new(UnavailableMicrosoft),
+            binance,
+        )
+        .await
+    }
+
+    /// An owner with a Binance (USDT) account configured for automatic sync.
+    async fn binance_owner(app: &TestApp, name: &str) -> (Owner, i64) {
+        let owner = owner(app, name).await;
+        let created = app
+            .send(
+                Method::POST,
+                &format!("/accounts/{}/bank-accounts", owner.id),
+                Some(&owner.token),
+                None,
+                Some(json!({
+                    "bank_code": "9901", "alias": "Binance",
+                    "account_mask": "0134****0001", "currency_code": "USDT"
+                })),
+            )
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        let account = created.json()["id"].as_i64().unwrap();
+        let saved = send(
+            app,
+            Method::PUT,
+            &sync_path(&owner, account, ""),
+            &owner.token,
+            Some(json!({
+                "username": "KEY-1234", "password": "SECRET-5678",
+                "security_answers": [], "account_suffix": "", "enabled": true
+            })),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+        (owner, account)
+    }
+
+    async fn trigger(app: &TestApp, owner: &Owner) {
+        let started = send(
+            app,
+            Method::POST,
+            "/admin/bank-sync/cycles",
+            &owner.admin_token,
+            None,
+        )
+        .await;
+        assert_eq!(started.status, StatusCode::ACCEPTED, "{:?}", started.json());
+    }
+
+    async fn count(pool: &PgPool, sql: &'static str, bind: i64) -> i64 {
+        sqlx::query_scalar(sql)
+            .bind(bind)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_read_that_succeeds_after_the_watchdog_failed_its_attempt_changes_nothing() {
+        let Some((scratch, pool)) = ScratchDatabase::create().await else {
+            return;
+        };
+        let binance = Arc::new(FakeBinance::default());
+        let (entered, mut reads) = tokio::sync::mpsc::unbounded_channel();
+        let gate = Arc::new(Gate {
+            entered,
+            release: tokio::sync::Notify::new(),
+        });
+        *binance.gate.lock().unwrap() = Some(gate.clone());
+        let app = app_on(pool.clone(), binance.clone()).await;
+        let (owner, account) = binance_owner(&app, "late").await;
+        trigger(&app, &owner).await;
+        let engine = app.services.bank_sync_engine.clone();
+        let repo = PgBankSyncRepository::new(pool.clone());
+
+        // The run is running at attempt 1, its read held open.
+        let now = Utc::now();
+        assert_eq!(engine.dispatch(now).await.unwrap(), 1);
+        reads.recv().await.expect("the read started");
+        let run_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM bank_sync_runs")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let run = repo.find_run(run_id).await.unwrap().unwrap();
+        assert_eq!((run.status, run.attempt), (RunStatus::Running, 1));
+
+        // The watchdog gives up on the attempt first.
+        assert_eq!(
+            engine
+                .watchdog_once(now + Duration::minutes(11))
+                .await
+                .unwrap(),
+            1
+        );
+        let after_watchdog = repo.find_run(run_id).await.unwrap().unwrap();
+        assert_eq!(after_watchdog.status, RunStatus::RetryScheduled);
+
+        // Applying a success of that attempt now reports it did not apply.
+        let import = RunImport {
+            rows_total: 1,
+            rows_inserted: 1,
+            rows_duplicated: 0,
+            statement_import_id: None,
+            imported_period: Some((
+                NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+                NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            )),
+        };
+        assert!(
+            !repo
+                .apply_success(run_id, 1, Utc::now(), &import)
+                .await
+                .unwrap()
+        );
+
+        // The read finishes with success and imports its movements.
+        gate.release.notify_one();
+        engine.wait_for_binance_runs().await;
+        let run = repo.find_run(run_id).await.unwrap().unwrap();
+        assert_eq!(
+            run.status,
+            RunStatus::RetryScheduled,
+            "the watchdog's outcome stands"
+        );
+        assert_eq!(run.attempt, 1, "the attempt did not change");
+        assert_eq!(run.finished_at, after_watchdog.finished_at);
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT count(*) FROM statement_imports WHERE bank_account_id = $1",
+                account
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT count(*) FROM bank_movements WHERE bank_account_id = $1",
+                account
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT count(*) FROM bank_sync_run_attempts WHERE attempt = $1",
+                1
+            )
+            .await,
+            1
+        );
+        // The cycle was not completed: its run is still to be retried.
+        let cycle = repo.running_cycles().await.unwrap();
+        assert_eq!(cycle.len(), 1);
+        assert!(cycle[0].finished_at.is_none());
+        assert!(
+            repo.complete_cycle_if_finished(cycle[0].id, Utc::now())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        app.cleanup().await;
+        scratch.drop(pool).await;
+    }
+
+    #[tokio::test]
+    async fn two_engines_dispatching_the_same_binance_run_read_it_once() {
+        let Some((scratch, pool)) = ScratchDatabase::create().await else {
+            return;
+        };
+        let binance = Arc::new(FakeBinance::default());
+        let first = app_on(pool.clone(), binance.clone()).await;
+        let second = app_on(pool.clone(), binance.clone()).await;
+        let (owner, account) = binance_owner(&first, "twice").await;
+        let engines = [
+            first.services.bank_sync_engine.clone(),
+            second.services.bank_sync_engine.clone(),
+        ];
+        let repo = PgBankSyncRepository::new(pool.clone());
+        for round in 1..=15_i64 {
+            trigger(&first, &owner).await;
+            // The cycle is expanded and its run queued before the race.
+            let cycle = repo.claim_queued_cycle(Utc::now()).await.unwrap().unwrap();
+            repo.start_cycle_runs(cycle.id, Utc::now()).await.unwrap();
+            let before = binance.reads.load(Ordering::SeqCst);
+            let barrier = Arc::new(tokio::sync::Barrier::new(2));
+            let tasks: Vec<_> = engines
+                .iter()
+                .map(|engine| {
+                    let (engine, barrier) = (engine.clone(), barrier.clone());
+                    tokio::spawn(async move {
+                        barrier.wait().await;
+                        let started = engine.dispatch(Utc::now()).await.unwrap();
+                        engine.wait_for_binance_runs().await;
+                        started
+                    })
+                })
+                .collect();
+            let mut started = 0;
+            for task in tasks {
+                started += task.await.unwrap();
+            }
+            assert_eq!(started, 1, "round {round}: one engine started the run");
+            assert_eq!(
+                binance.reads.load(Ordering::SeqCst) - before,
+                1,
+                "round {round}: one read"
+            );
+            let runs = repo.list_runs_for_cycle(cycle.id).await.unwrap();
+            assert_eq!(runs.len(), 1);
+            assert_eq!(
+                (runs[0].status, runs[0].attempt),
+                (RunStatus::Succeeded, 1),
+                "round {round}"
+            );
+            let outcomes = count(&pool, "SELECT count(*) FROM bank_sync_run_attempts a JOIN bank_sync_runs r ON r.id = a.run_id WHERE r.cycle_id = $1", cycle.id).await;
+            assert_eq!(outcomes, 1, "round {round}: one outcome recorded");
+            let done = count(&pool, "SELECT runs_succeeded::bigint FROM bank_sync_cycles WHERE id = $1 AND status = 'completed'", cycle.id).await;
+            assert_eq!(done, 1, "round {round}: the cycle completed once");
+        }
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT count(*) FROM statement_imports WHERE bank_account_id = $1",
+                account
+            )
+            .await,
+            15,
+            "one import per run, never two for one run"
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT count(*) FROM bank_movements WHERE bank_account_id = $1",
+                account
+            )
+            .await,
+            1,
+            "the same movement is stored once"
+        );
+        first.cleanup().await;
+        second.cleanup().await;
+        scratch.drop(pool).await;
+    }
+}

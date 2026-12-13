@@ -554,9 +554,11 @@ impl BankSyncEngine {
     }
 
     /// Hands a claimed Binance attempt to a supervised task that holds its
-    /// slot until the attempt is recorded. The task is aborted with the
-    /// runtime at shutdown; the run is then left running and the watchdog
-    /// fails it once it is older than the run timeout.
+    /// slot until the attempt is recorded. The task is detached: aborting or
+    /// restarting the dispatcher loop does not stop it, only the shutdown of
+    /// the runtime does. The run is then left running and the watchdog fails
+    /// it (through the retry policy) once the attempt is older than the run
+    /// timeout, 10 minutes by default.
     fn spawn_binance_run(
         self: &Arc<Self>,
         run: BankSyncRun,
@@ -588,8 +590,9 @@ impl BankSyncEngine {
             let run = run.clone();
             async move { tokio::time::timeout(limit, engine.run_binance(&run, &stored, now)).await }
         };
-        // A JoinSet aborts its task when dropped (the slot task is aborted at
-        // shutdown) and reports a panic as a `JoinError` instead of raising it.
+        // A JoinSet aborts its task when dropped (that only happens when this
+        // detached task is itself dropped, at the shutdown of the runtime) and
+        // reports a panic as a `JoinError` instead of raising it.
         let mut isolated = tokio::task::JoinSet::new();
         isolated.spawn(read);
         let outcome = isolated.join_next().await;
