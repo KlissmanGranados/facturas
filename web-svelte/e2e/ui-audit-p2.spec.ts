@@ -29,7 +29,7 @@ test.describe('S11 the edited note has its own URL', () => {
 	test('editing from the list puts the id in the address and survives a reload', async ({ page }) => {
 		test.skip(!desktop(page), 'row menu on desktop tables');
 		await page.goto('/invoices');
-		const row = page.locator('tbody tr', { hasText: 'F-000001' }).first();
+		const row = page.locator('tbody tr', { hasText: /(?<!N)F-000001/ }).first();
 		await row.getByRole('button', { name: 'Más acciones' }).click();
 		await page.getByRole('menuitem', { name: /Editar/ }).click();
 		await expect(page).toHaveURL(/\/editor\?id=1$/);
@@ -197,7 +197,7 @@ test.describe('S16 discard dialog', () => {
 	test('other confirm dialogs keep «Cancelar»', async ({ page }) => {
 		test.skip(!desktop(page), 'row menu on desktop tables');
 		await page.goto('/invoices');
-		const row = page.locator('tbody tr', { hasText: 'F-000001' }).first();
+		const row = page.locator('tbody tr', { hasText: /(?<!N)F-000001/ }).first();
 		await row.getByRole('button', { name: 'Más acciones' }).click();
 		await page.getByRole('menuitem', { name: /Eliminar/ }).click();
 		const dialog = page.getByRole('alertdialog');

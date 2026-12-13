@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '#lib/application/errors';
 import { defaultSettings, type AccountAccess, type User } from '#lib/domain';
 import { AppStore } from './app.svelte';
+import { emptySummary, pageOf } from './invoice-page.support';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
 
@@ -29,7 +30,8 @@ function setup(user: User, stored: Record<string, string> = {}) {
 		logout: async () => {},
 		listClients: vi.fn(async () => []),
 		listInvoices: async () => [],
-		searchInvoices: async () => [],
+		getInvoiceSummary: async () => emptySummary(),
+		listInvoicePage: async () => pageOf([]),
 		listTaxes: async () => [],
 		listWithholdings: async () => [],
 		nextInvoiceNumber: async () => ({ invoiceNumber: '1' }),

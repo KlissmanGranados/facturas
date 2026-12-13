@@ -1,5 +1,6 @@
 import type { Page, Route } from '@playwright/test';
 import * as data from './data';
+import { invoicePage, invoiceSummary, usageCounts, type FakeAnswer, type Note } from './invoice-pages';
 
 /** Mirrors TOKEN_KEY / EXPIRES_KEY of session-sync.ts. */
 const TOKEN_KEY = 'facturador.token';
@@ -12,8 +13,14 @@ const json = (route: Route, body: unknown, status = 200) =>
 /** A 200 answer whose body is JSON `null` (`resolve` itself uses `null` for "no such endpoint"). */
 const EMPTY = Symbol('empty');
 
+/** An answer with its own status (a paged read refused with 400, for instance). */
+class FakeResult {
+	constructor(readonly answer: FakeAnswer) {}
+}
+
 /** Resolves a GET against the fixtures; `null` means "no such endpoint". */
-function resolve(path: string, params: URLSearchParams, invoices: readonly { id: number; direction?: string }[]): unknown {
+function resolve(path: string, params: URLSearchParams, invoices: readonly Note[]): unknown {
+	const usage = usageCounts(invoices);
 	const own = path.replace(/^\/api\/v1/, '');
 	const table: Record<string, unknown> = {
 		'/me': data.USER,
@@ -50,12 +57,13 @@ function resolve(path: string, params: URLSearchParams, invoices: readonly { id:
 			return data.MAIL_SENDERS;
 		case 'mail-templates':
 			return sub === 'variables' ? data.TEMPLATE_VARIABLES : data.NO_TEMPLATES;
+		// The server counts the invoices of each client, tax and withholding.
 		case 'clients':
-			return data.CLIENTS;
+			return data.CLIENTS.map((client) => ({ ...client, invoice_count: usage.client(client.id) }));
 		case 'taxes':
-			return data.TAXES;
+			return data.TAXES.map((tax) => ({ ...tax, invoice_count: usage.tax(tax.id) }));
 		case 'withholdings':
-			return data.WITHHOLDINGS;
+			return data.WITHHOLDINGS.map((item) => ({ ...item, invoice_count: usage.withholding(item.id) }));
 		case 'exports':
 			return data.EXPORTS;
 		case 'recurring-invoices':
@@ -77,8 +85,10 @@ function resolve(path: string, params: URLSearchParams, invoices: readonly { id:
 				if (params.get('direction') === 'received') return { invoice_number: '000005' };
 				return { invoice_number: params.get('fiscal') === 'false' ? 'NF-000002' : 'F-000009' };
 			}
-			const direction = params.get('direction') ?? 'issued';
-			return invoices.filter((invoice) => invoice.direction === direction);
+			// The bare-array list is not served: the web reads pages and the summary only, and a call to it fails the spec.
+			if (sub === 'page') return new FakeResult(invoicePage(invoices, params, data.SETTINGS.currency_code));
+			if (sub === 'summary') return new FakeResult(invoiceSummary(invoices, params));
+			return null;
 		}
 		default:
 			return null;
@@ -99,8 +109,17 @@ function previewResponse(body: { subject: string; body: string }): { status: num
 	return { status: 200, body: rendered };
 }
 
+/** One request the fake server received. */
+export interface Recorded {
+	method: string;
+	/** The path after `/api/v1`. */
+	path: string;
+	query: URLSearchParams;
+}
+
 /** Serves every API call from the fixtures; unless `signedIn` is false it also installs a valid stored session (otherwise the login page shows and `POST /auth/login` succeeds). `invoices` replaces the invoices it serves. */
-export async function mockApi(page: Page, { signedIn = true, invoices = data.INVOICES }: { signedIn?: boolean; invoices?: readonly { id: number; direction?: string }[] } = {}): Promise<void> {
+export async function mockApi(page: Page, { signedIn = true, invoices = data.INVOICES }: { signedIn?: boolean; invoices?: readonly Note[] } = {}): Promise<Recorded[]> {
+	const requests: Recorded[] = [];
 	if (signedIn) {
 		await page.addInitScript(
 			([tokenKey, expiresKey]) => {
@@ -113,8 +132,10 @@ export async function mockApi(page: Page, { signedIn = true, invoices = data.INV
 	await page.route(API, (route) => {
 		const request = route.request();
 		const url = new URL(request.url());
+		requests.push({ method: request.method(), path: url.pathname.replace(/^\/api\/v1/, ''), query: url.searchParams });
 		if (request.method() === 'GET') {
 			const body = resolve(url.pathname, url.searchParams, invoices);
+			if (body instanceof FakeResult) return json(route, body.answer.body, body.answer.status);
 			if (body === EMPTY) return json(route, null);
 			return body === null ? json(route, { error: { code: 'not_found', message: 'not found' } }, 404) : json(route, body);
 		}
@@ -132,6 +153,7 @@ export async function mockApi(page: Page, { signedIn = true, invoices = data.INV
 		if (url.pathname.endsWith('/auth/refresh')) return json(route, { token: 'e2e-token', expires_at: '2099-01-01T00:00:00Z', user: data.USER });
 		return json(route, {});
 	});
+	return requests;
 }
 
 /** Same fixtures but without a stored session, for the login page. */

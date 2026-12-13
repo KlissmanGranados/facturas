@@ -44,7 +44,7 @@ test.describe('phone note cards', () => {
 	test('the total is 16px with the equivalence at 12px below it, right-aligned', async ({ page }) => {
 		// The fixture notes are all in the account currency (no equivalence): serve one in USD with a VES rate.
 		const usd = { ...INVOICES[0], currency_code: 'USD', currency_symbol: '$', rate_currency_code: 'VES', rate_currency_symbol: 'Bs.', exchange_rate: 0.025 };
-		await page.route(/\/api\/v1\/accounts\/\d+\/invoices(\?.*)?$/, (route) => route.fulfill({ json: [usd] }));
+		await mockApi(page, { invoices: [usd] });
 		await page.goto('/invoices');
 		const total = page.locator('ul.cards .total-main').first();
 		await expect(total).toHaveCSS('font-size', '16px');

@@ -344,6 +344,11 @@
 			background: var(--surface);
 			box-shadow: -8px 0 8px -8px rgb(0 0 0 / 0.3);
 		}
+
+		/* The sticky cell is a stacking context and hosts the row menu: while the menu is open the cell goes above the sticky cells of the rows that follow, or they would paint over it. */
+		.actions-col:has(:global([aria-expanded='true'])) {
+			z-index: 3;
+		}
 	}
 
 	@media (pointer: coarse), (max-width: 899px) {

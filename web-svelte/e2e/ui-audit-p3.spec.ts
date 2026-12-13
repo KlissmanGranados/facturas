@@ -8,13 +8,9 @@ test.beforeEach(async ({ page }) => {
 	await mockApi(page);
 });
 
-/** Notes calculated in a rate currency (USD) but issued in the account currency (Bs): the dashboard shows the secondary line. */
+/** Notes calculated in a rate currency (USD) but issued in the account currency (Bs): the dashboard shows the secondary line. The fake server serves them in its pages and summary. */
 async function withUsdRate(page: Page) {
-	const mixed = INVOICES.map((invoice) => ({ ...invoice, rate_currency_code: 'USD', rate_currency_symbol: '$', exchange_rate: 40 }));
-	await page.route('**/api/v1/accounts/*/invoices?*', (route) => {
-		const direction = new URL(route.request().url()).searchParams.get('direction') ?? 'issued';
-		return route.fulfill({ json: mixed.filter((invoice) => invoice.direction === direction) });
-	});
+	await mockApi(page, { invoices: INVOICES.map((invoice) => ({ ...invoice, rate_currency_code: 'USD', rate_currency_symbol: '$', exchange_rate: 40 })) });
 }
 
 test.describe('S19 dashboard phone header', () => {
@@ -114,7 +110,7 @@ test.describe('S22 lists', () => {
 		await expect(page.getByText('Sin resultados')).toBeVisible();
 		await page.locator('main').getByRole('button', { name: 'Limpiar filtros' }).last().click();
 		await expect(page.getByText('Sin resultados')).toHaveCount(0);
-		await expect(page.getByText('F-000001').first()).toBeVisible();
+		await expect(page.getByText('F-000001', { exact: true }).first()).toBeVisible();
 	});
 
 	test('«Número» is sortable', async ({ page }) => {
@@ -129,7 +125,7 @@ test.describe('S22 lists', () => {
 	test('the row menu status items are radio menu items with a check icon', async ({ page }) => {
 		test.skip((page.viewportSize()?.width ?? 0) < 640, 'popover menu');
 		await page.goto('/invoices');
-		const row = page.locator('tbody tr', { hasText: 'F-000001' }).first();
+		const row = page.locator('tbody tr', { hasText: /(?<!N)F-000001/ }).first();
 		await row.getByRole('button', { name: 'Más acciones' }).click();
 		const items = page.getByRole('menuitemradio');
 		await expect(items).toHaveCount(3);
@@ -149,7 +145,7 @@ test.describe('S23 detail table on phones', () => {
 		};
 		await page.route('**/api/v1/accounts/*/invoices/1', (route) => route.fulfill({ json: big }));
 		await page.goto('/invoices');
-		await page.getByText('F-000001').first().click();
+		await page.getByText('F-000001', { exact: true }).first().click();
 		const dialog = page.getByRole('dialog');
 		await expect(dialog.getByRole('columnheader', { name: /IMPORTE/ })).toBeVisible();
 		const sheet = (await dialog.locator('.sheet').boundingBox())!;
@@ -165,7 +161,7 @@ test.describe('S24 detail header on phones', () => {
 	test('attach-to-email labels are at least 44px tall and delete is apart from «Cambiar estado»', async ({ page }) => {
 		test.skip(!phone(page), 'phone modal');
 		await page.goto('/invoices');
-		await page.getByText('F-000001').first().click();
+		await page.getByText('F-000001', { exact: true }).first().click();
 		const dialog = page.getByRole('dialog');
 		const label = dialog.locator('label.send-flag').first();
 		await expect(label).toBeVisible();

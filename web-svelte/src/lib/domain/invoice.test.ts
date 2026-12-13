@@ -6,7 +6,6 @@ import {
 	isUnsent,
 	isEmailUnconfirmed,
 	noEmail,
-	displayTotals,
 	needsExchangeRate,
 	newInvoice,
 	newInvoiceItem,
@@ -19,7 +18,6 @@ import {
 	totalIn,
 	totalInRateCurrency,
 	amountDue,
-	amountDueIn,
 	amountDueInRateCurrency,
 	withholdingsTotal,
 	withholdingsWithUnavailableCurrency,
@@ -129,53 +127,6 @@ describe('invoice', () => {
 		expect(totalIn(usdInVes, 'EUR')).toBeNull();
 	});
 
-	it('converts what is known and keeps the rest apart', () => {
-		const invoices = [
-			priced(['VES', 'Bs'], 1, 'VES', 100),
-			priced(['USD', '$'], 1 / 40, 'VES', 10),
-			priced(['EUR', '€'], 1 / 45, 'VES', 2),
-			priced(['EUR', '€'], 1 / 45, 'VES', 3)
-		];
-		expect(displayTotals(invoices, 'VES')).toEqual({ converted: 725, others: [] });
-		expect(displayTotals(invoices, 'USD')).toEqual({
-			converted: 10,
-			others: [
-				{ code: 'EUR', symbol: '€', amount: 5 },
-				{ code: 'VES', symbol: 'Bs', amount: 100 }
-			]
-		});
-		expect(displayTotals([], 'USD')).toEqual({ converted: 0, others: [] });
-	});
-
-	it('ignores code case and rounds like the list', () => {
-		const invoices = [
-			priced(['EUR', '€'], 1 / 1.1, 'USD', 10),
-			priced(['eur', '€'], 1 / 45, 'VES', 2),
-			priced(['VES', 'Bs'], 1, 'VES', 100),
-			priced(['USD', '$'], 1, 'usd', 3.333)
-		];
-		const others = (code: string) =>
-			displayTotals(invoices, code).others.map((o) => [o.code, o.amount]);
-		expect(displayTotals(invoices, 'usd').converted).toBe(14.33);
-		expect(others('usd')).toEqual([
-			['EUR', 2],
-			['VES', 100]
-		]);
-		expect(displayTotals(invoices, 'EUR').converted).toBe(12);
-		expect(others('EUR')).toEqual([
-			['USD', 3.33],
-			['VES', 100]
-		]);
-		expect(displayTotals(invoices, 'VES').converted).toBe(190);
-		expect(others('VES')).toEqual([
-			['EUR', 10],
-			['USD', 3.33]
-		]);
-		const fx = [priced(['USD', '$'], 1 / 36.555, 'VES', 1.01), priced(['USD', '$'], 1 / 36.555, 'VES', 1.01)];
-		const listed = fx.reduce((sum, invoice) => sum + (totalIn(invoice, 'VES') ?? 0), 0);
-		expect(displayTotals(fx, 'VES').converted).toBe(roundMoney(1, listed));
-	});
-
 	it('bills only lines with a description, trimmed', () => {
 		const items = [
 			{ ...newInvoiceItem(), description: '  a  ' },
@@ -223,11 +174,8 @@ describe('withholdings and net due', () => {
 	});
 
 	it('balances use the net due', () => {
-		expect(amountDueIn(withheld, 'VES')).toBe(1020);
-		expect(amountDueIn(withheld, 'USD')).toBe(25.5);
-		expect(amountDueIn(withheld, 'EUR')).toBeNull();
-		const totals = displayTotals([withheld, priced(['VES', 'Bs'], 1, 'VES', 100)], 'VES');
-		expect(totals.converted).toBe(1120);
+		expect(amountDue(withheld)).toBe(1020);
+		expect(amountDueInRateCurrency(withheld)).toBe(25.5);
 	});
 });
 

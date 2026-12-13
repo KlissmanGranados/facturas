@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '#lib/application/errors';
 import type { AccountAccess } from '#lib/domain';
 import { AppStore } from './app.svelte';
+import { emptySummary, pageOf } from './invoice-page.support';
 
 const account = { owner: { id: 1, username: 'owner', name: 'Owner' }, permission: 'read' } as unknown as AccountAccess;
 
@@ -15,8 +16,8 @@ function storeWith(gate: Promise<unknown[]>) {
 	const store = new AppStore();
 	store.account = account;
 	vi.spyOn(store.clientService, 'all').mockImplementation(async () => (await gate) as never);
-	vi.spyOn(store.invoiceService, 'all').mockResolvedValue([]);
-	vi.spyOn(store.invoiceService, 'search').mockResolvedValue([]);
+	vi.spyOn(store.invoiceService, 'summary').mockResolvedValue(emptySummary());
+	vi.spyOn(store.invoiceService, 'page').mockResolvedValue(pageOf([]));
 	vi.spyOn(store.taxService, 'all').mockResolvedValue([]);
 	vi.spyOn(store.withholdingService, 'all').mockResolvedValue([]);
 	return store;
@@ -38,8 +39,7 @@ describe('collection loading flags', () => {
 		gate.resolve([]);
 		await pending;
 		expect(store.dataLoaded).toBe(true);
-		expect(store.invoicesLoaded).toBe(true);
-		expect(store.invoices).toEqual([]);
+		expect(store.summary?.issued.count).toBe(0);
 	});
 
 	it('a later reload keeps the data on screen instead of flashing a skeleton', async () => {

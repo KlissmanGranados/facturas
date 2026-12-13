@@ -111,8 +111,7 @@ test.describe('S3 loading states', () => {
 	});
 
 	test('a resolved empty load shows the empty state', async ({ page }) => {
-		await mockApi(page);
-		await page.route('**/api/v1/accounts/*/invoices*', (route) => route.fulfill({ contentType: 'application/json', body: '[]' }));
+		await mockApi(page, { invoices: [] });
 		await page.goto('/invoices');
 		await expect(page.locator('main')).toContainText('Aún no hay');
 		await expect(page.getByTestId('skeleton')).toHaveCount(0);
@@ -133,7 +132,7 @@ test.describe('S4 desktop navigation', () => {
 					await page.goto('/invoices');
 					await page.waitForLoadState('networkidle');
 					// The invoice detail's "Editar" button avoids the toggle-prone row menu.
-					const view = page.locator('tbody tr', { hasText: 'F-000001' }).first().getByRole('button', { name: 'Ver', exact: true });
+					const view = page.locator('tbody tr', { hasText: /(?<!N)F-000001/ }).first().getByRole('button', { name: 'Ver', exact: true });
 					await expect(view).toBeVisible();
 					await view.click();
 					await page.getByRole('dialog').getByRole('button', { name: /Editar/ }).click();

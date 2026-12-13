@@ -6,6 +6,8 @@ export interface Tax {
 	rate: number;
 	isDefault: boolean;
 	active: boolean;
+	/** How many invoices use the tax, as the server counts them; absent on a draft. */
+	invoiceCount?: number;
 }
 
 export function newTax(): Tax {

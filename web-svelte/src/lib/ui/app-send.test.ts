@@ -205,14 +205,14 @@ describe('resending an invoice whose earlier email is unconfirmed', () => {
 		const fresh = { ...invoice, email: { ...invoice.email, unconfirmed: true } };
 		const getInvoice = vi.fn(async () => fresh);
 		Object.assign(api, { sendInvoiceEmail: send, getInvoice });
-		store.invoices = [invoice];
+		store.invoiceResults = [invoice];
 		await store.askSendInvoiceEmail(invoice, 'a@b.c');
 		await store.resolveConfirm(true);
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(getInvoice).toHaveBeenCalledTimes(1);
 		expect(store.toasts.filter((toast) => toast.error)).toHaveLength(1);
 		expect(store.toasts[0].text).toContain('It may have been delivered');
-		expect(store.invoices[0].email.unconfirmed).toBe(true);
+		expect(store.invoiceResults[0].email.unconfirmed).toBe(true);
 		expect(store.confirmRequest).toBeNull();
 	});
 

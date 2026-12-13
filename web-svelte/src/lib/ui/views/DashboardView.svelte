@@ -14,22 +14,9 @@
 	import Skeleton from '../components/Skeleton.svelte';
 	import DirectionCard from './dashboard/DirectionCard.svelte';
 	import HeroCard from './dashboard/HeroCard.svelte';
-	import {
-		amountsCaptionKey,
-		dashboardPeriod,
-		monthKey,
-		monthlyTotals,
-		watchToday,
-		netBalance,
-		summarizeDirection,
-		barHeightCss,
-		compactAmount,
-		recentNotes,
-		type RecentFilter
-	} from './parts/dashboard';
+	import { dashboardPeriod, monthKey, watchToday, barHeightCss, compactAmount, type RecentFilter } from './parts/dashboard';
 
 	const CHART_MONTHS = 6;
-	const RECENT_COUNT = 6;
 	const SHORT_MONTH_CHARS = 3;
 	const LINE_SEPARATOR = '\n';
 	/** Shown instead of an amount while the account data could not be loaded (a 0 would read as real data). */
@@ -39,7 +26,6 @@
 	// «Today», its month and the chart months follow the clock: re-read when the tab shows again and when the day changes.
 	let today = $state(new Date());
 	const period = $derived(dashboardPeriod(today, CHART_MONTHS));
-	const prefix = $derived(period.prefix);
 	onMount(() =>
 		watchToday(
 			{
@@ -52,7 +38,11 @@
 					return () => document.removeEventListener('visibilitychange', listener);
 				}
 			},
-			(now) => (today = now)
+			(now) => {
+				today = now;
+				// The server computes the month and the window from the date the browser sends.
+				void store.refreshSummaryIfStale();
+			}
 		)
 	);
 
@@ -60,16 +50,21 @@
 	const loading = $derived(!store.dataLoaded && !failed);
 	const amount = (value: string) => (failed ? UNKNOWN : value);
 	const code = $derived(store.settings.currencyCode);
-	const receivable = $derived(summarizeDirection(store.invoices, prefix, code));
-	const payable = $derived(summarizeDirection(store.receivedInvoices, prefix, code));
-	const net = $derived(netBalance(receivable.total, payable.total));
-	const months = $derived(period.months);
-	const receivableSeries = $derived(monthlyTotals(store.invoices, months, code));
-	const payableSeries = $derived(monthlyTotals(store.receivedInvoices, months, code));
+	// Every figure is the server's (see `InvoiceSummary`); before the first answer the cards show a skeleton and the chart is flat.
+	const summary = $derived(store.summary);
+	const ZERO = { converted: 0, others: [] };
+	const receivable = $derived(summary?.issued ?? { count: 0, monthCount: 0, month: ZERO, total: ZERO, pending: ZERO, monthly: [], recent: [] });
+	const payable = $derived(summary?.received ?? { count: 0, monthCount: 0, month: ZERO, total: ZERO, pending: ZERO, monthly: [], recent: [] });
+	const net = $derived(summary?.netBalance ?? 0);
+	const months = $derived(
+		(summary?.issued.monthly.length ? summary.issued.monthly : period.months).map((month) => ({ year: month.year, month: month.month, key: `${month.year}-${month.month}` }))
+	);
+	const receivableSeries = $derived(months.map((_, index) => receivable.monthly[index]?.total ?? 0));
+	const payableSeries = $derived(months.map((_, index) => payable.monthly[index]?.total ?? 0));
 	const chartMax = $derived(Math.max(0, ...receivableSeries, ...payableSeries));
-	const caption = $derived(t(amountsCaptionKey([...store.invoices, ...store.receivedInvoices], code), { code }));
+	const caption = $derived(t(summary?.partlyConverted ? 'dashboard.amounts_partial' : 'dashboard.amounts_in', { code }));
 	let recentFilter = $state<RecentFilter>('all');
-	const recent = $derived(recentNotes(store.invoices, store.receivedInvoices, recentFilter, RECENT_COUNT));
+	const recent = $derived(recentFilter === 'issued' ? receivable.recent : recentFilter === 'received' ? payable.recent : (summary?.recent ?? []));
 	const recentFilters: { id: RecentFilter; label: string }[] = $derived([
 		{ id: 'all', label: t('dashboard.filter_all') },
 		{ id: 'issued', label: t('dashboard.filter_issued') },
@@ -85,11 +80,11 @@
 	]);
 
 	function exportAll() {
-		store.exportCsv($state.snapshot(store.invoices), t('file.export_all'));
+		void store.exportAllInvoices('issued', t('file.export_all'));
 	}
 
 	function exportAllReceived() {
-		store.exportCsv($state.snapshot(store.receivedInvoices), t('file.export_received'), 'received');
+		void store.exportAllInvoices('received', t('file.export_received'));
 	}
 
 	const clientOf = (invoice: Invoice) => store.clientLabel(invoice.clientId, invoice.direction);
@@ -171,7 +166,7 @@
 				<span class="key payable">{t('dashboard.payable_title')}</span>
 			</div>
 			<div class="chart" role="group" aria-label={t('dashboard.chart_title_both')}>
-				{#each months as month, index (month.prefix)}
+				{#each months as month, index (month.key)}
 					{@const label = [...t(monthKey(month.month))].slice(0, SHORT_MONTH_CHARS).join('')}
 					<div class="slot">
 						<div class="plot">
@@ -230,14 +225,14 @@
 			<button
 				type="button"
 				class="btn"
-				disabled={store.invoices.length === 0 || store.isPending(pendingKey.exportCsv('issued'))}
+				disabled={receivable.count === 0 || store.isPending(pendingKey.exportCsv('issued'))}
 				aria-busy={store.isPending(pendingKey.exportCsv('issued'))}
 				onclick={exportAll}
 			><Icon name="download" /> {t('dashboard.export_all')}</button>
 			<button
 				type="button"
 				class="btn"
-				disabled={store.receivedInvoices.length === 0 || store.isPending(pendingKey.exportCsv('received'))}
+				disabled={payable.count === 0 || store.isPending(pendingKey.exportCsv('received'))}
 				aria-busy={store.isPending(pendingKey.exportCsv('received'))}
 				onclick={exportAllReceived}
 			>

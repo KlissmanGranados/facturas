@@ -19,6 +19,8 @@ export interface Client {
 	phone: string;
 	address: string;
 	city: string;
+	/** How many invoices the client has, as the server counts them; absent on a draft. */
+	invoiceCount?: number;
 }
 
 export function newClient(): Client {

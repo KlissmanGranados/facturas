@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '#lib/application/errors';
 import { defaultSettings, type AccountAccess, type AppSettings, type Attachment, type Export, type Invoice, type MailSender, type MailTemplate, type User } from '#lib/domain';
 import { AppStore, pendingKey } from './app.svelte';
+import { emptySummary, pageOf } from './invoice-page.support';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
 
@@ -46,7 +47,8 @@ async function setup() {
 		setupNeeded: vi.fn(async () => false),
 		listClients: vi.fn(async () => []),
 		listInvoices: vi.fn(async () => []),
-		searchInvoices: vi.fn(async () => []),
+		getInvoiceSummary: vi.fn(async () => emptySummary()),
+		listInvoicePage: vi.fn(async () => pageOf([])),
 		listTaxes: vi.fn(async () => []),
 		listWithholdings: vi.fn(async () => []),
 		nextInvoiceNumber: vi.fn(async () => ({ invoiceNumber: '1' })),
@@ -334,7 +336,7 @@ describe('the rest of the store actions that start a request', () => {
 				requestExport.mockImplementation(answer(behaviour, { id: 1 }) as never);
 				return () => requestExport.mock.calls.length;
 			},
-			start: ({ store, invoice }) => store.exportCsv([invoice], 'all')
+			start: ({ store, invoice }) => store.exportAllInvoices('issued', 'all')
 		},
 		{
 			name: 'exporting the selected movements',

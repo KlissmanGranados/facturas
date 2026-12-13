@@ -1,4 +1,4 @@
-import { amountDueIn, displayTotals, isoDate, roundSum, type DisplayTotals, type Invoice } from '#lib/domain';
+import { isoDate } from '#lib/domain';
 
 export interface ChartMonth {
 	year: number;
@@ -27,59 +27,8 @@ export function lastMonths(today: Date, count: number): ChartMonth[] {
 	return months;
 }
 
-export function inMonth(invoices: Invoice[], prefix: string): Invoice[] {
-	return invoices.filter((invoice) => invoice.date.startsWith(prefix));
-}
-
-/** What the dashboard still counts: a voided note is neither billed nor owed. */
-const countsOnDashboard = (invoice: Invoice): boolean => invoice.status !== 'ANULADA';
-
-/** Total billed per month in `code`; voided notes are left out and invoices that cannot be converted are skipped. */
-export function monthlyTotals(invoices: Invoice[], months: ChartMonth[], code: string): number[] {
-	return months.map((month) =>
-		inMonth(invoices, month.prefix)
-			.filter(countsOnDashboard)
-			.reduce((acc, invoice) => {
-				const value = amountDueIn(invoice, code);
-				return value === null ? acc : roundSum(acc + value);
-			}, 0)
-	);
-}
-
-/** Chart caption: every amount is in `code`, or only part of them. */
-export function amountsCaptionKey(invoices: Invoice[], code: string): string {
-	return invoices.filter(countsOnDashboard).every((invoice) => amountDueIn(invoice, code) !== null)
-		? 'dashboard.amounts_in'
-		: 'dashboard.amounts_partial';
-}
-
-export interface DirectionSummary {
-	monthCount: number;
-	month: DisplayTotals;
-	total: DisplayTotals;
-	/** What is still unpaid: invoices with status PENDIENTE. */
-	pending: DisplayTotals;
-}
-
-/** Amounts of one direction (the list of its invoices) shown in `code`, like the single-list dashboard. */
-export function summarizeDirection(invoices: Invoice[], monthPrefixOf: string, code: string): DirectionSummary {
-	const counted = invoices.filter(countsOnDashboard);
-	const month = inMonth(counted, monthPrefixOf);
-	return {
-		monthCount: month.length,
-		month: displayTotals(month, code),
-		total: displayTotals(counted, code),
-		pending: displayTotals(
-			counted.filter((invoice) => invoice.status === 'PENDIENTE'),
-			code
-		)
-	};
-}
-
-/** Consolidated balance in the display currency: receivable minus payable. */
-export function netBalance(receivable: DisplayTotals, payable: DisplayTotals): number {
-	return roundSum(receivable.converted - payable.converted);
-}
+/** Which notes the dashboard's recent list shows. */
+export type RecentFilter = 'all' | 'issued' | 'received';
 
 /** Smallest visible height, in px, of a bar with a non-zero value. */
 export const MIN_BAR_PX = 6;
@@ -94,15 +43,6 @@ export function barHeightCss(value: number, max: number): string {
 /** Short amount for a bar label (`1.2K`); the full amount stays in the tooltip. */
 export function compactAmount(value: number, locale: string): string {
 	return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
-}
-
-/** Which notes the dashboard's recent list shows. */
-export type RecentFilter = 'all' | 'issued' | 'received';
-
-/** The latest `count` notes, newest first (ties by id), optionally of one direction. */
-export function recentNotes(issued: Invoice[], received: Invoice[], filter: RecentFilter, count: number): Invoice[] {
-	const source = filter === 'issued' ? issued : filter === 'received' ? received : [...issued, ...received];
-	return [...source].sort((a, b) => b.date.localeCompare(a.date) || (b.id ?? 0) - (a.id ?? 0)).slice(0, count);
 }
 
 /** What the dashboard shows for a given date: the month of its totals and the months of the chart. */

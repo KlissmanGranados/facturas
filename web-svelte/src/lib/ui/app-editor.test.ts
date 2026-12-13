@@ -3,6 +3,7 @@ import { goto } from '$app/navigation';
 import { AppError } from '#lib/application/errors';
 import type { AccountAccess, Attachment, Invoice, User } from '#lib/domain';
 import { AppStore } from './app.svelte';
+import { emptySummary, pageOf } from './invoice-page.support';
 import { listPath, paths } from './paths';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
@@ -33,7 +34,8 @@ function setup(filled = false) {
 		deleteAttachment: vi.fn(async (_account: number, _invoice: number, _id: number) => {}),
 		listClients: vi.fn(async () => []),
 		listInvoices: vi.fn(async () => []),
-		searchInvoices: vi.fn(async () => []),
+		getInvoiceSummary: vi.fn(async () => emptySummary()),
+		listInvoicePage: vi.fn(async () => pageOf([])),
 		listTaxes: vi.fn(async () => []),
 		listWithholdings: vi.fn(async () => []),
 		nextInvoiceNumber: vi.fn(async () => '0008')
@@ -134,7 +136,7 @@ describe('saving the editor', () => {
 		expect(store.editor.isEditing).toBe(false);
 		expect(store.editor.pendingFiles).toEqual([]);
 		expect(store.saving).toBe(false);
-		expect(api.searchInvoices).not.toHaveBeenCalled();
+		expect(api.getInvoiceSummary).not.toHaveBeenCalled();
 		expect(api.listClients).not.toHaveBeenCalled();
 		expect(vi.mocked(goto)).not.toHaveBeenCalledWith(listPath('issued'));
 		expect(vi.mocked(goto)).toHaveBeenCalledWith(paths.login);
@@ -185,7 +187,7 @@ describe('saving the editor', () => {
 		store.editor.pendingFiles = [report];
 		api.uploadAttachments.mockRejectedValueOnce(new AppError({ kind: 'unexpected_response', status: 500 }));
 		expect(await store.saveEditor()).toBe('kept');
-		expect(api.searchInvoices).toHaveBeenCalled();
+		expect(api.getInvoiceSummary).toHaveBeenCalled();
 		expect(api.nextInvoiceNumber).toHaveBeenCalled();
 		expect(store.editor.invoice.id).toBe(7);
 		expect(store.editor.pendingFiles).toEqual([report]);

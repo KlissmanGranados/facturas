@@ -31,6 +31,8 @@ export const iconPaths = {
 	more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
 	moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
 	next: '<path d="m9 18 6-6-6-6"/>',
+	first: '<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>',
+	last: '<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>',
 	noResults: '<path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
 	ok: '<path d="M20 6 9 17l-5-5"/>',
 	pause: '<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>',

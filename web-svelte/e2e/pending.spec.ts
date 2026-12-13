@@ -15,7 +15,7 @@ test('the PDF download is disabled while its request is held, and a second tap m
 		return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ id: 9, status: 'processing', file_name: 'f.pdf' }) });
 	});
 	await page.goto('/invoices');
-	await page.getByText('F-000001').first().click();
+	await page.getByText('F-000001', { exact: true }).first().click();
 	const dialog = page.getByRole('dialog');
 	const download = dialog.getByRole('button', { name: 'Descargar' });
 	const before = await download.boundingBox();
@@ -48,7 +48,7 @@ test('the attachment flag is disabled while its request is held, and is released
 		return route.fallback();
 	});
 	await page.goto('/invoices');
-	await page.getByText('F-000001').first().click();
+	await page.getByText('F-000001', { exact: true }).first().click();
 	const flag = page.getByRole('dialog').getByTestId('attachment-send-by-email');
 
 	await flag.check();

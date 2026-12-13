@@ -18,11 +18,11 @@ async function startAtInvoices(page: Page) {
 	await page.goto('/clients');
 	await expect(page.getByRole('heading', { name: 'Clientes' }).first()).toBeVisible();
 	await page.goto('/invoices');
-	await expect(page.getByText('F-000001').first()).toBeVisible();
+	await expect(page.getByText('F-000001', { exact: true }).first()).toBeVisible();
 }
 
 async function openDetail(page: Page) {
-	await page.getByText('F-000001').first().click();
+	await page.getByText('F-000001', { exact: true }).first().click();
 	await expect(page.getByRole('dialog')).toBeVisible();
 }
 
@@ -143,7 +143,7 @@ test.describe('the Back button', () => {
 		await startAtInvoices(page);
 		await openDetail(page);
 		await page.reload();
-		await expect(page.getByText('F-000001').first()).toBeVisible();
+		await expect(page.getByText('F-000001', { exact: true }).first()).toBeVisible();
 		await expect(page.getByRole('dialog')).toHaveCount(0);
 		// Documented behavior: the router does not restore shallow state, so one stale entry of the same page
 		// is left. The first Back seems to do nothing, the second is the real previous page.

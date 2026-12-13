@@ -20,6 +20,10 @@ import {
 	parseSmtpTls,
 	parseTheme,
 	type AccountAccess,
+	type DirectionSummary,
+	type DisplayTotals,
+	type InvoicePage,
+	type InvoiceSummary,
 	type AppSettings,
 	type Attachment,
 	type Client,
@@ -215,6 +219,8 @@ export interface ClientDto {
 	phone?: string;
 	address?: string;
 	city?: string;
+	/** How many invoices the client has (voided ones included). */
+	invoice_count?: number;
 }
 
 export interface TaxDto {
@@ -223,12 +229,16 @@ export interface TaxDto {
 	rate: number;
 	is_default?: boolean;
 	active?: boolean;
+	/** How many invoices use the tax. */
+	invoice_count?: number;
 }
 
 export interface WithholdingDto {
 	id: number;
 	name: string;
 	rate: number;
+	/** How many invoices use the withholding. */
+	invoice_count?: number;
 	base?: string;
 	base_tax_id?: number | null;
 	subtrahend?: number | null;
@@ -456,7 +466,8 @@ export const toClient = (dto: ClientDto): Client => ({
 	billingEmail: dto.billing_email ?? '',
 	phone: dto.phone ?? '',
 	address: dto.address ?? '',
-	city: dto.city ?? ''
+	city: dto.city ?? '',
+	invoiceCount: dto.invoice_count ?? 0
 });
 
 export const fromClient = (client: Client) => ({
@@ -475,7 +486,8 @@ export const toTax = (dto: TaxDto): Tax => ({
 	name: dto.name,
 	rate: dto.rate,
 	isDefault: dto.is_default ?? false,
-	active: dto.active ?? false
+	active: dto.active ?? false,
+	invoiceCount: dto.invoice_count ?? 0
 });
 
 export const fromTax = (tax: Tax) => ({
@@ -497,7 +509,8 @@ export const toWithholding = (dto: WithholdingDto): Withholding => ({
 	subtrahendKind: inferSubtrahendKind(dto.subtrahend_kind, dto.subtrahend),
 	subtrahendFactor: dto.subtrahend_factor ?? null,
 	isDefault: dto.is_default ?? false,
-	active: dto.active ?? false
+	active: dto.active ?? false,
+	invoiceCount: dto.invoice_count ?? 0
 });
 
 export const fromWithholding = (withholding: Withholding) => {
@@ -623,6 +636,79 @@ export const toInvoice = (dto: InvoiceDto): Invoice => ({
 	emailTemplateId: dto.email_template_id ?? null,
 	emailCc: dto.email_cc ?? [],
 	emailBcc: dto.email_bcc ?? []
+});
+
+export interface DisplayTotalsDto {
+	currency_code: string;
+	converted: number;
+	others?: { code: string; symbol?: string; amount: number }[];
+}
+
+export interface InvoicePageDto {
+	invoices: InvoiceDto[];
+	page: number;
+	page_size: number;
+	count: number;
+	totals: DisplayTotalsDto;
+	ids: number[];
+	ids_limit: number;
+	ids_truncated: boolean;
+}
+
+export interface DirectionSummaryDto {
+	count: number;
+	month_count: number;
+	month: DisplayTotalsDto;
+	total: DisplayTotalsDto;
+	pending: DisplayTotalsDto;
+	monthly: { year: number; month: number; total: number }[];
+	recent: InvoiceDto[];
+}
+
+export interface InvoiceSummaryDto {
+	display_currency: string;
+	today: string;
+	partly_converted: boolean;
+	net_balance: number;
+	issued: DirectionSummaryDto;
+	received: DirectionSummaryDto;
+	recent: InvoiceDto[];
+}
+
+const toDisplayTotals = (totals: DisplayTotalsDto): DisplayTotals => ({
+	converted: totals.converted,
+	others: (totals.others ?? []).map((other) => ({ code: other.code, symbol: other.symbol ?? '', amount: other.amount }))
+});
+
+export const toInvoicePage = (page: InvoicePageDto): InvoicePage => ({
+	invoices: page.invoices.map(toInvoice),
+	page: page.page,
+	pageSize: page.page_size,
+	count: page.count,
+	totals: toDisplayTotals(page.totals),
+	ids: page.ids,
+	idsLimit: page.ids_limit,
+	idsTruncated: page.ids_truncated
+});
+
+const toDirectionSummary = (summary: DirectionSummaryDto): DirectionSummary => ({
+	count: summary.count,
+	monthCount: summary.month_count,
+	month: toDisplayTotals(summary.month),
+	total: toDisplayTotals(summary.total),
+	pending: toDisplayTotals(summary.pending),
+	monthly: summary.monthly.map((month) => ({ year: month.year, month: month.month, total: month.total })),
+	recent: summary.recent.map(toInvoice)
+});
+
+export const toInvoiceSummary = (summary: InvoiceSummaryDto): InvoiceSummary => ({
+	displayCurrency: summary.display_currency,
+	today: summary.today,
+	partlyConverted: summary.partly_converted,
+	netBalance: summary.net_balance,
+	issued: toDirectionSummary(summary.issued),
+	received: toDirectionSummary(summary.received),
+	recent: summary.recent.map(toInvoice)
 });
 
 export const fromInvoice = (invoice: Invoice) => ({

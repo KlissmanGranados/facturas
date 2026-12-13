@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AccountAccess, Invoice, User } from '#lib/domain';
 import { AppStore } from './app.svelte';
+import { emptySummary, pageOf } from './invoice-page.support';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
 
@@ -20,7 +21,8 @@ function setup() {
 		uploadAttachments: vi.fn(async () => []),
 		listClients: vi.fn(async () => []),
 		listInvoices: vi.fn(async () => []),
-		searchInvoices: vi.fn(async () => []),
+		getInvoiceSummary: vi.fn(async () => emptySummary()),
+		listInvoicePage: vi.fn(async () => pageOf([])),
 		listTaxes: vi.fn(async () => []),
 		listWithholdings: vi.fn(async () => []),
 		nextInvoiceNumber: vi.fn(async () => '0008')

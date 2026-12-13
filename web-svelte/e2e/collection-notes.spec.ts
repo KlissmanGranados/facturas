@@ -12,7 +12,7 @@ async function assertDeleteNoteRequiresExactNumber(page: Page, path: string, inv
 		return route.fallback();
 	});
 	await page.goto(path);
-	await page.getByText(invoiceNumber).first().click();
+	await page.getByText(invoiceNumber, { exact: true }).first().click();
 	await page.getByRole('button', { name: 'Eliminar nota' }).click();
 
 	const dialog = page.getByRole('alertdialog');
@@ -132,7 +132,7 @@ test('payment notes list the supplier reference under their number', async ({ pa
 
 test('the sheet of a collection note shows COBRADO A and no status mark while pending', async ({ page }) => {
 	await page.goto('/invoices');
-	await page.getByText('F-000001').first().click();
+	await page.getByText('F-000001', { exact: true }).first().click();
 	const sheet = page.getByRole('dialog').locator('article.sheet');
 	await expect(sheet.getByText('COBRADO A')).toBeVisible();
 	await expect(sheet.getByText('FACTURAR A')).toHaveCount(0);

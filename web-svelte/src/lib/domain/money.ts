@@ -80,12 +80,3 @@ export function roundMoney(version: AmountsVersion, value: number): number {
 export function roundMoneyNear(version: AmountsVersion, value: number, magnitude: number): number {
 	return version === 1 ? roundV1(value) : roundV2Near(value, magnitude);
 }
-
-/**
- * Rounds a sum of amounts that are already whole cents (the display totals across invoices). Such a sum is a whole number
- * of cents up to the error of the additions, nowhere near a half cent, so both versions give the same figure; it uses
- * version 1, like the server's `round_sum`.
- */
-export function roundSum(value: number): number {
-	return roundV1(value);
-}

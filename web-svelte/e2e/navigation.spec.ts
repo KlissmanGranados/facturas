@@ -52,7 +52,7 @@ test('an open draft keeps a tab in the desktop header outside the editor', async
 	test.skip((viewport?.width ?? 0) < 1280, 'single-row header is for wide screens');
 	// Leaving a dirty new draft asks to discard it, so the draft that survives navigation is an invoice being edited.
 	await page.goto('/invoices');
-	const row = page.locator('tbody tr', { hasText: 'F-000001' }).first();
+	const row = page.locator('tbody tr', { hasText: /(?<!N)F-000001/ }).first();
 	await row.getByRole('button', { name: 'Más acciones' }).click();
 	await page.getByRole('menuitem', { name: /Editar/ }).click();
 	await expect(page).toHaveURL(/\/editor/);

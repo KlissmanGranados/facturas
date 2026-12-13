@@ -5,7 +5,7 @@ test('invoice detail modal is full-screen on phones with its actions in view', a
 	test.skip((viewport?.width ?? 0) >= 640, 'full-screen modal is a <640px feature');
 	await mockApi(page);
 	await page.goto('/invoices');
-	await page.getByText('F-000001').first().click();
+	await page.getByText('F-000001', { exact: true }).first().click();
 
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toBeVisible();
@@ -23,7 +23,7 @@ test('detail shows the unsent badge and lets the owner flag an attachment for th
 	await mockApi(page);
 	await page.goto('/invoices');
 	await expect(page.getByTestId('invoice-unsent-badge').first()).toBeVisible();
-	await page.getByText('F-000001').first().click();
+	await page.getByText('F-000001', { exact: true }).first().click();
 
 	const dialog = page.getByRole('dialog');
 	const flag = dialog.getByTestId('attachment-send-by-email');

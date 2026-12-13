@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountDue, CURRENT_AMOUNTS_VERSION, displayTotals, newInvoice, parseAmountsVersion, previewConvertedTotal, subtotal, taxAmount, taxesTotal, total, totalIn, type Invoice } from '#lib/domain';
+import { amountDue, CURRENT_AMOUNTS_VERSION, newInvoice, parseAmountsVersion, previewConvertedTotal, subtotal, taxAmount, taxesTotal, total, totalIn, type Invoice } from '#lib/domain';
 import { fromInvoice, toInvoice, type InvoiceDto } from '#lib/infrastructure/http/dto';
 import { toRecurring, type RecurringDto } from '#lib/infrastructure/http/recurring-dto';
 import { invoicesCsv } from '#lib/infrastructure/browser/csv';
@@ -47,11 +47,9 @@ describe('every read computation uses the invoice version', () => {
 		expect([taxLine(v2), taxesTotal(v2), total(v2), amountDue(v2)]).toEqual([0.15, 0.15, 3.05, 3.05]);
 	});
 
-	it('uses it in the conversions and the display totals', () => {
+	it('uses it in the conversions', () => {
 		expect(totalIn(v1, 'USD')).toBe(3.04);
 		expect(totalIn(v2, 'USD')).toBe(3.05);
-		expect(displayTotals([v1], 'USD').converted).toBe(3.04);
-		expect(displayTotals([v2], 'USD').converted).toBe(3.05);
 	});
 
 	it('uses it in the CSV export, line by line', () => {

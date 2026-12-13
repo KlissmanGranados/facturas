@@ -22,8 +22,9 @@ test.describe('compact cards on phones', () => {
 		const cards = page.locator('ul.cards > li');
 		await expect(cards.first()).toBeVisible();
 		for (const height of await cardHeights(page, 'ul.cards > li')) expect(height).toBeLessThanOrEqual(MAX_CARD_HEIGHT);
-		const first = cards.first();
-		const number = await first.getByRole('button', { name: 'F-000001' }).boundingBox();
+		// The list is newest first, so F-000001 is not the first card any more.
+		const first = cards.filter({ has: page.getByRole('button', { name: 'F-000001', exact: true }) });
+		const number = await first.getByRole('button', { name: 'F-000001', exact: true }).boundingBox();
 		const client = await first.locator('.subtitle').boundingBox();
 		expect(client!.y).toBeGreaterThanOrEqual(number!.y);
 		expect(client!.y - (number!.y + number!.height)).toBeLessThan(16);

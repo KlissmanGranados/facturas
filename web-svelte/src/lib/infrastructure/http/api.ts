@@ -41,7 +41,9 @@ import type {
 	SystemMailSecret,
 	Invoice,
 	InvoiceDirection,
-	InvoiceFilter,
+	InvoicePage,
+	InvoicePageRequest,
+	InvoiceSummary,
 	InvoiceStatus,
 	LinkRequest,
 	Locale,
@@ -390,22 +392,25 @@ export class HttpApi implements Api {
 		return this.remove(routes.accountItem(accountId, routes.WITHHOLDINGS, withholdingId));
 	}
 
-	async searchInvoices(
-		accountId: number,
-		filter: InvoiceFilter,
-		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION,
-		signal?: AbortSignal
-	): Promise<Invoice[]> {
+	async listInvoicePage(accountId: number, request: InvoicePageRequest, signal?: AbortSignal): Promise<InvoicePage> {
 		const query: Query = {};
 		const pairs: [string, string][] = [
-			['number', filter.invoiceNumber],
-			['client_document', filter.clientDocument],
-			['date_from', filter.dateFrom],
-			['date_to', filter.dateTo]
+			['number', request.filter.invoiceNumber],
+			['client_document', request.filter.clientDocument],
+			['date_from', request.filter.dateFrom],
+			['date_to', request.filter.dateTo]
 		];
 		for (const [name, value] of pairs) if (value.trim()) query[name] = value.trim();
-		Object.assign(query, directionQuery(direction));
-		return (await this.get<dto.InvoiceDto[]>(routes.account(accountId, routes.INVOICES), query, signal)).map(dto.toInvoice);
+		Object.assign(query, directionQuery(request.direction));
+		query.page = String(request.page);
+		query.page_size = String(request.pageSize);
+		query.sort = request.sort;
+		return dto.toInvoicePage(await this.get<dto.InvoicePageDto>(routes.invoiceAction(accountId, routes.INVOICE_PAGE), query, signal));
+	}
+
+	async getInvoiceSummary(accountId: number, displayCurrency: string, today: string, signal?: AbortSignal): Promise<InvoiceSummary> {
+		const query: Query = { display_currency: displayCurrency, today };
+		return dto.toInvoiceSummary(await this.get<dto.InvoiceSummaryDto>(routes.invoiceAction(accountId, routes.INVOICE_SUMMARY), query, signal));
 	}
 
 	async getInvoice(accountId: number, invoiceId: number): Promise<Invoice> {

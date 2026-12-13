@@ -53,6 +53,9 @@ export const account = (accountId: number, resource: string) => `${ACCOUNTS}/${a
 export const accountItem = (accountId: number, resource: string, id: number) =>
 	`${account(accountId, resource)}/${id}`;
 export const invoiceAction = (accountId: number, action: string) => account(accountId, `${INVOICES}${action}`);
+/** One page of the invoice list, and the dashboard figures: both are reads of the same account. */
+export const INVOICE_PAGE = '/page';
+export const INVOICE_SUMMARY = '/summary';
 export const attachments = (accountId: number, invoiceId: number) =>
 	`${accountItem(accountId, INVOICES, invoiceId)}/attachments`;
 export const attachmentSendByEmail = (accountId: number, invoiceId: number, attachmentId: number) =>

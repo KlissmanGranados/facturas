@@ -26,6 +26,9 @@ function fakeServer(status: number, body: unknown) {
 	return { calls, api: new HttpApi('http://h:8080', fetcher) };
 }
 
+const TOTALS = { currency_code: 'USD', converted: 0, others: [] };
+const EMPTY_PAGE = { invoices: [], page: 1, page_size: 25, count: 0, totals: TOTALS, ids: [], ids_limit: 500, ids_truncated: false };
+
 describe('HttpApi', () => {
 	it('builds the base url with or without the api prefix', () => {
 		expect(baseUrl(' http://h:8080/ ')).toBe('http://h:8080/api/v1');
@@ -45,10 +48,35 @@ describe('HttpApi', () => {
 		});
 	});
 
-	it('sends only the filters that have a value', async () => {
-		const { calls, api } = fakeServer(200, []);
-		await api.searchInvoices(3, { ...emptyFilter(), invoiceNumber: ' 12 ', dateTo: '2026-11-30' });
-		expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/3/invoices?number=12&date_to=2026-11-30');
+	it('sends only the filters that have a value, with the page, its size and the order', async () => {
+		const { calls, api } = fakeServer(200, EMPTY_PAGE);
+		await api.listInvoicePage(3, { direction: 'issued', filter: { ...emptyFilter(), invoiceNumber: ' 12 ', dateTo: '2026-11-30' }, page: 2, pageSize: 25, sort: 'total_desc' });
+		expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/3/invoices/page?number=12&date_to=2026-11-30&page=2&page_size=25&sort=total_desc');
+	});
+
+	it('reads the page answer: the notes, the count, the totals and the ids of the whole set', async () => {
+		const wire = { id: 1, invoice_number: 'F-9', date: '2026-11-21', client_id: 3, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
+		const { api } = fakeServer(200, { ...EMPTY_PAGE, invoices: [wire], count: 137, totals: { currency_code: 'USD', converted: 12.5, others: [{ code: 'EUR', symbol: '€', amount: 3 }] }, ids: [1, 2], ids_truncated: true });
+		const page = await api.listInvoicePage(3, { direction: 'issued', filter: emptyFilter(), page: 1, pageSize: 25, sort: 'date_desc' });
+		expect(page).toMatchObject({ page: 1, pageSize: 25, count: 137, ids: [1, 2], idsLimit: 500, idsTruncated: true });
+		expect(page.invoices.map((invoice) => invoice.invoiceNumber)).toEqual(['F-9']);
+		expect(page.totals).toEqual({ converted: 12.5, others: [{ code: 'EUR', symbol: '€', amount: 3 }] });
+	});
+
+	it('asks for the summary with the display currency and the date of the caller', async () => {
+		const direction = { count: 2, month_count: 1, month: TOTALS, total: TOTALS, pending: TOTALS, monthly: [{ year: 2026, month: 12, total: 5 }], recent: [] };
+		const { calls, api } = fakeServer(200, { display_currency: 'USD', today: '2026-12-12', partly_converted: true, net_balance: -3, issued: direction, received: direction, recent: [] });
+		const summary = await api.getInvoiceSummary(3, 'USD', '2026-12-12');
+		expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/3/invoices/summary?display_currency=USD&today=2026-12-12');
+		expect(summary).toMatchObject({ displayCurrency: 'USD', today: '2026-12-12', partlyConverted: true, netBalance: -3 });
+		expect(summary.issued).toMatchObject({ count: 2, monthCount: 1, monthly: [{ year: 2026, month: 12, total: 5 }] });
+	});
+
+	it('reads the usage counts of clients, taxes and withholdings', async () => {
+		const { api } = fakeServer(200, [{ id: 1, name: 'ACME', invoice_count: 4 }]);
+		expect((await api.listClients(3))[0].invoiceCount).toBe(4);
+		expect((await api.listTaxes(3))[0].invoiceCount).toBe(4);
+		expect((await api.listWithholdings(3))[0].invoiceCount).toBe(4);
 	});
 
 	it('writes snake_case JSON and reads the answer back', async () => {
@@ -225,14 +253,13 @@ describe('HttpApi', () => {
 	describe('direction', () => {
 		const wire = { id: 1, invoice_number: 'F-9', date: '2026-11-21', client_id: 3, currency_code: 'USD', exchange_rate: 1, rate_currency_code: 'USD' };
 
-		it('keeps the issued requests exactly as before and scopes the received ones', async () => {
-			const { calls, api } = fakeServer(200, []);
-			await api.searchInvoices(3, emptyFilter());
-			await api.searchInvoices(3, emptyFilter(), 'issued');
-			await api.searchInvoices(3, { ...emptyFilter(), invoiceNumber: '7' }, 'received');
-			expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/3/invoices');
-			expect(calls[1].url).toBe('http://h:8080/api/v1/accounts/3/invoices');
-			expect(calls[2].url).toBe('http://h:8080/api/v1/accounts/3/invoices?number=7&direction=received');
+		it('leaves the direction out of an issued page request and scopes the received ones', async () => {
+			const { calls, api } = fakeServer(200, EMPTY_PAGE);
+			const base = { filter: emptyFilter(), page: 1, pageSize: 25, sort: 'date_desc' } as const;
+			await api.listInvoicePage(3, { ...base, direction: 'issued' });
+			await api.listInvoicePage(3, { ...base, direction: 'received', filter: { ...emptyFilter(), invoiceNumber: '7' } });
+			expect(calls[0].url).toBe('http://h:8080/api/v1/accounts/3/invoices/page?page=1&page_size=25&sort=date_desc');
+			expect(calls[1].url).toBe('http://h:8080/api/v1/accounts/3/invoices/page?number=7&direction=received&page=1&page_size=25&sort=date_desc');
 		});
 
 		it('sends the direction of an export only when it is received', async () => {
@@ -307,7 +334,7 @@ describe('HttpApi', () => {
 
 		it('lists, creates, updates and deletes catalog withholdings', async () => {
 			const list = fakeServer(200, [wire]);
-			expect(await list.api.listWithholdings(2)).toEqual([item]);
+			expect(await list.api.listWithholdings(2)).toEqual([{ ...item, invoiceCount: 0 }]);
 			expect(list.calls[0]).toMatchObject({ url: 'http://h:8080/api/v1/accounts/2/withholdings', method: 'GET' });
 			const { calls, api } = fakeServer(200, wire);
 			await api.createWithholding(2, { ...item, id: null });

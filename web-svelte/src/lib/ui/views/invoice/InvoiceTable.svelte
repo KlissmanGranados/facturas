@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from '#lib/ui/components/Icon.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { displayDate, emptyFilter, isEmailUnconfirmed, isFilterActive, isUnsent, total, type Invoice, type InvoiceDirection } from '#lib/domain';
+	import { displayDate, emptyFilter, isEmailUnconfirmed, isFilterActive, isUnsent, type Invoice, type InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, PAGE_SIZE, pendingKey } from '#lib/ui/app.svelte';
 	import EditorStatusBadge from '#lib/ui/components/EditorStatusBadge.svelte';
@@ -9,7 +9,6 @@
 	import InvoiceStatusBadge from '#lib/ui/components/InvoiceStatusBadge.svelte';
 	import InvoiceStatusMenu from '#lib/ui/components/InvoiceStatusMenu.svelte';
 	import DataList, { type Column } from '#lib/ui/components/DataList.svelte';
-	import { sortByColumn, type SortState } from '#lib/ui/components/data-list';
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import Pagination from '#lib/ui/components/Pagination.svelte';
 	import ActionMenu from './ActionMenu.svelte';
@@ -26,8 +25,10 @@
 	const filtered = $derived(isFilterActive(store.invoiceFilter));
 	const results = $derived(store.invoiceResults);
 	const displayCode = $derived(store.settings.currencyCode);
+	// The count and the totals are the server's, for the whole filtered set.
 	const sum = $derived.by(() => {
-		const totals = store.displayTotals(results);
+		const totals = store.invoiceTotals;
+		if (!totals) return '';
 		const others = store.othersText(totals);
 		return others ? `${store.money(totals.converted)}  ${others}` : store.money(totals.converted);
 	});
@@ -37,25 +38,23 @@
 		void store.searchInvoicesAnew();
 	}
 
+	// The server sorts the whole set: `sortValue` only marks a column as sortable (rows are `presorted`).
 	const columns: Column<Invoice>[] = $derived([
-		{ id: 'date', label: t('col.date'), sortValue: (invoice) => invoice.date, cell: dateCell, cardSlot: 'meta' },
-		{ id: 'number', label: t('col.number'), sortValue: (invoice) => invoice.invoiceNumber, cell: numberCell, cardSlot: 'title' },
+		{ id: 'date', label: t('col.date'), sortValue: () => null, cell: dateCell, cardSlot: 'meta' },
+		{ id: 'number', label: t('col.number'), sortValue: () => null, cell: numberCell, cardSlot: 'title' },
 		{
 			id: 'client',
 			label: received ? t('counterparty.supplier') : t('col.client'),
-			sortValue: (invoice) => store.clientLabel(invoice.clientId, direction),
+			sortValue: () => null,
 			cell: clientCell,
 			cardCell: clientCardCell,
 			cardSlot: 'subtitle',
 			primary: true
 		},
 		{ id: 'status', label: t('col.status'), cell: statusCell, cardSlot: 'badge' },
-		{ id: 'total', label: t('col.total'), align: 'end', sortValue: (invoice) => total(invoice), cell: totalCell, cardSlot: 'amount' }
+		{ id: 'total', label: t('col.total'), align: 'end', sortValue: () => null, cell: totalCell, cardSlot: 'amount' }
 	]);
-	let sort = $state<SortState>(null);
-	/** Every result in the chosen order: the page is cut from it, so sorting spans all the pages. */
-	const ordered = $derived(sortByColumn(results, sort, columns));
-	const rows = $derived(ordered.slice(store.invoicePage * PAGE_SIZE, (store.invoicePage + 1) * PAGE_SIZE));
+
 </script>
 
 {#snippet dateCell(invoice: Invoice)}<span class="muted nowrap">{displayDate(invoice.date)}</span>{/snippet}
@@ -146,7 +145,7 @@
 	<div class="head">
 		<div class="row">
 			<h2 class="section-title">{t(filtered ? (received ? 'payables.results' : 'invoices.results') : (received ? 'payables.all' : 'invoices.all'))}</h2>
-			{#if store.invoicesLoaded}<span class="badge accent">{results.length}</span>{/if}
+			{#if store.invoicesLoaded}<span class="badge accent" data-testid="invoice-count">{store.invoiceCount}</span>{/if}
 		</div>
 		{#if store.invoicesLoaded}
 			<div class="row">
@@ -158,7 +157,7 @@
 
 	{#if !store.invoicesLoaded}
 		<Skeleton rows={4} height="3em" />
-	{:else if results.length === 0}
+	{:else if store.invoiceCount === 0}
 		{#if filtered}
 			<EmptyState icon="noResults" title={t('empty.no_results')} message={t('invoices.empty_filtered')}>
 				{#snippet action()}
@@ -173,9 +172,12 @@
 			/>
 		{/if}
 	{:else}
-		<DataList {rows} presorted bind:sort onsort={() => (store.invoicePage = 0)} key={(invoice) => invoice.id ?? 0} {columns} {actions} onCardClick={(invoice) => store.openDetail(invoice.id ?? 0)} selection={store.invoiceSelection} {bulkActions} caption={t(received ? 'payables.table_caption' : 'invoices.table_caption')} />
-		{#if results.length > PAGE_SIZE}
-			<Pagination bind:page={store.invoicePage} pageSize={PAGE_SIZE} total={results.length} />
+		{#if store.invoiceIdsTruncated}
+			<p class="muted small" role="status" data-testid="ids-truncated">{t('invoices.ids_truncated', { max: store.invoiceIdsLimit, count: store.invoiceCount })}</p>
+		{/if}
+		<DataList rows={results} presorted bind:sort={() => store.invoiceSort, (state) => void store.sortInvoices(state)} key={(invoice) => invoice.id ?? 0} {columns} {actions} onCardClick={(invoice) => store.openDetail(invoice.id ?? 0)} selection={store.invoiceSelection} {bulkActions} caption={t(received ? 'payables.table_caption' : 'invoices.table_caption')} />
+		{#if store.invoiceCount > PAGE_SIZE}
+			<Pagination edges page={store.invoicePage} pageSize={PAGE_SIZE} total={store.invoiceCount} onpage={(page) => void store.goToInvoicePage(page)} />
 		{/if}
 	{/if}
 </section>

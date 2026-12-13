@@ -106,7 +106,7 @@ test.describe('contexts', () => {
 		await expect(page).toHaveURL(/\/users$/);
 		await page.goto('/sharing');
 		await expect(page).toHaveURL(/\/users$/);
-		expect(requests.some((path) => /\/accounts\/\d+\//.test(path))).toBe(false);
+		expect(requests.filter((path) => /\/accounts\/\d+\//.test(path))).toEqual([]);
 		await openAccountControls(page);
 		await expect(page.getByTestId('context-admin-only')).toHaveText('Administración');
 		await expect(page.getByTestId('account-switcher')).toHaveCount(0);

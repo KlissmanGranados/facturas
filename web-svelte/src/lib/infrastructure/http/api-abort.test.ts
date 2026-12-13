@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyFilter, emptyMovementFilter } from '#lib/domain';
+import { emptyFilter, emptyMovementFilter, type InvoicePageRequest } from '#lib/domain';
 import { AppError } from '#lib/application/errors';
 import { HttpApi } from './api';
 
@@ -17,11 +17,13 @@ function hangingFetch() {
 	return { seen, api: new HttpApi('http://h:8080', fetcher) };
 }
 
+const pageRequest: InvoicePageRequest = { direction: 'issued', filter: emptyFilter(), page: 1, pageSize: 25, sort: 'date_desc' };
+
 describe('HttpApi cancellation', () => {
 	it('surfaces an aborted request as a cancellation, not as a network error', async () => {
 		const { api, seen } = hangingFetch();
 		const controller = new AbortController();
-		const pending = api.searchInvoices(1, emptyFilter(), 'issued', controller.signal);
+		const pending = api.listInvoicePage(1, pageRequest, controller.signal);
 		controller.abort();
 		const error = await pending.catch((failure: unknown) => failure);
 		expect(error).toBeInstanceOf(AppError);
@@ -35,7 +37,7 @@ describe('HttpApi cancellation', () => {
 		const api = new HttpApi('http://h:8080', (async () => {
 			throw new TypeError('Failed to fetch');
 		}) as typeof fetch);
-		const error = await api.searchInvoices(1, emptyFilter(), 'issued', new AbortController().signal).catch((failure: unknown) => failure);
+		const error = await api.listInvoicePage(1, pageRequest, new AbortController().signal).catch((failure: unknown) => failure);
 		expect((error as AppError).detail.kind).toBe('transport');
 	});
 
@@ -43,7 +45,7 @@ describe('HttpApi cancellation', () => {
 		const { api, seen } = hangingFetch();
 		const controller = new AbortController();
 		controller.abort();
-		const error = await api.searchInvoices(1, emptyFilter(), 'issued', controller.signal).catch((failure: unknown) => failure);
+		const error = await api.listInvoicePage(1, pageRequest, controller.signal).catch((failure: unknown) => failure);
 		expect((error as AppError).isCancelled).toBe(true);
 		expect(seen[0].aborted).toBe(true);
 	});

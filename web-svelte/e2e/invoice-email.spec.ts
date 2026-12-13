@@ -6,16 +6,8 @@ const json = (body: unknown, status = 200) => ({ status, contentType: 'applicati
 
 /** The second invoice (its client has a billing email) with an earlier email attempt whose outcome was never stored. */
 async function withUnconfirmedInvoice(page: import('@playwright/test').Page) {
-	await mockApi(page);
-	const unconfirmed = (invoice: (typeof data.INVOICES)[number]) => (invoice.id === 2 ? { ...invoice, email_unconfirmed: true } : invoice);
-	await page.route('**/api/v1/accounts/*/invoices**', (route) => {
-		const request = route.request();
-		const path = new URL(request.url()).pathname;
-		if (request.method() !== 'GET') return route.fallback();
-		if (/\/invoices\/2$/.test(path)) return route.fulfill(json(unconfirmed(data.INVOICES.find((invoice) => invoice.id === 2)!)));
-		if (/\/invoices$/.test(path)) return route.fulfill(json(data.INVOICES.filter((invoice) => invoice.direction === (new URL(request.url()).searchParams.get('direction') ?? 'issued')).map(unconfirmed)));
-		return route.fallback();
-	});
+	// The fake server serves the pages, the summary and the detail from the same notes.
+	await mockApi(page, { invoices: data.INVOICES.map((invoice) => (invoice.id === 2 ? { ...invoice, email_unconfirmed: true } : invoice)) });
 }
 
 test('an unconfirmed invoice shows the warning and the resend action, and confirming sends once with confirm_resend', async ({ page, viewport }) => {

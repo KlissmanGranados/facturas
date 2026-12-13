@@ -2,7 +2,6 @@ import {
 	accountId,
 	billableItems,
 	DEFAULT_INVOICE_DIRECTION,
-	emptyFilter,
 	isWritable,
 	localTimestamp,
 	RATE_UNAVAILABLE,
@@ -22,7 +21,9 @@ import {
 	type SystemMailSecret,
 	type Invoice,
 	type InvoiceDirection,
-	type InvoiceFilter,
+	type InvoicePage,
+	type InvoicePageRequest,
+	type InvoiceSummary,
 	type InvoiceItem,
 	type InvoiceStatus,
 	type RateSuggestion,
@@ -225,17 +226,14 @@ export class InvoiceService {
 		private readonly documents: DocumentPort
 	) {}
 
-	all(account: AccountAccess, direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION): Promise<Invoice[]> {
-		return this.search(account, emptyFilter(), direction);
+	/** One page of a list with the count, totals and ids of its whole filtered set. */
+	page(account: AccountAccess, request: InvoicePageRequest, signal?: AbortSignal): Promise<InvoicePage> {
+		return this.invoices.listInvoicePage(accountId(account), request, signal);
 	}
 
-	search(
-		account: AccountAccess,
-		filter: InvoiceFilter,
-		direction: InvoiceDirection = DEFAULT_INVOICE_DIRECTION,
-		signal?: AbortSignal
-	): Promise<Invoice[]> {
-		return this.invoices.searchInvoices(accountId(account), filter, direction, signal);
+	/** The dashboard figures, computed by the server for `today` in `displayCurrency`. */
+	summary(account: AccountAccess, displayCurrency: string, today: string, signal?: AbortSignal): Promise<InvoiceSummary> {
+		return this.invoices.getInvoiceSummary(accountId(account), displayCurrency, today, signal);
 	}
 
 	get(account: AccountAccess, invoiceId: number): Promise<Invoice> {

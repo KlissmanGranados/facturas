@@ -51,6 +51,8 @@ export interface Withholding {
 	subtrahendFactor?: number | null;
 	isDefault: boolean;
 	active: boolean;
+	/** How many invoices use the withholding, as the server counts them; absent on a draft. */
+	invoiceCount?: number;
 }
 
 /** Currency the catalog form starts with for a new subtrahend. */

@@ -1,7 +1,7 @@
 import { DEFAULT_CURRENCY_CODE, DEFAULT_CURRENCY_SYMBOL, type ExchangeRateSource } from './currency';
 import type { AmountsIn } from './amounts-in';
 import { isoDate } from './format';
-import { CURRENT_AMOUNTS_VERSION, roundMoney, roundSum, type AmountsVersion } from './money';
+import { CURRENT_AMOUNTS_VERSION, roundMoney, type AmountsVersion } from './money';
 import { taxAmount, taxAmountsByKey, type InvoiceTax } from './tax';
 import { hasSubtrahend, subtrahendConvertible, withholdingAmount, type InvoiceWithholding } from './withholding';
 
@@ -249,13 +249,6 @@ export function totalIn(invoice: Invoice, code: string): number | null {
 	return null;
 }
 
-/** The net due in `code`, or null when the invoice cannot be converted exactly. */
-export function amountDueIn(invoice: Invoice, code: string): number | null {
-	if (sameCode(invoice.currencyCode, code)) return amountDue(invoice);
-	if (sameCode(invoice.rateCurrencyCode, code)) return amountDueInRateCurrency(invoice);
-	return null;
-}
-
 export interface CurrencyAmount {
 	code: string;
 	symbol: string;
@@ -265,22 +258,4 @@ export interface CurrencyAmount {
 export interface DisplayTotals {
 	converted: number;
 	others: CurrencyAmount[];
-}
-
-/** Sums in `code` the net due of what can be converted exactly; the rest stays per currency. */
-export function displayTotals(invoices: Iterable<Invoice>, code: string): DisplayTotals {
-	const totals: DisplayTotals = { converted: 0, others: [] };
-	for (const invoice of invoices) {
-		const known = amountDueIn(invoice, code);
-		if (known !== null) {
-			totals.converted = roundSum(totals.converted + known);
-			continue;
-		}
-		const key = invoice.currencyCode.trim().toUpperCase();
-		const other = totals.others.find((o) => o.code === key);
-		if (other) other.amount = roundSum(other.amount + amountDue(invoice));
-		else totals.others.push({ code: key, symbol: invoice.currencySymbol, amount: amountDue(invoice) });
-	}
-	totals.others.sort((a, b) => a.code.localeCompare(b.code));
-	return totals;
 }

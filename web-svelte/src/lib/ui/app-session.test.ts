@@ -3,6 +3,7 @@ import { goto } from '$app/navigation';
 import { AppError } from '#lib/application/errors';
 import { defaultSettings, type AccountAccess, type AppSettings, type User } from '#lib/domain';
 import { AppStore } from './app.svelte';
+import { emptySummary, pageOf } from './invoice-page.support';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
 
@@ -68,7 +69,8 @@ function setup(stored: Record<string, string> = {}) {
 		setupNeeded: vi.fn(async () => false),
 		listClients: vi.fn(async () => []),
 		listInvoices: vi.fn(async () => []),
-		searchInvoices: vi.fn(async () => []),
+		getInvoiceSummary: vi.fn(async () => emptySummary()),
+		listInvoicePage: vi.fn(async () => pageOf([])),
 		listTaxes: vi.fn(async () => []),
 		listWithholdings: vi.fn(async () => []),
 		nextInvoiceNumber: vi.fn(async () => ({ invoiceNumber: '1' }))

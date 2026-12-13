@@ -26,7 +26,9 @@ import type {
 	SetupDraft,
 	Invoice,
 	InvoiceDirection,
-	InvoiceFilter,
+	InvoicePage,
+	InvoicePageRequest,
+	InvoiceSummary,
 	InvoiceStatus,
 	LinkRequest,
 	Locale,
@@ -226,8 +228,10 @@ export interface WithholdingPort {
 }
 
 export interface InvoicePort {
-	/** `direction` defaults to issued, like the server. An aborted `signal` rejects with a `cancelled` AppError. */
-	searchInvoices(accountId: number, filter: InvoiceFilter, direction?: InvoiceDirection, signal?: AbortSignal): Promise<Invoice[]>;
+	/** One page of the list with the count, totals and ids of the whole filtered set. An aborted `signal` rejects with a `cancelled` AppError. */
+	listInvoicePage(accountId: number, request: InvoicePageRequest, signal?: AbortSignal): Promise<InvoicePage>;
+	/** The dashboard figures for `today` (`YYYY-MM-DD`, the caller's date) in `displayCurrency`. */
+	getInvoiceSummary(accountId: number, displayCurrency: string, today: string, signal?: AbortSignal): Promise<InvoiceSummary>;
 	getInvoice(accountId: number, invoiceId: number): Promise<Invoice>;
 	/** Read-only preview of the next number of an issued note's sequence; received numbers are typed by the user. */
 	nextInvoiceNumber(accountId: number, fiscal?: boolean, direction?: InvoiceDirection): Promise<string>;

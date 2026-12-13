@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import type { InvoiceDirection } from '#lib/domain';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '#lib/ui/app.svelte';
@@ -20,6 +20,8 @@
 		const wanted = direction;
 		untrack(() => void store.enterList(wanted));
 	});
+	// A write made while the list is away only marks its page stale; the next visit reads it.
+	onDestroy(() => store.leaveList());
 </script>
 
 <div class="page">
@@ -37,7 +39,7 @@
 		{/snippet}
 	</PageHeader>
 
-	<InvoiceDirectionSwitch {direction} counts={store.dataLoaded ? { issued: store.invoices.length, received: store.receivedInvoices.length } : undefined} />
+	<InvoiceDirectionSwitch {direction} counts={store.summary ? { issued: store.summary.issued.count, received: store.summary.received.count } : undefined} />
 
 	<InvoiceFilters {direction} />
 	<InvoiceTable {direction} />
