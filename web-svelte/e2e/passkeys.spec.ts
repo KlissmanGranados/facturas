@@ -156,6 +156,10 @@ test.describe('Security > passkeys', () => {
 		await page.reload();
 		await page.evaluate(() => localStorage.setItem('facturador.passkey_offer_dismissed', '["admin"]'));
 		await signIn();
+		// Wait for the session before touching storage: the sign-in answer stores the token when it arrives, and one that lands
+		// after the clear below would be restored by the reload and redirect the next /login away from its form.
+		await expect(page).not.toHaveURL(/\/login/);
+		await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible();
 		await expect(page.getByTestId('passkey-offer')).toHaveCount(0);
 
 		// Drop the session of the previous sign-in too: a stored token restores it and redirects away from /login mid-fill.
