@@ -749,6 +749,87 @@ describe('the dashboard summary', () => {
 	});
 });
 
+describe('a summary left on screen overnight', () => {
+	afterEach(() => vi.useRealTimers());
+
+	it('is read once for the new day when the dashboard opens, and again for a currency changed meanwhile', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 4, 31, 23, 0));
+		const { store, api } = await setup();
+		vi.setSystemTime(new Date(2026, 5, 1, 12, 0));
+		// What the dashboard does when it mounts.
+		await store.refreshSummaryIfStale();
+		expect(reads(api)).toEqual(['getInvoiceSummary']);
+		expect(api.getInvoiceSummary.mock.calls[0][2]).toBe('2026-06-01');
+		clearReads(api);
+		await store.refreshSummaryIfStale();
+		expect(reads(api)).toEqual([]);
+		store.settings.currencyCode = 'EUR';
+		await store.refreshSummaryIfStale();
+		expect(api.getInvoiceSummary.mock.calls[0].slice(1, 3)).toEqual(['EUR', '2026-06-01']);
+	});
+});
+
+describe('the first page of a list that fails', () => {
+	it('is an error state the retry reads again, not an empty list', async () => {
+		const server = fakeServer();
+		const store = new AppStore(server.api as never);
+		store.user = user;
+		store.account = owner;
+		await store.reload();
+		server.api.listInvoicePage.mockRejectedValueOnce(new AppError({ kind: 'unexpected_response', status: 500 }));
+		await store.enterList('issued');
+		expect(store.invoicePageFailed).toBe(true);
+		expect(store.invoiceFilterError).not.toBeNull();
+		server.api.listInvoicePage.mockClear();
+		await store.loadInvoicePage();
+		expect(server.api.listInvoicePage).toHaveBeenCalledTimes(1);
+		expect(store.invoicePageFailed).toBe(false);
+		expect(store.invoicesLoaded).toBe(true);
+	});
+
+	it('leaving and coming back reads the page again while it is still failed', async () => {
+		const server = fakeServer();
+		const store = new AppStore(server.api as never);
+		store.user = user;
+		store.account = owner;
+		await store.reload();
+		server.api.listInvoicePage.mockRejectedValueOnce(new AppError({ kind: 'unexpected_response', status: 500 }));
+		await store.enterList('issued');
+		store.leaveList();
+		await store.enterList('issued');
+		expect(store.invoicePageFailed).toBe(false);
+	});
+
+	it('a failed refresh of a page that was read keeps it and is not the error state', async () => {
+		const { store, api } = await setupWithList();
+		api.listInvoicePage.mockRejectedValueOnce(new AppError({ kind: 'unexpected_response', status: 500 }));
+		await store.loadInvoicePage();
+		expect(store.invoicePageFailed).toBe(false);
+	});
+});
+
+describe('a write while a page read is in flight and the list is off screen', () => {
+	it('still leaves the page to be read on the next visit', async () => {
+		const { store, api } = await setupWithList();
+		const gate = deferred<ReturnType<typeof pageOf>>();
+		api.listInvoicePage.mockImplementationOnce(async () => gate.promise);
+		const inFlight = store.loadInvoicePage();
+		store.leaveList();
+		store.editor.invoice.clientId = 3;
+		store.editor.items[0].description = 'Service';
+		store.editor.items[0].quantity = 1;
+		store.editor.items[0].unitPrice = 10;
+		await store.saveEditor();
+		gate.resolve(pageOf([]));
+		await inFlight;
+		clearReads(api);
+		await store.enterList('issued');
+		expect(reads(api)).toEqual(['listInvoicePage:issued:p1:date_desc']);
+		expect(store.invoiceResults).toHaveLength(1);
+	});
+});
+
 describe('a status or an email change', () => {
 	async function withNote() {
 		const tab = await setupWithList([]);

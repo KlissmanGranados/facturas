@@ -4,7 +4,7 @@ import type { DisplayTotals, Invoice, InvoiceDirection } from './invoice';
 /** Rows of one page of an invoice list. */
 export const INVOICE_PAGE_SIZE = 25;
 
-/** The orders the server sorts a page by: the column and the direction. Ties break by id in the same direction. */
+/** The orders the server sorts a page by: the column and the direction. Ties break newest first: date descending, then id descending, whatever the direction. */
 export type InvoiceSort =
 	| 'date_asc'
 	| 'date_desc'

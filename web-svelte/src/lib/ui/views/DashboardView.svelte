@@ -26,6 +26,8 @@
 	// «Today», its month and the chart months follow the clock: re-read when the tab shows again and when the day changes.
 	let today = $state(new Date());
 	const period = $derived(dashboardPeriod(today, CHART_MONTHS));
+	// The summary may be from before midnight, or in another currency: opening the dashboard reads it again once if so.
+	onMount(() => void store.refreshSummaryIfStale());
 	onMount(() =>
 		watchToday(
 			{

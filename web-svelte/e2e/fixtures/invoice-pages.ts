@@ -1,10 +1,16 @@
+import { parseAmountsVersion, roundMoney } from '../../src/lib/domain/money';
 import * as data from './data';
 
 /**
  * The server's paged invoice list and dashboard summary over the notes the fake server holds, with the rules the real one
- * applies (see `backend/src/domain/invoice_page.rs`): filters, each order with ties newest first (date descending, then id
- * descending, never reversed by the direction), the page and id caps, and the figures of the summary. Amounts use
- * version 1 rounding, which is all the fixtures need.
+ * applies (see `backend/src/domain/invoice_page.rs` and the filter of `backend/src/infrastructure/postgres/invoices.rs`):
+ * filters (the number is case-sensitive; the client document is compared normalized: separators stripped, upper-cased), each
+ * order with ties newest first (date descending, then id descending, never reversed by the direction), the page and id caps,
+ * and the figures of the summary. Every amount uses the note's own rounding version (`amounts_version`, 1 when absent),
+ * through the app's own rounding functions.
+ *
+ * Differences from the real server, left on purpose: text orders (number, client) use `localeCompare`, not the server's
+ * natural comparison; an invalid date range is not refused with 400; writes do not change the notes it serves.
  */
 export interface Note {
 	id: number;
@@ -17,6 +23,7 @@ export interface Note {
 	exchange_rate?: number;
 	rate_currency_code?: string;
 	status?: string;
+	amounts_version?: number;
 	items?: { quantity: number; unit_price: number }[];
 	taxes?: { rate: number }[];
 	withholdings?: { amount?: number; rate?: number; base?: string }[];
@@ -28,16 +35,19 @@ export const MAX_PAGE_IDS = 500;
 const RECENT_COUNT = 6;
 const SERIES_MONTHS = 6;
 
-const cents = (value: number) => Math.round(value * 100) / 100;
+/** Rounds to cents with the app's own rounding of `version`, the twin of the server's (`src/lib/domain/money.ts`). */
+const cents = (value: number, version = 1) => roundMoney(parseAmountsVersion(version), value);
 
 function figures(note: Note) {
-	const subtotal = cents((note.items ?? []).reduce((sum, item) => sum + cents(item.quantity * item.unit_price), 0));
-	const taxes = cents((note.taxes ?? []).reduce((sum, tax) => sum + cents((subtotal * tax.rate) / 100), 0));
-	const total = cents(subtotal + taxes);
-	const withheld = cents(
-		(note.withholdings ?? []).reduce((sum, item) => sum + (item.amount ?? cents(((item.base === 'taxes' ? taxes : subtotal) * (item.rate ?? 0)) / 100)), 0)
+	const version = note.amounts_version ?? 1;
+	const round = (value: number) => cents(value, version);
+	const subtotal = round((note.items ?? []).reduce((sum, item) => sum + round(item.quantity * item.unit_price), 0));
+	const taxes = round((note.taxes ?? []).reduce((sum, tax) => sum + round((subtotal * tax.rate) / 100), 0));
+	const total = round(subtotal + taxes);
+	const withheld = round(
+		(note.withholdings ?? []).reduce((sum, item) => sum + (item.amount ?? round(((item.base === 'taxes' ? taxes : subtotal) * (item.rate ?? 0)) / 100)), 0)
 	);
-	return { total, due: cents(total - withheld) };
+	return { total, due: round(total - withheld) };
 }
 
 const same = (a = '', b = '') => a.trim().toUpperCase() === b.trim().toUpperCase();
@@ -78,6 +88,9 @@ function natural(a: string, b: string): number {
 	return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 }
 
+/** The server's `normalize_document`: separators stripped, upper-cased. */
+const normalizeDocument = (value: string) => value.replace(/[-\s.]/g, '').toUpperCase();
+
 const clientOf = (note: Note) => data.CLIENTS.find((client) => client.id === note.client_id);
 
 /** Newest first, ties by id descending: the order of the default list and the tie-break of every other order. */
@@ -103,15 +116,15 @@ export function invoicePage(notes: readonly Note[], params: URLSearchParams, cur
 	if (!SORTS.includes(sort)) return invalid();
 	const pageSize = Math.min(requested, MAX_PAGE_SIZE);
 	const direction = params.get('direction') ?? 'issued';
-	const number = (params.get('number') ?? '').trim().toLowerCase();
-	const document = (params.get('client_document') ?? '').trim().toLowerCase();
+	const number = (params.get('number') ?? '').trim();
+	const document = normalizeDocument(params.get('client_document') ?? '');
 	const from = params.get('date_from') ?? '';
 	const to = params.get('date_to') ?? '';
 	const matching = notes.filter(
 		(note) =>
 			(note.direction ?? 'issued') === direction &&
-			(note.invoice_number ?? '').toLowerCase().includes(number) &&
-			(clientOf(note)?.document_number ?? '').toLowerCase().includes(document) &&
+			(note.invoice_number ?? '').includes(number) &&
+			normalizeDocument(clientOf(note)?.document_number ?? '').includes(document) &&
 			(from === '' || (note.date ?? '') >= from) &&
 			(to === '' || (note.date ?? '') <= to)
 	);

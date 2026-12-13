@@ -290,3 +290,17 @@ test.describe('a set longer than the id cap', () => {
 		await expect.poll(() => body?.invoice_ids.length).toBe(500);
 	});
 });
+
+test('a dashboard opened after midnight reads the summary for the new day', async ({ page }) => {
+	await page.clock.setFixedTime(new Date(2026, 4, 31, 23, 0, 0));
+	await page.goto('/invoices');
+	await expect(rows(page)).toHaveCount(25);
+	const summaries = () => requests.filter((request) => request.path.endsWith('/invoices/summary'));
+	expect(summaries().at(-1)!.query.get('today')).toBe('2026-05-31');
+	// The tab stays on the list while the day rolls over; the dashboard is not mounted, so nothing watches the clock.
+	await page.clock.setFixedTime(new Date(2026, 5, 1, 12, 0, 0));
+	await page.getByRole('link', { name: 'Inicio' }).filter({ visible: true }).first().click();
+	await expect(page.getByTestId('kpi-receivable')).toBeVisible();
+	await expect.poll(() => summaries().at(-1)!.query.get('today')).toBe('2026-06-01');
+	expect(summaries()).toHaveLength(2);
+});

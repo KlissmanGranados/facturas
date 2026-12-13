@@ -9,6 +9,7 @@
 	import InvoiceStatusBadge from '#lib/ui/components/InvoiceStatusBadge.svelte';
 	import InvoiceStatusMenu from '#lib/ui/components/InvoiceStatusMenu.svelte';
 	import DataList, { type Column } from '#lib/ui/components/DataList.svelte';
+	import ErrorState from '#lib/ui/components/ErrorState.svelte';
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import Pagination from '#lib/ui/components/Pagination.svelte';
 	import ActionMenu from './ActionMenu.svelte';
@@ -145,9 +146,9 @@
 	<div class="head">
 		<div class="row">
 			<h2 class="section-title">{t(filtered ? (received ? 'payables.results' : 'invoices.results') : (received ? 'payables.all' : 'invoices.all'))}</h2>
-			{#if store.invoicesLoaded}<span class="badge accent" data-testid="invoice-count">{store.invoiceCount}</span>{/if}
+			{#if store.invoicesLoaded && !store.invoicePageFailed}<span class="badge accent" data-testid="invoice-count">{store.invoiceCount}</span>{/if}
 		</div>
-		{#if store.invoicesLoaded}
+		{#if store.invoicesLoaded && !store.invoicePageFailed}
 			<div class="row">
 				<span class="muted">{t('invoices.sum', { code: displayCode })}</span>
 				<strong class="num">{sum}</strong>
@@ -157,6 +158,8 @@
 
 	{#if !store.invoicesLoaded}
 		<Skeleton rows={4} height="3em" />
+	{:else if store.invoicePageFailed}
+		<ErrorState onretry={() => void store.loadInvoicePage()} />
 	{:else if store.invoiceCount === 0}
 		{#if filtered}
 			<EmptyState icon="noResults" title={t('empty.no_results')} message={t('invoices.empty_filtered')}>

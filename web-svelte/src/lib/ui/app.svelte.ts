@@ -405,6 +405,10 @@ export class AppStore {
 	private listVisible = false;
 	/** A write changed what the page on hand shows while the list was not on screen: the next visit reads it again. */
 	private pageStale = false;
+	/** Counts the writes that touched the page on hand: an answer clears `pageStale` only if none came after its request. */
+	private pageWrites = 0;
+	/** Whether a page was read for the current direction: a failed read of the first one is the error state. */
+	private pageRead = false;
 	/** The order and page the rows on screen were read with: a failed read puts the controls back to them. */
 	private shown: { page: number; sort: SortState } = { page: 0, sort: null };
 	/** The date and currency the summary on hand was computed for. */
@@ -422,6 +426,8 @@ export class AppStore {
 	/** The server cut the ids of the filtered set: select-all and export cannot cover all of it. */
 	invoiceIdsTruncated = $state(false);
 	invoiceIdsLimit = $state(0);
+	/** The first page of the list could not be read: the view shows the error with a retry, not an empty list. */
+	invoicePageFailed = $state(false);
 	/** The column the user sorted by (null: the server's default, newest first); the server does the sorting. */
 	invoiceSort = $state<SortState>(null);
 	/** Zero-based page on screen. */
@@ -1075,6 +1081,8 @@ export class AppStore {
 		this.summaryFor = '';
 		this.pageInFlight = false;
 		this.pageStale = false;
+		this.pageRead = false;
+		this.invoicePageFailed = false;
 		this.shown = { page: 0, sort: null };
 		this.taxes = [];
 		this.withholdings = [];
@@ -1372,7 +1380,8 @@ export class AppStore {
 	/** Reads the page on hand again after a write: at once when the list is on screen, otherwise at its next visit. */
 	private async refreshListPage(direction: InvoiceDirection | null): Promise<void> {
 		if (direction !== null && direction !== this.listDirection) return;
-		if (!this.invoicesLoaded || !this.account) return;
+		if ((!this.invoicesLoaded && !this.pageInFlight) || !this.account) return;
+		this.pageWrites++;
 		if (this.listVisible) await this.loadInvoicePage();
 		else this.pageStale = true;
 	}
@@ -1407,6 +1416,7 @@ export class AppStore {
 		const controller = new AbortController();
 		this.searchAbort = controller;
 		this.pageInFlight = true;
+		const writes = this.pageWrites;
 		try {
 			const request = this.pageRequest();
 			const answer = await this.invoiceService.page(account, request, controller.signal);
@@ -1424,13 +1434,16 @@ export class AppStore {
 			this.invoiceIdsLimit = answer.idsLimit;
 			this.invoiceFilterError = null;
 			this.shown = { page: this.invoicePage, sort: this.invoiceSort };
-			this.pageStale = false;
+			if (this.pageWrites === writes) this.pageStale = false;
+			this.pageRead = true;
+			this.invoicePageFailed = false;
 			this.invoiceSelection.sync(answer.ids, answer.idsTruncated);
 		} catch (error) {
 			// Superseded (or cancelled): the request that replaced it settles the status, and nothing is shown for this one.
 			if (seq !== this.searchSeq || controller.signal.aborted || toAppError(error).isCancelled) return;
 			const text = this.fail(error);
 			if (text) this.invoiceFilterError = text;
+			if (!this.pageRead) this.invoicePageFailed = true;
 			this.invoicePage = this.shown.page;
 			this.invoiceSort = this.shown.sort;
 		}
@@ -1445,7 +1458,7 @@ export class AppStore {
 	async enterList(direction: InvoiceDirection): Promise<void> {
 		this.listVisible = true;
 		if (this.listDirection === direction) {
-			if ((!this.invoicesLoaded && !this.pageInFlight) || this.pageStale) await this.loadInvoicePage();
+			if ((!this.invoicesLoaded && !this.pageInFlight) || this.pageStale || this.invoicePageFailed) await this.loadInvoicePage();
 			return;
 		}
 		this.listDirection = direction;
@@ -1454,6 +1467,8 @@ export class AppStore {
 		this.shown = { page: 0, sort: null };
 		this.invoiceResults = [];
 		this.invoicesLoaded = false;
+		this.pageRead = false;
+		this.invoicePageFailed = false;
 		await this.searchInvoicesAnew();
 	}
 
