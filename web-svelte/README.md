@@ -1,6 +1,6 @@
 # Facturador web (SvelteKit)
 
-Versión web del cliente de escritorio (`../desktop`): misma funcionalidad, reglas y textos, como aplicación de una sola página en SvelteKit 3 + Svelte 5 y TypeScript.
+Cliente web del facturador: aplicación de una sola página en SvelteKit 3 + Svelte 5 y TypeScript.
 
 ```bash
 pnpm install

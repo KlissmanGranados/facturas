@@ -1,6 +1,6 @@
 # API contract v1
 
-Single source of truth shared by `backend/`, `web/` and `desktop/`. The Bruno collection in `docs/api/` must match it request by request.
+Single source of truth shared by `backend/` and `web-svelte/`. The Bruno collection in `docs/api/` must match it request by request.
 
 ## Conventions
 
