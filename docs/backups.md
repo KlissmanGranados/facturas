@@ -1,6 +1,6 @@
 # Server backups
 
-An admin can schedule backups, trigger one on demand, and list, download and delete them from the **Backups** view (web and desktop) or the API (`docs/api/backups/`). Backups are stored only on the server, in `BACKUPS_DIR`. Restoring is done from the command line (see below); there is no restore endpoint or button.
+An admin can schedule backups, trigger one on demand, and list, download and delete them from the **Backups** view of the web client or the API (`docs/api/backups/`). Backups are stored only on the server, in `BACKUPS_DIR`. Restoring is done from the command line (see below); there is no restore endpoint or button.
 
 ## What a backup contains
 

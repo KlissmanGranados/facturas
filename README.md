@@ -1,6 +1,6 @@
 # Facturador multiusuario
 
-Sistema de facturación multiusuario con backend en Rust (PostgreSQL) y dos clientes — web y escritorio — que consumen el mismo API REST.
+Sistema de facturación multiusuario con backend en Rust (PostgreSQL) y un cliente web que consume su API REST.
 
 ## Componentes
 
@@ -8,7 +8,6 @@ Sistema de facturación multiusuario con backend en Rust (PostgreSQL) y dos clie
 | --- | --- | --- |
 | [`backend/`](backend/) | Rust · axum · sqlx · PostgreSQL | API REST, arquitectura hexagonal |
 | [`web-svelte/`](web-svelte/) | SvelteKit 3 · Svelte 5 · TypeScript · Vite | Cliente web SPA |
-| [`desktop/`](desktop/) | Rust · egui/eframe | Cliente de escritorio |
 | [`docs/api/`](docs/api/) | Bruno | Colección de todos los endpoints del API |
 | [`docs/comments/`](docs/comments/) | Markdown | Documentación técnica detallada |
 
@@ -21,14 +20,13 @@ El código fuente no lleva comentarios. Toda la documentación de diseño, arqui
 | Documento | Contenido |
 | --- | --- |
 | [Backend](docs/comments/backend.md) | Arquitectura hexagonal, autorización, modelo de datos, reglas de negocio, i18n |
-| [Desktop](docs/comments/desktop.md) | Capas, dominio, sesión, estado de solo lectura, editor, exports, i18n, tema |
 | [Web](docs/comments/web.md) | Cliente web vanilla JS — estructura, puertos, rutas, decisiones, pruebas |
 | [Infraestructura](docs/comments/infrastructure.md) | Docker, volúmenes, redes, puertos |
 | [Backups](docs/backups.md) | Respaldos programados del servidor: configuración, rotación, formato y restauración por línea de comandos (en inglés) |
 
 ## Cobrar y Pagar
 
-Las facturas tienen dos sentidos y cada uno tiene su propio menú, historial, balances y exportaciones (web y escritorio):
+Las facturas tienen dos sentidos y cada uno tiene su propio menú, historial, balances y exportaciones:
 
 - **Cobrar:** facturas emitidas por la cuenta (dinero que entra). Es el flujo de siempre.
 - **Pagar:** facturas recibidas de proveedores (dinero que sale). El número es el del proveedor y se escribe a mano.
@@ -63,8 +61,7 @@ El inicio muestra el resumen de cada sentido y el balance neto (Cobrar − Pagar
 Español e inglés. Los textos de las interfaces y los mensajes del API están centralizados en archivos de traducción:
 
 - **Backend:** `backend/locales/{es,en}.json`
-- **Desktop:** `desktop/locales/{es,en}.json`
-- **Web:** usa los mismos archivos de escritorio desde `web-svelte/src/lib/i18n/locales`
+- **Web:** `web-svelte/src/lib/i18n/locales/{es,en}.json`
 
 El API responde en el idioma indicado en la cabecera `Accept-Language`.
 
@@ -205,10 +202,6 @@ cargo run
 cd web-svelte
 pnpm install
 pnpm dev
-
-# Cliente escritorio (en otra terminal)
-cd desktop
-FACTURAS_API_URL=http://localhost:8080 cargo run
 ```
 
 ### Cliente web — comandos
