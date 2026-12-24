@@ -8,7 +8,8 @@
 //                          device; two random questions from the user's set)
 //   3. ContrasenaDNA.aspx  #txtClave, plus the frequent-use box CBMachine when
 //                          the device is unrecognized
-//   -> Default.aspx
+//   -> Default.aspx, or Comunes/Error.aspx with the reason as plain text
+//      (seen 2026-12-24: expired password)
 // Export: MovimientosCuenta.aspx (range query) -> Exportar.aspx (predefined
 // format) -> .txt download, the format the backend's BanescoTxtParser reads.
 
@@ -23,7 +24,7 @@ import { findAnswer } from '../../../domain/security-questions.ts';
 import type { StatementFile } from '../../../domain/statement.ts';
 import type { BrowserProfiles } from '../../browser/browser-profiles.ts';
 import { BANESCO_FORMAT } from './banesco-parser.ts';
-import { decodeStatementBytes, pickAccountOption, toBanescoDate } from './banesco-format.ts';
+import { decodeStatementBytes, isLoginErrorPage, loginErrorPageFailure, pickAccountOption, toBanescoDate } from './banesco-format.ts';
 
 const BASE = 'https://www.banesconline.com';
 const LOGIN_URL = `${BASE}/mantis/Website/Login.aspx`;
@@ -55,6 +56,12 @@ async function visibleAlert(page: Page): Promise<string | undefined> {
 		}
 	}
 	return undefined;
+}
+
+/** Text of the bank's login error page when a frame shows it. */
+async function loginErrorPageText(page: Page): Promise<string | undefined> {
+	const frame = page.frames().find((candidate) => isLoginErrorPage(candidate.url()));
+	return frame?.locator('body').innerText().catch(() => '');
 }
 
 /** Structure of the login frame's form (names, ids, types; never values) to diagnose an unmapped page. */
@@ -146,10 +153,11 @@ async function markFrequentUse(frame: FrameLocator, log: Log): Promise<void> {
 	log(`login: frequent-use ${result}`);
 }
 
-/** Each step is detected by what is on screen instead of assuming a fixed order. */
-async function login(page: Page, request: ExportRequest, options: BanescoGatewayOptions): Promise<void> {
+/** Each step is detected by what is on screen instead of assuming a fixed order. Exported to drive it against a fake bank. */
+export async function login(page: Page, request: ExportRequest, options: BanescoGatewayOptions): Promise<void> {
 	const { log, stepTimeoutMs } = options;
 	let dialogMessage: string | undefined;
+	let passwordSubmitted = false;
 	page.on('dialog', (dialog) => {
 		dialogMessage = dialog.message();
 		// Rejects if the page closes meanwhile; that must not become an unhandled rejection.
@@ -169,6 +177,10 @@ async function login(page: Page, request: ExportRequest, options: BanescoGateway
 		if (alert) {
 			throw new SyncError('LOGIN_REJECTED', 'The bank rejected the login', alert);
 		}
+		const errorPageText = await loginErrorPageText(page);
+		if (errorPageText !== undefined) {
+			throw loginErrorPageFailure(errorPageText, passwordSubmitted);
+		}
 
 		if (await isVisible(frame, '#txtUsuario')) {
 			log('login: username step');
@@ -181,6 +193,7 @@ async function login(page: Page, request: ExportRequest, options: BanescoGateway
 			log('login: password step');
 			await frame.locator('#txtClave').fill(request.credentials.password);
 			await markFrequentUse(frame, log);
+			passwordSubmitted = true;
 			await frame.locator('#bAceptar').first().click();
 		} else {
 			await page.waitForTimeout(1_000);

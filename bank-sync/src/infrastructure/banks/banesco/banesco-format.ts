@@ -1,5 +1,7 @@
 // Pure helpers for how BanescOnline presents data.
 
+import { SyncError } from '../../../domain/errors.ts';
+
 export interface SelectOption {
 	value: string;
 	text: string;
@@ -31,4 +33,30 @@ export function decodeStatementBytes(bytes: Uint8Array): string {
 	} catch {
 		return Array.from(body, (byte) => String.fromCharCode(byte)).join('');
 	}
+}
+
+const LOGIN_ERROR_PATH = /\/Comunes\/Error\.aspx$/i;
+const MAX_DETAIL_LENGTH = 200;
+
+/** The page the login frame lands on when the bank refuses to go on (expired password, ...). */
+export function isLoginErrorPage(url: string): boolean {
+	return URL.canParse(url) && LOGIN_ERROR_PATH.test(new URL(url).pathname);
+}
+
+/**
+ * Failure for the login error page, with the bank's text as detail. Once the
+ * password was sent it is a rejected login, which is never retried: sending
+ * the password again could get the bank user locked out.
+ */
+export function loginErrorPageFailure(pageText: string, passwordSubmitted: boolean): SyncError {
+	const text = pageText
+		.replace(/\s+/g, ' ')
+		.trim()
+		.replace(/^BANESCONLINE\s*/i, '')
+		.replace(/\d{6,}/g, '***')
+		.slice(0, MAX_DETAIL_LENGTH);
+	const detail = text === '' ? 'Error.aspx without a message' : text;
+	return passwordSubmitted
+		? new SyncError('LOGIN_REJECTED', 'The bank rejected the login', detail)
+		: new SyncError('BANK_UNAVAILABLE', 'The bank showed an error page during login', detail);
 }

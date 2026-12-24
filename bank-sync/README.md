@@ -175,6 +175,11 @@ All inside the iframe `#ctl00_cp_frmAplicacion`:
    (`#txtPrimeraR`, `#txtSegundaR`).
 3. `ContrasenaDNA.aspx`: `#txtClave`, plus the frequent-use box `CBMachine`,
    which the service ticks so later runs skip step 2.
+4. When the bank refuses, the frame lands on `CAU/Comunes/Error.aspx` with the
+   reason as text (for example "Su Clave de Acceso está vencida."). After the
+   password was sent it fails with `LOGIN_REJECTED` and is never retried
+   (lockout risk); before that, with `BANK_UNAVAILABLE`. `detail` carries the
+   bank's text.
 
 Export: `MovimientosCuenta.aspx` (range query) → `Exportar.aspx` with the
 predefined format → `.txt`, decoded like the backend does (UTF-8 without BOM,
