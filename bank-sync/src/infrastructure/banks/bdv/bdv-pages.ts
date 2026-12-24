@@ -59,3 +59,21 @@ export async function collectUntil(
 	}
 	return { rows, reachedEnd: false };
 }
+
+/**
+ * Runs `load` until it yields a value, waiting `delaysMs[n]` before each new
+ * try; undefined when every try came back empty. Errors are not retried.
+ */
+export async function loadWithRetries<T>(
+	load: (attempt: number) => Promise<T | undefined>,
+	delaysMs: readonly number[],
+	sleep: (ms: number) => Promise<void>
+): Promise<T | undefined> {
+	for (let attempt = 1; ; attempt++) {
+		const loaded = await load(attempt);
+		if (loaded !== undefined || attempt > delaysMs.length) {
+			return loaded;
+		}
+		await sleep(delaysMs[attempt - 1]);
+	}
+}

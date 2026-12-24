@@ -9,11 +9,14 @@
 // Movements: the account's row in table.table-saldo-cuenta, mat-icon
 //        "subject" -> dialog app-modal-movimientos-cuentas with a paginated
 //        mat-table of the account's last movements (no date range exists).
+//        The bank often answers that query with HTTP 200 and no movements (seen
+//        2026-12-24): the dialog closes with an error or stays without a table.
+//        Opening it again in the same session is enough.
 //
 // Every request outside the bank's hosts is blocked, and so is the bank's own
 // obfuscated loader that injects a third-party script (bdv81mjs).
 
-import { chromium, errors, type BrowserContext, type Locator, type Page } from 'playwright';
+import { chromium, errors, type BrowserContext, type Locator, type Page, type Response } from 'playwright';
 
 import { launchWithin } from '../../../application/abortable.ts';
 import { safePageUrl } from '../../../application/page-url.ts';
@@ -23,7 +26,7 @@ import type { ExportRequest } from '../../../domain/export-request.ts';
 import type { StatementFile } from '../../../domain/statement.ts';
 import type { BrowserProfiles } from '../../browser/browser-profiles.ts';
 import { accountRowIndex, BDV_FORMAT, type BdvRow, isBankRequest, paginatorTotal, toTsv, TSV_HEADER } from './bdv-format.ts';
-import { collectUntil, type Pager } from './bdv-pages.ts';
+import { collectUntil, loadWithRetries, type Pager } from './bdv-pages.ts';
 
 const BASE = 'https://bdvenlinea.banvenez.com';
 const HOME_URL = /\/main\/posicionconsolidada/;
@@ -36,6 +39,11 @@ const MOVEMENTS_DIALOG = 'app-modal-movimientos-cuentas';
 /** Bank messages: Material errors, snack bars and dialogs that are not the password one. */
 const MESSAGES = 'mat-error, simple-snack-bar, .mat-snack-bar-container, mat-dialog-container:not(:has(input))';
 const NO_MOVEMENTS = /No hay movimientos/i;
+const MOVEMENTS_QUERY = /\/queryLastMovements(\?|$)/;
+/** Rows show at once after a good answer; past this the answer had none. */
+const RENDER_GRACE_MS = 3_000;
+/** Pauses before opening the movements again; with the login they fit the export deadline. */
+const REOPEN_DELAYS_MS = [5_000, 10_000, 15_000];
 const PAGE_SIZE = '50';
 const MAX_PAGES = 20;
 
@@ -60,6 +68,12 @@ async function visibleMessage(page: Page): Promise<string | undefined> {
 	}
 	const text = (await box.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
 	return text === '' ? undefined : text;
+}
+
+/** The bank's snack bar text, without its button. */
+async function snackBarMessage(page: Page): Promise<string | undefined> {
+	const text = await page.locator('simple-snack-bar').last().innerText({ timeout: 500 }).catch(() => '');
+	return text.replace(/\s+/g, ' ').replace(/\s*Aceptar\s*$/i, '').trim() || undefined;
 }
 
 /** Structure of the visible form controls (types and form control names; never values). */
@@ -143,7 +157,31 @@ async function clearLeftoverDialog(page: Page, log: Log): Promise<void> {
 	await page.locator(ACCOUNTS_TABLE).first().waitFor({ state: 'visible' });
 }
 
-async function openMovements(page: Page, request: ExportRequest, log: Log): Promise<Locator> {
+/** What the dialog ends up showing; undefined when the bank answered without movements. */
+async function movementsShown(page: Page, dialog: Locator, answeredAt: () => number | undefined, timeoutMs: number): Promise<true | undefined> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		// "No hay Movimientos" also shows elsewhere on the home page: only the dialog's counts.
+		if ((await isVisible(dialog.locator('mat-row'))) || (await isVisible(dialog.getByText(NO_MOVEMENTS)))) {
+			return true;
+		}
+		const answered = answeredAt();
+		if (answered !== undefined && (Date.now() - answered > RENDER_GRACE_MS || (await dialog.count()) === 0)) {
+			return undefined;
+		}
+		await page.waitForTimeout(200);
+	}
+	throw new SyncError('BANK_UNAVAILABLE', 'The bank did not answer the movements query', 'queryLastMovements: no answer');
+}
+
+/** Opens the account's movements, again in the same session when the bank answers without them. */
+export async function openMovements(
+	page: Page,
+	request: ExportRequest,
+	options: Pick<BdvGatewayOptions, 'stepTimeoutMs' | 'log'>,
+	delaysMs: readonly number[] = REOPEN_DELAYS_MS
+): Promise<Locator> {
+	const { log, stepTimeoutMs } = options;
 	const rows = page.locator(`${ACCOUNTS_TABLE} tbody tr`);
 	const accounts = await rows.evaluateAll((nodes) =>
 		nodes.map((row) => (row as HTMLTableRowElement).cells[1]?.textContent?.trim() ?? '')
@@ -156,11 +194,48 @@ async function openMovements(page: Page, request: ExportRequest, log: Log): Prom
 			accounts.filter(Boolean).join(' | ')
 		);
 	}
-	await rows.nth(index).locator('mat-icon', { hasText: 'subject' }).click();
 	const dialog = page.locator(MOVEMENTS_DIALOG);
-	await dialog.waitFor({ state: 'visible' });
-	log('movements: dialog open');
-	return dialog;
+	let answered: number | undefined;
+	// An expired token answers 401 first and the app repeats the query: only a 2xx is an answer.
+	const onResponse = (response: Response): void => {
+		if (MOVEMENTS_QUERY.test(response.url()) && response.ok()) {
+			answered = Date.now();
+		}
+	};
+	let bankMessage: string | undefined;
+	page.on('response', onResponse);
+	try {
+		const shown = await loadWithRetries(
+			async (attempt) => {
+				if ((await dialog.count()) > 0) {
+					await dialog.getByRole('button', { name: 'Regresar' }).click();
+					await dialog.waitFor({ state: 'detached' });
+				}
+				answered = undefined;
+				await rows.nth(index).locator('mat-icon', { hasText: 'subject' }).click();
+				await dialog.waitFor({ state: 'visible' });
+				log('movements: dialog open');
+				const loaded = await movementsShown(page, dialog, () => answered, stepTimeoutMs);
+				if (!loaded) {
+					bankMessage = (await snackBarMessage(page)) ?? bankMessage;
+					log(`movements: the bank answered without movements (try ${attempt} of ${delaysMs.length + 1})`);
+				}
+				return loaded;
+			},
+			delaysMs,
+			(ms) => page.waitForTimeout(ms)
+		);
+		if (!shown) {
+			throw new SyncError(
+				'BANK_UNAVAILABLE',
+				'The bank answered without movements',
+				bankMessage ?? 'queryLastMovements: answer without movements'
+			);
+		}
+		return dialog;
+	} finally {
+		page.off('response', onResponse);
+	}
 }
 
 /**
@@ -249,11 +324,6 @@ function domPager(page: Page, dialog: Locator): Pager {
  * the page holding `lastReference` when given and found, otherwise every row.
  */
 async function collectMovements(page: Page, dialog: Locator, lastReference: string | undefined, log: Log): Promise<BdvRow[]> {
-	// "No hay Movimientos" also shows elsewhere on the home page: only the dialog's counts.
-	await Promise.race([
-		dialog.locator('mat-row').first().waitFor({ state: 'visible' }),
-		dialog.getByText(NO_MOVEMENTS).first().waitFor({ state: 'visible' })
-	]);
 	if ((await dialog.locator('mat-row').count()) === 0) {
 		log('movements: none');
 		return [];
@@ -355,7 +425,7 @@ export class BdvGateway implements BankGateway {
 			await login(page, request, this.#options);
 			signedIn = true;
 			await clearLeftoverDialog(page, log);
-			const dialog = await openMovements(page, request, log);
+			const dialog = await openMovements(page, request, this.#options);
 			const rows = await collectMovements(page, dialog, request.lastReference, log);
 			return {
 				format: BDV_FORMAT,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { BdvRow } from './bdv-format.ts';
-import { collectUntil, type Pager } from './bdv-pages.ts';
+import { collectUntil, type Pager, loadWithRetries } from './bdv-pages.ts';
 
 const row = (reference: string): BdvRow => ({
 	date: '27-11-2026 10:00',
@@ -88,4 +88,40 @@ test('a single page is read once, without enlarging', async () => {
 test('gives up after too many pages', async () => {
 	const { pager } = fakePager(Array.from({ length: 100 }, (_, index) => String(index)), 1, 1);
 	await assert.rejects(collectUntil(pager, undefined, 5), /more than 5 pages/);
+});
+
+test('an unanswered load is tried again after each delay until it yields a value', async () => {
+	const waits: number[] = [];
+	const attempts: number[] = [];
+	const loaded = await loadWithRetries(
+		async (attempt) => {
+			attempts.push(attempt);
+			return attempt === 3 ? 'rows' : undefined;
+		},
+		[5, 10, 15],
+		async (ms) => void waits.push(ms)
+	);
+	assert.equal(loaded, 'rows');
+	assert.deepEqual(attempts, [1, 2, 3]);
+	assert.deepEqual(waits, [5, 10]);
+});
+
+test('a load that answers at once is not repeated and one that never does ends undefined', async () => {
+	const waits: number[] = [];
+	const sleep = async (ms: number): Promise<void> => void waits.push(ms);
+	assert.equal(await loadWithRetries(async () => 'rows', [5], sleep), 'rows');
+	assert.deepEqual(waits, []);
+	let calls = 0;
+	assert.equal(await loadWithRetries(async () => void calls++, [5, 10], sleep), undefined);
+	assert.equal(calls, 3);
+	assert.deepEqual(waits, [5, 10]);
+});
+
+test('an error while loading is not retried', async () => {
+	let calls = 0;
+	await assert.rejects(
+		loadWithRetries(async () => { calls++; throw new Error('closed'); }, [5, 10], async () => undefined),
+		/closed/
+	);
+	assert.equal(calls, 1);
 });

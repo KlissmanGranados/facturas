@@ -199,7 +199,11 @@ whose API payloads are encrypted in the browser, so the gateway reads the DOM.
    the gateway reloads it.
 2. In `table.table-saldo-cuenta` the row whose masked account (`0102***8348`)
    ends with `accountSuffix`; its `subject` icon opens "Consulta de
-   movimientos" (`app-modal-movimientos-cuentas`).
+   movimientos" (`app-modal-movimientos-cuentas`). The bank often answers its
+   query (`queryLastMovements`) with HTTP 200 and no movements: the dialog
+   closes with an error or stays without a table. The gateway opens it again in
+   the same session, up to three more times (after 5, 10 and 15 s), and then
+   fails with `BANK_UNAVAILABLE`.
 3. Cells are read by header position (Fecha, Referencia, Descripción,
    Débito / Crédito, Monto, Saldo). If the job's `lastReference` is on the
    first page (10 rows), reading stops there. Otherwise the page size goes to
