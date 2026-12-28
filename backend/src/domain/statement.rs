@@ -427,6 +427,8 @@ pub struct BankMovement {
     pub reconciliation_status: ReconciliationStatus,
     /// Invoice the movement is linked to, when it is reconciled.
     pub linked_invoice_id: Option<i64>,
+    /// Pocket whose movement it backs, when it is reconciled with a saving.
+    pub linked_pocket_id: Option<i64>,
 }
 
 /// The search amount: exact signed cents when the text carried a sign,

@@ -20,7 +20,7 @@ macro_rules! link_query {
             "SELECT l.id AS link_id, l.linked_by, l.linked_at, a.currency_code AS account_currency, \
              m.id, m.bank_account_id, m.import_id, m.booked_on, m.reference, m.description, \
              m.amount_cents, m.balance_cents, m.bank_tx_code, m.line_no, m.reconciliation_status, \
-             l.invoice_id AS linked_invoice_id \
+             l.invoice_id AS linked_invoice_id, NULL::bigint AS linked_pocket_id \
              FROM invoice_bank_links l \
              JOIN bank_movements m ON m.id = l.bank_movement_id AND m.owner_id = l.owner_id \
              JOIN bank_accounts a ON a.id = m.bank_account_id AND a.owner_id = m.owner_id ",
@@ -73,7 +73,7 @@ async fn load_context(
     let movement = sqlx::query(
         "SELECT m.id, m.bank_account_id, m.import_id, m.booked_on, m.reference, m.description, \
          m.amount_cents, m.balance_cents, m.bank_tx_code, m.line_no, m.reconciliation_status, \
-         NULL::bigint AS linked_invoice_id, a.currency_code AS account_currency \
+         NULL::bigint AS linked_invoice_id, NULL::bigint AS linked_pocket_id, a.currency_code AS account_currency \
          FROM bank_movements m \
          JOIN bank_accounts a ON a.id = m.bank_account_id AND a.owner_id = m.owner_id \
          WHERE m.owner_id = $1 AND m.id = $2 FOR UPDATE OF m",

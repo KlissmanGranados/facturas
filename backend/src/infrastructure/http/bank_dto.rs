@@ -14,7 +14,7 @@ use super::dto::timestamp;
 const CENTS_PER_UNIT: f64 = 100.0;
 
 /// A money amount as a decimal number for display next to its exact cents.
-fn decimal(cents: i64) -> f64 {
+pub(super) fn decimal(cents: i64) -> f64 {
     cents as f64 / CENTS_PER_UNIT
 }
 
@@ -222,6 +222,7 @@ pub struct BankMovementDto {
     pub line_no: i32,
     pub reconciliation_status: &'static str,
     pub linked_invoice_id: Option<i64>,
+    pub linked_pocket_id: Option<i64>,
 }
 
 impl From<BankMovement> for BankMovementDto {
@@ -242,6 +243,7 @@ impl From<BankMovement> for BankMovementDto {
             line_no: movement.line_no,
             reconciliation_status: movement.reconciliation_status.as_str(),
             linked_invoice_id: movement.linked_invoice_id,
+            linked_pocket_id: movement.linked_pocket_id,
         }
     }
 }

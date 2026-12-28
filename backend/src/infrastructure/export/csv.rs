@@ -430,6 +430,7 @@ mod tests {
                 line_no: 1,
                 reconciliation_status: ReconciliationStatus::Unmatched,
                 linked_invoice_id: Some(42),
+                linked_pocket_id: None,
             },
             BankMovement {
                 id: 8,
@@ -444,6 +445,7 @@ mod tests {
                 line_no: 2,
                 reconciliation_status: ReconciliationStatus::Matched,
                 linked_invoice_id: None,
+                linked_pocket_id: None,
             },
         ];
         let mut output = Vec::new();

@@ -12,6 +12,7 @@ pub mod grants;
 pub mod invoices;
 pub mod mail_templates;
 pub mod passkeys;
+pub mod pockets;
 pub mod reconciliation;
 pub mod recurring;
 pub mod security;
@@ -106,6 +107,7 @@ pub struct PostgresRepositories {
     pub bank_accounts: Arc<bank_accounts::PgBankAccountRepository>,
     pub statements: Arc<statements::PgStatementRepository>,
     pub reconciliation: Arc<reconciliation::PgReconciliationRepository>,
+    pub pockets: Arc<pockets::PgPocketRepository>,
     pub recurring: Arc<recurring::PgRecurringInvoiceRepository>,
     pub bank_sync: Arc<bank_sync::PgBankSyncRepository>,
     pub system_mail: Arc<system_mail::PgSystemMailRepository>,
@@ -135,6 +137,7 @@ impl PostgresRepositories {
             exchange_rates: Arc::new(exchange_rates::PgExchangeRateRepository::new(pool.clone())),
             tax_units: Arc::new(tax_units::PgTaxUnitRepository::new(pool.clone())),
             bank_accounts: Arc::new(bank_accounts::PgBankAccountRepository::new(pool.clone())),
+            pockets: Arc::new(pockets::PgPocketRepository::new(pool.clone())),
             reconciliation: Arc::new(reconciliation::PgReconciliationRepository::new(
                 pool.clone(),
             )),

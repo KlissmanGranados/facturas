@@ -181,6 +181,7 @@ mod tests {
             line_no: 1,
             reconciliation_status: status,
             linked_invoice_id: None,
+            linked_pocket_id: None,
         }
     }
 

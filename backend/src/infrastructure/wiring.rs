@@ -165,6 +165,7 @@ pub fn postgres_services(
         bank_accounts: repositories.bank_accounts,
         statements: repositories.statements,
         reconciliation: repositories.reconciliation,
+        pockets: repositories.pockets,
         recurring: repositories.recurring,
         pdf_text,
         bank_sync_settings: repositories.bank_sync.clone(),

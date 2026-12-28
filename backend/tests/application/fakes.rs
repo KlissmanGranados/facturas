@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 
+use facturas_backend::application::ports::PocketRepository;
 use facturas_backend::application::ports::{
     ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
     BackupRepository, BankAccountRepository, BankSyncConfigRepository, BankSyncCycleRepository,
@@ -44,11 +45,11 @@ use facturas_backend::domain::export::{
     Export, ExportKind, ExportState, MAX_EXPORT_ATTEMPTS, NewExport, dedupe_key_for,
     dedupe_key_for_movement_filter,
 };
-use facturas_backend::domain::invoice_page::InvoiceEntry;
 use facturas_backend::domain::invoice::{
     Invoice, InvoiceDirection, InvoiceDraft, InvoiceEmail, InvoiceFilter, InvoicePayment,
     InvoiceStatus, format_invoice_number,
 };
+use facturas_backend::domain::invoice_page::InvoiceEntry;
 use facturas_backend::domain::mail_template::{MailTemplate, MailTemplateDraft};
 use facturas_backend::domain::mfa::EmailPurpose;
 use facturas_backend::domain::reconciliation::InvoiceBankLink;
@@ -786,6 +787,68 @@ impl ReconciliationRepository for NoBank {
 }
 
 #[async_trait]
+impl PocketRepository for NoBank {
+    async fn list(&self, _: i64) -> DomainResult<Vec<facturas_backend::domain::pocket::Pocket>> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn find(
+        &self,
+        _: i64,
+        _: i64,
+    ) -> DomainResult<Option<facturas_backend::domain::pocket::Pocket>> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn create(
+        &self,
+        _: i64,
+        _: &facturas_backend::domain::pocket::PocketDraft,
+    ) -> DomainResult<facturas_backend::domain::pocket::Pocket> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn update(
+        &self,
+        _: i64,
+        _: i64,
+        _: &facturas_backend::domain::pocket::PocketDraft,
+    ) -> DomainResult<facturas_backend::domain::pocket::Pocket> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn delete(&self, _: i64, _: i64) -> DomainResult<bool> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn list_movements(
+        &self,
+        _: i64,
+        _: i64,
+        _: i64,
+        _: i64,
+    ) -> DomainResult<Vec<facturas_backend::domain::pocket::PocketMovement>> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn create_movement(
+        &self,
+        _: i64,
+        _: i64,
+        _: i64,
+        _: &facturas_backend::domain::pocket::PocketMovementDraft,
+    ) -> DomainResult<facturas_backend::domain::pocket::PocketMovement> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn update_movement(
+        &self,
+        _: i64,
+        _: i64,
+        _: i64,
+        _: &facturas_backend::domain::pocket::PocketMovementDraft,
+    ) -> DomainResult<facturas_backend::domain::pocket::PocketMovement> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn delete_movement(&self, _: i64, _: i64, _: i64) -> DomainResult<Vec<String>> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+}
+
+#[async_trait]
 impl PdfTextExtractor for NoBank {
     async fn extract(&self, _pdf: &[u8]) -> DomainResult<String> {
         Err(Failure::new(ErrorCode::StatementUnreadable))
@@ -1026,6 +1089,7 @@ impl Memory {
             bank_accounts: bank.clone(),
             statements: bank,
             reconciliation: Arc::new(NoBank),
+            pockets: Arc::new(NoBank),
             recurring: Arc::new(NoRecurring),
             pdf_text: Arc::new(NoBank),
             bank_sync_settings: sync.settings_repository(),

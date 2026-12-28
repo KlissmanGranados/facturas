@@ -15,8 +15,8 @@ use tower_http::trace::TraceLayer;
 use super::error::{localize_errors, route_not_found};
 use super::handlers::{
     accounts, attachments, auth, backups, bank_sync, banks, clients, exchange_rates, exports,
-    health, invoices, mail_senders, mail_templates, passkeys, recurring, security, settings, setup,
-    system_mail, tax_units, taxes, users, withholdings,
+    health, invoices, mail_senders, mail_templates, passkeys, pockets, recurring, security,
+    settings, setup, system_mail, tax_units, taxes, users, withholdings,
 };
 use super::routes::{
     ACCOUNT_GRANT, ACCOUNT_GRANTS, ACCOUNTS, ADMIN_MAIL_SETTINGS, ADMIN_MAIL_TEST, API_PREFIX,
@@ -34,11 +34,11 @@ use super::routes::{
     MAIL_TEMPLATE_DEFAULT, MAIL_TEMPLATE_PREVIEW, MAIL_TEMPLATE_VARIABLES, MAIL_TEMPLATES, ME,
     MOVEMENTS_EXPORT, MY_EMAIL, MY_EMAIL_VERIFY, MY_GRANT, MY_GRANTS, MY_MFA_DISABLE,
     MY_MFA_DISABLE_EMAIL, MY_MFA_ENABLE, MY_MFA_SETUP, MY_PASSKEY, MY_PASSKEY_REGISTER_FINISH,
-    MY_PASSKEY_REGISTER_START, MY_PASSKEYS, MY_PASSWORD, RECURRING_INVOICE,
-    RECURRING_INVOICE_ACTIVE, RECURRING_INVOICE_AUTO_SEND, RECURRING_INVOICE_GENERATE,
-    RECURRING_INVOICE_RUNS, RECURRING_INVOICES, REFRESH, SETTINGS, SETUP_ADMIN, SETUP_STATUS,
-    STATEMENT, TAX, TAX_UNIT, TAX_UNITS, TAX_UNITS_ON, TAXES, USER_ADMIN, USER_PASSWORD,
-    USER_STATUS, USERS, WITHHOLDING, WITHHOLDINGS,
+    MY_PASSKEY_REGISTER_START, MY_PASSKEYS, MY_PASSWORD, POCKET, POCKET_MOVEMENT, POCKET_MOVEMENTS,
+    POCKETS, RECURRING_INVOICE, RECURRING_INVOICE_ACTIVE, RECURRING_INVOICE_AUTO_SEND,
+    RECURRING_INVOICE_GENERATE, RECURRING_INVOICE_RUNS, RECURRING_INVOICES, REFRESH, SETTINGS,
+    SETUP_ADMIN, SETUP_STATUS, STATEMENT, TAX, TAX_UNIT, TAX_UNITS, TAX_UNITS_ON, TAXES,
+    USER_ADMIN, USER_PASSWORD, USER_STATUS, USERS, WITHHOLDING, WITHHOLDINGS,
 };
 use super::state::AppState;
 use super::timeout::{DEFAULT_REQUEST_TIMEOUT, RequestBounds, bounded};
@@ -279,6 +279,21 @@ pub fn router_with_bounds(
             get(banks::list_links).post(banks::link_movement),
         )
         .route(INVOICE_BANK_LINK, delete(banks::unlink_movement))
+        .route(POCKETS, get(pockets::list).post(pockets::create))
+        .route(
+            POCKET,
+            get(pockets::get)
+                .put(pockets::update)
+                .delete(pockets::delete),
+        )
+        .route(
+            POCKET_MOVEMENTS,
+            get(pockets::list_movements).post(pockets::create_movement),
+        )
+        .route(
+            POCKET_MOVEMENT,
+            put(pockets::update_movement).delete(pockets::delete_movement),
+        )
         .route(MOVEMENTS_EXPORT, post(exports::request_movements))
         .route(BANK_MOVEMENTS, get(banks::list_movements))
         .merge(

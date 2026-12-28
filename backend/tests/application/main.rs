@@ -1771,6 +1771,7 @@ async fn movement_exports_validate_and_queue_ids_or_filtered_movements() {
         line_no: 1,
         reconciliation_status: ReconciliationStatus::Unmatched,
         linked_invoice_id: None,
+        linked_pocket_id: None,
     };
     w.memory.add_bank_account(w.owner.id, account.clone());
     w.memory.add_bank_movement(w.owner.id, movement.clone());
@@ -1931,6 +1932,7 @@ async fn movement_filter_worker_pages_and_writes_all_matches() {
                 line_no: i32::try_from(id).unwrap(),
                 reconciliation_status: ReconciliationStatus::Unmatched,
                 linked_invoice_id: None,
+                linked_pocket_id: None,
             },
         );
     }
@@ -1992,6 +1994,7 @@ fn movement_fixture(id: i64, bank_account_id: i64) -> BankMovement {
         line_no: i32::try_from(id).unwrap(),
         reconciliation_status: ReconciliationStatus::Unmatched,
         linked_invoice_id: None,
+        linked_pocket_id: None,
     }
 }
 

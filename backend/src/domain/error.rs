@@ -143,6 +143,19 @@ pub enum ErrorCode {
     ReconciliationCurrencyMismatch,
     ReconciliationInvoiceHasLinks,
     ReconciliationLinkNotFound,
+    PocketNotFound,
+    PocketMovementNotFound,
+    PocketInUse,
+    PocketCurrencyLocked,
+    PocketInsufficientFunds,
+    PocketBankAmountMismatch,
+    PocketBankCurrencyMismatch,
+    PocketNameInvalid,
+    PocketDescriptionTooLong,
+    PocketCurrencyInvalid,
+    PocketMovementKindInvalid,
+    PocketMovementDateInvalid,
+    PocketMovementAmountInvalid,
     BankAccountCodeInvalid,
     BankAccountAliasRequired,
     BankAccountCurrencyInvalid,
@@ -414,6 +427,19 @@ impl ErrorCode {
             Self::ReconciliationCurrencyMismatch => "reconciliation.currency_mismatch",
             Self::ReconciliationInvoiceHasLinks => "reconciliation.invoice_has_links",
             Self::ReconciliationLinkNotFound => "reconciliation.link_not_found",
+            Self::PocketNotFound => "pocket.not_found",
+            Self::PocketMovementNotFound => "pocket.movement_not_found",
+            Self::PocketInUse => "pocket.in_use",
+            Self::PocketCurrencyLocked => "pocket.currency_locked",
+            Self::PocketInsufficientFunds => "pocket.insufficient_funds",
+            Self::PocketBankAmountMismatch => "pocket.bank_amount_mismatch",
+            Self::PocketBankCurrencyMismatch => "pocket.bank_currency_mismatch",
+            Self::PocketNameInvalid => "pocket.name_invalid",
+            Self::PocketDescriptionTooLong => "pocket.description_too_long",
+            Self::PocketCurrencyInvalid => "pocket.currency_invalid",
+            Self::PocketMovementKindInvalid => "pocket.movement_kind_invalid",
+            Self::PocketMovementDateInvalid => "pocket.movement_date_invalid",
+            Self::PocketMovementAmountInvalid => "pocket.movement_amount_invalid",
             Self::BankAccountCodeInvalid => "bank_account.code_invalid",
             Self::BankAccountAliasRequired => "bank_account.alias_required",
             Self::BankAccountCurrencyInvalid => "bank_account.currency_invalid",
@@ -543,6 +569,8 @@ impl ErrorCode {
             | Self::BankAccountNotFound
             | Self::StatementNotFound
             | Self::BankMovementNotFound
+            | Self::PocketMovementNotFound
+            | Self::PocketNotFound
             | Self::ReconciliationLinkNotFound
             | Self::SmtpMicrosoftSessionNotFound
             | Self::MailSenderNotFound
@@ -573,6 +601,8 @@ impl ErrorCode {
             | Self::SetupAlreadyDone
             | Self::UserLastAdmin
             | Self::BankAccountInUse
+            | Self::PocketCurrencyLocked
+            | Self::PocketInUse
             | Self::StatementAlreadyImported
             | Self::ReconciliationInvoiceAnnulled
             | Self::ReconciliationMovementAlreadyLinked
@@ -679,6 +709,9 @@ impl ErrorCode {
             | Self::TaxUnitUnavailable
             | Self::ReconciliationDirectionMismatch
             | Self::ReconciliationAmountMismatch
+            | Self::PocketBankCurrencyMismatch
+            | Self::PocketBankAmountMismatch
+            | Self::PocketInsufficientFunds
             | Self::ReconciliationCurrencyMismatch
             | Self::MfaEmailUnverified
             | Self::MfaEmailLocked
@@ -725,6 +758,12 @@ impl ErrorCode {
             | Self::PasskeyRegistrationFailed
             | Self::BankAccountCodeInvalid
             | Self::BankAccountAliasRequired
+            | Self::PocketMovementAmountInvalid
+            | Self::PocketMovementDateInvalid
+            | Self::PocketMovementKindInvalid
+            | Self::PocketCurrencyInvalid
+            | Self::PocketDescriptionTooLong
+            | Self::PocketNameInvalid
             | Self::BankAccountCurrencyInvalid
             | Self::BankAccountMaskInvalid
             | Self::BankMovementStatusInvalid

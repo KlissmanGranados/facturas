@@ -17,6 +17,7 @@ pub mod mail_template;
 pub mod mfa;
 pub mod money;
 pub mod passkey;
+pub mod pocket;
 pub mod recipients;
 pub mod reconciliation;
 pub mod recurring;

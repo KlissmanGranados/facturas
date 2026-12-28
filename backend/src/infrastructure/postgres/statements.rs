@@ -26,7 +26,9 @@ macro_rules! movement_columns {
         "id, bank_account_id, import_id, booked_on, reference, description, amount_cents, \
          balance_cents, bank_tx_code, line_no, reconciliation_status, \
          (SELECT l.invoice_id FROM invoice_bank_links l WHERE l.bank_movement_id = bank_movements.id) \
-         AS linked_invoice_id"
+         AS linked_invoice_id, \
+         (SELECT s.pocket_id FROM pocket_movements s WHERE s.bank_movement_id = bank_movements.id) \
+         AS linked_pocket_id"
     };
 }
 
@@ -144,6 +146,7 @@ pub(super) fn map_movement(row: &PgRow) -> DomainResult<BankMovement> {
         reconciliation_status: ReconciliationStatus::from_code(&status)
             .ok_or_else(|| Failure::internal(format!("unknown movement status {status}")))?,
         linked_invoice_id: row.try_get("linked_invoice_id").map_err(failure)?,
+        linked_pocket_id: row.try_get("linked_pocket_id").map_err(failure)?,
     })
 }
 

@@ -28,6 +28,7 @@ use crate::domain::invoice_page::InvoiceEntry;
 use crate::domain::mail_template::{MailTemplate, MailTemplateDraft};
 use crate::domain::mfa::EmailPurpose;
 use crate::domain::passkey::ChallengeKind;
+use crate::domain::pocket::{Pocket, PocketDraft, PocketMovement, PocketMovementDraft};
 use crate::domain::reconciliation::{InvoiceBankLink, LinkContext};
 use crate::domain::recurring::{NewRun, RecurringDraft, RecurringInvoice, RecurringRun};
 use crate::domain::settings::Settings;
@@ -1562,6 +1563,55 @@ pub trait ReconciliationRepository: Send + Sync {
     /// `reconciliation.link_not_found` when the movement is not linked to the
     /// invoice.
     async fn unlink(&self, owner_id: i64, invoice_id: i64, movement_id: i64) -> DomainResult<()>;
+}
+
+/// Pockets and their movements. Every movement write is one transaction that
+/// locks the pocket first and the bank movements after it, checks that the
+/// balance stays at zero or more (`pocket.insufficient_funds`) and that a
+/// bank movement is free (`reconciliation.movement_already_linked`) and
+/// matches, unless confirmed (`pocket.bank_amount_mismatch`,
+/// `pocket.bank_currency_mismatch`).
+#[async_trait]
+pub trait PocketRepository: Send + Sync {
+    /// By name, with their totals.
+    async fn list(&self, owner_id: i64) -> DomainResult<Vec<Pocket>>;
+    async fn find(&self, owner_id: i64, id: i64) -> DomainResult<Option<Pocket>>;
+    async fn create(&self, owner_id: i64, draft: &PocketDraft) -> DomainResult<Pocket>;
+    /// Another currency is refused (`pocket.currency_locked`) once the
+    /// pocket has movements.
+    async fn update(&self, owner_id: i64, id: i64, draft: &PocketDraft) -> DomainResult<Pocket>;
+    /// `false` when it does not exist; one with movements is `pocket.in_use`.
+    async fn delete(&self, owner_id: i64, id: i64) -> DomainResult<bool>;
+    /// Newest first.
+    async fn list_movements(
+        &self,
+        owner_id: i64,
+        pocket_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> DomainResult<Vec<PocketMovement>>;
+    async fn create_movement(
+        &self,
+        owner_id: i64,
+        created_by: i64,
+        pocket_id: i64,
+        draft: &PocketMovementDraft,
+    ) -> DomainResult<PocketMovement>;
+    /// Replaces the movement, its bank movement included.
+    async fn update_movement(
+        &self,
+        owner_id: i64,
+        pocket_id: i64,
+        id: i64,
+        draft: &PocketMovementDraft,
+    ) -> DomainResult<PocketMovement>;
+    /// Returns the stored names of its files, for the caller to remove.
+    async fn delete_movement(
+        &self,
+        owner_id: i64,
+        pocket_id: i64,
+        id: i64,
+    ) -> DomainResult<Vec<String>>;
 }
 
 /// Turns a PDF into its text layer, layout preserved.

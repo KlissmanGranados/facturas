@@ -20,6 +20,7 @@ mod maintenance;
 mod mfa;
 mod numbering;
 mod passkeys;
+mod pockets;
 mod reconciliation;
 mod recurring;
 mod setup;

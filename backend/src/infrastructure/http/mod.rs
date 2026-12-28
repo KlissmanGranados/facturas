@@ -5,6 +5,7 @@ pub mod error;
 pub mod extractors;
 pub mod handlers;
 pub mod headers;
+pub mod pocket_dto;
 pub mod recurring_dto;
 pub mod router;
 pub mod routes;

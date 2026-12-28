@@ -2,22 +2,23 @@ pub mod access;
 pub mod attachments;
 pub mod auth;
 pub mod backups;
-pub mod blocking;
 pub mod bank_accounts;
 pub mod bank_movements;
 pub mod bank_sync;
 pub mod bank_sync_engine;
+pub mod blocking;
 pub mod clients;
 pub mod exchange_rates;
 pub mod exports;
 pub mod grants;
 pub mod invoice_mail;
 pub mod invoices;
-pub mod maintenance;
 pub mod mail_templates;
+pub mod maintenance;
 pub mod mfa;
 pub mod notifications;
 pub mod passkeys;
+pub mod pockets;
 pub mod ports;
 pub mod reconciliation;
 pub mod recurring;
@@ -53,6 +54,7 @@ use invoices::InvoiceService;
 use mail_templates::MailTemplateService;
 use mfa::MfaService;
 use passkeys::PasskeyService;
+use pockets::PocketService;
 use ports::{
     AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue, BackupRepository,
     BankAccountRepository, BankSyncConfigRepository, BankSyncCycleRepository, BankSyncJobPublisher,
@@ -61,10 +63,11 @@ use ports::{
     ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRenderer,
     InvoiceRepository, MailSenderRepository, MailTemplateRepository, Mailer, MailerFactory,
     MicrosoftOAuth, PasskeyEngine, PasskeyRepository, PasswordHasher, PdfTextExtractor,
-    RateLimiter, RateProvider, ReconciliationRepository, RecurringInvoiceRepository, SecretSealer,
-    SecurityRepository, SessionRepository, SettingsRepository, SmtpOAuthRepository,
-    StatementRepository, SystemMailSettingsRepository, TaxRepository, TaxUnitRepository,
-    TokenService, TotpEngine, UserRepository, WebauthnChallengeStore, WithholdingRepository,
+    PocketRepository, RateLimiter, RateProvider, ReconciliationRepository,
+    RecurringInvoiceRepository, SecretSealer, SecurityRepository, SessionRepository,
+    SettingsRepository, SmtpOAuthRepository, StatementRepository, SystemMailSettingsRepository,
+    TaxRepository, TaxUnitRepository, TokenService, TotpEngine, UserRepository,
+    WebauthnChallengeStore, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
 use recurring::RecurringInvoiceService;
@@ -114,6 +117,7 @@ pub struct Ports {
     pub bank_accounts: Arc<dyn BankAccountRepository>,
     pub statements: Arc<dyn StatementRepository>,
     pub reconciliation: Arc<dyn ReconciliationRepository>,
+    pub pockets: Arc<dyn PocketRepository>,
     pub recurring: Arc<dyn RecurringInvoiceRepository>,
     pub pdf_text: Arc<dyn PdfTextExtractor>,
     pub bank_sync_settings: Arc<dyn BankSyncSettingsRepository>,
@@ -178,6 +182,7 @@ pub struct Services {
     pub bank_sync_engine: Arc<BankSyncEngine>,
     pub bank_movements: BankMovementService,
     pub reconciliation: ReconciliationService,
+    pub pockets: PocketService,
     pub recurring: RecurringInvoiceService,
     pub system_mail: SystemMailService,
     pub recurring_generator: Arc<RecurringGenerator>,
@@ -398,6 +403,11 @@ impl Services {
                 access.clone(),
                 ports.invoices.clone(),
                 ports.reconciliation.clone(),
+            ),
+            pockets: PocketService::new(
+                access.clone(),
+                ports.pockets.clone(),
+                ports.storage.clone(),
             ),
             system_mail: SystemMailService::new(
                 ports.system_mail.clone(),
