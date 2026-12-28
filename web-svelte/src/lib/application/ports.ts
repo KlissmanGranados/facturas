@@ -34,6 +34,11 @@ import type {
 	Locale,
 	MovementFilter,
 	NewUser,
+	Pocket,
+	PocketAttachment,
+	PocketDraft,
+	PocketMovement,
+	PocketMovementDraft,
 	StatementImport,
 	StatementPreview,
 	Tax,
@@ -347,6 +352,27 @@ export interface AttachmentPort {
 	setAttachmentSendByEmail(accountId: number, invoiceId: number, attachmentId: number, value: boolean): Promise<Attachment>;
 }
 
+/** Savings pockets, their movements (optionally backed by a bank movement) and receipts. */
+export interface PocketPort {
+	listPockets(accountId: number): Promise<Pocket[]>;
+	getPocket(accountId: number, pocketId: number): Promise<Pocket>;
+	createPocket(accountId: number, draft: PocketDraft): Promise<Pocket>;
+	/** Rejected with 409 `pocket.currency_locked` when the currency changes and the pocket has movements. */
+	updatePocket(accountId: number, pocketId: number, draft: PocketDraft): Promise<Pocket>;
+	/** Rejected with 409 `pocket.in_use` while the pocket has movements. */
+	deletePocket(accountId: number, pocketId: number): Promise<void>;
+	/** Newest first. */
+	listPocketMovements(accountId: number, pocketId: number, limit: number, offset: number): Promise<PocketMovement[]>;
+	/** Rejected with 422 `pocket.insufficient_funds` when the balance would go below zero. */
+	createPocketMovement(accountId: number, pocketId: number, draft: PocketMovementDraft, confirmMismatch: boolean): Promise<PocketMovement>;
+	updatePocketMovement(accountId: number, pocketId: number, movementId: number, draft: PocketMovementDraft, confirmMismatch: boolean): Promise<PocketMovement>;
+	deletePocketMovement(accountId: number, pocketId: number, movementId: number): Promise<void>;
+	listPocketAttachments(accountId: number, pocketId: number, movementId: number): Promise<PocketAttachment[]>;
+	uploadPocketAttachments(accountId: number, pocketId: number, movementId: number, files: File[]): Promise<PocketAttachment[]>;
+	downloadPocketAttachment(accountId: number, pocketId: number, movementId: number, attachmentId: number): Promise<Blob>;
+	deletePocketAttachment(accountId: number, pocketId: number, movementId: number, attachmentId: number): Promise<void>;
+}
+
 export interface SettingsPort {
 	getSettings(accountId: number): Promise<AppSettings>;
 	putSettings(accountId: number, settings: AppSettings): Promise<AppSettings>;
@@ -421,6 +447,7 @@ export type Api = ConnectionPort &
 	BankPort &
 	BankSyncPort &
 	AttachmentPort &
+	PocketPort &
 	SettingsPort &
 	MailSenderPort &
 	MailTemplatePort &

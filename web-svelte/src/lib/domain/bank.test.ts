@@ -27,7 +27,8 @@ const movement = (id: number, bookedOn: string, amountCents: number): BankMoveme
 	amountCents,
 	direction: amountCents < 0 ? 'debit' : 'credit',
 	reconciliationStatus: 'UNMATCHED',
-	linkedInvoiceId: null
+	linkedInvoiceId: null,
+	linkedPocketId: null
 });
 
 describe('bank domain', () => {

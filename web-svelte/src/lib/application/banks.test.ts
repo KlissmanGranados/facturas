@@ -19,7 +19,8 @@ const movement = (id: number, bookedOn: string, amountCents: number): BankMoveme
 	amountCents,
 	direction: 'credit',
 	reconciliationStatus: 'UNMATCHED',
-	linkedInvoiceId: null
+	linkedInvoiceId: null,
+	linkedPocketId: null
 });
 
 const server = (code: string, message = 'server text') => new AppError({ kind: 'server', status: 422, code, message });

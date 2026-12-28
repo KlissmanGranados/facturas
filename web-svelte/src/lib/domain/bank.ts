@@ -65,6 +65,8 @@ export interface BankMovement {
 	direction: MovementDirection;
 	reconciliationStatus: MovementStatus;
 	linkedInvoiceId: number | null;
+	/** The savings pocket whose movement it backs. */
+	linkedPocketId: number | null;
 }
 
 export interface PreviewRow {

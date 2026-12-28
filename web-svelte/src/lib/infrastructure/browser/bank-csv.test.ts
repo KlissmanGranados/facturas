@@ -15,7 +15,8 @@ const movement: BankMovement = {
 	amountCents: -1250,
 	direction: 'debit',
 	reconciliationStatus: 'MATCHED',
-	linkedInvoiceId: 7
+	linkedInvoiceId: 7,
+	linkedPocketId: null
 };
 const translate = (key: string, params?: Record<string, string>) => text('es', key, params);
 

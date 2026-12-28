@@ -38,7 +38,8 @@ const movementDto = {
 	bank_tx_code: null,
 	line_no: 4,
 	reconciliation_status: 'MATCHED',
-	linked_invoice_id: 11
+	linked_invoice_id: 11,
+	linked_pocket_id: 6
 };
 
 const movement = {
@@ -52,7 +53,8 @@ const movement = {
 	amountCents: -9250,
 	direction: 'debit',
 	reconciliationStatus: 'MATCHED',
-	linkedInvoiceId: 11
+	linkedInvoiceId: 11,
+	linkedPocketId: 6
 };
 
 describe('HttpApi bank accounts', () => {

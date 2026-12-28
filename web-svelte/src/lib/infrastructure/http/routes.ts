@@ -115,3 +115,13 @@ export const bankSyncConfig = (accountId: number, bankAccountId: number) => bank
 export const bankSyncEnable = (accountId: number, bankAccountId: number) => `${bankSyncBase(accountId, bankAccountId)}/enable`;
 export const bankSyncDisable = (accountId: number, bankAccountId: number) => `${bankSyncBase(accountId, bankAccountId)}/disable`;
 export const bankSyncRuns = (accountId: number, bankAccountId: number) => `${bankSyncBase(accountId, bankAccountId)}/runs`;
+
+export const POCKETS = '/pockets';
+export const pocket = (accountId: number, pocketId: number) => accountItem(accountId, POCKETS, pocketId);
+export const pocketMovements = (accountId: number, pocketId: number) => `${pocket(accountId, pocketId)}/movements`;
+export const pocketMovement = (accountId: number, pocketId: number, movementId: number) =>
+	`${pocketMovements(accountId, pocketId)}/${movementId}`;
+export const pocketAttachments = (accountId: number, pocketId: number, movementId: number) =>
+	`${pocketMovement(accountId, pocketId, movementId)}/attachments`;
+export const pocketAttachment = (accountId: number, pocketId: number, movementId: number, attachmentId: number) =>
+	`${pocketAttachments(accountId, pocketId, movementId)}/${attachmentId}`;

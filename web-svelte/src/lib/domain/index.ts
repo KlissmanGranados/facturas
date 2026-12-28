@@ -26,4 +26,5 @@ export * from './withholding';
 export * from './passkey';
 export * from './context';
 export * from './password';
+export * from './pocket';
 export * from './system-mail';

@@ -49,6 +49,11 @@ import type {
 	Locale,
 	MovementFilter,
 	NewUser,
+	Pocket,
+	PocketAttachment,
+	PocketDraft,
+	PocketMovement,
+	PocketMovementDraft,
 	StatementImport,
 	StatementPreview,
 	Tax,
@@ -62,6 +67,7 @@ import type { Api, InvoiceExportOptions, LoginResult, MfaChallenge, MfaEmailSent
 import * as bank from './bank-dto';
 import * as bankSync from './bank-sync-dto';
 import * as dto from './dto';
+import * as pockets from './pocket-dto';
 import * as recurring from './recurring-dto';
 import * as taxUnits from './tax-unit-dto';
 import * as routes from './routes';
@@ -812,5 +818,64 @@ export class HttpApi implements Api {
 	async listBankSyncRuns(accountId: number, bankAccountId: number, limit: number, offset: number): Promise<Paged<BankSyncRun>> {
 		const page = await this.get<bankSync.PagedDto<bankSync.RunDto>>(routes.bankSyncRuns(accountId, bankAccountId), { limit: String(limit), offset: String(offset) });
 		return bankSync.toPaged(page, bankSync.toRun);
+	}
+
+	async listPockets(accountId: number): Promise<Pocket[]> {
+		return (await this.get<pockets.PocketDto[]>(routes.account(accountId, routes.POCKETS))).map(pockets.toPocket);
+	}
+
+	async getPocket(accountId: number, pocketId: number): Promise<Pocket> {
+		return pockets.toPocket(await this.get<pockets.PocketDto>(routes.pocket(accountId, pocketId)));
+	}
+
+	async createPocket(accountId: number, draft: PocketDraft): Promise<Pocket> {
+		return pockets.toPocket(await this.write<pockets.PocketDto>('POST', routes.account(accountId, routes.POCKETS), pockets.fromPocketDraft(draft)));
+	}
+
+	async updatePocket(accountId: number, pocketId: number, draft: PocketDraft): Promise<Pocket> {
+		return pockets.toPocket(await this.write<pockets.PocketDto>('PUT', routes.pocket(accountId, pocketId), pockets.fromPocketDraft(draft)));
+	}
+
+	deletePocket(accountId: number, pocketId: number): Promise<void> {
+		return this.remove(routes.pocket(accountId, pocketId));
+	}
+
+	async listPocketMovements(accountId: number, pocketId: number, limit: number, offset: number): Promise<PocketMovement[]> {
+		const query = { limit: String(limit), offset: String(offset) };
+		return (await this.get<pockets.PocketMovementDto[]>(routes.pocketMovements(accountId, pocketId), query)).map(pockets.toPocketMovement);
+	}
+
+	async createPocketMovement(accountId: number, pocketId: number, draft: PocketMovementDraft, confirmMismatch: boolean): Promise<PocketMovement> {
+		const body = pockets.fromPocketMovementDraft(draft, confirmMismatch);
+		return pockets.toPocketMovement(await this.write<pockets.PocketMovementDto>('POST', routes.pocketMovements(accountId, pocketId), body));
+	}
+
+	async updatePocketMovement(accountId: number, pocketId: number, movementId: number, draft: PocketMovementDraft, confirmMismatch: boolean): Promise<PocketMovement> {
+		const body = pockets.fromPocketMovementDraft(draft, confirmMismatch);
+		return pockets.toPocketMovement(await this.write<pockets.PocketMovementDto>('PUT', routes.pocketMovement(accountId, pocketId, movementId), body));
+	}
+
+	deletePocketMovement(accountId: number, pocketId: number, movementId: number): Promise<void> {
+		return this.remove(routes.pocketMovement(accountId, pocketId, movementId));
+	}
+
+	async listPocketAttachments(accountId: number, pocketId: number, movementId: number): Promise<PocketAttachment[]> {
+		const list = await this.get<pockets.PocketAttachmentDto[]>(routes.pocketAttachments(accountId, pocketId, movementId));
+		return list.map(pockets.toPocketAttachment);
+	}
+
+	async uploadPocketAttachments(accountId: number, pocketId: number, movementId: number, files: File[]): Promise<PocketAttachment[]> {
+		const form = new FormData();
+		for (const file of files) form.append(routes.MULTIPART_FILE_FIELD, file, file.name);
+		const response = await this.send('POST', routes.pocketAttachments(accountId, pocketId, movementId), { form });
+		return (await this.json<pockets.PocketAttachmentDto[]>(response)).map(pockets.toPocketAttachment);
+	}
+
+	async downloadPocketAttachment(accountId: number, pocketId: number, movementId: number, attachmentId: number): Promise<Blob> {
+		return this.blob(await this.send('GET', routes.pocketAttachment(accountId, pocketId, movementId, attachmentId)));
+	}
+
+	deletePocketAttachment(accountId: number, pocketId: number, movementId: number, attachmentId: number): Promise<void> {
+		return this.remove(routes.pocketAttachment(accountId, pocketId, movementId, attachmentId));
 	}
 }

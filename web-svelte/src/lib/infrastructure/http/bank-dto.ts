@@ -75,6 +75,7 @@ export interface BankMovementDto {
 	direction?: string;
 	reconciliation_status?: string;
 	linked_invoice_id?: number | null;
+	linked_pocket_id?: number | null;
 }
 
 export interface BankLinkDto {
@@ -163,7 +164,8 @@ export const toBankMovement = (dto: BankMovementDto): BankMovement => ({
 	amountCents: dto.amount_cents,
 	direction: parseMovementDirection(dto.direction ?? '', dto.amount_cents),
 	reconciliationStatus: parseMovementStatus(dto.reconciliation_status ?? ''),
-	linkedInvoiceId: dto.linked_invoice_id ?? null
+	linkedInvoiceId: dto.linked_invoice_id ?? null,
+	linkedPocketId: dto.linked_pocket_id ?? null
 });
 
 const toBankLink = (dto: BankLinkDto): BankLink => ({
