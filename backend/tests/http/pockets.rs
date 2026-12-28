@@ -735,3 +735,74 @@ async fn an_upload_with_a_refused_file_stores_none() {
     assert_eq!(listed.json(), json!([]));
     assert_eq!(app.stored_files(), 0);
 }
+
+/// Bank movements of the owner whose status disagrees with what references them, or that have two destinations.
+async fn inconsistent_movements(app: &TestApp, owner_id: i64) -> Vec<(i64, String, i64, i64)> {
+    sqlx::query_as(
+        "SELECT * FROM (SELECT m.id, m.reconciliation_status AS status, \
+           (SELECT count(*) FROM invoice_bank_links l WHERE l.bank_movement_id = m.id) AS invoices, \
+           (SELECT count(*) FROM pocket_movements p WHERE p.bank_movement_id = m.id) AS pockets \
+         FROM bank_movements m WHERE m.owner_id = $1) AS movements \
+         WHERE invoices + pockets > 1 OR (status = 'MATCHED') <> (invoices + pockets > 0)",
+    )
+    .bind(owner_id)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap()
+}
+
+/// Deleting an invoice must release only the movements it still held: one that was unlinked and taken by a pocket or
+/// by another invoice while the deletion waited keeps its new destination.
+#[tokio::test]
+async fn deleting_an_invoice_keeps_a_movement_that_was_relinked_meanwhile() {
+    let Some(app) = app().await else { return };
+    let mut owner = owner(&app, "relinked-meanwhile").await;
+    let pocket_id = pocket(&app, &owner, "VES").await;
+    let step = std::time::Duration::from_millis(300);
+    for to_pocket in [true, false] {
+        let deleted = invoice(&app, &owner, &format!("DEL-{to_pocket}")).await;
+        let other = invoice(&app, &owner, &format!("OTHER-{to_pocket}")).await;
+        let movement = bank_movement(&app, &mut owner, 100_000).await;
+        let linked = link_invoice(&app, &owner, deleted, movement).await;
+        assert!(linked.status.is_success(), "{}", linked.text());
+
+        // Holding the bank row queues the unlink, the new link and the deletion in that order.
+        let mut gate = app.pool.begin().await.unwrap();
+        sqlx::query("SELECT id FROM bank_movements WHERE id = $1 FOR UPDATE")
+            .bind(movement)
+            .execute(&mut *gate)
+            .await
+            .unwrap();
+        let invoice_path = format!("/accounts/{}/invoices/{deleted}", owner.id);
+        let link_path = format!("{invoice_path}/bank-links/{movement}");
+        let (unlinked, relinked, removed, ()) = tokio::join!(
+            call(&app, &owner.token, Method::DELETE, &link_path, None),
+            async {
+                tokio::time::sleep(step).await;
+                if to_pocket {
+                    let deposit = body("deposit", 1000.0, Some(movement), false);
+                    add(&app, &owner, pocket_id, deposit).await
+                } else {
+                    link_invoice(&app, &owner, other, movement).await
+                }
+            },
+            async {
+                tokio::time::sleep(step * 2).await;
+                call(&app, &owner.token, Method::DELETE, &invoice_path, None).await
+            },
+            async {
+                tokio::time::sleep(step * 4).await;
+                gate.commit().await.unwrap();
+            }
+        );
+        for reply in [unlinked, relinked, removed] {
+            assert!(
+                reply.status.is_success(),
+                "{} {}",
+                reply.status,
+                reply.text()
+            );
+        }
+        assert_eq!(inconsistent_movements(&app, owner.id).await, vec![]);
+    }
+}

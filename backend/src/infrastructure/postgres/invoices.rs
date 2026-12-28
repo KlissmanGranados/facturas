@@ -825,15 +825,23 @@ impl InvoiceRepository for PgInvoiceRepository {
             .fetch_optional(&mut *transaction)
             .await
             .map_err(failure)?;
-        // The links go with the invoice (ON DELETE CASCADE); their movements
-        // become available again.
-        sqlx::query(
-            "UPDATE bank_movements SET reconciliation_status = 'UNMATCHED' \
-             WHERE owner_id = $1 AND id IN (SELECT bank_movement_id FROM invoice_bank_links \
-                                            WHERE owner_id = $1 AND invoice_id = $2)",
+        // Only the links this transaction removes release their movement: one
+        // unlinked meanwhile may already back another invoice or a pocket.
+        let released: Vec<i64> = sqlx::query_scalar(
+            "DELETE FROM invoice_bank_links WHERE owner_id = $1 AND invoice_id = $2 \
+             RETURNING bank_movement_id",
         )
         .bind(owner_id)
         .bind(id)
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(failure)?;
+        sqlx::query(
+            "UPDATE bank_movements SET reconciliation_status = 'UNMATCHED' \
+             WHERE owner_id = $1 AND id = ANY($2)",
+        )
+        .bind(owner_id)
+        .bind(&released)
         .execute(&mut *transaction)
         .await
         .map_err(failure)?;
