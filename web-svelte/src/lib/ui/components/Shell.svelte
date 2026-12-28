@@ -222,6 +222,7 @@
 					<a href={draft.href} class="tab draft-tab" title={draft.label}>{draft.label}</a>
 				{/if}
 				<a href={paths.banks} class="tab" class:active={section === 'banks'} aria-current={section === 'banks' ? 'page' : undefined}>{t('nav.banks')}</a>
+				<a href={paths.pockets} class="tab" class:active={isLinkActive(pathname, paths.pockets)} aria-current={isLinkActive(pathname, paths.pockets) ? 'page' : undefined}>{t('nav.pockets')}</a>
 				<a href={paths.exports} class="tab" class:active={isLinkActive(pathname, paths.exports)} aria-current={isLinkActive(pathname, paths.exports) ? 'page' : undefined}>{t('nav.exports')}</a>
 				<NavGroup label={t('nav.catalogs')} items={catalogItems} active={groupActive(catalogItems)} />
 				{#if adminItems.length === 1 && adminItems[0].href}
@@ -553,8 +554,34 @@
 		}
 	}
 
-	/* The draft tab adds a ninth item: compact the header a little longer so it stays on one row. */
-	@media (min-width: 1210px) and (max-width: 1399px) {
+	/* Not enough room for every tab and the user name: the menu keeps its icon, and the app title stays. */
+	@media (min-width: 1210px) and (max-width: 1319px) {
+		.trigger-name {
+			display: none;
+		}
+
+		.has-draft .nav-inner {
+			padding: 0 10px;
+			gap: 4px;
+		}
+
+		.has-draft .title {
+			margin-right: 0;
+		}
+
+		.has-draft .tab {
+			padding: 8px 8px;
+		}
+
+		.has-draft .draft-tab {
+			max-width: 96px;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+	}
+
+	/* The draft tab adds a tenth item: compact the header a little longer so it stays on one row. */
+	@media (min-width: 1210px) and (max-width: 1509px) {
 		.has-draft .app-name,
 		.has-draft .trigger-name {
 			display: none;

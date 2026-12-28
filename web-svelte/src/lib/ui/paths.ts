@@ -20,6 +20,7 @@ export const paths = {
 	users: '/users',
 	systemMail: '/system-mail',
 	banks: '/banks',
+	pockets: '/pockets',
 	backups: '/backups',
 	bankSync: '/bank-sync',
 	settings: '/settings'
@@ -39,10 +40,20 @@ export function editorPath(direction: InvoiceDirection, id?: number | null): str
 	return direction === 'received' ? `${paths.editor}?direction=received` : paths.editor;
 }
 
-/** The note id named by the editor's query string, or null when absent or not a positive integer. */
-export function editorIdFrom(search: { get(name: string): string | null }): number | null {
+/** The detail of a pocket, which travels as `?id=`. */
+export function pocketPath(id: number): string {
+	return `${paths.pockets}?id=${id}`;
+}
+
+/** The `id` of a query string, or null when absent or not a positive integer. */
+function idFrom(search: { get(name: string): string | null }): number | null {
 	const raw = search.get('id');
 	if (raw === null || !/^\d+$/.test(raw)) return null;
 	const id = Number(raw);
 	return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
+
+/** The note id named by the editor's query string. */
+export const editorIdFrom = idFrom;
+/** The pocket id named by the pockets page's query string. */
+export const pocketIdFrom = idFrom;

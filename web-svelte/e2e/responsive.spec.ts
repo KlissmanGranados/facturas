@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mockApi, mockSignedOut } from './fixtures/session';
 
-const ROUTES = ['/', '/invoices', '/payables', '/editor', '/clients', '/taxes', '/withholdings', '/banks', '/exports', '/sharing', '/users', '/tax-units', '/backups', '/bank-sync', '/settings', '/login'];
+const ROUTES = ['/', '/invoices', '/payables', '/editor', '/clients', '/taxes', '/withholdings', '/banks', '/pockets', '/pockets?id=1', '/exports', '/sharing', '/users', '/tax-units', '/backups', '/bank-sync', '/settings', '/login'];
 
-const shotName = (route: string) => (route === '/' ? 'home' : route.slice(1));
+const shotName = (route: string) => (route === '/' ? 'home' : route.slice(1).replace(/[^a-z-]+/g, '-'));
 
 async function settle(page: Page, route: string) {
 	if (route === '/login') await expect(page.locator('input').first()).toBeVisible();

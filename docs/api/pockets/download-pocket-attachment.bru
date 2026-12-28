@@ -1,0 +1,27 @@
+meta {
+  name: Download a movement receipt
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/pockets/{{pocketId}}/movements/{{pocketMovementId}}/attachments/{{pocketAttachmentId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  The file, as a download. Readers allowed.
+
+  Errors: `404 attachment.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

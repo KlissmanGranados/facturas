@@ -1,0 +1,27 @@
+meta {
+  name: Delete a movement receipt
+  type: http
+  seq: 13
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/pockets/{{pocketId}}/movements/{{pocketMovementId}}/attachments/{{pocketAttachmentId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes the receipt and its file. Needs write access. `204`.
+
+  Errors: `404 attachment.not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

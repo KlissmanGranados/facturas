@@ -4,6 +4,10 @@ import { emptyMovementFilter, rankCandidates, type MovementFilter } from './bank
 /** Movements the pocket history asks for at a time. */
 export const POCKET_PAGE_SIZE = 50;
 export const POCKET_NAME_MAX_LENGTH = 80;
+/** Longest description of a pocket or a movement. */
+export const POCKET_TEXT_MAX_LENGTH = 500;
+/** Largest amount of one movement, as the server accepts it. */
+export const MAX_POCKET_AMOUNT = 1_000_000_000_000;
 
 /** A savings pocket. The balance is computed by the server from its movements. */
 export interface Pocket {

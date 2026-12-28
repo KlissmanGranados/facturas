@@ -1,0 +1,27 @@
+meta {
+  name: Delete a pocket
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/accounts/{{accountId}}/pockets/{{pocketId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Deletes a pocket without movements. Needs write access. `204`.
+
+  Errors: `404 pocket.not_found`, `409 pocket.in_use` while it has movements.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

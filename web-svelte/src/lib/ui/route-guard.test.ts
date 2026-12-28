@@ -34,7 +34,7 @@ describe('routeGuard: signed in', () => {
 	});
 
 	it('redirects business pages to the Administration home while in Administration', () => {
-		for (const path of [paths.home, paths.invoices, paths.editor, paths.banks, paths.sharing, paths.clients]) {
+		for (const path of [paths.home, paths.invoices, paths.editor, paths.banks, paths.pockets, paths.sharing, paths.clients]) {
 			expect(routeGuard(user(path, { context: 'admin', canAdmin: true }))).toEqual({ kind: 'redirect', to: paths.users });
 		}
 		for (const path of [paths.users, paths.backups, paths.bankSync, paths.taxUnits, paths.systemMail, paths.settings]) {

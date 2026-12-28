@@ -1,0 +1,37 @@
+meta {
+  name: Upload movement receipts
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/pockets/{{pocketId}}/movements/{{pocketMovementId}}/attachments
+  body: multipartForm
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:multipart-form {
+  file: @file(receipt.pdf)
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setEnvVar("pocketAttachmentId", res.body[0].id);
+  }
+}
+
+docs {
+  Stores one or more files, each in a part named `file`. If one fails none is kept. Needs write access. `201` with the stored receipts.
+
+  Errors: `404 pocket.movement_not_found`, and the file and size errors of "Upload attachments" of an invoice.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

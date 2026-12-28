@@ -17,6 +17,7 @@
 	import { t } from '#lib/i18n/index.svelte';
 	import { app, pendingKey } from '../../app.svelte';
 	import { icons } from '../../icons';
+	import { pocketPath } from '../../paths';
 	import Icon from '../../components/Icon.svelte';
 	import { MOVEMENT_STATUS_TONE, movementDirectionLabel, movementStatusLabel } from '../../labels';
 	import DataList, { type Column } from '../../components/DataList.svelte';
@@ -119,6 +120,8 @@
 {#snippet invoiceCell(item: BankMovement)}
 	{#if item.linkedInvoiceId !== null}
 		<button type="button" class="btn-link" onclick={() => item.linkedInvoiceId !== null && store.openDetail(item.linkedInvoiceId)}>{t('banks.open_invoice')}</button>
+	{:else if item.linkedPocketId !== null}
+		<a class="btn-link" href={pocketPath(item.linkedPocketId)}>{t('banks.open_pocket')}</a>
 	{:else}
 		<span class="muted">{icons.emptyCell}</span>
 	{/if}
@@ -209,6 +212,8 @@
 							<span class="badge {MOVEMENT_STATUS_TONE[item.reconciliationStatus]}">{movementStatusLabel(item.reconciliationStatus)}</span>
 							{#if item.linkedInvoiceId !== null}
 								<button type="button" class="btn-link" onclick={() => item.linkedInvoiceId !== null && store.openDetail(item.linkedInvoiceId)}>{t('banks.open_invoice')}</button>
+							{:else if item.linkedPocketId !== null}
+								<a class="btn-link" href={pocketPath(item.linkedPocketId)}>{t('banks.open_pocket')}</a>
 							{/if}
 						</div>
 					</div>

@@ -1,0 +1,27 @@
+meta {
+  name: List movement receipts
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/pockets/{{pocketId}}/movements/{{pocketMovementId}}/attachments
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  The receipts of a pocket movement. Readers allowed.
+
+  Errors: `404 pocket.movement_not_found`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

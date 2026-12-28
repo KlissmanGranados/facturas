@@ -84,6 +84,7 @@ import {
 	SystemMailService
 } from '#lib/application/services';
 import { BankService } from '#lib/application/banks';
+import { PocketService } from '#lib/application/pockets';
 import { BankSyncAdminService, BankSyncService } from '#lib/application/bank-sync';
 import { cacheLists, type ListCache } from '#lib/application/cache';
 import { RecurringService } from '#lib/application/recurring';
@@ -324,6 +325,7 @@ export class AppStore {
 	readonly exportService: ExportService;
 	readonly backupService: BackupService;
 	readonly bankService: BankService;
+	readonly pocketService: PocketService;
 	readonly bankSyncAdminService: BankSyncAdminService;
 	readonly bankSyncService: BankSyncService;
 	readonly recurringService: RecurringService;
@@ -518,6 +520,7 @@ export class AppStore {
 		this.exportService = new ExportService(api, documents);
 		this.backupService = new BackupService(api, documents);
 		this.bankService = new BankService(api);
+		this.pocketService = new PocketService(api, documents);
 		this.bankSyncAdminService = new BankSyncAdminService(api);
 		this.bankSyncService = new BankSyncService(api);
 		this.recurringService = new RecurringService(api);

@@ -29,7 +29,7 @@ docs {
   - `bank_account_id`: only that bank account.
   - `limit` (default 100, at most 500) and `offset` (default 0).
 
-  - `200 [BankMovement]`: `{ id, bank_account_id, import_id, booked_on, reference, description, amount, amount_cents, direction, balance, balance_cents, bank_tx_code, line_no, reconciliation_status, linked_invoice_id }`; `linked_invoice_id` is the invoice a reconciled movement is linked to, otherwise `null`. `amount` is a decimal number; `amount_cents` is exact.
+  - `200 [BankMovement]`: `{ id, bank_account_id, import_id, booked_on, reference, description, amount, amount_cents, direction, balance, balance_cents, bank_tx_code, line_no, reconciliation_status, linked_invoice_id, linked_pocket_id }`; `linked_invoice_id` is the invoice a reconciled movement is linked to and `linked_pocket_id` the pocket whose movement it backs; at most one of them is set, otherwise both are `null`. `amount` is a decimal number; `amount_cents` is exact.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

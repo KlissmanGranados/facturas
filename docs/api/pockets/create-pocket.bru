@@ -1,0 +1,41 @@
+meta {
+  name: Create a pocket
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/accounts/{{accountId}}/pockets
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "name": "Holidays",
+    "description": "Monthly savings",
+    "currency_code": "USD"
+  }
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setEnvVar("pocketId", res.body.id);
+  }
+}
+
+docs {
+  Creates an empty pocket. Needs write access. `201` with the pocket.
+
+  Errors: `422 pocket.name_invalid` (1 to 80 characters), `422 pocket.description_too_long` (500), `422 pocket.currency_invalid`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

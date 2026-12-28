@@ -119,7 +119,7 @@ test.describe('S3 loading states', () => {
 });
 
 test.describe('S4 desktop navigation', () => {
-	for (const width of [900, 1000, 1100, 1209, 1300]) {
+	for (const width of [900, 1000, 1100, 1209, 1210, 1300, 1319, 1320, 1510]) {
 		for (const withDraft of [false, true]) {
 			test(`no nav item is clipped or hidden at ${width}px${withDraft ? ' with a draft tab' : ''}`, async ({ page }, info) => {
 				test.skip(info.project.name !== '1280', 'sets its own widths');

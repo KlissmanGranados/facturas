@@ -8,7 +8,7 @@ const hrefs = (context: AppContext) => moreGroups(context).flatMap((g) => g.link
 describe('nav', () => {
 	it('keeps every business page reachable in a business account and hides every admin page there', () => {
 		const business = hrefs('business');
-		for (const href of [paths.clients, paths.taxes, paths.withholdings, paths.exports, paths.sharing, paths.taxUnits, paths.settings]) {
+		for (const href of [paths.clients, paths.taxes, paths.withholdings, paths.pockets, paths.exports, paths.sharing, paths.taxUnits, paths.settings]) {
 			expect(business).toContain(href);
 		}
 		for (const href of [paths.users, paths.backups, paths.bankSync, paths.systemMail]) expect(business).not.toContain(href);

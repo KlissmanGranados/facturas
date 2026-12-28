@@ -33,6 +33,18 @@ Las facturas tienen dos sentidos y cada uno tiene su propio menú, historial, ba
 
 El inicio muestra el resumen de cada sentido y el balance neto (Cobrar − Pagar).
 
+## Bolsillos
+
+Un bolsillo registra un ahorro a lo largo del tiempo. Se encuentra en el menú **Bolsillos**.
+
+- Se pueden **agregar** o **retirar** fondos. El saldo es lo agregado menos lo retirado y nunca queda negativo: un retiro mayor que el saldo se rechaza, y también editar o eliminar un movimiento si los fondos ya se retiraron.
+- Cada bolsillo tiene una sola moneda, que no se puede cambiar cuando ya tiene movimientos. Un bolsillo con movimientos no se puede eliminar.
+- Cada movimiento puede llevar, de forma opcional, **soportes** (archivos) y un **movimiento bancario** que lo respalde, sea crédito o débito. Si el monto o la moneda no coinciden, se pide confirmación.
+- Un movimiento bancario tiene un solo destino: una nota o un bolsillo. Al desvincularlo o eliminar el movimiento del bolsillo, vuelve a quedar sin conciliar.
+- Las cuentas compartidas en modo lectura pueden consultar los bolsillos y descargar los soportes, pero no modificarlos.
+
+La API está documentada en `docs/api/pockets/`.
+
 ## Facturas recurrentes y envío automático
 
 - Cada cliente puede tener **plantillas recurrentes** (items, impuestos, retenciones, moneda y notas) con un calendario: semanal, quincenal o mensual (día del mes), hora, zona horaria, fecha de inicio y fecha de fin opcional. Se pueden pausar y reanudar.

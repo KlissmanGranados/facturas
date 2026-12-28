@@ -1,0 +1,27 @@
+meta {
+  name: Get a pocket
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/pockets/{{pocketId}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  One pocket with its balance, total added and total withdrawn. Readers allowed.
+
+  Errors: `404 pocket.not_found` (also for a pocket of another account).
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

@@ -1,0 +1,49 @@
+meta {
+  name: Update a pocket movement
+  type: http
+  seq: 8
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/pockets/{{pocketId}}/movements/{{pocketMovementId}}
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "kind": "deposit",
+    "booked_on": "2026-11-05",
+    "amount": 50.00,
+    "description": "November",
+    "bank_movement_id": null,
+    "confirm_amount_mismatch": false
+  }
+}
+
+docs {
+  Replaces the movement. Another `bank_movement_id` (or `null`) releases the previous bank movement. Needs write access.
+
+  Rules:
+  - `amount` is always positive; `kind` (`deposit` or `withdrawal`) gives the sign.
+  - The balance never goes below zero.
+  - `bank_movement_id` (optional): a credit or a debit that is still `UNMATCHED`. It becomes `MATCHED` in the same transaction. A bank movement backs one invoice or one pocket movement, never both.
+  - `confirm_amount_mismatch` accepts a bank movement whose amount or currency does not match.
+
+  Errors:
+  - `404 pocket.not_found`, `404 pocket.movement_not_found`, `404 bank_movement.not_found`.
+  - `422 pocket.insufficient_funds`.
+  - `422 pocket.bank_amount_mismatch`, `422 pocket.bank_currency_mismatch`: repeat with `confirm_amount_mismatch: true` to accept.
+  - `409 reconciliation.movement_already_linked`.
+  - `422 pocket.movement_kind_invalid`, `pocket.movement_date_invalid`, `pocket.movement_amount_invalid`, `pocket.description_too_long`.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

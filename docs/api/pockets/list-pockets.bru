@@ -1,0 +1,27 @@
+meta {
+  name: List pockets
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/accounts/{{accountId}}/pockets
+  body: none
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Every pocket of the account with its computed balance. Readers allowed.
+
+  - `balance` is `deposited` minus `withdrawn`; the `*_cents` fields carry the same values as integers.
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

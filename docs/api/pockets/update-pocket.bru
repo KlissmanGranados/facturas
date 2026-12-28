@@ -1,0 +1,35 @@
+meta {
+  name: Update a pocket
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/accounts/{{accountId}}/pockets/{{pocketId}}
+  body: json
+  auth: bearer
+}
+
+headers {
+  Accept-Language: {{language}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "name": "Holidays",
+    "description": "Monthly savings",
+    "currency_code": "USD"
+  }
+}
+
+docs {
+  Renames the pocket or changes its description; the currency changes only while it has no movements. Needs write access.
+
+  Errors: `404 pocket.not_found`, `409 pocket.currency_locked`, and the validations of "Create a pocket".
+
+  Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
+}

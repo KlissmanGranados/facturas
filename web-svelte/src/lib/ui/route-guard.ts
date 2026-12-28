@@ -19,7 +19,7 @@ const startsWith = (pathname: string, base: string) => pathname === base || path
 /** Pages that only exist in Administration. */
 const ADMIN_ONLY = [paths.users, paths.backups, paths.bankSync, paths.systemMail];
 /** Pages that work on a business account's data. */
-const BUSINESS_ONLY = [paths.invoices, paths.payables, paths.editor, paths.exports, paths.clients, paths.taxes, paths.withholdings, paths.sharing, paths.banks];
+const BUSINESS_ONLY = [paths.invoices, paths.payables, paths.editor, paths.exports, paths.clients, paths.taxes, paths.withholdings, paths.sharing, paths.banks, paths.pockets];
 
 export const isAdminOnlyPath = (pathname: string) => ADMIN_ONLY.some((base) => startsWith(pathname, base));
 export const isBusinessPath = (pathname: string) => pathname === paths.home || BUSINESS_ONLY.some((base) => startsWith(pathname, base));

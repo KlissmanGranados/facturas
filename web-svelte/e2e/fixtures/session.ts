@@ -47,6 +47,7 @@ function resolve(path: string, params: URLSearchParams, invoices: readonly Note[
 		if (part === 'runs') return data.BANK_SYNC_RUNS;
 		return Number(bankAccount) === 1 ? data.BANK_SYNC_CONFIG : EMPTY;
 	}
+	if (/^\/accounts\/\d+\/pockets\/1\/movements\/12\/attachments$/.test(own)) return [data.POCKET_ATTACHMENT];
 	const match = own.match(/^\/accounts\/\d+\/([a-z-]+)(?:\/(\d+))?(?:\/([a-z-]+))?$/);
 	if (!match) return null;
 	const [, resource, id, sub] = match;
@@ -72,6 +73,9 @@ function resolve(path: string, params: URLSearchParams, invoices: readonly Note[
 			return [data.BANK_SYNC_CONFIG_SUMMARY];
 		case 'bank-accounts':
 			return id && sub === 'statements' ? data.STATEMENTS : data.BANK_ACCOUNTS;
+		case 'pockets':
+			if (sub === 'movements') return Number(id) === 1 ? data.POCKET_MOVEMENTS : [];
+			return id ? (data.POCKETS.find((pocket) => pocket.id === Number(id)) ?? null) : data.POCKETS;
 		case 'bank-movements': {
 			const offset = Number(params.get('offset') ?? 0);
 			const limit = Number(params.get('limit') ?? data.MOVEMENTS.length);

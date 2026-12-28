@@ -7,6 +7,7 @@ export type NavLabelKey =
 	| 'nav.taxes'
 	| 'nav.withholdings'
 	| 'nav.exports'
+	| 'nav.pockets'
 	| 'nav.sharing'
 	| 'nav.tax_units'
 	| 'nav.users'
@@ -24,7 +25,7 @@ export interface NavLink {
 }
 
 export interface NavGroupDef {
-	id: 'catalogs' | 'exports' | 'administration' | 'settings';
+	id: 'catalogs' | 'pockets' | 'exports' | 'administration' | 'settings';
 	labelKey: NavLabelKey;
 	links: NavLink[];
 }
@@ -42,7 +43,7 @@ export function adminLinks(): NavLink[] {
 
 /**
  * The grouped links behind "More" (mobile sheet) and the desktop menus. A business account has the catalogs (the tax unit
- * history included, read-only), reports and sharing; Administration holds only the system pages (plus Settings for the
+ * history included, read-only), the savings pockets, reports and sharing; Administration holds only the system pages (plus Settings for the
  * administrator's own security).
  */
 export function moreGroups(context: AppContext): NavGroupDef[] {
@@ -59,6 +60,7 @@ export function moreGroups(context: AppContext): NavGroupDef[] {
 				{ labelKey: 'nav.tax_units', href: paths.taxUnits }
 			]
 		},
+		{ id: 'pockets', labelKey: 'nav.pockets', links: [{ labelKey: 'nav.pockets', href: paths.pockets }] },
 		{ id: 'exports', labelKey: 'nav.reports', links: [{ labelKey: 'nav.exports', href: paths.exports }] },
 		{ id: 'administration', labelKey: 'nav.administration', links: [{ labelKey: 'nav.sharing', href: paths.sharing }] },
 		settings
