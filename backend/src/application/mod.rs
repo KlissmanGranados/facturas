@@ -18,6 +18,7 @@ pub mod maintenance;
 pub mod mfa;
 pub mod notifications;
 pub mod passkeys;
+pub mod pocket_attachments;
 pub mod pockets;
 pub mod ports;
 pub mod reconciliation;
@@ -54,6 +55,7 @@ use invoices::InvoiceService;
 use mail_templates::MailTemplateService;
 use mfa::MfaService;
 use passkeys::PasskeyService;
+use pocket_attachments::PocketAttachmentService;
 use pockets::PocketService;
 use ports::{
     AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue, BackupRepository,
@@ -63,11 +65,11 @@ use ports::{
     ExportQueue, ExportRepository, FileStorage, GrantRepository, HostResolver, InvoiceRenderer,
     InvoiceRepository, MailSenderRepository, MailTemplateRepository, Mailer, MailerFactory,
     MicrosoftOAuth, PasskeyEngine, PasskeyRepository, PasswordHasher, PdfTextExtractor,
-    PocketRepository, RateLimiter, RateProvider, ReconciliationRepository,
-    RecurringInvoiceRepository, SecretSealer, SecurityRepository, SessionRepository,
-    SettingsRepository, SmtpOAuthRepository, StatementRepository, SystemMailSettingsRepository,
-    TaxRepository, TaxUnitRepository, TokenService, TotpEngine, UserRepository,
-    WebauthnChallengeStore, WithholdingRepository,
+    PocketAttachmentRepository, PocketRepository, RateLimiter, RateProvider,
+    ReconciliationRepository, RecurringInvoiceRepository, SecretSealer, SecurityRepository,
+    SessionRepository, SettingsRepository, SmtpOAuthRepository, StatementRepository,
+    SystemMailSettingsRepository, TaxRepository, TaxUnitRepository, TokenService, TotpEngine,
+    UserRepository, WebauthnChallengeStore, WithholdingRepository,
 };
 use reconciliation::ReconciliationService;
 use recurring::RecurringInvoiceService;
@@ -118,6 +120,7 @@ pub struct Ports {
     pub statements: Arc<dyn StatementRepository>,
     pub reconciliation: Arc<dyn ReconciliationRepository>,
     pub pockets: Arc<dyn PocketRepository>,
+    pub pocket_attachments: Arc<dyn PocketAttachmentRepository>,
     pub recurring: Arc<dyn RecurringInvoiceRepository>,
     pub pdf_text: Arc<dyn PdfTextExtractor>,
     pub bank_sync_settings: Arc<dyn BankSyncSettingsRepository>,
@@ -183,6 +186,7 @@ pub struct Services {
     pub bank_movements: BankMovementService,
     pub reconciliation: ReconciliationService,
     pub pockets: PocketService,
+    pub pocket_attachments: PocketAttachmentService,
     pub recurring: RecurringInvoiceService,
     pub system_mail: SystemMailService,
     pub recurring_generator: Arc<RecurringGenerator>,
@@ -407,6 +411,11 @@ impl Services {
             pockets: PocketService::new(
                 access.clone(),
                 ports.pockets.clone(),
+                ports.storage.clone(),
+            ),
+            pocket_attachments: PocketAttachmentService::new(
+                access.clone(),
+                ports.pocket_attachments.clone(),
                 ports.storage.clone(),
             ),
             system_mail: SystemMailService::new(

@@ -1,15 +1,21 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::Response;
 
 use crate::infrastructure::http::dto::{AccountPath, ResourcePath};
 use crate::infrastructure::http::error::ApiError;
-use crate::infrastructure::http::extractors::{ApiJson, ApiPath, ApiQuery, CurrentUser};
+use crate::infrastructure::http::extractors::{
+    ApiJson, ApiMultipart, ApiPath, ApiQuery, CurrentUser,
+};
 use crate::infrastructure::http::pocket_dto::{
-    PocketDto, PocketMovementDto, PocketMovementPath, PocketMovementQuery, PocketMovementRequest,
-    PocketRequest,
+    PocketAttachmentDto, PocketAttachmentPath, PocketDto, PocketMovementDto, PocketMovementPath,
+    PocketMovementQuery, PocketMovementRequest, PocketRequest,
 };
 use crate::infrastructure::http::state::AppState;
+use crate::infrastructure::http::upload::MultipartUpload;
+
+use super::attachments::file_response;
 
 pub async fn list(
     State(state): State<AppState>,
@@ -133,6 +139,78 @@ pub async fn delete_movement(
         .services
         .pockets
         .delete_movement(&actor, path.account_id, path.id, path.movement_id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn list_attachments(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<PocketMovementPath>,
+) -> Result<Json<Vec<PocketAttachmentDto>>, ApiError> {
+    let attachments = state
+        .services
+        .pocket_attachments
+        .list(&actor, path.account_id, (path.id, path.movement_id))
+        .await?;
+    Ok(Json(attachments.into_iter().map(Into::into).collect()))
+}
+
+pub async fn upload_attachments(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<PocketMovementPath>,
+    ApiMultipart(multipart): ApiMultipart,
+) -> Result<(StatusCode, Json<Vec<PocketAttachmentDto>>), ApiError> {
+    let mut source = MultipartUpload::new(multipart, state.max_upload_bytes);
+    let attachments = state
+        .services
+        .pocket_attachments
+        .upload(
+            &actor,
+            path.account_id,
+            (path.id, path.movement_id),
+            &mut source,
+        )
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(attachments.into_iter().map(Into::into).collect()),
+    ))
+}
+
+pub async fn download_attachment(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<PocketAttachmentPath>,
+) -> Result<Response, ApiError> {
+    let (attachment, bytes) = state
+        .services
+        .pocket_attachments
+        .download(
+            &actor,
+            path.account_id,
+            (path.id, path.movement_id),
+            path.attachment_id,
+        )
+        .await?;
+    file_response(&attachment.file_name, &attachment.content_type, bytes)
+}
+
+pub async fn delete_attachment(
+    State(state): State<AppState>,
+    CurrentUser(actor): CurrentUser,
+    ApiPath(path): ApiPath<PocketAttachmentPath>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .services
+        .pocket_attachments
+        .delete(
+            &actor,
+            path.account_id,
+            (path.id, path.movement_id),
+            path.attachment_id,
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

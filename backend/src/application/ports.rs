@@ -28,7 +28,10 @@ use crate::domain::invoice_page::InvoiceEntry;
 use crate::domain::mail_template::{MailTemplate, MailTemplateDraft};
 use crate::domain::mfa::EmailPurpose;
 use crate::domain::passkey::ChallengeKind;
-use crate::domain::pocket::{Pocket, PocketDraft, PocketMovement, PocketMovementDraft};
+use crate::domain::pocket::{
+    Pocket, PocketAttachment, PocketDraft, PocketMovement, PocketMovementDraft,
+    StoredPocketAttachment,
+};
 use crate::domain::reconciliation::{InvoiceBankLink, LinkContext};
 use crate::domain::recurring::{NewRun, RecurringDraft, RecurringInvoice, RecurringRun};
 use crate::domain::settings::Settings;
@@ -1612,6 +1615,38 @@ pub trait PocketRepository: Send + Sync {
         pocket_id: i64,
         id: i64,
     ) -> DomainResult<Vec<String>>;
+}
+
+/// Receipts of the pocket movements. `movement` is the pocket and the
+/// movement: a movement of another pocket is not found.
+#[async_trait]
+pub trait PocketAttachmentRepository: Send + Sync {
+    async fn movement_exists(&self, owner_id: i64, movement: (i64, i64)) -> DomainResult<bool>;
+    async fn list(
+        &self,
+        owner_id: i64,
+        movement: (i64, i64),
+    ) -> DomainResult<Vec<PocketAttachment>>;
+    async fn find(
+        &self,
+        owner_id: i64,
+        movement: (i64, i64),
+        id: i64,
+    ) -> DomainResult<Option<StoredPocketAttachment>>;
+    /// Fails with `pocket.movement_not_found` when the movement is gone.
+    async fn create(
+        &self,
+        owner_id: i64,
+        movement: (i64, i64),
+        attachment: &NewAttachment,
+    ) -> DomainResult<PocketAttachment>;
+    /// Returns the stored name of the deleted file.
+    async fn delete(
+        &self,
+        owner_id: i64,
+        movement: (i64, i64),
+        id: i64,
+    ) -> DomainResult<Option<String>>;
 }
 
 /// Turns a PDF into its text layer, layout preserved.

@@ -98,6 +98,10 @@ pub const POCKETS: &str = "/accounts/{account_id}/pockets";
 pub const POCKET: &str = "/accounts/{account_id}/pockets/{id}";
 pub const POCKET_MOVEMENTS: &str = "/accounts/{account_id}/pockets/{id}/movements";
 pub const POCKET_MOVEMENT: &str = "/accounts/{account_id}/pockets/{id}/movements/{movement_id}";
+pub const POCKET_ATTACHMENTS: &str =
+    "/accounts/{account_id}/pockets/{id}/movements/{movement_id}/attachments";
+pub const POCKET_ATTACHMENT: &str =
+    "/accounts/{account_id}/pockets/{id}/movements/{movement_id}/attachments/{attachment_id}";
 pub const ADMIN_MAIL_SETTINGS: &str = "/admin/mail/settings";
 pub const ADMIN_MAIL_TEST: &str = "/admin/mail/test";
 pub const BANK_SYNC_SETTINGS: &str = "/admin/bank-sync/settings";

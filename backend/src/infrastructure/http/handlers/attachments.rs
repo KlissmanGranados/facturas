@@ -60,17 +60,30 @@ pub async fn download(
         .attachments
         .download(&actor, path.account_id, path.id, path.attachment_id)
         .await?;
-    let content_type = HeaderValue::from_str(&download.attachment.content_type)
+    file_response(
+        &download.attachment.file_name,
+        &download.attachment.content_type,
+        download.bytes,
+    )
+}
+
+/// An uploaded file as a download the browser never sniffs or renders inline.
+pub(super) fn file_response(
+    file_name: &str,
+    content_type: &str,
+    bytes: Vec<u8>,
+) -> Result<Response, ApiError> {
+    let content_type = HeaderValue::from_str(content_type)
         .unwrap_or(HeaderValue::from_static(DEFAULT_CONTENT_TYPE));
-    let disposition = HeaderValue::from_str(&content_disposition(&download.attachment.file_name))
-        .map_err(Failure::internal)?;
+    let disposition =
+        HeaderValue::from_str(&content_disposition(file_name)).map_err(Failure::internal)?;
     Ok((
         [
             (CONTENT_TYPE, content_type),
             (CONTENT_DISPOSITION, disposition),
             (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static(NOSNIFF)),
         ],
-        download.bytes,
+        bytes,
     )
         .into_response())
 }

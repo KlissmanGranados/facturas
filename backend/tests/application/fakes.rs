@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 
-use facturas_backend::application::ports::PocketRepository;
 use facturas_backend::application::ports::{
     ArchiveSummary, AttachmentRepository, BackupArchiver, BackupFiles, BackupQueue,
     BackupRepository, BankAccountRepository, BankSyncConfigRepository, BankSyncCycleRepository,
@@ -23,6 +22,7 @@ use facturas_backend::application::ports::{
 use facturas_backend::application::ports::{
     MailTemplateRepository, SenderDeletion, TemplateDeletion,
 };
+use facturas_backend::application::ports::{PocketAttachmentRepository, PocketRepository};
 use facturas_backend::application::system_mail::SystemMailer;
 use facturas_backend::application::{Ports, Services};
 use facturas_backend::domain::access::{Grant, GrantLevel};
@@ -849,6 +849,39 @@ impl PocketRepository for NoBank {
 }
 
 #[async_trait]
+impl PocketAttachmentRepository for NoBank {
+    async fn movement_exists(&self, _: i64, _: (i64, i64)) -> DomainResult<bool> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn list(
+        &self,
+        _: i64,
+        _: (i64, i64),
+    ) -> DomainResult<Vec<facturas_backend::domain::pocket::PocketAttachment>> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn find(
+        &self,
+        _: i64,
+        _: (i64, i64),
+        _: i64,
+    ) -> DomainResult<Option<facturas_backend::domain::pocket::StoredPocketAttachment>> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn create(
+        &self,
+        _: i64,
+        _: (i64, i64),
+        _: &NewAttachment,
+    ) -> DomainResult<facturas_backend::domain::pocket::PocketAttachment> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+    async fn delete(&self, _: i64, _: (i64, i64), _: i64) -> DomainResult<Option<String>> {
+        Err(Failure::internal("pockets are not faked"))
+    }
+}
+
+#[async_trait]
 impl PdfTextExtractor for NoBank {
     async fn extract(&self, _pdf: &[u8]) -> DomainResult<String> {
         Err(Failure::new(ErrorCode::StatementUnreadable))
@@ -1090,6 +1123,7 @@ impl Memory {
             statements: bank,
             reconciliation: Arc::new(NoBank),
             pockets: Arc::new(NoBank),
+            pocket_attachments: Arc::new(NoBank),
             recurring: Arc::new(NoRecurring),
             pdf_text: Arc::new(NoBank),
             bank_sync_settings: sync.settings_repository(),

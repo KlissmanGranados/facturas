@@ -2,11 +2,12 @@ use async_trait::async_trait;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
-use crate::application::ports::PocketRepository;
+use crate::application::ports::{PocketAttachmentRepository, PocketRepository};
+use crate::domain::attachment::NewAttachment;
 use crate::domain::error::{DomainResult, ErrorCode, Failure};
 use crate::domain::pocket::{
-    BackingBankMovement, BankCandidate, Pocket, PocketDraft, PocketMovement, PocketMovementDraft,
-    check_amount, check_balance, check_free,
+    BackingBankMovement, BankCandidate, Pocket, PocketAttachment, PocketDraft, PocketMovement,
+    PocketMovementDraft, StoredPocketAttachment, check_amount, check_balance, check_free,
 };
 use crate::domain::statement::ReconciliationStatus;
 
@@ -495,5 +496,137 @@ impl PocketRepository for PgPocketRepository {
         }
         transaction.commit().await.map_err(failure)?;
         Ok(files)
+    }
+}
+
+fn map_attachment(row: &PgRow) -> DomainResult<PocketAttachment> {
+    Ok(PocketAttachment {
+        id: row.try_get("id").map_err(failure)?,
+        movement_id: row.try_get("pocket_movement_id").map_err(failure)?,
+        file_name: row.try_get("file_name").map_err(failure)?,
+        content_type: row.try_get("content_type").map_err(failure)?,
+        size_bytes: row.try_get("size_bytes").map_err(failure)?,
+        created_at: row.try_get("created_at").map_err(failure)?,
+    })
+}
+
+#[async_trait]
+impl PocketAttachmentRepository for PgPocketRepository {
+    async fn movement_exists(
+        &self,
+        owner_id: i64,
+        (pocket_id, movement_id): (i64, i64),
+    ) -> DomainResult<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pocket_movements \
+             WHERE owner_id = $1 AND pocket_id = $2 AND id = $3)",
+        )
+        .bind(owner_id)
+        .bind(pocket_id)
+        .bind(movement_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(failure)
+    }
+
+    async fn list(
+        &self,
+        owner_id: i64,
+        (pocket_id, movement_id): (i64, i64),
+    ) -> DomainResult<Vec<PocketAttachment>> {
+        let rows = sqlx::query(
+            "SELECT f.id, f.pocket_movement_id, f.file_name, f.content_type, f.size_bytes, f.created_at \
+             FROM pocket_movement_attachments f \
+             JOIN pocket_movements m ON m.id = f.pocket_movement_id AND m.owner_id = f.owner_id \
+             WHERE m.owner_id = $1 AND m.pocket_id = $2 AND m.id = $3 ORDER BY f.id",
+        )
+        .bind(owner_id)
+        .bind(pocket_id)
+        .bind(movement_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failure)?;
+        rows.iter().map(map_attachment).collect()
+    }
+
+    async fn find(
+        &self,
+        owner_id: i64,
+        (pocket_id, movement_id): (i64, i64),
+        id: i64,
+    ) -> DomainResult<Option<StoredPocketAttachment>> {
+        let row = sqlx::query(
+            "SELECT f.id, f.pocket_movement_id, f.file_name, f.content_type, f.size_bytes, \
+             f.created_at, f.stored_name \
+             FROM pocket_movement_attachments f \
+             JOIN pocket_movements m ON m.id = f.pocket_movement_id AND m.owner_id = f.owner_id \
+             WHERE m.owner_id = $1 AND m.pocket_id = $2 AND m.id = $3 AND f.id = $4",
+        )
+        .bind(owner_id)
+        .bind(pocket_id)
+        .bind(movement_id)
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failure)?;
+        row.as_ref()
+            .map(|row| {
+                Ok(StoredPocketAttachment {
+                    attachment: map_attachment(row)?,
+                    stored_name: row.try_get("stored_name").map_err(failure)?,
+                })
+            })
+            .transpose()
+    }
+
+    async fn create(
+        &self,
+        owner_id: i64,
+        (pocket_id, movement_id): (i64, i64),
+        attachment: &NewAttachment,
+    ) -> DomainResult<PocketAttachment> {
+        // FOR KEY SHARE: a movement deleted meanwhile takes this row with it
+        // or is not found here; the file never ends up without an owner.
+        let row = sqlx::query(
+            "WITH movement AS (SELECT id, owner_id FROM pocket_movements \
+                               WHERE owner_id = $1 AND pocket_id = $2 AND id = $3 FOR KEY SHARE) \
+             INSERT INTO pocket_movement_attachments \
+             (owner_id, pocket_movement_id, file_name, content_type, size_bytes, stored_name) \
+             SELECT owner_id, id, $4, $5, $6, $7 FROM movement \
+             RETURNING id, pocket_movement_id, file_name, content_type, size_bytes, created_at",
+        )
+        .bind(owner_id)
+        .bind(pocket_id)
+        .bind(movement_id)
+        .bind(&attachment.file_name)
+        .bind(&attachment.content_type)
+        .bind(attachment.size_bytes)
+        .bind(&attachment.stored_name)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failure)?
+        .ok_or(Failure::new(ErrorCode::PocketMovementNotFound))?;
+        map_attachment(&row)
+    }
+
+    async fn delete(
+        &self,
+        owner_id: i64,
+        (pocket_id, movement_id): (i64, i64),
+        id: i64,
+    ) -> DomainResult<Option<String>> {
+        sqlx::query_scalar(
+            "DELETE FROM pocket_movement_attachments f USING pocket_movements m \
+             WHERE m.id = f.pocket_movement_id AND m.owner_id = f.owner_id \
+             AND m.owner_id = $1 AND m.pocket_id = $2 AND m.id = $3 AND f.id = $4 \
+             RETURNING f.stored_name",
+        )
+        .bind(owner_id)
+        .bind(pocket_id)
+        .bind(movement_id)
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failure)
     }
 }

@@ -136,6 +136,23 @@ pub struct PocketMovement {
     pub created_at: DateTime<Utc>,
 }
 
+/// A receipt of a pocket movement.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PocketAttachment {
+    pub id: i64,
+    pub movement_id: i64,
+    pub file_name: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredPocketAttachment {
+    pub attachment: PocketAttachment,
+    pub stored_name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PocketMovementInput {
     pub kind: String,

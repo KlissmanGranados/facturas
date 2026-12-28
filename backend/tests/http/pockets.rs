@@ -637,3 +637,101 @@ async fn readers_only_read_and_accounts_are_isolated() {
     let crossed = remove(&app, &other, theirs, movement).await;
     assert_eq!(crossed.code(), "pocket.movement_not_found");
 }
+
+#[tokio::test]
+async fn receipts_are_optional_private_to_the_movement_and_deleted_with_it() {
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "pkt-files").await;
+    let id = pocket(&app, &owner, "USD").await;
+    let movement = added(&app, &owner, id, body("deposit", 10.0, None, false)).await;
+    let sibling = added(&app, &owner, id, body("deposit", 10.0, None, false)).await;
+    let path = format!("{}/attachments", movement_path(&owner, id, movement));
+
+    let empty = call(&app, &owner.token, Method::GET, &path, None).await;
+    assert_eq!(empty.json(), json!([]));
+    let none = app.upload(&path, &owner.token, &[]).await;
+    assert_eq!(none.code(), "attachment.file_missing");
+    let parts: &[(&str, &str, &[u8])] = &[("file", "slip.txt", b"hello"), ("file", "b.txt", b"b")];
+    let uploaded = app.upload(&path, &owner.token, parts).await;
+    assert_eq!(
+        uploaded.status,
+        StatusCode::CREATED,
+        "{:?}",
+        uploaded.json()
+    );
+    assert_eq!(uploaded.json()[0]["file_name"], "slip.txt");
+    assert_eq!(uploaded.json()[0]["movement_id"], movement);
+    assert_eq!(uploaded.json()[0]["size_bytes"], 5);
+    let listed = call(&app, &owner.token, Method::GET, &path, None).await;
+    assert_eq!(listed.json(), uploaded.json());
+    assert_eq!(app.stored_files(), 2);
+    let movements = format!("{}/movements", pocket_path(&owner, id));
+    let rows = call(&app, &owner.token, Method::GET, &movements, None).await;
+    assert_eq!(rows.json()[0]["attachment_count"], 0);
+    assert_eq!(rows.json()[1]["attachment_count"], 2);
+
+    // A reader downloads but does not change anything.
+    let (_, reader) = app.user(&owner.admin_token, "pkt-files-reader").await;
+    let grant = json!({ "username": app.username("pkt-files-reader") });
+    call(&app, &owner.token, Method::POST, "/me/grants", Some(grant)).await;
+    let first = format!("{path}/{}", uploaded.json()[0]["id"]);
+    let download = call(&app, &reader, Method::GET, &first, None).await;
+    assert_eq!(download.status, StatusCode::OK);
+    assert_eq!(download.bytes, b"hello");
+    assert_eq!(download.headers["x-content-type-options"], "nosniff");
+    assert_eq!(
+        download.headers["content-disposition"],
+        "attachment; filename=\"slip.txt\""
+    );
+    assert_eq!(
+        app.upload(&path, &reader, parts).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(&app, &reader, Method::DELETE, &first, None)
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+
+    // The file is reached only through its own movement.
+    let crossed = format!(
+        "{}/attachments/{}",
+        movement_path(&owner, id, sibling),
+        uploaded.json()[0]["id"]
+    );
+    for method in [Method::GET, Method::DELETE] {
+        let reply = call(&app, &owner.token, method, &crossed, None).await;
+        assert_eq!(reply.code(), "attachment.not_found");
+    }
+    let unknown = format!("{}/attachments", movement_path(&owner, id, 999_999_999));
+    let refused = app.upload(&unknown, &owner.token, parts).await;
+    assert_eq!(refused.code(), "pocket.movement_not_found");
+
+    let deleted = call(&app, &owner.token, Method::DELETE, &first, None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.stored_files(), 1);
+    remove(&app, &owner, id, movement).await;
+    assert_eq!(app.stored_files(), 0);
+}
+
+#[tokio::test]
+async fn an_upload_with_a_refused_file_stores_none() {
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "pkt-rollback").await;
+    let id = pocket(&app, &owner, "USD").await;
+    let movement = added(&app, &owner, id, body("deposit", 10.0, None, false)).await;
+    let path = format!("{}/attachments", movement_path(&owner, id, movement));
+    let big = vec![b'x'; crate::support::MAX_UPLOAD_BYTES + 1];
+    let refused = app
+        .upload(
+            &path,
+            &owner.token,
+            &[("file", "ok.txt", b"ok"), ("file", "big.bin", &big)],
+        )
+        .await;
+    assert!(!refused.status.is_success());
+    let listed = call(&app, &owner.token, Method::GET, &path, None).await;
+    assert_eq!(listed.json(), json!([]));
+    assert_eq!(app.stored_files(), 0);
+}

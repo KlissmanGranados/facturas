@@ -2,8 +2,8 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::pocket::{
-    BackingBankMovement, Pocket, PocketInput, PocketMovement, PocketMovementInput,
-    PocketMovementKind,
+    BackingBankMovement, Pocket, PocketAttachment, PocketInput, PocketMovement,
+    PocketMovementInput, PocketMovementKind,
 };
 
 use super::bank_dto::decimal;
@@ -161,4 +161,35 @@ pub struct PocketMovementPath {
     pub account_id: i64,
     pub id: i64,
     pub movement_id: i64,
+}
+
+#[derive(Deserialize)]
+pub struct PocketAttachmentPath {
+    pub account_id: i64,
+    pub id: i64,
+    pub movement_id: i64,
+    pub attachment_id: i64,
+}
+
+#[derive(Serialize)]
+pub struct PocketAttachmentDto {
+    pub id: i64,
+    pub movement_id: i64,
+    pub file_name: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub created_at: String,
+}
+
+impl From<PocketAttachment> for PocketAttachmentDto {
+    fn from(attachment: PocketAttachment) -> Self {
+        Self {
+            id: attachment.id,
+            movement_id: attachment.movement_id,
+            file_name: attachment.file_name,
+            content_type: attachment.content_type,
+            size_bytes: attachment.size_bytes,
+            created_at: timestamp(attachment.created_at),
+        }
+    }
 }
