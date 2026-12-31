@@ -8,6 +8,7 @@ import {
 	type BankMovement,
 	type MovementFilter,
 	type Pocket,
+	type PocketAmounts,
 	type PocketAttachment,
 	type PocketDraft,
 	type PocketMovement,
@@ -102,10 +103,10 @@ export class PocketService {
 		this.documents.openFile(attachment.fileName, data);
 	}
 
-	/** Free bank movements that can back a pocket movement of `amount`, the closest amount first. The status is always forced. */
-	async candidates(account: AccountAccess, amount: number, filter: MovementFilter, signal?: AbortSignal): Promise<BankMovement[]> {
+	/** Free bank movements that can back a pocket movement of `amounts`, the closest first. The status is always forced. */
+	async candidates(account: AccountAccess, amounts: PocketAmounts, filter: MovementFilter, signal?: AbortSignal): Promise<BankMovement[]> {
 		const found = await this.port.listBankMovements(accountId(account), { ...filter, status: 'UNMATCHED', direction: '' }, signal);
-		return rankPocketCandidates(found, amount);
+		return rankPocketCandidates(found, amounts);
 	}
 }
 

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { amount, displayDate, pocketCandidateFilter, type BankAccount, type BankMovement, type PocketBankMovement } from '#lib/domain';
+	import { amount, displayDate, pocketCandidateFilter, type BankAccount, type BankMovement, type PocketAmounts, type PocketBankMovement } from '#lib/domain';
 	import { latestSearch } from '#lib/application/services-latest';
 	import { t } from '#lib/i18n/index.svelte';
 	import { app } from '../../app.svelte';
@@ -11,8 +11,8 @@
 	import { icons } from '../../icons';
 
 	interface Props {
-		/** Amount typed in the movement form (0 when empty): the closest movements come first. */
-		target: number;
+		/** Figures typed in the movement form (0 when empty): the closest movements come first. */
+		target: PocketAmounts;
 		onpick: (movement: PocketBankMovement) => void;
 		onclose: () => void;
 	}

@@ -9,6 +9,7 @@ export interface PocketDto {
 	balance_cents: number;
 	deposited_cents: number;
 	withdrawn_cents: number;
+	fees_cents: number;
 	created_at?: string;
 }
 
@@ -19,6 +20,8 @@ export interface PocketMovementDto {
 	booked_on: string;
 	description?: string;
 	amount_cents: number;
+	fee_cents: number;
+	balance_change_cents: number;
 	bank_movement?: {
 		id: number;
 		booked_on: string;
@@ -50,6 +53,7 @@ export const toPocket = (dto: PocketDto): Pocket => ({
 	balanceCents: dto.balance_cents,
 	depositedCents: dto.deposited_cents,
 	withdrawnCents: dto.withdrawn_cents,
+	feesCents: dto.fees_cents,
 	createdAt: dto.created_at ?? ''
 });
 
@@ -66,6 +70,8 @@ export const toPocketMovement = (dto: PocketMovementDto): PocketMovement => ({
 	bookedOn: dto.booked_on,
 	description: dto.description ?? '',
 	amountCents: dto.amount_cents,
+	feeCents: dto.fee_cents,
+	balanceChangeCents: dto.balance_change_cents,
 	bankMovement: dto.bank_movement
 		? {
 				id: dto.bank_movement.id,
@@ -85,6 +91,7 @@ export const fromPocketMovementDraft = (draft: PocketMovementDraft, confirmMisma
 	kind: draft.kind,
 	booked_on: draft.bookedOn,
 	amount: draft.amount,
+	fee: draft.fee,
 	description: draft.description.trim(),
 	bank_movement_id: draft.bankMovementId,
 	confirm_amount_mismatch: confirmMismatch

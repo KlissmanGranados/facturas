@@ -75,7 +75,7 @@ describe('PocketService', () => {
 
 	it('always asks for free bank movements of any direction', async () => {
 		const listBankMovements = vi.fn().mockResolvedValue([]);
-		await service({ listBankMovements }).candidates(owner, 10, { ...pocketCandidateFilter(), status: 'MATCHED', direction: 'credit', q: '12' });
+		await service({ listBankMovements }).candidates(owner, { amount: 10, fee: 0 }, { ...pocketCandidateFilter(), status: 'MATCHED', direction: 'credit', q: '12' });
 		expect(listBankMovements).toHaveBeenCalledWith(1, expect.objectContaining({ status: 'UNMATCHED', direction: '', q: '12' }), undefined);
 	});
 });

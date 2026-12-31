@@ -103,7 +103,7 @@
 		store.confirm({
 			title: t('pockets.delete_movement_title'),
 			message: t(movement.bankMovement ? 'pockets.delete_movement_linked' : 'pockets.delete_movement_message', {
-				amount: signedPocketMoney(movement.amountCents, code),
+				amount: signedPocketMoney(movement.balanceChangeCents, code),
 				date: displayDate(movement.bookedOn)
 			}),
 			confirmLabel: t('action.delete'),
@@ -151,7 +151,8 @@
 	{/if}
 {/snippet}
 {#snippet amountCell(item: PocketMovement)}
-	<span class="nowrap amount" class:out={item.amountCents < 0}>{signedPocketMoney(item.amountCents, code)}</span>
+	<span class="nowrap amount" class:out={item.balanceChangeCents < 0}>{signedPocketMoney(item.balanceChangeCents, code)}</span>
+	{#if item.feeCents > 0}<span class="muted small fee">{t('pockets.fee_of', { amount: pocketMoney(item.feeCents, code) })}</span>{/if}
 {/snippet}
 
 <div class="page">
@@ -186,6 +187,7 @@
 			<div class="card balance">
 				<span class="muted">{t('pockets.balance')}{code ? ` · ${code}` : ''}</span>
 				<strong data-testid="pocket-balance">{pocket ? pocketMoney(pocket.balanceCents, code) : icons.emptyCell}</strong>
+				{#if pocket && pocket.feesCents > 0}<span class="muted small" data-testid="pocket-fees">{t('pockets.fees_total', { amount: pocketMoney(pocket.feesCents, code) })}</span>{/if}
 				{#if store.canWrite}
 					<div class="row">
 						<button type="button" class="btn btn-primary" disabled={!pocket} onclick={() => start('deposit')}><Icon name="add" /> {t('pockets.deposit')}</button>
@@ -291,6 +293,11 @@
 
 	.small {
 		font-size: var(--font-xs);
+	}
+
+	.fee {
+		display: block;
+		white-space: nowrap;
 	}
 
 	.amount {

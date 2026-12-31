@@ -352,14 +352,14 @@ export const TAX_UNITS = [
 
 /** A pocket with a long name, one with no movements and one in another currency. */
 export const POCKETS = [
-	{ id: 1, name: 'Vacaciones de fin de año con toda la familia en la playa', description: 'Aporte mensual para pasajes, hospedaje y comidas', currency_code: 'USD', movement_count: 3, balance: 1130, balance_cents: 113000, deposited: 1250, deposited_cents: 125000, withdrawn: 120, withdrawn_cents: 12000, created_at: '2026-01-02T10:00:00Z' },
-	{ id: 2, name: 'Emergencias', description: '', currency_code: 'VES', movement_count: 0, balance: 0, balance_cents: 0, deposited: 0, deposited_cents: 0, withdrawn: 0, withdrawn_cents: 0, created_at: '2026-01-03T10:00:00Z' }
+	{ id: 1, name: 'Vacaciones de fin de año con toda la familia en la playa', description: 'Aporte mensual para pasajes, hospedaje y comidas', currency_code: 'USD', movement_count: 3, balance: 1130, balance_cents: 113000, deposited: 1250, deposited_cents: 125000, withdrawn: 120, withdrawn_cents: 12000, fees: 1.5, fees_cents: 150, created_at: '2026-01-02T10:00:00Z' },
+	{ id: 2, name: 'Emergencias', description: '', currency_code: 'VES', movement_count: 0, balance: 0, balance_cents: 0, deposited: 0, deposited_cents: 0, withdrawn: 0, withdrawn_cents: 0, fees: 0, fees_cents: 0, created_at: '2026-01-03T10:00:00Z' }
 ];
 
 export const POCKET_MOVEMENTS = [
-	{ id: 13, pocket_id: 1, kind: 'withdrawal', booked_on: '2026-03-20', description: 'Reserva del hospedaje', amount: -120, amount_cents: -12000, bank_movement: null, attachment_count: 0, created_by: 1, created_at: '2026-03-20T10:00:00Z' },
-	{ id: 12, pocket_id: 1, kind: 'deposit', booked_on: '2026-03-05', description: 'Aporte de marzo', amount: 250, amount_cents: 25000, bank_movement: { id: 5, booked_on: '2026-03-05', reference: 'REF900004', description: 'Transferencia', amount: -250, amount_cents: -25000, account_alias: 'Cuenta en dólares', currency_code: 'USD' }, attachment_count: 1, created_by: 1, created_at: '2026-03-05T10:00:00Z' },
-	{ id: 11, pocket_id: 1, kind: 'deposit', booked_on: '2026-01-05', description: '', amount: 1000, amount_cents: 100000, bank_movement: null, attachment_count: 0, created_by: 1, created_at: '2026-01-05T10:00:00Z' }
+	{ id: 13, pocket_id: 1, kind: 'withdrawal', booked_on: '2026-03-20', description: 'Reserva del hospedaje', amount: -120, amount_cents: -12000, fee: 0, fee_cents: 0, received_cents: 12000, balance_change_cents: -12000, bank_movement: null, attachment_count: 0, created_by: 1, created_at: '2026-03-20T10:00:00Z' },
+	{ id: 12, pocket_id: 1, kind: 'deposit', booked_on: '2026-03-05', description: 'Aporte de marzo', amount: 251.5, amount_cents: 25150, fee: 1.5, fee_cents: 150, received_cents: 25000, balance_change_cents: 25000, bank_movement: { id: 5, booked_on: '2026-03-05', reference: 'REF900004', description: 'Transferencia', amount: -250, amount_cents: -25000, account_alias: 'Cuenta en dólares', currency_code: 'USD' }, attachment_count: 1, created_by: 1, created_at: '2026-03-05T10:00:00Z' },
+	{ id: 11, pocket_id: 1, kind: 'deposit', booked_on: '2026-01-05', description: '', amount: 1000, amount_cents: 100000, fee: 0, fee_cents: 0, received_cents: 100000, balance_change_cents: 100000, bank_movement: null, attachment_count: 0, created_by: 1, created_at: '2026-01-05T10:00:00Z' }
 ];
 
 export const POCKET_ATTACHMENT = { id: 31, movement_id: 12, file_name: 'comprobante-de-la-transferencia-de-marzo.pdf', content_type: 'application/pdf', size_bytes: 20480, created_at: '2026-03-05T10:00:00Z' };

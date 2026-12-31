@@ -3,9 +3,12 @@
 	import {
 		availableCents,
 		displayDate,
+		feeForReceived,
+		feeTooLarge,
 		MAX_POCKET_AMOUNT,
 		overdraws,
 		POCKET_TEXT_MAX_LENGTH,
+		receivedCents,
 		type Pocket,
 		type PocketAttachment,
 		type PocketBankMovement,
@@ -52,11 +55,15 @@
 	/** The bank movement does not match and the server asks for a confirmation. */
 	let mismatch = $state<string | null>(null);
 	let amountError = $state<string | undefined>();
+	let feeError = $state<string | undefined>();
+	let receivedError = $state<string | undefined>();
 	let dateError = $state('');
 	let fileInput: HTMLInputElement | undefined = $state();
 
 	const withdrawal = $derived(form.kind === 'withdrawal');
-	const tooMuch = $derived(overdraws(pocket, edited, form));
+	const feeInvalid = $derived(form.amount > 0 && feeTooLarge(form));
+	const tooMuch = $derived(!feeInvalid && overdraws(pocket, edited, form));
+	const feeMessage = $derived(feeError || (feeInvalid ? t('pockets.err_fee') : ''));
 	const pristine = JSON.stringify($state.snapshot(form));
 	const isDirty = () => JSON.stringify($state.snapshot(form)) !== pristine || added.length > 0 || removed.length > 0;
 	const requestClose = () => store.dismissForm(isDirty(), onclose);
@@ -106,7 +113,7 @@
 	function validate(): boolean {
 		dateError = form.bookedOn === '' ? t('date.required') : '';
 		if (!amountError && form.amount <= 0) amountError = t('pockets.err_amount');
-		return dateError === '' && !amountError;
+		return dateError === '' && !amountError && !receivedError && feeMessage === '';
 	}
 
 	async function submit(event: SubmitEvent) {
@@ -164,6 +171,29 @@
 				<DateField id="pocket-date" bind:value={form.bookedOn} required onchange={() => (dateError = '')} />
 				{#if dateError && form.bookedOn === ''}<p class="field-error" role="alert">{dateError}</p>{/if}
 			</div>
+		</div>
+		<div>
+			<div class="grid-2">
+				<div class="field">
+					<label class="field-label" for="pocket-fee">{t('pockets.fee')} ({pocket.currencyCode})</label>
+					<AmountInput id="pocket-fee" class="input" max={MAX_POCKET_AMOUNT} bind:value={form.fee} bind:error={feeError} errorId="pocket-fee-error" />
+					{#if feeMessage}<p id="pocket-fee-error" class="field-error" role="alert">{feeMessage}</p>{/if}
+				</div>
+				<div class="field">
+					<label class="field-label" for="pocket-received">{t(withdrawal ? 'pockets.received_withdrawal' : 'pockets.received_deposit')} ({pocket.currencyCode})</label>
+					<AmountInput
+						id="pocket-received"
+						class="input"
+						max={form.amount}
+						disabled={form.amount <= 0}
+						bind:value={() => receivedCents(form) / 100, (received) => (form.fee = feeForReceived(form.amount, received ?? 0))}
+						bind:error={receivedError}
+						errorId="pocket-received-error"
+					/>
+					{#if receivedError}<p id="pocket-received-error" class="field-error">{receivedError}</p>{/if}
+				</div>
+			</div>
+			<p class="muted fee-hint">{t(withdrawal ? 'pockets.fee_hint_withdrawal' : 'pockets.fee_hint_deposit')}</p>
 		</div>
 		{#if tooMuch}
 			<div class="alert" role="alert">{t(withdrawal ? 'pockets.overdraw' : 'pockets.overdraw_edit')}</div>
@@ -225,12 +255,17 @@
 </Modal>
 
 {#if picking}
-	<PocketBankPicker target={form.amount} onpick={choose} onclose={() => (picking = false)} />
+	<PocketBankPicker target={{ amount: form.amount, fee: form.fee }} onpick={choose} onclose={() => (picking = false)} />
 {/if}
 
 <style>
 	.hint {
 		margin: 0;
+	}
+
+	.fee-hint {
+		margin: var(--space-xs) 0 0;
+		font-size: var(--font-sm);
 	}
 
 	.alert p {

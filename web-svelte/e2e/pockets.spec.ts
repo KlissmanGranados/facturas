@@ -43,6 +43,8 @@ test('shows the totals and the signed history, and opens the receipts', async ({
 	await expect(page.getByText('$1.250,00')).toBeVisible();
 	await expect(page.getByText('+$250,00')).toBeVisible();
 	await expect(page.getByText('-$120,00')).toBeVisible();
+	await expect(page.getByText('Comisión: $1,50')).toBeVisible();
+	await expect(page.getByTestId('pocket-fees')).toHaveText('Comisiones pagadas: $1,50');
 	await page.getByRole('button', { name: 'Archivos: 1' }).click();
 	await expect(page.getByRole('dialog').getByText('comprobante-de-la-transferencia-de-marzo.pdf')).toBeVisible();
 });
@@ -69,6 +71,42 @@ test('adds funds with a receipt and shows the new balance', async ({ page }) => 
 	await expect(page.getByTestId('pocket-balance')).toHaveText('$1.180,50');
 	expect(sent[0].postDataJSON()).toMatchObject({ kind: 'deposit', amount: 50.5, bank_movement_id: null, confirm_amount_mismatch: false });
 	expect(uploads).toBe(1);
+});
+
+test('records the fee from either the fee or what arrived', async ({ page }) => {
+	const sent = await interceptCreate(page, created);
+	await page.goto('/pockets?id=1');
+	await page.getByRole('button', { name: 'Agregar fondos' }).click();
+	const dialog = page.getByRole('dialog');
+	const fee = dialog.getByLabel(/^Comisión/);
+	const received = dialog.getByLabel(/^Llega al bolsillo/);
+	await expect(received).toBeDisabled();
+	await dialog.getByLabel(/Importe/).fill('100');
+	await fee.fill('0,5');
+	await expect(received).toHaveValue('99,5');
+	await received.click();
+	await received.pressSequentially('99,71');
+	await fee.focus();
+	await expect(received).toHaveValue('99,71');
+	await expect(fee).toHaveValue('0,29');
+	await fee.fill('100');
+	await expect(dialog.getByText('La comisión debe ser menor que el importe.')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Guardar movimiento' }).click();
+	expect(sent).toHaveLength(0);
+	await fee.fill('0,29');
+	await dialog.getByRole('button', { name: 'Guardar movimiento' }).click();
+	await expect(dialog).toBeHidden();
+	expect(sent[0].postDataJSON()).toMatchObject({ kind: 'deposit', amount: 100, fee: 0.29 });
+});
+
+test('edits a stored movement with its fee', async ({ page }) => {
+	await page.goto('/pockets?id=1');
+	const row = page.getByText('Aporte de marzo').locator('xpath=ancestor::*[.//button[@aria-label="Editar"]][1]');
+	await row.getByRole('button', { name: 'Editar' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByLabel(/Importe/)).toHaveValue('251,5');
+	await expect(dialog.getByLabel(/^Comisión/)).toHaveValue('1,5');
+	await expect(dialog.getByLabel(/^Llega al bolsillo/)).toHaveValue('250');
 });
 
 test('warns when a receipt fails, keeping the saved movement', async ({ page }) => {

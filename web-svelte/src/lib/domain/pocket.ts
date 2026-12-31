@@ -17,8 +17,11 @@ export interface Pocket {
 	currencyCode: string;
 	movementCount: number;
 	balanceCents: number;
+	/** What arrived, without the fees. */
 	depositedCents: number;
 	withdrawnCents: number;
+	/** Fees of every movement; informative, already out of the balance. */
+	feesCents: number;
 	createdAt: string;
 }
 
@@ -49,22 +52,30 @@ export interface PocketMovement {
 	kind: PocketMovementKind;
 	bookedOn: string;
 	description: string;
-	/** Signed: deposits are positive, withdrawals negative. */
+	/** What left the origin, fee included. Signed: deposits are positive, withdrawals negative. */
 	amountCents: number;
+	/** Part of the amount lost on the way. */
+	feeCents: number;
+	/** What the balance gains or loses: a deposit adds only what arrived. */
+	balanceChangeCents: number;
 	bankMovement: PocketBankMovement | null;
 	attachmentCount: number;
 	createdAt: string;
 }
 
-/** What the movement form edits; `amount` is always positive, the kind gives the sign. */
+/** What the movement form edits; `amount` is always positive and includes the fee, the kind gives the sign. */
 export interface PocketMovementDraft {
 	id: number | null;
 	kind: PocketMovementKind;
 	bookedOn: string;
 	amount: number;
+	fee: number;
 	description: string;
 	bankMovementId: number | null;
 }
+
+/** The figures of a movement draft that say how much was sent and how much arrived. */
+export type PocketAmounts = Pick<PocketMovementDraft, 'amount' | 'fee'>;
 
 export interface PocketAttachment {
 	id: number;
@@ -87,7 +98,7 @@ export function pocketDraft(pocket: Pocket): PocketDraft {
 }
 
 export function newPocketMovementDraft(kind: PocketMovementKind, bookedOn: string): PocketMovementDraft {
-	return { id: null, kind, bookedOn, amount: 0, description: '', bankMovementId: null };
+	return { id: null, kind, bookedOn, amount: 0, fee: 0, description: '', bankMovementId: null };
 }
 
 export function pocketMovementDraft(movement: PocketMovement): PocketMovementDraft {
@@ -96,6 +107,7 @@ export function pocketMovementDraft(movement: PocketMovement): PocketMovementDra
 		kind: movement.kind,
 		bookedOn: movement.bookedOn,
 		amount: Math.abs(movement.amountCents) / 100,
+		fee: movement.feeCents / 100,
 		description: movement.description,
 		bankMovementId: movement.bankMovement?.id ?? null
 	};
@@ -103,14 +115,29 @@ export function pocketMovementDraft(movement: PocketMovement): PocketMovementDra
 
 export const toCents = (amount: number): number => Math.round(amount * 100);
 
+/** What arrives after the fee; never negative while the figures are being typed. */
+export function receivedCents({ amount, fee }: PocketAmounts): number {
+	return Math.max(0, toCents(amount) - toCents(fee));
+}
+
+/** The fee that explains why only `received` arrived out of `amount`. */
+export function feeForReceived(amount: number, received: number): number {
+	return Math.max(0, toCents(amount) - toCents(received)) / 100;
+}
+
+/** The fee must leave something; the server applies the same rule. */
+export function feeTooLarge({ amount, fee }: PocketAmounts): boolean {
+	return toCents(fee) > 0 && toCents(fee) >= toCents(amount);
+}
+
 /** Cents that can be withdrawn; editing a withdrawal gives its own amount back first. */
 export function availableCents(pocket: Pocket, edited: PocketMovement | null): number {
-	return pocket.balanceCents - (edited?.amountCents ?? 0);
+	return pocket.balanceCents - (edited?.balanceChangeCents ?? 0);
 }
 
 /** True when saving the draft would leave the pocket below zero; the server applies the same rule. */
-export function overdraws(pocket: Pocket, edited: PocketMovement | null, draft: Pick<PocketMovementDraft, 'kind' | 'amount'>): boolean {
-	const signed = draft.kind === 'deposit' ? toCents(draft.amount) : -toCents(draft.amount);
+export function overdraws(pocket: Pocket, edited: PocketMovement | null, draft: Pick<PocketMovementDraft, 'kind' | 'amount' | 'fee'>): boolean {
+	const signed = draft.kind === 'deposit' ? receivedCents(draft) : -toCents(draft.amount);
 	return availableCents(pocket, edited) + signed < 0;
 }
 
@@ -119,7 +146,14 @@ export function pocketCandidateFilter(): MovementFilter {
 	return { ...emptyMovementFilter(), status: 'UNMATCHED' };
 }
 
-/** The candidates closest to the typed amount first; the most recent first while there is no amount. */
-export function rankPocketCandidates(movements: BankMovement[], amount: number): BankMovement[] {
-	return rankCandidates(movements, amount > 0 ? toCents(amount) : null);
+/**
+ * The candidates closest to what was sent or to what arrived first, as the bank may show either; the most recent first
+ * while there is no amount.
+ */
+export function rankPocketCandidates(movements: BankMovement[], amounts: PocketAmounts): BankMovement[] {
+	const recent = rankCandidates(movements, null);
+	if (amounts.amount <= 0) return recent;
+	const targets = [toCents(amounts.amount), receivedCents(amounts)];
+	const distance = (movement: BankMovement) => Math.min(...targets.map((target) => Math.abs(Math.abs(movement.amountCents) - target)));
+	return recent.sort((a, b) => distance(a) - distance(b));
 }
