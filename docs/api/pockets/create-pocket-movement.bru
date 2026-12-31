@@ -23,6 +23,7 @@ body:json {
     "kind": "deposit",
     "booked_on": "2026-11-05",
     "amount": 50.00,
+    "fee": 0.50,
     "description": "November",
     "bank_movement_id": null,
     "confirm_amount_mismatch": false
@@ -40,16 +41,17 @@ docs {
 
   Rules:
   - `amount` is always positive; `kind` (`deposit` or `withdrawal`) gives the sign.
+  - `fee` (optional, default 0) is the part of `amount` lost on the way: it cannot be negative and must be less than `amount`. A deposit adds `amount - fee` to the balance; a withdrawal takes the whole `amount`.
   - The balance never goes below zero.
   - `bank_movement_id` (optional): a credit or a debit that is still `UNMATCHED`. It becomes `MATCHED` in the same transaction. A bank movement backs one invoice or one pocket movement, never both.
-  - `confirm_amount_mismatch` accepts a bank movement whose amount or currency does not match.
+  - `confirm_amount_mismatch` accepts a bank movement whose amount or currency does not match. The bank amount may match what was sent (`amount`) or what arrived (`amount - fee`).
 
   Errors:
   - `404 pocket.not_found`, `404 pocket.movement_not_found`, `404 bank_movement.not_found`.
   - `422 pocket.insufficient_funds`.
   - `422 pocket.bank_amount_mismatch`, `422 pocket.bank_currency_mismatch`: repeat with `confirm_amount_mismatch: true` to accept.
   - `409 reconciliation.movement_already_linked`.
-  - `422 pocket.movement_kind_invalid`, `pocket.movement_date_invalid`, `pocket.movement_amount_invalid`, `pocket.description_too_long`.
+  - `422 pocket.movement_kind_invalid`, `pocket.movement_date_invalid`, `pocket.movement_amount_invalid`, `pocket.movement_fee_invalid`, `pocket.description_too_long`.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }

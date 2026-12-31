@@ -205,6 +205,7 @@
   "pocket.movement_kind_invalid": "El tipo de movimiento debe ser depósito o retiro",
   "pocket.movement_date_invalid": "La fecha del movimiento no es válida",
   "pocket.movement_amount_invalid": "El monto debe ser mayor que cero",
+  "pocket.movement_fee_invalid": "La comisión no puede ser negativa y debe ser menor que el monto",
   "recurring.not_found": "Factura recurrente no encontrada",
   "recurring.name_required": "El nombre de la factura recurrente es obligatorio",
   "recurring.frequency_invalid": "La frecuencia debe ser weekly, biweekly o monthly",

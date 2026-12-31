@@ -156,6 +156,7 @@ pub enum ErrorCode {
     PocketMovementKindInvalid,
     PocketMovementDateInvalid,
     PocketMovementAmountInvalid,
+    PocketMovementFeeInvalid,
     BankAccountCodeInvalid,
     BankAccountAliasRequired,
     BankAccountCurrencyInvalid,
@@ -440,6 +441,7 @@ impl ErrorCode {
             Self::PocketMovementKindInvalid => "pocket.movement_kind_invalid",
             Self::PocketMovementDateInvalid => "pocket.movement_date_invalid",
             Self::PocketMovementAmountInvalid => "pocket.movement_amount_invalid",
+            Self::PocketMovementFeeInvalid => "pocket.movement_fee_invalid",
             Self::BankAccountCodeInvalid => "bank_account.code_invalid",
             Self::BankAccountAliasRequired => "bank_account.alias_required",
             Self::BankAccountCurrencyInvalid => "bank_account.currency_invalid",
@@ -759,6 +761,7 @@ impl ErrorCode {
             | Self::BankAccountCodeInvalid
             | Self::BankAccountAliasRequired
             | Self::PocketMovementAmountInvalid
+            | Self::PocketMovementFeeInvalid
             | Self::PocketMovementDateInvalid
             | Self::PocketMovementKindInvalid
             | Self::PocketCurrencyInvalid

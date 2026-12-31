@@ -22,6 +22,8 @@ pub struct PocketDto {
     pub deposited_cents: i64,
     pub withdrawn: f64,
     pub withdrawn_cents: i64,
+    pub fees: f64,
+    pub fees_cents: i64,
     pub created_at: String,
 }
 
@@ -40,6 +42,8 @@ impl From<Pocket> for PocketDto {
             deposited_cents: pocket.deposited_cents,
             withdrawn: decimal(pocket.withdrawn_cents),
             withdrawn_cents: pocket.withdrawn_cents,
+            fees: decimal(pocket.fees_cents),
+            fees_cents: pocket.fees_cents,
             created_at: timestamp(pocket.created_at),
         }
     }
@@ -90,7 +94,8 @@ impl From<BackingBankMovement> for BackingBankMovementDto {
     }
 }
 
-/// `amount` is signed: deposits are positive, withdrawals negative.
+/// `amount` is what left the origin, signed: deposits are positive,
+/// withdrawals negative. `balance_change_cents` is what the pocket gains.
 #[derive(Serialize)]
 pub struct PocketMovementDto {
     pub id: i64,
@@ -100,6 +105,10 @@ pub struct PocketMovementDto {
     pub description: String,
     pub amount: f64,
     pub amount_cents: i64,
+    pub fee: f64,
+    pub fee_cents: i64,
+    pub received_cents: i64,
+    pub balance_change_cents: i64,
     pub bank_movement: Option<BackingBankMovementDto>,
     pub attachment_count: i64,
     pub created_by: Option<i64>,
@@ -108,6 +117,7 @@ pub struct PocketMovementDto {
 
 impl From<PocketMovement> for PocketMovementDto {
     fn from(movement: PocketMovement) -> Self {
+        let received_cents = movement.received_cents();
         Self {
             id: movement.id,
             pocket_id: movement.pocket_id,
@@ -116,6 +126,10 @@ impl From<PocketMovement> for PocketMovementDto {
             description: movement.description,
             amount: decimal(movement.amount_cents),
             amount_cents: movement.amount_cents,
+            fee: decimal(movement.fee_cents),
+            fee_cents: movement.fee_cents,
+            received_cents,
+            balance_change_cents: movement.balance_change_cents,
             bank_movement: movement.bank_movement.map(Into::into),
             attachment_count: movement.attachment_count,
             created_by: movement.created_by,
@@ -124,13 +138,15 @@ impl From<PocketMovement> for PocketMovementDto {
     }
 }
 
-/// `amount` is positive; `kind` (`deposit` or `withdrawal`) gives the sign.
+/// `amount` is positive and includes the optional `fee`; `kind` (`deposit` or
+/// `withdrawal`) gives the sign.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct PocketMovementRequest {
     pub kind: String,
     pub booked_on: String,
     pub amount: f64,
+    pub fee: f64,
     pub description: String,
     pub bank_movement_id: Option<i64>,
     pub confirm_amount_mismatch: bool,
@@ -142,6 +158,7 @@ impl From<PocketMovementRequest> for PocketMovementInput {
             kind: request.kind,
             booked_on: request.booked_on,
             amount: request.amount,
+            fee: request.fee,
             description: request.description,
             bank_movement_id: request.bank_movement_id,
             confirm_amount_mismatch: request.confirm_amount_mismatch,

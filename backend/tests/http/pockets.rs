@@ -302,6 +302,164 @@ async fn the_balance_never_goes_below_zero() {
     }
 }
 
+fn with_fee(mut body: Value, fee: f64) -> Value {
+    body["fee"] = json!(fee);
+    body
+}
+
+#[tokio::test]
+async fn a_fee_reduces_what_a_deposit_adds_but_not_what_a_withdrawal_takes() {
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "pkt-fee").await;
+    let id = pocket(&app, &owner, "USDT").await;
+
+    let saved = add(
+        &app,
+        &owner,
+        id,
+        with_fee(body("deposit", 100.0, None, false), 0.5),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::CREATED, "{:?}", saved.json());
+    let saved = saved.json();
+    assert_eq!(saved["amount_cents"], 10_000);
+    assert_eq!(saved["fee"], 0.5);
+    assert_eq!(saved["fee_cents"], 50);
+    assert_eq!(saved["received_cents"], 9_950);
+    assert_eq!(saved["balance_change_cents"], 9_950);
+    assert_eq!(balance(&app, &owner, id).await, 9_950);
+
+    // What never arrived cannot be withdrawn.
+    let over = add(&app, &owner, id, body("withdrawal", 99.51, None, false)).await;
+    assert_eq!(over.code(), "pocket.insufficient_funds");
+    let taken = add(
+        &app,
+        &owner,
+        id,
+        with_fee(body("withdrawal", 99.5, None, false), 1.0),
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::CREATED, "{:?}", taken.json());
+    assert_eq!(taken.json()["amount_cents"], -9_950);
+    assert_eq!(taken.json()["received_cents"], 9_850);
+    assert_eq!(taken.json()["balance_change_cents"], -9_950);
+
+    let shown = call(
+        &app,
+        &owner.token,
+        Method::GET,
+        &pocket_path(&owner, id),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(shown["balance_cents"], 0);
+    assert_eq!(shown["deposited_cents"], 9_950);
+    assert_eq!(shown["withdrawn_cents"], 9_950);
+    assert_eq!(shown["fees_cents"], 150);
+    assert_eq!(shown["fees"], 1.5);
+}
+
+#[tokio::test]
+async fn a_fee_can_be_added_later_and_keeps_the_balance_rule() {
+    let Some(app) = app().await else { return };
+    let owner = owner(&app, "pkt-fee-edit").await;
+    let id = pocket(&app, &owner, "USDT").await;
+    let deposit = added(&app, &owner, id, body("deposit", 100.0, None, false)).await;
+    assert_eq!(balance(&app, &owner, id).await, 10_000);
+
+    let edited = edit(
+        &app,
+        &owner,
+        id,
+        deposit,
+        with_fee(body("deposit", 100.0, None, false), 0.5),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::OK, "{:?}", edited.json());
+    assert_eq!(balance(&app, &owner, id).await, 9_950);
+
+    added(&app, &owner, id, body("withdrawal", 99.5, None, false)).await;
+    let costlier = edit(
+        &app,
+        &owner,
+        id,
+        deposit,
+        with_fee(body("deposit", 100.0, None, false), 0.51),
+    )
+    .await;
+    assert_eq!(costlier.code(), "pocket.insufficient_funds");
+
+    for fee in [-0.01, 100.0, 150.0] {
+        let refused = add(
+            &app,
+            &owner,
+            id,
+            with_fee(body("deposit", 100.0, None, false), fee),
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{fee}");
+        assert_eq!(refused.code(), "pocket.movement_fee_invalid", "{fee}");
+    }
+    assert_eq!(balance(&app, &owner, id).await, 0);
+}
+
+#[tokio::test]
+async fn a_bank_movement_may_match_what_was_sent_or_what_arrived() {
+    let Some(app) = app().await else { return };
+    let mut owner = owner(&app, "pkt-fee-bank").await;
+    let id = pocket(&app, &owner, "VES").await;
+    let sent = bank_movement(&app, &mut owner, -100_000).await;
+    let received = bank_movement(&app, &mut owner, 90_000).await;
+    let neither = bank_movement(&app, &mut owner, 95_000).await;
+
+    // Without the fee the received amount does not match.
+    let refused = add(
+        &app,
+        &owner,
+        id,
+        body("deposit", 1000.0, Some(received), false),
+    )
+    .await;
+    assert_eq!(refused.code(), "pocket.bank_amount_mismatch");
+    for bank in [sent, received] {
+        added(
+            &app,
+            &owner,
+            id,
+            with_fee(body("deposit", 1000.0, Some(bank), false), 100.0),
+        )
+        .await;
+    }
+    let refused = add(
+        &app,
+        &owner,
+        id,
+        with_fee(body("deposit", 1000.0, Some(neither), false), 100.0),
+    )
+    .await;
+    assert_eq!(refused.code(), "pocket.bank_amount_mismatch");
+
+    // Changing only the fee checks the link again.
+    let arrived = bank_movement(&app, &mut owner, 45_000).await;
+    let movement = added(
+        &app,
+        &owner,
+        id,
+        with_fee(body("deposit", 500.0, Some(arrived), false), 50.0),
+    )
+    .await;
+    let dropped = edit(
+        &app,
+        &owner,
+        id,
+        movement,
+        body("deposit", 500.0, Some(arrived), false),
+    )
+    .await;
+    assert_eq!(dropped.code(), "pocket.bank_amount_mismatch");
+}
+
 #[tokio::test]
 async fn concurrent_withdrawals_cannot_overdraw() {
     let Some(app) = app().await else { return };

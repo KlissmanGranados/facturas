@@ -22,9 +22,12 @@ pub struct Pocket {
     pub currency_code: String,
     /// Any movement makes the pocket undeletable and locks its currency.
     pub movement_count: i64,
+    /// Cents that arrived, without the fees.
     pub deposited_cents: i64,
     /// Absolute cents taken out.
     pub withdrawn_cents: i64,
+    /// Fees paid by every movement; informative, already out of the balance.
+    pub fees_cents: i64,
     pub created_at: DateTime<Utc>,
 }
 
@@ -128,12 +131,33 @@ pub struct PocketMovement {
     pub pocket_id: i64,
     pub booked_on: NaiveDate,
     pub description: String,
-    /// Signed cents of the pocket currency: deposit > 0, withdrawal < 0.
+    /// Signed cents that left the origin, fee included: deposit > 0,
+    /// withdrawal < 0.
     pub amount_cents: i64,
+    /// Part of the amount lost on the way.
+    pub fee_cents: i64,
+    /// What it adds to the balance; see [`balance_change_cents`].
+    pub balance_change_cents: i64,
     pub bank_movement: Option<BackingBankMovement>,
     pub attachment_count: i64,
     pub created_by: Option<i64>,
     pub created_at: DateTime<Utc>,
+}
+
+impl PocketMovement {
+    pub fn received_cents(&self) -> i64 {
+        self.amount_cents.abs() - self.fee_cents
+    }
+}
+
+/// What a movement adds to the balance: a deposit, only what arrived; a
+/// withdrawal, everything that was sent. The stored rows compute the same in
+/// the generated column `pocket_movements.balance_change_cents`.
+pub fn balance_change_cents(amount_cents: i64, fee_cents: i64) -> i64 {
+    match PocketMovementKind::of(amount_cents) {
+        PocketMovementKind::Deposit => amount_cents - fee_cents,
+        PocketMovementKind::Withdrawal => amount_cents,
+    }
 }
 
 /// A receipt of a pocket movement.
@@ -157,8 +181,10 @@ pub struct StoredPocketAttachment {
 pub struct PocketMovementInput {
     pub kind: String,
     pub booked_on: String,
-    /// Positive; the kind gives the sign.
+    /// What left the origin, fee included. Positive; the kind gives the sign.
     pub amount: f64,
+    /// Part of the amount lost on the way; 0 when there is none.
+    pub fee: f64,
     pub description: String,
     pub bank_movement_id: Option<i64>,
     /// Accept a bank movement whose amount or currency differs, after the
@@ -170,9 +196,16 @@ pub struct PocketMovementInput {
 pub struct PocketMovementDraft {
     pub booked_on: NaiveDate,
     pub amount_cents: i64,
+    pub fee_cents: i64,
     pub description: String,
     pub bank_movement_id: Option<i64>,
     pub confirm_amount_mismatch: bool,
+}
+
+impl PocketMovementDraft {
+    pub fn balance_change_cents(&self) -> i64 {
+        balance_change_cents(self.amount_cents, self.fee_cents)
+    }
 }
 
 impl PocketMovementInput {
@@ -185,12 +218,17 @@ impl PocketMovementInput {
         if !self.amount.is_finite() || !(1..=MAX_AMOUNT_CENTS).contains(&cents) {
             return Err(ErrorCode::PocketMovementAmountInvalid.into());
         }
+        let fee_cents = to_cents(self.fee);
+        if !self.fee.is_finite() || !(0..cents).contains(&fee_cents) {
+            return Err(ErrorCode::PocketMovementFeeInvalid.into());
+        }
         Ok(PocketMovementDraft {
             booked_on,
             amount_cents: match kind {
                 PocketMovementKind::Deposit => cents,
                 PocketMovementKind::Withdrawal => -cents,
             },
+            fee_cents,
             description: description(&self.description)?,
             bank_movement_id: self.bank_movement_id,
             confirm_amount_mismatch: self.confirm_amount_mismatch,
@@ -199,9 +237,9 @@ impl PocketMovementInput {
 }
 
 /// A pocket never holds less than nothing. `available_cents` is the balance
-/// without the movement being written, `amount_cents` what it will add.
-pub fn check_balance(available_cents: i64, amount_cents: i64) -> DomainResult<()> {
-    if available_cents + amount_cents < 0 {
+/// without the movement being written, `change_cents` what it will add.
+pub fn check_balance(available_cents: i64, change_cents: i64) -> DomainResult<()> {
+    if available_cents + change_cents < 0 {
         return Err(Failure::new(ErrorCode::PocketInsufficientFunds)
             .with(ErrorParam::Amount, format_cents(available_cents.max(0))));
     }
@@ -227,10 +265,12 @@ pub fn check_free(candidate: &BankCandidate) -> DomainResult<()> {
 
 /// Compares absolute amounts: the bank direction depends on which account is
 /// loaded (the one the money left or the one it reached), so either is fine.
+/// For the same reason it may match what was sent or what arrived.
 pub fn check_amount(
     candidate: &BankCandidate,
     pocket_currency: &str,
     amount_cents: i64,
+    fee_cents: i64,
 ) -> DomainResult<()> {
     if !candidate
         .account_currency
@@ -239,8 +279,15 @@ pub fn check_amount(
         return Err(Failure::new(ErrorCode::PocketBankCurrencyMismatch)
             .with(ErrorParam::Currency, &candidate.account_currency));
     }
-    let (expected, actual) = (amount_cents.abs(), candidate.amount_cents.abs());
-    if (actual - expected).abs() > tolerance_cents(expected) {
+    let (sent, actual) = (amount_cents.abs(), candidate.amount_cents.abs());
+    let received = sent - fee_cents;
+    let matches = |figure: i64| (actual - figure).abs() <= tolerance_cents(figure);
+    if !matches(sent) && !matches(received) {
+        let expected = if (actual - received).abs() < (actual - sent).abs() {
+            received
+        } else {
+            sent
+        };
         return Err(Failure::new(ErrorCode::PocketBankAmountMismatch)
             .with(ErrorParam::Expected, format_cents(expected))
             .with(ErrorParam::Actual, format_cents(actual)));
@@ -297,6 +344,44 @@ mod tests {
     }
 
     #[test]
+    fn the_fee_is_part_of_the_amount_and_never_all_of_it() {
+        let with_fee = |kind: &str, fee: f64| PocketMovementInput {
+            fee,
+            ..movement(kind, 10.0)
+        };
+        let deposit = with_fee("deposit", 0.25).prepare().unwrap();
+        assert_eq!((deposit.amount_cents, deposit.fee_cents), (1_000, 25));
+        assert_eq!(deposit.balance_change_cents(), 975);
+        let withdrawal = with_fee("withdrawal", 0.25).prepare().unwrap();
+        assert_eq!(withdrawal.balance_change_cents(), -1_000);
+        for fee in [-0.01, 10.0, 11.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                with_fee("deposit", fee).prepare().unwrap_err().code,
+                ErrorCode::PocketMovementFeeInvalid,
+                "{fee}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mismatch_names_the_closest_of_sent_and_received() {
+        assert!(check_amount(&candidate(90_000), "VES", 100_000, 10_000).is_ok());
+        assert!(check_amount(&candidate(-100_000), "VES", 100_000, 10_000).is_ok());
+        let expected = |actual: i64| {
+            let failure = check_amount(&candidate(actual), "VES", 100_000, 10_000).unwrap_err();
+            failure.param(ErrorParam::Expected).unwrap().to_string()
+        };
+        assert_eq!(expected(92_000), "900.00");
+        assert_eq!(expected(98_000), "1000.00");
+    }
+
+    #[test]
+    fn being_within_the_tolerance_of_either_figure_is_enough() {
+        // Closer to what arrived, but only within the tolerance of what was sent.
+        assert!(check_amount(&candidate(995_010), "VES", 1_000_000, 9_960).is_ok());
+    }
+
+    #[test]
     fn a_pocket_needs_a_name_and_a_currency() {
         let input = |name: &str, currency: &str| PocketInput {
             name: name.into(),
@@ -328,16 +413,16 @@ mod tests {
 
     #[test]
     fn the_bank_amount_is_compared_without_its_sign() {
-        assert!(check_amount(&candidate(-100_000), "VES", 100_000).is_ok());
-        assert!(check_amount(&candidate(100_500), "ves", 100_000).is_ok());
+        assert!(check_amount(&candidate(-100_000), "VES", 100_000, 0).is_ok());
+        assert!(check_amount(&candidate(100_500), "ves", 100_000, 0).is_ok());
         assert_eq!(
-            check_amount(&candidate(100_501), "VES", 100_000)
+            check_amount(&candidate(100_501), "VES", 100_000, 0)
                 .unwrap_err()
                 .code,
             ErrorCode::PocketBankAmountMismatch
         );
         assert_eq!(
-            check_amount(&candidate(100_000), "USD", 100_000)
+            check_amount(&candidate(100_000), "USD", 100_000, 0)
                 .unwrap_err()
                 .code,
             ErrorCode::PocketBankCurrencyMismatch

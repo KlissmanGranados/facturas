@@ -205,6 +205,7 @@
   "pocket.movement_kind_invalid": "The movement type must be deposit or withdrawal",
   "pocket.movement_date_invalid": "The movement date is not valid",
   "pocket.movement_amount_invalid": "The amount must be greater than zero",
+  "pocket.movement_fee_invalid": "The fee cannot be negative and must be less than the amount",
   "recurring.not_found": "Recurring invoice not found",
   "recurring.name_required": "The recurring invoice name is required",
   "recurring.frequency_invalid": "The frequency must be weekly, biweekly or monthly",

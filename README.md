@@ -38,6 +38,7 @@ El inicio muestra el resumen de cada sentido y el balance neto (Cobrar − Pagar
 Un bolsillo registra un ahorro a lo largo del tiempo. Se encuentra en el menú **Bolsillos**.
 
 - Se pueden **agregar** o **retirar** fondos. El saldo es lo agregado menos lo retirado y nunca queda negativo: un retiro mayor que el saldo se rechaza, y también editar o eliminar un movimiento si los fondos ya se retiraron.
+- Cada movimiento puede llevar una **comisión** (por ejemplo, la de la red o la del banco). El importe es lo que se envía, con la comisión incluida: al agregar fondos el saldo suma solo lo que llega, y al retirar descuenta todo el importe. Se puede escribir la comisión o lo que llegó. El movimiento bancario puede coincidir con lo enviado o con lo recibido.
 - Cada bolsillo tiene una sola moneda, que no se puede cambiar cuando ya tiene movimientos. Un bolsillo con movimientos no se puede eliminar.
 - Cada movimiento puede llevar, de forma opcional, **soportes** (archivos) y un **movimiento bancario** que lo respalde, sea crédito o débito. Si el monto o la moneda no coinciden, se pide confirmación.
 - Un movimiento bancario tiene un solo destino: una nota o un bolsillo. Al desvincularlo o eliminar el movimiento del bolsillo, vuelve a quedar sin conciliar.

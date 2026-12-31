@@ -28,8 +28,9 @@ macro_rules! pocket_query {
         concat!(
             "SELECT p.id, p.name, p.description, p.currency_code, p.created_at, \
              count(m.id) AS movement_count, \
-             COALESCE(SUM(m.amount_cents) FILTER (WHERE m.amount_cents > 0), 0)::bigint AS deposited_cents, \
-             COALESCE(-SUM(m.amount_cents) FILTER (WHERE m.amount_cents < 0), 0)::bigint AS withdrawn_cents \
+             COALESCE(SUM(m.balance_change_cents) FILTER (WHERE m.balance_change_cents > 0), 0)::bigint AS deposited_cents, \
+             COALESCE(-SUM(m.balance_change_cents) FILTER (WHERE m.balance_change_cents < 0), 0)::bigint AS withdrawn_cents, \
+             COALESCE(SUM(m.fee_cents), 0)::bigint AS fees_cents \
              FROM pockets p \
              LEFT JOIN pocket_movements m ON m.pocket_id = p.id AND m.owner_id = p.owner_id ",
             $tail
@@ -40,8 +41,8 @@ macro_rules! pocket_query {
 macro_rules! movement_query {
     ($tail:literal) => {
         concat!(
-            "SELECT m.id, m.pocket_id, m.booked_on, m.description, m.amount_cents, m.created_by, \
-             m.created_at, m.bank_movement_id, b.booked_on AS bank_booked_on, \
+            "SELECT m.id, m.pocket_id, m.booked_on, m.description, m.amount_cents, m.fee_cents, \
+             m.balance_change_cents, m.created_by, m.created_at, m.bank_movement_id, b.booked_on AS bank_booked_on, \
              b.reference AS bank_reference, b.description AS bank_description, \
              b.amount_cents AS bank_amount_cents, a.alias AS account_alias, \
              a.currency_code AS account_currency, \
@@ -64,6 +65,7 @@ fn map_pocket(row: &PgRow) -> DomainResult<Pocket> {
         movement_count: row.try_get("movement_count").map_err(failure)?,
         deposited_cents: row.try_get("deposited_cents").map_err(failure)?,
         withdrawn_cents: row.try_get("withdrawn_cents").map_err(failure)?,
+        fees_cents: row.try_get("fees_cents").map_err(failure)?,
         created_at: row.try_get("created_at").map_err(failure)?,
     })
 }
@@ -88,6 +90,8 @@ fn map_movement(row: &PgRow) -> DomainResult<PocketMovement> {
         booked_on: row.try_get("booked_on").map_err(failure)?,
         description: row.try_get("description").map_err(failure)?,
         amount_cents: row.try_get("amount_cents").map_err(failure)?,
+        fee_cents: row.try_get("fee_cents").map_err(failure)?,
+        balance_change_cents: row.try_get("balance_change_cents").map_err(failure)?,
         bank_movement,
         attachment_count: row.try_get("attachment_count").map_err(failure)?,
         created_by: row.try_get("created_by").map_err(failure)?,
@@ -114,15 +118,24 @@ async fn lock_pocket(
     .ok_or(Failure::new(ErrorCode::PocketNotFound))
 }
 
-/// Amount and bank movement of a stored movement; read under the pocket lock.
+#[derive(sqlx::FromRow)]
+struct StoredMovement {
+    amount_cents: i64,
+    fee_cents: i64,
+    balance_change_cents: i64,
+    bank_movement_id: Option<i64>,
+}
+
+/// Figures and bank movement of a stored movement; read under the pocket lock.
 async fn stored_movement(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: i64,
     pocket_id: i64,
     id: i64,
-) -> DomainResult<(i64, Option<i64>)> {
+) -> DomainResult<StoredMovement> {
     sqlx::query_as(
-        "SELECT amount_cents, bank_movement_id FROM pocket_movements \
+        "SELECT amount_cents, fee_cents, balance_change_cents, bank_movement_id \
+         FROM pocket_movements \
          WHERE owner_id = $1 AND pocket_id = $2 AND id = $3 FOR UPDATE",
     )
     .bind(owner_id)
@@ -140,7 +153,7 @@ async fn balance(
     pocket_id: i64,
 ) -> DomainResult<i64> {
     sqlx::query_scalar(
-        "SELECT COALESCE(SUM(amount_cents), 0)::bigint FROM pocket_movements \
+        "SELECT COALESCE(SUM(balance_change_cents), 0)::bigint FROM pocket_movements \
          WHERE owner_id = $1 AND pocket_id = $2",
     )
     .bind(owner_id)
@@ -183,7 +196,12 @@ async fn check_bank_movement(
         check_free(&candidate)?;
     }
     if !draft.confirm_amount_mismatch {
-        check_amount(&candidate, pocket_currency, draft.amount_cents)?;
+        check_amount(
+            &candidate,
+            pocket_currency,
+            draft.amount_cents,
+            draft.fee_cents,
+        )?;
     }
     Ok(())
 }
@@ -249,7 +267,7 @@ impl PocketRepository for PgPocketRepository {
              VALUES ($1, $2, $3, $4) \
              RETURNING id, name, description, currency_code, created_at, \
              0::bigint AS movement_count, 0::bigint AS deposited_cents, \
-             0::bigint AS withdrawn_cents",
+             0::bigint AS withdrawn_cents, 0::bigint AS fees_cents",
         )
         .bind(owner_id)
         .bind(&draft.name)
@@ -342,7 +360,7 @@ impl PocketRepository for PgPocketRepository {
         let mut transaction = self.pool.begin().await.map_err(failure)?;
         let currency = lock_pocket(&mut transaction, owner_id, pocket_id).await?;
         let available = balance(&mut transaction, owner_id, pocket_id).await?;
-        check_balance(available, draft.amount_cents)?;
+        check_balance(available, draft.balance_change_cents())?;
         if let Some(bank_id) = draft.bank_movement_id {
             check_bank_movement(&mut transaction, owner_id, bank_id, &currency, draft, false)
                 .await?;
@@ -356,8 +374,9 @@ impl PocketRepository for PgPocketRepository {
         }
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO pocket_movements \
-             (owner_id, pocket_id, booked_on, description, amount_cents, bank_movement_id, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+             (owner_id, pocket_id, booked_on, description, amount_cents, bank_movement_id, \
+             created_by, fee_cents) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
         )
         .bind(owner_id)
         .bind(pocket_id)
@@ -366,6 +385,7 @@ impl PocketRepository for PgPocketRepository {
         .bind(draft.amount_cents)
         .bind(draft.bank_movement_id)
         .bind(created_by)
+        .bind(draft.fee_cents)
         .fetch_one(&mut *transaction)
         .await
         .map_err(failure)?;
@@ -383,10 +403,11 @@ impl PocketRepository for PgPocketRepository {
     ) -> DomainResult<PocketMovement> {
         let mut transaction = self.pool.begin().await.map_err(failure)?;
         let currency = lock_pocket(&mut transaction, owner_id, pocket_id).await?;
-        let (amount_cents, bank_id) =
-            stored_movement(&mut transaction, owner_id, pocket_id, id).await?;
-        let available = balance(&mut transaction, owner_id, pocket_id).await? - amount_cents;
-        check_balance(available, draft.amount_cents)?;
+        let stored = stored_movement(&mut transaction, owner_id, pocket_id, id).await?;
+        let bank_id = stored.bank_movement_id;
+        let available =
+            balance(&mut transaction, owner_id, pocket_id).await? - stored.balance_change_cents;
+        check_balance(available, draft.balance_change_cents())?;
         let relinked = draft.bank_movement_id != bank_id;
         if relinked {
             // Both rows in id order, so two edits that swap their bank
@@ -405,10 +426,12 @@ impl PocketRepository for PgPocketRepository {
             .await
             .map_err(failure)?;
         }
-        // An untouched link and amount were already accepted: editing the
+        // An untouched link, amount and fee were already accepted: editing the
         // date or the text does not ask for the confirmation again.
         if let Some(next) = draft.bank_movement_id
-            && (relinked || draft.amount_cents != amount_cents)
+            && (relinked
+                || draft.amount_cents != stored.amount_cents
+                || draft.fee_cents != stored.fee_cents)
         {
             check_bank_movement(
                 &mut transaction,
@@ -422,7 +445,7 @@ impl PocketRepository for PgPocketRepository {
         }
         sqlx::query(
             "UPDATE pocket_movements SET booked_on = $3, description = $4, amount_cents = $5, \
-             bank_movement_id = $6 WHERE owner_id = $1 AND id = $2",
+             bank_movement_id = $6, fee_cents = $7 WHERE owner_id = $1 AND id = $2",
         )
         .bind(owner_id)
         .bind(id)
@@ -430,6 +453,7 @@ impl PocketRepository for PgPocketRepository {
         .bind(&draft.description)
         .bind(draft.amount_cents)
         .bind(draft.bank_movement_id)
+        .bind(draft.fee_cents)
         .execute(&mut *transaction)
         .await
         .map_err(failure)?;
@@ -466,10 +490,10 @@ impl PocketRepository for PgPocketRepository {
     ) -> DomainResult<Vec<String>> {
         let mut transaction = self.pool.begin().await.map_err(failure)?;
         lock_pocket(&mut transaction, owner_id, pocket_id).await?;
-        let (amount_cents, bank_id) =
-            stored_movement(&mut transaction, owner_id, pocket_id, id).await?;
+        let stored = stored_movement(&mut transaction, owner_id, pocket_id, id).await?;
+        let bank_id = stored.bank_movement_id;
         let available = balance(&mut transaction, owner_id, pocket_id).await?;
-        check_balance(available, -amount_cents)?;
+        check_balance(available, -stored.balance_change_cents)?;
         let files: Vec<String> = sqlx::query_scalar(
             "DELETE FROM pocket_movement_attachments \
              WHERE owner_id = $1 AND pocket_movement_id = $2 RETURNING stored_name",

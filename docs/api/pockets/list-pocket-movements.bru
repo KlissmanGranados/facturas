@@ -28,6 +28,7 @@ docs {
 
   - `limit` (default 100, at most 500) and `offset`.
   - `amount` is signed: positive for a `deposit`, negative for a `withdrawal`.
+  - `amount` is what left the origin, `fee` the part lost on the way and `received_cents` what arrived. `balance_change_cents` is what the balance gains or loses.
   - `bank_movement` is the bank movement that backs it, or `null`; `attachment_count` counts its receipts.
 
   Errors: `404 pocket.not_found`.

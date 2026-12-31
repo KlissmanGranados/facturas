@@ -22,6 +22,7 @@ docs {
   Every pocket of the account with its computed balance. Readers allowed.
 
   - `balance` is `deposited` minus `withdrawn`; the `*_cents` fields carry the same values as integers.
+  - `deposited` counts what arrived, without fees; `fees` is the total paid in fees, already out of the balance.
 
   Every error uses `{ "error": { "code", "message" } }` with `message` localized by `Accept-Language` (`es` or `en`).
 }
